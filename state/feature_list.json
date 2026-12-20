@@ -1,0 +1,262 @@
+{
+  "schema_version": 1,
+  "project": "Gearbox6 OS",
+  "target_hardware": "LilyGO T-Deck Plus (ESP32-S3, 16MB Flash, 8MB PSRAM, 320x240 IPS, SX1262, u-blox GPS)",
+  "policy": {
+    "default_passes": false,
+    "require_evaluator_signoff": true,
+    "forbid_deleting_features": true
+  },
+  "features": [
+    {
+      "id": "M0-01",
+      "milestone": "M0",
+      "title": "CMake + Ninja Dual-Target Build System & 4-Layer DAG (Host Linux + ESP32-S3)",
+      "owner_module": "CMakeLists.txt, cmake/, scripts/verify.sh",
+      "depends_on": [],
+      "status": "verified",
+      "passes": true,
+      "spec_path": "plans/M0-01-spec.md",
+      "acceptance_criteria": [
+        "Root CMakeLists.txt supports host (ASan/UBSan + CTest + gbx_sim) and esp32s3 cross-compile presets (CMakePresets.json, cmake/esp32s3-toolchain.cmake)",
+        "Strict 4-layer CMake target DAG isolates Layer 1 (Libraries/Hardware/Devices/Bootloader/Kernel), Layer 2 (15 Api/* kits), Layer 3 (Environment/), and Layer 4 (Applications/)",
+        "Strict C++20 embedded flags (-std=c++20 -fno-exceptions -fno-rtti -Wall -Wextra -Werror -Wpedantic -Wshadow) enforced globally with zero FreeRTOS/ESP-IDF OS/NuttX/Zephyr dependencies"
+      ],
+      "verification_cmd": "./scripts/verify.sh --strict",
+      "verified_by": "gearbox-evaluator (Gemini Neon, 2026-12-20)"
+    },
+    {
+      "id": "M0-02",
+      "milestone": "M0",
+      "title": "Frozen 4-Layer Contracts (Kernel/Abi, Libraries, Hardware, Devices, Bootloader, Kernel, Api, Environment, Applications, Simulator, CompanionBridge, Tests)",
+      "owner_module": "Libraries/, Hardware/, Devices/, Bootloader/, Kernel/, Api/, Environment/, Applications/, Simulator/, CompanionBridge/, Tests/",
+      "depends_on": ["M0-01"],
+      "status": "verified",
+      "passes": true,
+      "spec_path": "plans/M0-02-spec.md",
+      "acceptance_criteria": [
+        "All 420+ C++20 headers and 41 C2x Kernel/Abi headers compile cleanly under ./scripts/verify_headers.sh with static_assert layout checks",
+        "Bootloader partition table & A/B OTA metadata, Simulator gbx_sim (--headless --smoke-test + optional SDL2), CompanionBridge protocol spec, and Host ASan/UBSan CTest suite pass 100%",
+        "Zero architectural or naming violations under python3 scripts/check_invariants.py --strict"
+      ],
+      "verification_cmd": "./scripts/verify.sh --strict",
+      "verified_by": "gearbox-evaluator (Gemini Neon + 4/4 Principal Critics consensus, 2026-12-20)"
+    },
+    {
+      "id": "M0-03",
+      "milestone": "M0",
+      "title": "Linux Host Simulator Skeleton (SDL2 320x240 + Virtual Input + Virtual SD)",
+      "owner_module": "sim",
+      "depends_on": ["M0-02"],
+      "status": "pending",
+      "passes": false,
+      "spec_path": "plans/M0-03-spec.md",
+      "acceptance_criteria": [
+        "Implements hal/include/ display (RGB565 partial refresh), input queue, and host-directory virtual SD",
+        "Supports headless mode for automated CI/CTest verification without X11/Wayland"
+      ],
+      "verification_cmd": "./scripts/verify.sh --strict",
+      "verified_by": null
+    },
+    {
+      "id": "M0-04",
+      "milestone": "M0",
+      "title": "ESP32-S3 2nd-Stage Bootloader, Linker Scripts & Dual-Core Bring-Up",
+      "owner_module": "bootloader",
+      "depends_on": ["M0-02"],
+      "status": "pending",
+      "passes": false,
+      "spec_path": "plans/M0-04-spec.md",
+      "acceptance_criteria": [
+        "Implements 16 MB Flash partition table (Bootloader, A/B Kernel slots, Recovery, LittleFS, Flash XIP Cache)",
+        "Custom linker scripts for Bootloader, World0 Kernel, and World1 .gbx",
+        "PLL, Octal PSRAM, cache, and Core 0 + Core 1 boot initialization via low-level soc/hal regs"
+      ],
+      "verification_cmd": "./scripts/verify.sh --strict",
+      "verified_by": null
+    },
+    {
+      "id": "M1-01",
+      "milestone": "M1",
+      "title": "Kernel Memory Allocators (SRAM Slab Pools + Per-App PSRAM TLSF Arenas)",
+      "owner_module": "kernel",
+      "depends_on": ["M0-02"],
+      "status": "pending",
+      "passes": false,
+      "spec_path": "plans/M1-01-spec.md",
+      "acceptance_criteria": [
+        "Zero-fragmentation static slab allocator for World0 SRAM",
+        "Isolated per-app TLSF arena with hard manifest quota and O(1) teardown on app exit/crash",
+        "Unit + fuzz tests passing under ASan/UBSan on Host"
+      ],
+      "verification_cmd": "./scripts/verify.sh --strict",
+      "verified_by": null
+    },
+    {
+      "id": "M1-02",
+      "milestone": "M1",
+      "title": "Asymmetric Preemptive Tickless Scheduler (Core 0 / Core 1) & C++20 Coroutines",
+      "owner_module": "kernel",
+      "depends_on": ["M1-01"],
+      "status": "pending",
+      "passes": false,
+      "spec_path": "plans/M1-02-spec.md",
+      "acceptance_criteria": [
+        "Priority preemptive tickless scheduler with Core 0 (realtime) and Core 1 (apps) affinity",
+        "Stackless C++20 coroutine/actor runtime for lightweight background daemons",
+        "Deterministic host scheduler simulation tests pass under ASan/UBSan"
+      ],
+      "verification_cmd": "./scripts/verify.sh --strict",
+      "verified_by": null
+    },
+    {
+      "id": "M1-03",
+      "milestone": "M1",
+      "title": "Hybrid IPC Message Bus & Plan 9-Style Lightweight VFS (/dev, /sys, /srv)",
+      "owner_module": "kernel",
+      "depends_on": ["M1-01"],
+      "status": "pending",
+      "passes": false,
+      "spec_path": "plans/M1-03-spec.md",
+      "acceptance_criteria": [
+        "Typed pub/sub and RPC bus backed by SRAM slab pools + zero-copy PSRAM descriptors",
+        "VFS router mounting /sd, /flash, /dev, /sys, /srv with capability checks",
+        "Host integration tests verify concurrency, isolation, and error handling"
+      ],
+      "verification_cmd": "./scripts/verify.sh --strict",
+      "verified_by": null
+    },
+    {
+      "id": "M1-04",
+      "milestone": "M1",
+      "title": "T-Deck Plus Hardware HAL (SPI Arbiter, ST7789, GT911, QWERTY RU/EN, Trackball, SD, LittleFS, Sleep)",
+      "owner_module": "hal",
+      "depends_on": ["M0-04", "M1-02"],
+      "status": "pending",
+      "passes": false,
+      "spec_path": "plans/M1-04-spec.md",
+      "acceptance_criteria": [
+        "Priority-inheriting SPI bus arbiter shared safely across ST7789, microSD, and SX1262",
+        "35-key QWERTY driver with RU/EN layouts (phonetic & JCUKEN) and trackball/touch normalization",
+        "Light Sleep with EXT0/EXT1 wakeup on SX1262 DIO1, keyboard, and trackball"
+      ],
+      "verification_cmd": "./scripts/verify.sh --strict",
+      "verified_by": null
+    },
+    {
+      "id": "M2-01",
+      "milestone": "M2",
+      "title": "Custom .gbx ELF Loader, 64 KB MMU Hybrid XIP & World0/World1 Isolation + Crash Handler",
+      "owner_module": "kernel",
+      "depends_on": ["M1-01", "M1-02", "M1-03"],
+      "status": "pending",
+      "passes": false,
+      "spec_path": "plans/M2-01-spec.md",
+      "acceptance_criteria": [
+        "Custom ELF relocator/loader mapping .gbx into 64 KB External Memory MMU pages (PSRAM XIP + optional Flash XIP LRU cache)",
+        "ESP32-S3 World Controller PMS enforcement + Call Gate + Capability verification",
+        "World1 fault catches exception, writes minidump to LittleFS/SD, reclaims arena, and returns to launcher without reboot"
+      ],
+      "verification_cmd": "./scripts/verify.sh --strict",
+      "verified_by": null
+    },
+    {
+      "id": "M2-02",
+      "milestone": "M2",
+      "title": "UI Kit Runtime Implementing Codex Design System (320x240 RGB565)",
+      "owner_module": "ui",
+      "depends_on": ["M0-03", "M2-01"],
+      "status": "pending",
+      "passes": false,
+      "spec_path": "plans/M2-02-spec.md",
+      "acceptance_criteria": [
+        "Implements palette, Cyrillic bitmap typography, focus rings, status bar, and core widgets strictly from design/DESIGN_SYSTEM.md",
+        "Verified via headless Host framebuffer golden-image tests"
+      ],
+      "verification_cmd": "./scripts/verify.sh --strict",
+      "verified_by": null
+    },
+    {
+      "id": "M3-01",
+      "milestone": "M3",
+      "title": "Wi-Fi/BLE OSI Adapter (wifi_osi_funcs_t), lwIP + TLS, Crypto Keymaster & Panic Mode",
+      "owner_module": "kernel",
+      "depends_on": ["M1-04", "M2-01"],
+      "status": "pending",
+      "passes": false,
+      "spec_path": "plans/M3-01-spec.md",
+      "acceptance_criteria": [
+        "Thin wifi_osi_funcs_t shim running on Core 0 without FreeRTOS",
+        "Hardware AES-256/SHA-256/TRNG Keymaster keeping master keys inside World0 SRAM",
+        "Panic wipe & decoy PIN modes verified by automated tests"
+      ],
+      "verification_cmd": "./scripts/verify.sh --strict",
+      "verified_by": null
+    },
+    {
+      "id": "M3-02",
+      "milestone": "M3",
+      "title": "Isolated meshd Daemon (MeshCore + Meshtastic Hot-Switch on SX1262)",
+      "owner_module": "services",
+      "depends_on": ["M1-03", "M2-01"],
+      "status": "pending",
+      "passes": false,
+      "spec_path": "plans/M3-02-spec.md",
+      "acceptance_criteria": [
+        "Runs in World1 with cap:mesh.radio_raw",
+        "Hot-switches MeshCore <-> Meshtastic in <200ms without reboot, persisting stack state to SD",
+        "Tested end-to-end across 2+ Host simulator instances over virtual LoRa UDP pipe"
+      ],
+      "verification_cmd": "./scripts/verify.sh --strict",
+      "verified_by": null
+    },
+    {
+      "id": "M3-03",
+      "milestone": "M3",
+      "title": "Self-Hosted Companion Bridge (gearbox-bridge) & syncd Offline Queue",
+      "owner_module": "bridge",
+      "depends_on": ["M0-02"],
+      "status": "pending",
+      "passes": false,
+      "spec_path": "plans/M3-03-spec.md",
+      "acceptance_criteria": [
+        "TLS 1.3 + CBOR/Protobuf bridge server with Telegram MTProto gateway, 320x240 image transcoder, AI proxy, and incremental encrypted backup",
+        "Device-side syncd daemon handles burst Wi-Fi sync and SD offline outbox queue"
+      ],
+      "verification_cmd": "./scripts/verify.sh --strict",
+      "verified_by": null
+    },
+    {
+      "id": "M4-01",
+      "milestone": "M4",
+      "title": "Core .gbx Apps Wave 1 (Launcher, Files, Shell, Profiles, Mesh, Telegram, Mail, RSS, AI)",
+      "owner_module": "apps",
+      "depends_on": ["M2-02", "M3-01", "M3-02", "M3-03"],
+      "status": "pending",
+      "passes": false,
+      "spec_path": "plans/M4-01-spec.md",
+      "acceptance_criteria": [
+        "Each app builds as an independent .gbx with minimal capability manifest and PSRAM quota",
+        "All apps pass Host simulator end-to-end tests and suspend/resume state serialization"
+      ],
+      "verification_cmd": "./scripts/verify.sh --strict",
+      "verified_by": null
+    },
+    {
+      "id": "M4-02",
+      "milestone": "M4",
+      "title": "Pocket PC, Maps, Terminal, Security & Games Wave 2 (.gbx Suite)",
+      "owner_module": "apps",
+      "depends_on": ["M4-01"],
+      "status": "pending",
+      "passes": false,
+      "spec_path": "plans/M4-02-spec.md",
+      "acceptance_criteria": [
+        "Offline Maps + GPS + Mesh node pins, SSH/Serial Terminal, Markdown/Book Reader/PIM, 2FA TOTP/KeePass Vault, MP3/Recorder, Native Games, Z-machine/Roguelike, GB/NES/CHIP-8 emulators",
+        "Every app verified under strict capability isolation and OOM suspend tests"
+      ],
+      "verification_cmd": "./scripts/verify.sh --strict",
+      "verified_by": null
+    }
+  ]
+}

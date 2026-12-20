@@ -1,0 +1,70 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 22,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "host-debug",
+      "displayName": "Host Linux Debug (ASan + UBSan)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-host",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "GEARBOX_TARGET": "host",
+        "GEARBOX_ENABLE_SANITIZERS": "ON",
+        "GEARBOX_ENABLE_SDL2": "ON"
+      }
+    },
+    {
+      "name": "host-release",
+      "displayName": "Host Linux Release",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-host-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "GEARBOX_TARGET": "host",
+        "GEARBOX_ENABLE_SANITIZERS": "OFF",
+        "GEARBOX_ENABLE_SDL2": "ON"
+      }
+    },
+    {
+      "name": "esp32s3-relwithdebinfo",
+      "displayName": "ESP32-S3 Bare-Metal RelWithDebInfo",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-esp32s3",
+      "toolchainFile": "${sourceDir}/cmake/esp32s3-toolchain.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "GEARBOX_TARGET": "esp32s3",
+        "GEARBOX_ENABLE_SANITIZERS": "OFF",
+        "GEARBOX_ENABLE_SDL2": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "host-debug",
+      "configurePreset": "host-debug"
+    },
+    {
+      "name": "host-release",
+      "configurePreset": "host-release"
+    },
+    {
+      "name": "esp32s3-relwithdebinfo",
+      "configurePreset": "esp32s3-relwithdebinfo"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "host-debug",
+      "configurePreset": "host-debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

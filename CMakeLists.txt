@@ -1,0 +1,553 @@
+cmake_minimum_required(VERSION 3.22)
+
+project(Gearbox6
+  VERSION 0.1.0
+  DESCRIPTION "Gearbox6 OS — Bare-Metal C++20 Hybrid Microkernel for LilyGO T-Deck Plus (ESP32-S3)"
+  LANGUAGES C CXX
+)
+
+# ---------------------------------------------------------------------------
+# Build Options
+# ---------------------------------------------------------------------------
+set(GEARBOX_TARGET "host" CACHE STRING "Target architecture: host or esp32s3")
+set_property(CACHE GEARBOX_TARGET PROPERTY STRINGS "host" "esp32s3")
+
+if(NOT GEARBOX_TARGET STREQUAL "host" AND NOT GEARBOX_TARGET STREQUAL "esp32s3")
+  message(FATAL_ERROR "Invalid GEARBOX_TARGET='${GEARBOX_TARGET}'. Must be 'host' or 'esp32s3'.")
+endif()
+
+if(GEARBOX_TARGET STREQUAL "host")
+  option(GEARBOX_ENABLE_SANITIZERS "Enable ASan + UBSan on host target" ON)
+  option(GEARBOX_ENABLE_SDL2 "Enable optional SDL2 320x240 display window on host" ON)
+else()
+  option(GEARBOX_ENABLE_SANITIZERS "Enable ASan + UBSan on host target" OFF)
+  option(GEARBOX_ENABLE_SDL2 "Enable optional SDL2 320x240 display window on host" OFF)
+endif()
+
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# ---------------------------------------------------------------------------
+# Global Embedded C++20 / C2x Compiler Flags
+# ---------------------------------------------------------------------------
+add_library(gearbox_compile_options INTERFACE)
+target_compile_options(gearbox_compile_options INTERFACE
+  $<$<COMPILE_LANGUAGE:CXX>:
+    -std=c++20
+    -fno-exceptions
+    -fno-rtti
+    -ffunction-sections
+    -fdata-sections
+    -Wall
+    -Wextra
+    -Werror
+    -Wpedantic
+    -Wshadow
+  >
+  $<$<COMPILE_LANGUAGE:C>:
+    -std=c2x
+    -ffunction-sections
+    -fdata-sections
+    -Wall
+    -Wextra
+    -Werror
+    -Wpedantic
+  >
+)
+target_link_options(gearbox_compile_options INTERFACE
+  -Wl,--gc-sections
+)
+
+if(GEARBOX_TARGET STREQUAL "host")
+  target_compile_definitions(gearbox_compile_options INTERFACE GEARBOX_TARGET_HOST=1)
+  if(GEARBOX_ENABLE_SANITIZERS)
+    target_compile_options(gearbox_compile_options INTERFACE
+      -fsanitize=address,undefined
+      -fno-omit-frame-pointer
+    )
+    target_link_options(gearbox_compile_options INTERFACE
+      -fsanitize=address,undefined
+      -fno-omit-frame-pointer
+    )
+  endif()
+elseif(GEARBOX_TARGET STREQUAL "esp32s3")
+  target_compile_definitions(gearbox_compile_options INTERFACE GEARBOX_TARGET_ESP32S3=1)
+endif()
+
+# ---------------------------------------------------------------------------
+# Layer 1 — Freestanding Libraries, Bootloader, Hardware, Devices, Kernel
+# ---------------------------------------------------------------------------
+add_library(GbxFoundation STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/Foundation/src/PlatformFoundationRuntime.cpp"
+)
+target_include_directories(GbxFoundation PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/Foundation/include"
+)
+target_link_libraries(GbxFoundation PUBLIC gearbox_compile_options)
+
+add_library(GbxCoroutines INTERFACE)
+target_include_directories(GbxCoroutines INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/Coroutines/include"
+)
+target_link_libraries(GbxCoroutines INTERFACE GbxFoundation)
+
+add_library(GbxKernelAbi INTERFACE)
+target_include_directories(GbxKernelAbi INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Abi/Core/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Abi/BinaryFormat/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Abi/MemoryManagement/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Abi/Messaging/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Abi/ProcessManagement/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Abi/VirtualFileSystem/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Abi/Architecture/Xtensa/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Abi/Architecture/EspressifEsp32S3/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Abi/Architecture/HostCpu/include"
+)
+target_link_libraries(GbxKernelAbi INTERFACE gearbox_compile_options)
+
+add_library(GbxMemoryManagement STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/MemoryManagement/src/TlsfAllocator.cpp"
+)
+target_include_directories(GbxMemoryManagement PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/MemoryManagement/include"
+)
+target_link_libraries(GbxMemoryManagement PUBLIC
+  GbxFoundation
+  GbxKernelAbi
+)
+
+add_library(GbxBootloader INTERFACE)
+target_include_directories(GbxBootloader INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/include"
+)
+target_link_libraries(GbxBootloader INTERFACE GbxFoundation)
+
+add_library(GbxHardwareAbstract INTERFACE)
+target_include_directories(GbxHardwareAbstract INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Abstract/include"
+)
+target_link_libraries(GbxHardwareAbstract INTERFACE GbxFoundation)
+
+add_library(GbxHardwareControllers INTERFACE)
+target_include_directories(GbxHardwareControllers INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Controllers/include"
+)
+target_link_libraries(GbxHardwareControllers INTERFACE GbxHardwareAbstract)
+
+add_library(GbxHardwareRealizations INTERFACE)
+target_include_directories(GbxHardwareRealizations INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/include"
+)
+target_link_libraries(GbxHardwareRealizations INTERFACE GbxHardwareControllers)
+
+add_library(GbxKernelArchitecture INTERFACE)
+target_include_directories(GbxKernelArchitecture INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Interfaces/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/Xtensa/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/HostCpu/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Realizations/EspressifEsp32S3/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Realizations/HostPosixSoC/include"
+)
+target_link_libraries(GbxKernelArchitecture INTERFACE
+  GbxFoundation
+  GbxKernelAbi
+)
+
+add_library(GbxDevicesInterfaces INTERFACE)
+target_include_directories(GbxDevicesInterfaces INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Devices/Interfaces/include"
+)
+target_link_libraries(GbxDevicesInterfaces INTERFACE
+  GbxHardwareAbstract
+  GbxKernelArchitecture
+)
+
+add_library(GbxDeviceHostSimulator INTERFACE)
+target_include_directories(GbxDeviceHostSimulator INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Devices/HostSimulatorDevice/include"
+)
+target_link_libraries(GbxDeviceHostSimulator INTERFACE
+  GbxDevicesInterfaces
+  GbxHardwareRealizations
+)
+
+add_library(GbxDeviceLilygoTDeckPlus INTERFACE)
+target_include_directories(GbxDeviceLilygoTDeckPlus INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Devices/LilygoTDeckPlus/include"
+)
+target_link_libraries(GbxDeviceLilygoTDeckPlus INTERFACE
+  GbxDevicesInterfaces
+  GbxHardwareRealizations
+)
+
+add_library(GbxDeviceLilygoTDeckStandard INTERFACE)
+target_include_directories(GbxDeviceLilygoTDeckStandard INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Devices/LilygoTDeckStandard/include"
+)
+target_link_libraries(GbxDeviceLilygoTDeckStandard INTERFACE
+  GbxDevicesInterfaces
+  GbxHardwareRealizations
+)
+
+add_library(GbxKernelMemory INTERFACE)
+target_include_directories(GbxKernelMemory INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/MemoryManagement/include"
+)
+target_link_libraries(GbxKernelMemory INTERFACE
+  GbxFoundation
+  GbxMemoryManagement
+  GbxKernelAbi
+  GbxKernelArchitecture
+)
+
+add_library(GbxKernelProcess INTERFACE)
+target_include_directories(GbxKernelProcess INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/include"
+)
+target_link_libraries(GbxKernelProcess INTERFACE
+  GbxFoundation
+  GbxMemoryManagement
+  GbxKernelAbi
+  GbxKernelArchitecture
+  GbxKernelMemory
+)
+
+add_library(GbxKernelImageLoader INTERFACE)
+target_include_directories(GbxKernelImageLoader INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ImageLoader/include"
+)
+target_link_libraries(GbxKernelImageLoader INTERFACE
+  GbxFoundation
+  GbxKernelAbi
+  GbxKernelArchitecture
+  GbxKernelMemory
+  GbxKernelProcess
+)
+
+add_library(GbxKernelMessaging INTERFACE)
+target_include_directories(GbxKernelMessaging INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Messaging/include"
+)
+target_link_libraries(GbxKernelMessaging INTERFACE
+  GbxFoundation
+  GbxKernelAbi
+  GbxKernelArchitecture
+  GbxKernelProcess
+)
+
+add_library(GbxKernelVfs INTERFACE)
+target_include_directories(GbxKernelVfs INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/VirtualFileSystem/include"
+)
+target_link_libraries(GbxKernelVfs INTERFACE
+  GbxFoundation
+  GbxHardwareAbstract
+  GbxKernelAbi
+  GbxKernelMemory
+  GbxKernelProcess
+)
+
+add_library(GbxKernelCore INTERFACE)
+target_include_directories(GbxKernelCore INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Core/include"
+)
+target_link_libraries(GbxKernelCore INTERFACE
+  GbxFoundation
+  GbxMemoryManagement
+  GbxKernelAbi
+  GbxKernelArchitecture
+  GbxDevicesInterfaces
+  GbxKernelMemory
+  GbxKernelProcess
+  GbxKernelImageLoader
+  GbxKernelMessaging
+  GbxKernelVfs
+)
+
+# ---------------------------------------------------------------------------
+# Layer 2 — Working C++20 Platform Libraries (Api/*)
+# Strict visibility invariant: link ONLY GbxFoundation, GbxCoroutines, and
+# lower-level GbxApi* — NEVER GbxKernel*, GbxHardware*, or GbxDevices*!
+# ---------------------------------------------------------------------------
+add_library(GbxApiSystem INTERFACE)
+target_include_directories(GbxApiSystem INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/System/include"
+)
+target_link_libraries(GbxApiSystem INTERFACE GbxFoundation GbxCoroutines)
+
+add_library(GbxApiIpc INTERFACE)
+target_include_directories(GbxApiIpc INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Ipc/include"
+)
+target_link_libraries(GbxApiIpc INTERFACE GbxFoundation GbxCoroutines GbxApiSystem)
+
+add_library(GbxApiStorage INTERFACE)
+target_include_directories(GbxApiStorage INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Storage/include"
+)
+target_link_libraries(GbxApiStorage INTERFACE GbxFoundation GbxCoroutines GbxApiSystem GbxApiIpc)
+
+add_library(GbxApiGraphics INTERFACE)
+target_include_directories(GbxApiGraphics INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/include"
+)
+target_link_libraries(GbxApiGraphics INTERFACE GbxFoundation GbxCoroutines GbxApiSystem)
+
+add_library(GbxApiInput INTERFACE)
+target_include_directories(GbxApiInput INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Input/include"
+)
+target_link_libraries(GbxApiInput INTERFACE GbxFoundation GbxCoroutines GbxApiSystem GbxApiGraphics)
+
+add_library(GbxApiUserInterface INTERFACE)
+target_include_directories(GbxApiUserInterface INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/include"
+)
+target_link_libraries(GbxApiUserInterface INTERFACE GbxFoundation GbxApiGraphics GbxApiInput)
+
+add_library(GbxApiPower INTERFACE)
+target_include_directories(GbxApiPower INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Power/include"
+)
+target_link_libraries(GbxApiPower INTERFACE GbxFoundation GbxCoroutines GbxApiSystem GbxApiIpc)
+
+add_library(GbxApiSecurity INTERFACE)
+target_include_directories(GbxApiSecurity INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/include"
+)
+target_link_libraries(GbxApiSecurity INTERFACE
+  GbxFoundation
+  GbxCoroutines
+  GbxApiSystem
+  GbxApiIpc
+  GbxApiStorage
+  GbxApiInput
+)
+
+add_library(GbxApiApplication INTERFACE)
+target_include_directories(GbxApiApplication INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Application/include"
+)
+target_link_libraries(GbxApiApplication INTERFACE
+  GbxFoundation
+  GbxCoroutines
+  GbxApiSystem
+  GbxApiIpc
+  GbxApiStorage
+  GbxApiGraphics
+  GbxApiInput
+  GbxApiUserInterface
+  GbxApiPower
+  GbxApiSecurity
+)
+
+add_library(GbxApiMeshRadio INTERFACE)
+target_include_directories(GbxApiMeshRadio INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/include"
+)
+target_link_libraries(GbxApiMeshRadio INTERFACE
+  GbxFoundation
+  GbxCoroutines
+  GbxApiSystem
+  GbxApiIpc
+  GbxApiSecurity
+)
+
+add_library(GbxApiNavigation INTERFACE)
+target_include_directories(GbxApiNavigation INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Navigation/include"
+)
+target_link_libraries(GbxApiNavigation INTERFACE
+  GbxFoundation
+  GbxCoroutines
+  GbxApiSystem
+  GbxApiIpc
+  GbxApiStorage
+  GbxApiGraphics
+  GbxApiMeshRadio
+)
+
+add_library(GbxApiNetworking INTERFACE)
+target_include_directories(GbxApiNetworking INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/include"
+)
+target_link_libraries(GbxApiNetworking INTERFACE
+  GbxFoundation
+  GbxCoroutines
+  GbxApiSystem
+  GbxApiIpc
+  GbxApiStorage
+  GbxApiSecurity
+)
+
+add_library(GbxApiMedia INTERFACE)
+target_include_directories(GbxApiMedia INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Media/include"
+)
+target_link_libraries(GbxApiMedia INTERFACE
+  GbxFoundation
+  GbxCoroutines
+  GbxApiSystem
+  GbxApiIpc
+  GbxApiStorage
+  GbxApiPower
+)
+
+add_library(GbxApiHardwareIo INTERFACE)
+target_include_directories(GbxApiHardwareIo INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/HardwareIo/include"
+)
+target_link_libraries(GbxApiHardwareIo INTERFACE
+  GbxFoundation
+  GbxCoroutines
+  GbxApiSystem
+  GbxApiIpc
+  GbxApiStorage
+)
+
+add_library(GbxApiCompanion INTERFACE)
+target_include_directories(GbxApiCompanion INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Companion/include"
+)
+target_link_libraries(GbxApiCompanion INTERFACE
+  GbxFoundation
+  GbxCoroutines
+  GbxApiSystem
+  GbxApiIpc
+  GbxApiStorage
+  GbxApiSecurity
+  GbxApiNetworking
+)
+
+set(GBX_ALL_API_TARGETS
+  GbxApiSystem
+  GbxApiIpc
+  GbxApiStorage
+  GbxApiGraphics
+  GbxApiInput
+  GbxApiUserInterface
+  GbxApiApplication
+  GbxApiPower
+  GbxApiMeshRadio
+  GbxApiNavigation
+  GbxApiNetworking
+  GbxApiSecurity
+  GbxApiMedia
+  GbxApiHardwareIo
+  GbxApiCompanion
+)
+
+# ---------------------------------------------------------------------------
+# Layer 3 — Operating System Environment Daemons (Environment/*)
+# Strict visibility: links ONLY Api/* + Foundation + Coroutines
+# ---------------------------------------------------------------------------
+add_library(GbxEnvironment INTERFACE)
+target_include_directories(GbxEnvironment INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/AudioMixerService/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/DisplayCompositor/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/InitSupervisor/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/InputMethodService/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/MeshRadioService/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/NavigationService/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/NetworkManager/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/NotificationCenterService/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/PackageRegistryService/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/PowerProfileService/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/SecurityVaultService/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/SettingsBrokerService/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/StorageMountService/include"
+)
+target_link_libraries(GbxEnvironment INTERFACE
+  GbxFoundation
+  GbxCoroutines
+  ${GBX_ALL_API_TARGETS}
+)
+
+# ---------------------------------------------------------------------------
+# Layer 4 — World1 Applications (Applications/*)
+# Strict visibility: links ONLY Api/* + Foundation + Coroutines
+# ---------------------------------------------------------------------------
+add_library(GbxApplications INTERFACE)
+target_include_directories(GbxApplications INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Launcher/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/MeshCommunicator/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/TelegramCommunicator/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Terminal/include"
+)
+target_link_libraries(GbxApplications INTERFACE
+  GbxFoundation
+  GbxCoroutines
+  ${GBX_ALL_API_TARGETS}
+)
+
+# ---------------------------------------------------------------------------
+# Host Target — Simulator (`gbx_sim`) & ASan/UBSan CTest Suite (`Tests/`)
+# ---------------------------------------------------------------------------
+if(GEARBOX_TARGET STREQUAL "host")
+  add_library(GbxHostSystemRuntime STATIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostSystemRuntime.cpp"
+  )
+  target_link_libraries(GbxHostSystemRuntime PUBLIC GbxApiSystem)
+
+  add_executable(gbx_sim
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/SimulatorMain.cpp"
+  )
+  target_include_directories(gbx_sim PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/include"
+  )
+  target_link_libraries(gbx_sim PRIVATE
+    GbxMemoryManagement
+    GbxApiGraphics
+    GbxApiInput
+    GbxApiUserInterface
+    GbxApiMeshRadio
+    GbxHostSystemRuntime
+  )
+
+  set(GBX_SDL2_FOUND FALSE)
+  if(GEARBOX_ENABLE_SDL2)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+      pkg_check_modules(SDL2 QUIET IMPORTED_TARGET sdl2)
+      if(SDL2_FOUND)
+        target_link_libraries(gbx_sim PRIVATE PkgConfig::SDL2)
+        target_compile_definitions(gbx_sim PRIVATE GEARBOX_HAVE_SDL2=1)
+        set(GBX_SDL2_FOUND TRUE)
+      endif()
+    endif()
+    if(NOT GBX_SDL2_FOUND)
+      find_package(SDL2 QUIET)
+      if(SDL2_FOUND)
+        if(TARGET SDL2::SDL2)
+          target_link_libraries(gbx_sim PRIVATE SDL2::SDL2)
+        else()
+          target_include_directories(gbx_sim PRIVATE ${SDL2_INCLUDE_DIRS})
+          target_link_libraries(gbx_sim PRIVATE ${SDL2_LIBRARIES})
+        endif()
+        target_compile_definitions(gbx_sim PRIVATE GEARBOX_HAVE_SDL2=1)
+        set(GBX_SDL2_FOUND TRUE)
+      endif()
+    endif()
+  endif()
+  message(STATUS "Gearbox6 Host Simulator: SDL2=${GBX_SDL2_FOUND}, Sanitizers=${GEARBOX_ENABLE_SANITIZERS}")
+
+  enable_testing()
+
+  add_executable(TestFoundationCore "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestFoundationCore.cpp")
+  target_link_libraries(TestFoundationCore PRIVATE GbxFoundation)
+  add_test(NAME TestFoundationCore COMMAND TestFoundationCore)
+
+  add_executable(TestCoroutinesMemory "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestCoroutinesMemory.cpp")
+  target_link_libraries(TestCoroutinesMemory PRIVATE GbxCoroutines GbxMemoryManagement)
+  add_test(NAME TestCoroutinesMemory COMMAND TestCoroutinesMemory)
+
+  add_executable(TestKernelInvariants "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestKernelInvariants.cpp")
+  target_link_libraries(TestKernelInvariants PRIVATE GbxKernelCore GbxBootloader)
+  add_test(NAME TestKernelInvariants COMMAND TestKernelInvariants)
+
+  add_executable(TestApiLayers "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestApiLayers.cpp")
+  target_link_libraries(TestApiLayers PRIVATE GbxEnvironment GbxApplications GbxHostSystemRuntime)
+  add_test(NAME TestApiLayers COMMAND TestApiLayers)
+
+  add_test(NAME SimulatorHeadlessSmoke COMMAND gbx_sim --headless --smoke-test)
+endif()

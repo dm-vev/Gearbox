@@ -1,0 +1,33 @@
+# Build outputs
+build/
+build-*/
+out/
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.elf
+*.bin
+*.map
+*.gbx
+
+# Agent worktrees & scratch
+.worktrees/
+*.log.tmp
+.DS_Store
+
+# IDE / Tooling caches
+.cache/
+.vscode/
+.idea/
+compile_commands.json
+__pycache__/
+*.pyc
+
+# Secrets (never commit)
+.env
+.env.*
+*.pem
+*.key
+vault.enc
