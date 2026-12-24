@@ -4,6 +4,25 @@
 
 namespace gbx::hardware::realizations
 {
+namespace
+{
+class CriticalGuard
+{
+public:
+    explicit CriticalGuard(Esp32S3WifiOsiAdapter& owner) noexcept
+        : m_owner(owner)
+        , m_saved(owner.EnterCritical())
+    {
+    }
+    ~CriticalGuard() noexcept { m_owner.ExitCritical(m_saved); }
+    CriticalGuard(const CriticalGuard&) = delete;
+    CriticalGuard& operator=(const CriticalGuard&) = delete;
+
+private:
+    Esp32S3WifiOsiAdapter& m_owner;
+    std::uint32_t m_saved;
+};
+} // namespace
 
 std::size_t Esp32S3WifiOsiAdapter::FindPoolSlotIndex(const void* pointer) const noexcept
 {
@@ -19,13 +38,13 @@ std::size_t Esp32S3WifiOsiAdapter::FindPoolSlotIndex(const void* pointer) const 
 
 foundation::Expected<void*> Esp32S3WifiOsiAdapter::Allocate(std::size_t sizeBytes) noexcept
 {
+    const CriticalGuard guard{*this};
     if (sizeBytes == 0U || sizeBytes > kPoolSlotBytes)
     {
         ++m_failedAllocations;
         return foundation::Status{(sizeBytes == 0U) ? foundation::StatusCode::InvalidArgument
                                                     : foundation::StatusCode::OutOfMemory};
     }
-    const std::uint32_t saved = EnterCritical();
     for (std::size_t i = 0U; i < kPoolSlotCount; ++i)
     {
         if (!m_pool[i].inUse)
@@ -37,13 +56,10 @@ foundation::Expected<void*> Esp32S3WifiOsiAdapter::Allocate(std::size_t sizeByte
             m_activeAllocatedBytes += sizeBytes;
             m_peakAllocations =
                 (m_activeAllocations > m_peakAllocations) ? m_activeAllocations : m_peakAllocations;
-            void* ptr = m_pool[i].storage.data();
-            ExitCritical(saved);
-            return ptr;
+            return static_cast<void*>(m_pool[i].storage.data());
         }
     }
     ++m_failedAllocations;
-    ExitCritical(saved);
     return foundation::Status{foundation::StatusCode::OutOfMemory};
 }
 
@@ -62,16 +78,15 @@ foundation::Expected<void*> Esp32S3WifiOsiAdapter::Reallocate(void* pointer,
         }
         return static_cast<void*>(nullptr);
     }
+    const CriticalGuard guard{*this};
     if (newSizeBytes > kPoolSlotBytes)
     {
         ++m_failedAllocations;
         return foundation::Status{foundation::StatusCode::OutOfMemory};
     }
-    const std::uint32_t saved = EnterCritical();
     const std::size_t idx = FindPoolSlotIndex(pointer);
     if (idx == kPoolSlotCount || !m_pool[idx].inUse)
     {
-        ExitCritical(saved);
         return foundation::Status{foundation::StatusCode::InvalidArgument};
     }
     const std::size_t oldBytes = m_pool[idx].requestedBytes;
@@ -81,7 +96,6 @@ foundation::Expected<void*> Esp32S3WifiOsiAdapter::Reallocate(void* pointer,
     {
         std::memset(m_pool[idx].storage.data() + oldBytes, 0, newSizeBytes - oldBytes);
     }
-    ExitCritical(saved);
     return pointer;
 }
 
@@ -91,23 +105,20 @@ foundation::Status Esp32S3WifiOsiAdapter::Free(void* pointer) noexcept
     {
         return foundation::StatusCode::Ok;
     }
-    const std::uint32_t saved = EnterCritical();
+    const CriticalGuard guard{*this};
     const std::size_t idx = FindPoolSlotIndex(pointer);
     if (idx == kPoolSlotCount)
     {
-        ExitCritical(saved);
         return foundation::StatusCode::InvalidArgument;
     }
     if (!m_pool[idx].inUse)
     {
-        ExitCritical(saved);
         return foundation::StatusCode::DoubleFree;
     }
     m_activeAllocatedBytes -= m_pool[idx].requestedBytes;
     --m_activeAllocations;
     m_pool[idx].requestedBytes = 0U;
     m_pool[idx].inUse = false;
-    ExitCritical(saved);
     return foundation::StatusCode::Ok;
 }
 
@@ -118,6 +129,7 @@ Esp32S3WifiOsiAdapter::CreateSemaphore(std::uint32_t maxCount, std::uint32_t ini
     {
         return foundation::Status{foundation::StatusCode::InvalidArgument};
     }
+    const CriticalGuard guard{*this};
     const auto h = AllocSlot(m_semaphores);
     if (h.has_value())
     {
@@ -128,6 +140,7 @@ Esp32S3WifiOsiAdapter::CreateSemaphore(std::uint32_t maxCount, std::uint32_t ini
 
 foundation::Status Esp32S3WifiOsiAdapter::TakeSemaphore(std::uint32_t handle) noexcept
 {
+    const CriticalGuard guard{*this};
     if (handle >= kMaxSemaphores || !m_semaphores[handle].active)
     {
         return foundation::StatusCode::InvalidHandle;
@@ -142,6 +155,7 @@ foundation::Status Esp32S3WifiOsiAdapter::TakeSemaphore(std::uint32_t handle) no
 
 foundation::Status Esp32S3WifiOsiAdapter::GiveSemaphore(std::uint32_t handle) noexcept
 {
+    const CriticalGuard guard{*this};
     if (handle >= kMaxSemaphores || !m_semaphores[handle].active)
     {
         return foundation::StatusCode::InvalidHandle;
@@ -156,6 +170,7 @@ foundation::Status Esp32S3WifiOsiAdapter::GiveSemaphore(std::uint32_t handle) no
 
 foundation::Status Esp32S3WifiOsiAdapter::DestroyMutex(std::uint32_t handle) noexcept
 {
+    const CriticalGuard guard{*this};
     if (handle >= kMaxMutexes || !m_mutexes[handle].active)
     {
         return foundation::StatusCode::InvalidHandle;
@@ -170,6 +185,7 @@ foundation::Status Esp32S3WifiOsiAdapter::DestroyMutex(std::uint32_t handle) noe
 foundation::Status Esp32S3WifiOsiAdapter::LockMutex(std::uint32_t handle,
                                                     std::uint32_t ownerId) noexcept
 {
+    const CriticalGuard guard{*this};
     if (handle >= kMaxMutexes || !m_mutexes[handle].active)
     {
         return foundation::StatusCode::InvalidHandle;
@@ -186,6 +202,7 @@ foundation::Status Esp32S3WifiOsiAdapter::LockMutex(std::uint32_t handle,
 foundation::Status Esp32S3WifiOsiAdapter::UnlockMutex(std::uint32_t handle,
                                                       std::uint32_t ownerId) noexcept
 {
+    const CriticalGuard guard{*this};
     if (handle >= kMaxMutexes || !m_mutexes[handle].active)
     {
         return foundation::StatusCode::InvalidHandle;
@@ -211,6 +228,7 @@ Esp32S3WifiOsiAdapter::CreateQueue(std::size_t itemSizeBytes, std::size_t capaci
     {
         return foundation::Status{foundation::StatusCode::InvalidArgument};
     }
+    const CriticalGuard guard{*this};
     const auto h = AllocSlot(m_queues);
     if (h.has_value())
     {
@@ -223,6 +241,7 @@ Esp32S3WifiOsiAdapter::CreateQueue(std::size_t itemSizeBytes, std::size_t capaci
 foundation::Status Esp32S3WifiOsiAdapter::SendQueue(std::uint32_t handle,
                                                     std::span<const std::uint8_t> itemData) noexcept
 {
+    const CriticalGuard guard{*this};
     if (handle >= kMaxQueues || !m_queues[handle].active)
     {
         return foundation::StatusCode::InvalidHandle;
@@ -245,6 +264,7 @@ foundation::Status Esp32S3WifiOsiAdapter::SendQueue(std::uint32_t handle,
 foundation::Status Esp32S3WifiOsiAdapter::ReceiveQueue(std::uint32_t handle,
                                                        std::span<std::uint8_t> outItemData) noexcept
 {
+    const CriticalGuard guard{*this};
     if (handle >= kMaxQueues || !m_queues[handle].active)
     {
         return foundation::StatusCode::InvalidHandle;
@@ -271,6 +291,7 @@ foundation::Expected<std::uint32_t> Esp32S3WifiOsiAdapter::CreateTimer(OsiTimerC
     {
         return foundation::Status{foundation::StatusCode::InvalidArgument};
     }
+    const CriticalGuard guard{*this};
     const auto h = AllocSlot(m_timers);
     if (h.has_value())
     {
@@ -282,13 +303,14 @@ foundation::Expected<std::uint32_t> Esp32S3WifiOsiAdapter::CreateTimer(OsiTimerC
 foundation::Status Esp32S3WifiOsiAdapter::ArmTimer(std::uint32_t handle, std::uint64_t periodUs,
                                                    bool periodic) noexcept
 {
-    if (handle >= kMaxTimers || !m_timers[handle].active)
-    {
-        return foundation::StatusCode::InvalidHandle;
-    }
     if (periodUs == 0ULL)
     {
         return foundation::StatusCode::InvalidArgument;
+    }
+    const CriticalGuard guard{*this};
+    if (handle >= kMaxTimers || !m_timers[handle].active)
+    {
+        return foundation::StatusCode::InvalidHandle;
     }
     m_timers[handle].periodUs = periodUs;
     m_timers[handle].deadlineUs = MonotonicTimeUs() + periodUs;
@@ -302,13 +324,20 @@ std::uint32_t Esp32S3WifiOsiAdapter::PollTimers(std::uint64_t nowUs) noexcept
     std::uint32_t fired = 0U;
     for (auto& timer : m_timers)
     {
-        if (!timer.active || !timer.armed || nowUs < timer.deadlineUs)
+        OsiTimerCallback cb = nullptr;
+        void* ctx = nullptr;
         {
-            continue;
+            const CriticalGuard guard{*this};
+            if (!timer.active || !timer.armed || nowUs < timer.deadlineUs)
+            {
+                continue;
+            }
+            timer.deadlineUs = timer.periodic ? (nowUs + timer.periodUs) : timer.deadlineUs;
+            timer.armed = timer.periodic;
+            cb = timer.callback;
+            ctx = timer.context;
         }
-        timer.deadlineUs = timer.periodic ? (nowUs + timer.periodUs) : timer.deadlineUs;
-        timer.armed = timer.periodic;
-        timer.callback(timer.context);
+        cb(ctx);
         ++fired;
     }
     return fired;

@@ -260,7 +260,19 @@ class BotApiTelegramGateway(TelegramGateway):
         dl_url = f"{self._base_url}/file/bot{self._bot_token}/{file_path}"
         with urllib.request.urlopen(dl_url, timeout=self._timeout_sec) as resp:
             raw = resp.read()
-        return MediaPreviewBlob(dialog_id, message_id, "raw", raw)
+        return MediaPreviewBlob(dialog_id, message_id, _sniff_media_format(raw), raw)
+
+
+def _sniff_media_format(data: bytes) -> str:
+    if data.startswith(b"P6"):
+        return "ppm"
+    if data.startswith(b"BM"):
+        return "bmp"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if data.startswith(b"\x89PNG"):
+        return "png"
+    return "unknown"
 
 
 def create_telegram_gateway() -> TelegramGateway:

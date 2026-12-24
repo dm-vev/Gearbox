@@ -258,9 +258,9 @@ def decode_backup_chunk(data: bytes) -> BackupChunk:
 
 
 def verify_auth_token(expected_token: str | None, presented_token: str | bytes) -> bool:
-    """Constant-time bearer token verification."""
+    """Constant-time bearer token verification (fail-closed when unset)."""
     if not expected_token:
-        return True
+        return False
     presented_bytes = presented_token.encode("utf-8") if isinstance(presented_token, str) else presented_token
     return hmac.compare_digest(expected_token.encode("utf-8"), presented_bytes)
 

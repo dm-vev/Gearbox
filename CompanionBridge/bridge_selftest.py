@@ -47,5 +47,7 @@ def run_selftest() -> int:
     assert bf.decode_backup_chunk(bf.encode_backup_chunk(bk)) == bk
     pong = bf.decode_frame(BridgeHandler().handle_frame(bytes.fromhex(v["ping_frame_hex"])))
     assert pong.msg_type == bf.MessageType.PONG and pong.seq_id == 42 and pong.payload == b"gbx-ping"
+    assert bf.verify_auth_token(None, "x") is False and bf.verify_auth_token("", "") is False
+    assert bf.verify_auth_token("tok", "tok") is True and bf.verify_auth_token("tok", "bad") is False
     print("GEARBOX_BRIDGE SELFTEST OK")
     return 0

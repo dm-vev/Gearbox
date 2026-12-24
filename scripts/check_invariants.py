@@ -149,6 +149,7 @@ CPP_DIRS = [
     "Environment",
     "Applications",
     "Simulator",
+    "SystemImage",
     "Tests",
 ]
 KERNEL_LAYER_DIRS = {"Libraries", "Hardware", "Devices", "Bootloader", "Kernel"}

@@ -41,6 +41,7 @@ SCAN_DIRS = (
     "Environment",
     "Applications",
     "Simulator",
+    "SystemImage",
     "Tests",
 )
 EMBEDDED_DIRS = (

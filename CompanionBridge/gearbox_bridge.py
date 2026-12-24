@@ -55,6 +55,7 @@ class BridgeServerConfig:
     key_path: str = ""
     ca_cert_path: str | None = None
     auth_token: str | None = None
+    allow_unauthenticated: bool = False
     data_dir: str = "./bridge_data"
     max_ai_tokens: int = DEFAULT_SESSION_TOKEN_BUDGET
 
@@ -144,7 +145,10 @@ class CompanionBridgeServer:
                 return
 
             if frame.msg_type == bf.MessageType.HELLO:
-                if not bf.verify_auth_token(self.config.auth_token, _extract_hello_token(frame.payload)):
+                ok = self.config.allow_unauthenticated or bf.verify_auth_token(
+                    self.config.auth_token, _extract_hello_token(frame.payload)
+                )
+                if not ok:
                     await self._send_ack(writer, frame.seq_id, {"ok": False, "error": "auth_failed"})
                     return
                 if not await self._check_replay(writer, replay, frame.seq_id):
@@ -267,8 +271,10 @@ class CompanionBridgeServer:
 
 
 async def _run_server_cli(args: argparse.Namespace) -> int:
-    cfg = BridgeServerConfig(args.host, args.port, args.cert, args.key, args.ca_cert or None,
-                             args.token or None, args.data_dir, args.max_ai_tokens)
+    cfg = BridgeServerConfig(
+        args.host, args.port, args.cert, args.key, args.ca_cert or None,
+        args.token or None, args.allow_unauthenticated, args.data_dir, args.max_ai_tokens,
+    )
     server = CompanionBridgeServer(cfg)
     await server.start()
     stop_event = asyncio.Event()
@@ -285,7 +291,7 @@ async def _run_server_cli(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Gearbox6 TLS 1.3 companion bridge server")
-    for flag in ("--selftest", "--emit-golden", "--encode-frame", "--decode-frame"):
+    for flag in ("--selftest", "--emit-golden", "--encode-frame", "--decode-frame", "--allow-unauthenticated"):
         parser.add_argument(flag, action="store_true")
     parser.add_argument("--msg-type", type=int, default=int(bf.MessageType.PING))
     parser.add_argument("--seq-id", type=int, default=0)

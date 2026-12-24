@@ -59,4 +59,4 @@ All Wave 2 apps compile strictly against Layer 1 freestanding helpers (`Librarie
 - [x] `PocketPim`: contacts/notes/tasks/events CRUD, task priority sorting, calendar day query, case-insensitive `AsciiText` search across tables, checkpoint round-trip + corruption rejection.
 - [x] `BookReader`: UTF-8 aware word-wrap without splitting codepoints, Markdown heading chapter extraction, page navigation, reading progress percent, bookmarks CRUD, checkpoint round-trip + wrong-document CRC rejection.
 - [x] Canonical `manifest.json` alignment across all 18 apps (exact `kCheckpointMagic` hex constants, `ServiceCapability.hpp` slugs, `/sd` directory scopes, PSRAM quotas) verified by Python audit and `TestAppsCoreWave1A`.
-- [ ] Wave D3 follow-up: `GameBoyVm`, `NesVm`, and `ZMachineVm` emulator/IF cores under `Applications/Emulators`.
+- [x] Wave D3 follow-up: `GameBoyVm` (64 KB/4-bank SM83), `NesVm` (32 KB NROM 6502), and `ZMachineVm` (16 KB v3 IF) under `Applications/Emulators` verified by `TestEmulatorsSuite` (APU/sprites/full commercial ROM expansion tracked in Wave F).
