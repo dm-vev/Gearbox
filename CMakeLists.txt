@@ -317,23 +317,29 @@ target_link_libraries(GbxKernelCore PUBLIC
 # Strict visibility invariant: link ONLY GbxFoundation, GbxCoroutines, and
 # lower-level GbxApi* — NEVER GbxKernel*, GbxHardware*, or GbxDevices*!
 # ---------------------------------------------------------------------------
-add_library(GbxApiSystem INTERFACE)
-target_include_directories(GbxApiSystem INTERFACE
+add_library(GbxApiSystem STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/System/src/SystemRuntime.cpp"
+)
+target_include_directories(GbxApiSystem PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/System/include"
 )
-target_link_libraries(GbxApiSystem INTERFACE GbxFoundation GbxCoroutines)
+target_link_libraries(GbxApiSystem PUBLIC GbxFoundation GbxCoroutines)
 
-add_library(GbxApiIpc INTERFACE)
-target_include_directories(GbxApiIpc INTERFACE
+add_library(GbxApiIpc STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Ipc/src/IpcRuntime.cpp"
+)
+target_include_directories(GbxApiIpc PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Ipc/include"
 )
-target_link_libraries(GbxApiIpc INTERFACE GbxFoundation GbxCoroutines GbxApiSystem)
+target_link_libraries(GbxApiIpc PUBLIC GbxFoundation GbxCoroutines GbxApiSystem)
 
-add_library(GbxApiStorage INTERFACE)
-target_include_directories(GbxApiStorage INTERFACE
+add_library(GbxApiStorage STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Storage/src/StorageRuntime.cpp"
+)
+target_include_directories(GbxApiStorage PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Storage/include"
 )
-target_link_libraries(GbxApiStorage INTERFACE GbxFoundation GbxCoroutines GbxApiSystem GbxApiIpc)
+target_link_libraries(GbxApiStorage PUBLIC GbxFoundation GbxCoroutines GbxApiSystem GbxApiIpc)
 
 add_library(GbxApiGraphics STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/src/Rgb565Canvas.cpp"
@@ -368,11 +374,16 @@ target_include_directories(GbxApiPower INTERFACE
 )
 target_link_libraries(GbxApiPower INTERFACE GbxFoundation GbxCoroutines GbxApiSystem GbxApiIpc)
 
-add_library(GbxApiSecurity INTERFACE)
-target_include_directories(GbxApiSecurity INTERFACE
+add_library(GbxApiSecurity STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/Sha256Engine.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/HmacEngine.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/Aes256Cipher.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/EntropyMonitor.cpp"
+)
+target_include_directories(GbxApiSecurity PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/include"
 )
-target_link_libraries(GbxApiSecurity INTERFACE
+target_link_libraries(GbxApiSecurity PUBLIC
   GbxFoundation
   GbxCoroutines
   GbxApiSystem
@@ -398,11 +409,17 @@ target_link_libraries(GbxApiApplication INTERFACE
   GbxApiSecurity
 )
 
-add_library(GbxApiMeshRadio INTERFACE)
-target_include_directories(GbxApiMeshRadio INTERFACE
+add_library(GbxApiMeshRadio STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/MeshCoreCodec.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/MeshtasticCodec.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/DuplicateFilter.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/MeshNodeDirectory.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/AckTracker.cpp"
+)
+target_include_directories(GbxApiMeshRadio PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/include"
 )
-target_link_libraries(GbxApiMeshRadio INTERFACE
+target_link_libraries(GbxApiMeshRadio PUBLIC
   GbxFoundation
   GbxCoroutines
   GbxApiSystem
@@ -424,11 +441,16 @@ target_link_libraries(GbxApiNavigation INTERFACE
   GbxApiMeshRadio
 )
 
-add_library(GbxApiNetworking INTERFACE)
-target_include_directories(GbxApiNetworking INTERFACE
+add_library(GbxApiNetworking STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/src/RadioOsiShim.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/src/DnsWireCodec.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/src/HttpWireCodec.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/src/TlsPinValidator.cpp"
+)
+target_include_directories(GbxApiNetworking PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/include"
 )
-target_link_libraries(GbxApiNetworking INTERFACE
+target_link_libraries(GbxApiNetworking PUBLIC
   GbxFoundation
   GbxCoroutines
   GbxApiSystem
@@ -506,6 +528,19 @@ add_library(GbxEnvironment STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/InputMethodService/src/ImeRouter.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/OfflineOutboxStore.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/BurstSyncFsm.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/SecurityVaultService/src/KeymasterStore.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/NetworkManager/src/WifiBurstFsm.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/MeshRadioService/src/VirtualLoraPipe.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/MeshRadioService/src/MeshStackPersister.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/MeshRadioService/src/MeshDaemon.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/InitSupervisor/src/InitSupervisorLoop.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/NotificationCenterService/src/NotificationRouter.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/PackageRegistryService/src/PackageRegistryIndex.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/PowerProfileService/src/PowerProfileManager.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/SettingsBrokerService/src/SettingsStore.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/StorageMountService/src/StorageMountBroker.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/AudioMixerService/src/AudioMixerEngine.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/NavigationService/src/NavigationBroker.cpp"
 )
 target_include_directories(GbxEnvironment PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/AudioMixerService/include"
@@ -664,6 +699,26 @@ if(GEARBOX_TARGET STREQUAL "host")
   add_executable(TestCompanionSync "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestCompanionSync.cpp")
   target_link_libraries(TestCompanionSync PRIVATE GbxEnvironment GbxApiCompanion)
   add_test(NAME TestCompanionSync COMMAND TestCompanionSync)
+
+  add_executable(TestCryptoKeymaster "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestCryptoKeymaster.cpp")
+  target_link_libraries(TestCryptoKeymaster PRIVATE GbxEnvironment GbxApiSecurity)
+  add_test(NAME TestCryptoKeymaster COMMAND TestCryptoKeymaster)
+
+  add_executable(TestNetworkStack "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestNetworkStack.cpp")
+  target_link_libraries(TestNetworkStack PRIVATE GbxEnvironment GbxApiNetworking)
+  add_test(NAME TestNetworkStack COMMAND TestNetworkStack)
+
+  add_executable(TestMeshDaemon "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestMeshDaemon.cpp")
+  target_link_libraries(TestMeshDaemon PRIVATE GbxEnvironment GbxApiMeshRadio)
+  add_test(NAME TestMeshDaemon COMMAND TestMeshDaemon)
+
+  add_executable(TestPlatformCoreServices "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestPlatformCoreServices.cpp")
+  target_link_libraries(TestPlatformCoreServices PRIVATE GbxEnvironment GbxApiSystem GbxApiIpc GbxApiStorage GbxHostSystemRuntime)
+  add_test(NAME TestPlatformCoreServices COMMAND TestPlatformCoreServices)
+
+  add_executable(TestPlatformAuxServices "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestPlatformAuxServices.cpp")
+  target_link_libraries(TestPlatformAuxServices PRIVATE GbxEnvironment GbxFoundation)
+  add_test(NAME TestPlatformAuxServices COMMAND TestPlatformAuxServices)
 
   add_test(NAME SimulatorHeadlessSmoke COMMAND gbx_sim --headless --smoke-test)
 endif()
