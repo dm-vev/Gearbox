@@ -80,15 +80,28 @@ MeshDaemon::HotSwitch(mr::MeshProtocolKind targetProto, mr::RadioRegionCode targ
     const auto s2 = s1.is_ok() ? m_switchSm.advance_to_reconfiguring_modem(t2) : s1;
     if (!s2.is_ok())
         return m_switchSm.fail_switch(s2, t2), m_switchSm.settle_to_idle(), fnd::unexpected(s2);
+    const auto prevMod = m_modulation;
+    const auto prevFreq = m_centerFreqHz;
+    const auto prevPower = m_txPowerDbm;
+    const auto prevRegion = m_airtimeTracker.band().region;
+    const auto prevProto = ActiveProtocol();
     m_modulation = mod;
     m_centerFreqHz = freqHz;
     m_txPowerDbm = band.clamp_sx1262_tx_power_dbm(band.max_regulatory_eirp_dbm);
-    if (targetRegion != m_airtimeTracker.band().region)
+    if (targetRegion != prevRegion)
         m_airtimeTracker.reconfigure_region(targetRegion, true);
     if (m_pipe != nullptr && !m_pipe->UpdateEndpointRf(m_pipeEndpointId, CurrentRfParams()).is_ok())
-        return m_switchSm.fail_switch(fnd::Status{fnd::StatusCode::HardwareFault}, t2),
-               m_switchSm.settle_to_idle(),
-               fnd::unexpected(fnd::Status{fnd::StatusCode::HardwareFault});
+    {
+        m_modulation = prevMod;
+        m_centerFreqHz = prevFreq;
+        m_txPowerDbm = prevPower;
+        if (targetRegion != prevRegion)
+            m_airtimeTracker.reconfigure_region(prevRegion, true);
+        PromoteParkedFrames(prevProto, t2.milliseconds());
+        m_switchSm.fail_switch(fnd::Status{fnd::StatusCode::HardwareFault}, t2);
+        m_switchSm.settle_to_idle();
+        return fnd::unexpected(fnd::Status{fnd::StatusCode::HardwareFault});
+    }
     const auto s3 = m_switchSm.advance_to_restoring_session(t3);
     if (!s3.is_ok())
         return m_switchSm.fail_switch(s3, t3), m_switchSm.settle_to_idle(), fnd::unexpected(s3);
