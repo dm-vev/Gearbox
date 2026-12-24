@@ -1,0 +1,20 @@
+{
+  "appId": "gbx.profiles",
+  "version": "1.0.0",
+  "entry": "ProfileSwitcherModel",
+  "titleEn": "Profiles",
+  "titleRu": "Профили",
+  "category": "core",
+  "shortcut": "P",
+  "psramQuotaBytes": 131072,
+  "stackBytes": 4096,
+  "checkpointMagic": "PROF",
+  "checkpointPath": "/sd/sys/state/gbx.profiles.bin",
+  "capabilities": [
+    "cap:ui.surface",
+    "cap:ui.input",
+    "cap:power.profile_rw",
+    "cap:notification.policy_write",
+    "cap:fs.state_rw"
+  ]
+}

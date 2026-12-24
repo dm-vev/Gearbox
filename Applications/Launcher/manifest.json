@@ -1,0 +1,21 @@
+{
+  "appId": "gbx.launcher",
+  "version": "1.0.0",
+  "entry": "LauncherModel",
+  "titleEn": "Launcher",
+  "titleRu": "Домой",
+  "category": "core",
+  "shortcut": "H",
+  "psramQuotaBytes": 262144,
+  "stackBytes": 8192,
+  "checkpointMagic": "LNCH",
+  "checkpointPath": "/sd/sys/state/gbx.launcher.bin",
+  "capabilities": [
+    "cap:ui.surface",
+    "cap:ui.input",
+    "cap:app.launch",
+    "cap:search.index_read",
+    "cap:notification.badge_read",
+    "cap:fs.state_rw"
+  ]
+}

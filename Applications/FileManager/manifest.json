@@ -1,0 +1,20 @@
+{
+  "appId": "gbx.files",
+  "version": "1.0.0",
+  "entry": "FileBrowserModel",
+  "titleEn": "Files",
+  "titleRu": "Файлы",
+  "category": "tools",
+  "shortcut": "F",
+  "psramQuotaBytes": 393216,
+  "stackBytes": 8192,
+  "checkpointMagic": "FMGR",
+  "checkpointPath": "/sd/sys/state/gbx.files.bin",
+  "capabilities": [
+    "cap:ui.surface",
+    "cap:ui.input",
+    "cap:fs.sd_rw",
+    "cap:fs.flash_ro",
+    "cap:fs.state_rw"
+  ]
+}

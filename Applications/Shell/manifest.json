@@ -1,0 +1,22 @@
+{
+  "appId": "gbx.shell",
+  "version": "1.0.0",
+  "entry": "ShellCommandRunner",
+  "titleEn": "Shell",
+  "titleRu": "Терминал",
+  "category": "tools",
+  "shortcut": "S",
+  "psramQuotaBytes": 262144,
+  "stackBytes": 8192,
+  "checkpointMagic": "SHLL",
+  "checkpointPath": "/sd/sys/state/gbx.shell.bin",
+  "capabilities": [
+    "cap:ui.surface",
+    "cap:ui.input",
+    "cap:fs.sd_ro",
+    "cap:sys.telemetry_read",
+    "cap:power.profile_read",
+    "cap:mesh.status_read",
+    "cap:fs.state_rw"
+  ]
+}

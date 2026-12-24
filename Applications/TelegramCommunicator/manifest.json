@@ -1,0 +1,26 @@
+{
+  "app_id": "gbx.telegram",
+  "display_title_en": "Telegram",
+  "display_title_ru": "Telegram",
+  "version": "1.0.0",
+  "kind": "interactive_application",
+  "category": "communication",
+  "psram_quota_bytes": 524288,
+  "main_thread_stack_bytes": 16384,
+  "checkpoint_supported": true,
+  "checkpoint_magic": "0x54454C47",
+  "capabilities": [
+    "display.access",
+    "input.consume",
+    "companion.bridge",
+    "storage.read_write",
+    "notification.post"
+  ],
+  "directory_scopes": [
+    {
+      "root": "system_data",
+      "subpath": "telegram",
+      "access": "read_write"
+    }
+  ]
+}

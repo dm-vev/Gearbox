@@ -1,0 +1,342 @@
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <span>
+#include <string_view>
+
+#include "gbx/Applications/FileManager/FileBrowserModel.hpp"
+#include "gbx/Applications/Launcher/LauncherModel.hpp"
+#include "gbx/Applications/Profiles/ProfileSwitcherModel.hpp"
+#include "gbx/Applications/Shell/ShellCommandRunner.hpp"
+#include "gbx/Foundation/CheckpointEnvelope.hpp"
+#include "gbx/Foundation/Status.hpp"
+
+namespace
+{
+
+int gFailures = 0;
+
+void Check(bool condition, const char* expr, int line) noexcept
+{
+    if (!condition)
+    {
+        std::fprintf(stderr, "FAIL line %d: %s\n", line, expr);
+        ++gFailures;
+    }
+}
+
+#define CHECK(expr) Check((expr), #expr, __LINE__)
+
+[[nodiscard]] bool ReadFileSnippet(const char* path, std::span<char> buffer,
+                                   std::size_t& outLen) noexcept
+{
+    std::FILE* fp = std::fopen(path, "rb");
+    if (fp == nullptr)
+    {
+        return false;
+    }
+    outLen = std::fread(buffer.data(), 1U, buffer.size(), fp);
+    const int rc = std::fclose(fp);
+    return rc == 0 && outLen > 0U && outLen < buffer.size();
+}
+
+void TestManifests() noexcept
+{
+    constexpr std::array<const char*, 4U> kManifests = {
+        "Applications/Launcher/manifest.json",
+        "Applications/FileManager/manifest.json",
+        "Applications/Shell/manifest.json",
+        "Applications/Profiles/manifest.json",
+    };
+    constexpr std::array<const char*, 4U> kIds = {
+        "\"gbx.launcher\"",
+        "\"gbx.files\"",
+        "\"gbx.shell\"",
+        "\"gbx.profiles\"",
+    };
+    std::array<char, 2048U> buf{};
+    for (std::size_t i = 0U; i < kManifests.size(); ++i)
+    {
+        std::size_t len = 0U;
+        CHECK(ReadFileSnippet(kManifests[i], buf, len));
+        const std::string_view text{buf.data(), len};
+        CHECK(text.starts_with("{"));
+        CHECK(text.find(kIds[i]) != std::string_view::npos);
+        CHECK(text.find("\"psramQuotaBytes\"") != std::string_view::npos);
+        CHECK(text.find("\"capabilities\"") != std::string_view::npos);
+        CHECK(text.find("\"checkpointMagic\"") != std::string_view::npos);
+        CHECK(text.find("\"checkpointPath\"") != std::string_view::npos);
+        CHECK(text.find("cap:kernel") == std::string_view::npos);
+    }
+}
+
+void TestLauncherModel() noexcept
+{
+    using gbx::apps::launcher::LauncherModel;
+    using gbx::apps::launcher::Locale;
+    using gbx::apps::launcher::SearchResult;
+
+    LauncherModel model{};
+    CHECK(model.EntryCount() == 18U);
+    CHECK(model.SelectedIndex() == 0U);
+    model.MoveCursor(3, 1);
+    CHECK(model.SelectedRow() == 1U && model.SelectedColumn() == 3U && model.SelectedIndex() == 7U);
+    model.MoveCursor(10, 10);
+    CHECK(model.SelectedIndex() == 17U);
+    model.MoveCursor(-10, -10);
+    CHECK(model.SelectedIndex() == 0U);
+    CHECK(model.SelectIndex(18U).code() == gbx::foundation::StatusCode::OutOfRange);
+
+    const auto* byShortcut = model.FindByShortcut('t');
+    CHECK(byShortcut != nullptr && byShortcut->id == "gbx.telegram");
+    model.SetLocale(Locale::Russian);
+    CHECK(model.TitleFor(1U) == "Телеграм");
+    model.SetLocale(Locale::English);
+    CHECK(model.TitleFor(1U) == "Telegram");
+
+    CHECK(model.SetUnreadCount("gbx.mesh", 4U).is_ok());
+    CHECK(model.SetUnreadCount("gbx.telegram", 9U).is_ok());
+    CHECK(model.SetUnreadCount("gbx.missing", 1U).code() == gbx::foundation::StatusCode::NotFound);
+    CHECK(model.TotalUnreadCount() == 13U);
+
+    std::array<SearchResult, 8U> results{};
+    const std::size_t nExact = model.Search("Mail", results);
+    CHECK(nExact >= 1U && model.EntryAt(results[0].catalogIndex)->id == "gbx.mail");
+    const std::size_t nRu = model.Search("Почта", results);
+    CHECK(nRu == 1U && model.EntryAt(results[0].catalogIndex)->id == "gbx.mail");
+    const std::size_t nShort = model.Search("g", results);
+    CHECK(nShort >= 1U && model.EntryAt(results[0].catalogIndex)->id == "gbx.maps");
+    const std::size_t nEmpty = model.Search("   ", results);
+    CHECK(nEmpty == 0U);
+
+    CHECK(model.SetSearchQuery("mesh").is_ok());
+    CHECK(model.SelectIndex(5U).is_ok());
+    model.SetLocale(Locale::Russian);
+
+    std::array<std::uint8_t, 1200U> env{};
+    const auto saved = model.SaveCheckpoint(env);
+    CHECK(saved.has_value());
+
+    LauncherModel restored{};
+    const auto badMagic = env;
+    auto tampered = env;
+    tampered[0] ^= 0xFFU;
+    CHECK(restored.RestoreCheckpoint({tampered.data(), saved.value()}).code() ==
+          gbx::foundation::StatusCode::InvalidPackageMagic);
+    tampered = badMagic;
+    tampered[saved.value() - 1U] ^= 0x55U;
+    CHECK(restored.RestoreCheckpoint({tampered.data(), saved.value()}).code() ==
+          gbx::foundation::StatusCode::ChecksumMismatch);
+    CHECK(restored.TotalUnreadCount() == 0U);
+
+    CHECK(restored.RestoreCheckpoint({env.data(), saved.value()}).is_ok());
+    CHECK(restored.CurrentLocale() == Locale::Russian);
+    CHECK(restored.SelectedIndex() == 5U);
+    CHECK(restored.SearchQuery() == "mesh");
+    CHECK(restored.TotalUnreadCount() == 13U);
+}
+
+void TestFileBrowserModel() noexcept
+{
+    using gbx::apps::file_manager::ClipboardOp;
+    using gbx::apps::file_manager::FileBrowserModel;
+    using gbx::apps::file_manager::SortMode;
+    using gbx::foundation::StatusCode;
+
+    FileBrowserModel fm{};
+    CHECK(fm.CurrentPath() == "/sd");
+    CHECK(fm.VisibleCount() == 4U);
+    CHECK(fm.NavigateTo("/sd/../flash").code() == StatusCode::AccessDenied);
+    CHECK(fm.NavigateTo("sd/apps").code() == StatusCode::InvalidArgument);
+    CHECK(fm.NavigateTo("/sd\\apps").code() == StatusCode::AccessDenied);
+    CHECK(fm.NavigateTo("/unknown").code() == StatusCode::NotFound);
+
+    CHECK(fm.NavigateTo("/sd/apps").is_ok());
+    std::array<char, 128U> crumbs{};
+    const std::size_t crumbLen = fm.FormatBreadcrumbs(crumbs);
+    CHECK(crumbLen > 0U && (std::string_view{crumbs.data(), crumbLen} == "/ > sd > apps"));
+    CHECK(fm.NavigateUp().is_ok() && fm.CurrentPath() == "/sd");
+    CHECK(fm.NavigateUp().is_ok() && fm.CurrentPath() == "/");
+    CHECK(fm.VisibleCount() == 5U);
+    CHECK(fm.NavigateUp().code() == StatusCode::OutOfRange);
+
+    CHECK(fm.NavigateTo("/sd").is_ok());
+    fm.SetSortMode(SortMode::NameDesc);
+    CHECK(fm.VisibleEntryAt(0U)->name.view() == "notes");
+    fm.SetSortMode(SortMode::SizeDesc);
+    CHECK(fm.VisibleEntryAt(3U)->name.view() == "README.md");
+
+    CHECK(fm.CreateDirectory("work").is_ok());
+    CHECK(fm.CreateDirectory("../evil").code() == StatusCode::InvalidArgument);
+    CHECK(fm.ToggleSelection("/sd/README.md").is_ok());
+    CHECK(fm.SelectedCount() == 1U);
+
+    CHECK(fm.StageCopy("/sd/README.md").is_ok());
+    CHECK(fm.ActiveClipboardOp() == ClipboardOp::Copy);
+    CHECK(fm.NavigateTo("/flash").is_ok());
+    CHECK(fm.PasteIntoCurrent().code() == StatusCode::ReadOnlyFileSystem);
+    CHECK(fm.DeleteEntry("/flash/kernel.bin").code() == StatusCode::ReadOnlyFileSystem);
+    CHECK(fm.NavigateTo("/sd/work").is_ok());
+    CHECK(fm.PasteIntoCurrent().is_ok());
+    CHECK(fm.VisibleCount() == 1U && fm.VisibleEntryAt(0U)->name.view() == "README.md");
+    CHECK(fm.PasteIntoCurrent().code() == StatusCode::AlreadyExists);
+
+    CHECK(fm.StageMove("/sd/notes").is_ok());
+    CHECK(fm.NavigateTo("/sd/notes").is_ok());
+    CHECK(fm.PasteIntoCurrent().code() == StatusCode::InvalidArgument);
+    CHECK(fm.NavigateTo("/sd/work").is_ok());
+    CHECK(fm.PasteIntoCurrent().is_ok());
+    CHECK(fm.ActiveClipboardOp() == ClipboardOp::None);
+    CHECK(fm.DeleteEntry("/sd/work/README.md").is_ok());
+
+    std::array<std::uint8_t, 1600U> env{};
+    const auto saved = fm.SaveCheckpoint(env);
+    CHECK(saved.has_value());
+    CHECK(fm.StageCopy("/sd/README.md").is_ok());
+
+    FileBrowserModel restored{};
+    CHECK(restored.RestoreCheckpoint({env.data(), saved.value() - 2U}).code() ==
+          StatusCode::CheckpointCorrupt);
+    CHECK(restored.RestoreCheckpoint({env.data(), saved.value()}).is_ok());
+    CHECK(restored.CurrentPath() == "/sd/work");
+    CHECK(restored.CurrentSortMode() == SortMode::SizeDesc);
+    CHECK(restored.SelectedCount() == 1U);
+}
+
+void TestShellCommandRunner() noexcept
+{
+    using gbx::apps::shell::ShellCommandRunner;
+    using gbx::foundation::StaticString;
+    using gbx::foundation::StatusCode;
+
+    std::array<StaticString<ShellCommandRunner::kMaxArgBytes>, ShellCommandRunner::kMaxArgs> args{};
+    const auto tokOk = ShellCommandRunner::Tokenize("echo \"hello world\" 'a b'", args);
+    CHECK(tokOk.has_value() && tokOk.value() == 3U);
+    CHECK(args[1].view() == "hello world" && args[2].view() == "a b");
+    CHECK(ShellCommandRunner::Tokenize("echo \"unclosed", args).error().code() ==
+          StatusCode::MalformedPayload);
+
+    ShellCommandRunner sh{};
+    sh.SetUptimeMs(42500ULL);
+    sh.SetActiveProfile("Eco");
+    sh.SetActiveRadio("Meshtastic");
+    sh.SetFreeMemoryBytes(120000U, 4000000U);
+
+    std::array<char, 256U> out{};
+    const auto run = [&](std::string_view cmd) -> std::string_view
+    {
+        const auto res = sh.Execute(cmd, out);
+        CHECK(res.has_value());
+        return res.has_value() ? std::string_view{out.data(), res.value()} : std::string_view{};
+    };
+
+    CHECK(run("help").find("uptime") != std::string_view::npos);
+    CHECK(run("pwd") == "/sd\n");
+    CHECK(run("ls").find("README.md") != std::string_view::npos);
+    CHECK(run("cd apps") == "" && sh.WorkingDirectory() == "/sd/apps");
+    CHECK(run("cd ../..") == "" && sh.WorkingDirectory() == "/");
+    CHECK(run("cat /sys/version").find("Gearbox6") != std::string_view::npos);
+    CHECK(run("ps").find("meshd") != std::string_view::npos);
+    CHECK(run("free").find("120000") != std::string_view::npos);
+    CHECK(run("uptime") == "up 42s\n");
+    CHECK(run("profile") == "Eco\n");
+    CHECK(run("radio") == "Meshtastic\n");
+    CHECK(run("echo \"hi there\"") == "hi there\n");
+    CHECK(run("clear") == "" && sh.ConsumeClearRequested());
+    CHECK(!sh.ConsumeClearRequested());
+    CHECK(sh.Execute("unknown_cmd", out).error().code() == StatusCode::NotFound);
+
+    CHECK(sh.HistoryPrev() == "unknown_cmd");
+    CHECK(sh.HistoryPrev() == "clear");
+    CHECK(sh.HistoryNext() == "unknown_cmd");
+    CHECK(sh.HistoryNext().empty());
+
+    std::array<std::uint8_t, 2600U> env{};
+    const auto saved = sh.SaveCheckpoint(env);
+    CHECK(saved.has_value());
+
+    ShellCommandRunner restored{};
+    CHECK(restored.RestoreCheckpoint({env.data(), saved.value()}).is_ok());
+    CHECK(restored.WorkingDirectory() == "/");
+    CHECK(restored.HistoryCount() == sh.HistoryCount());
+    const auto profRes = restored.Execute("profile", out);
+    CHECK(profRes.has_value() && (std::string_view{out.data(), profRes.value()} == "Eco\n"));
+}
+
+void TestProfileSwitcherModel() noexcept
+{
+    using gbx::apps::profiles::ProfileId;
+    using gbx::apps::profiles::ProfileSwitcherModel;
+    using gbx::foundation::StatusCode;
+
+    ProfileSwitcherModel pm{};
+    CHECK(pm.ActiveProfile() == ProfileId::Normal);
+    CHECK(ProfileSwitcherModel::ParseProfileName("eco").value() == ProfileId::Eco);
+    CHECK(ProfileSwitcherModel::ParseProfileName("В самолёте").value() == ProfileId::Airplane);
+    CHECK(ProfileSwitcherModel::ParseProfileName("bogus").error().code() == StatusCode::NotFound);
+
+    pm.SetProfile(ProfileId::Outdoor);
+    CHECK((pm.PolicyFlags() & ProfileSwitcherModel::kFlagHighBacklight) != 0U);
+    CHECK((pm.PolicyFlags() & ProfileSwitcherModel::kFlagAudioAlerts) != 0U);
+
+    CHECK(pm.ActivateTimedSilent(1000ULL, 0ULL).code() == StatusCode::InvalidArgument);
+    CHECK(pm.ActivateTimedSilent(UINT64_MAX - 10ULL, 20ULL).code() == StatusCode::OutOfRange);
+    CHECK(pm.ActivateTimedSilent(1000ULL, 60000ULL).is_ok());
+    CHECK(pm.ActiveProfile() == ProfileId::Silent);
+    CHECK(pm.IsTimedOverrideActive());
+    CHECK(pm.FallbackProfile() == ProfileId::Outdoor);
+    CHECK(pm.RemainingOverrideMs(11000ULL) == 50000ULL);
+    CHECK((pm.PolicyFlags() & ProfileSwitcherModel::kFlagAudioAlerts) == 0U);
+    CHECK(!pm.Tick(60999ULL));
+    CHECK(pm.Tick(61000ULL));
+    CHECK(pm.ActiveProfile() == ProfileId::Outdoor);
+    CHECK(!pm.IsTimedOverrideActive());
+
+    pm.SetProfile(ProfileId::Eco);
+    CHECK((pm.PolicyFlags() & ProfileSwitcherModel::kFlagWifiAutoSync) == 0U);
+    CHECK((pm.PolicyFlags() & ProfileSwitcherModel::kFlagWifiBurst) != 0U);
+    CHECK((pm.PolicyFlags() & ProfileSwitcherModel::kFlagEcoBacklight) != 0U);
+
+    pm.SetProfile(ProfileId::Airplane);
+    CHECK(
+        (pm.PolicyFlags() & (ProfileSwitcherModel::kFlagLoraRx | ProfileSwitcherModel::kFlagLoraTx |
+                             ProfileSwitcherModel::kFlagWifiBurst)) == 0U);
+
+    pm.SetProfile(ProfileId::Normal);
+    CHECK(pm.ActivateTimedSilent(5000ULL, 30000ULL).is_ok());
+    std::array<std::uint8_t, 128U> env{};
+    const auto saved = pm.SaveCheckpoint(env);
+    CHECK(saved.has_value());
+
+    ProfileSwitcherModel restored{};
+    auto bad = env;
+    bad[gbx::foundation::CheckpointHeader::kEncodedBytes] = 99U;
+    CHECK(restored.RestoreCheckpoint({bad.data(), saved.value()}).code() ==
+          StatusCode::ChecksumMismatch);
+    CHECK(restored.RestoreCheckpoint({env.data(), saved.value()}).is_ok());
+    CHECK(restored.ActiveProfile() == ProfileId::Silent);
+    CHECK(restored.FallbackProfile() == ProfileId::Normal);
+    CHECK(restored.IsTimedOverrideActive());
+    CHECK(restored.OverrideExpiresAtMs() == 35000ULL);
+    restored.CancelTimedOverride();
+    CHECK(restored.ActiveProfile() == ProfileId::Normal);
+}
+
+} // namespace
+
+int main()
+{
+    TestManifests();
+    TestLauncherModel();
+    TestFileBrowserModel();
+    TestShellCommandRunner();
+    TestProfileSwitcherModel();
+    if (gFailures != 0)
+    {
+        std::fprintf(stderr, "TestAppsCoreWave1A FAILED with %d failure(s)\n", gFailures);
+        return 1;
+    }
+    std::printf("TestAppsCoreWave1A PASSED\n");
+    return 0;
+}
