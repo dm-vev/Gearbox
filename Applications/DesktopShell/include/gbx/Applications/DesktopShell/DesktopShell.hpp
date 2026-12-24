@@ -1,0 +1,264 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <new>
+#include <span>
+#include <string_view>
+
+#include "gbx/Api/Graphics/Rectangle.hpp"
+#include "gbx/Api/Graphics/Rgb565Canvas.hpp"
+#include "gbx/Api/UserInterface/StatusBarRenderer.hpp"
+#include "gbx/Api/UserInterface/ThemePalette.hpp"
+#include "gbx/Applications/Launcher/LauncherModel.hpp"
+#include "gbx/Applications/Profiles/ProfileSwitcherModel.hpp"
+#include "gbx/Foundation/StaticString.hpp"
+
+namespace gbx::apps::desktop_shell
+{
+
+enum class ShellKey : std::uint8_t
+{
+    None = 0U,
+    Up = 1U,
+    Down = 2U,
+    Left = 3U,
+    Right = 4U,
+    Enter = 5U,
+    Back = 6U,
+    Backspace = 7U,
+    Tab = 8U,
+    Char = 9U,
+    Menu = 10U,
+    Power = 11U,
+};
+
+struct ShellInputEvent
+{
+    ShellKey key{ShellKey::None};
+    char ascii{'\0'};
+    bool pressed{false};
+};
+
+enum class SystemAction : std::uint8_t
+{
+    RebootFastboot = 0U,
+    RebootRecovery = 1U,
+    PowerOff = 2U,
+};
+
+enum class ShellViewMode : std::uint8_t
+{
+    HomeGrid = 0U,
+    UniversalSearch = 1U,
+    ActiveApp = 2U,
+};
+
+enum class ActiveAppId : std::uint8_t
+{
+    None = 0U,
+    Shell = 1U,
+    FileManager = 2U,
+    Profiles = 3U,
+    MailClient = 4U,
+    RssReader = 5U,
+    AiAssistant = 6U,
+    NativeGames = 7U,
+    Roguelike = 8U,
+    Terminal = 9U,
+    PocketPim = 10U,
+    BookReader = 11U,
+    SecurityVault = 12U,
+    OfflineMaps = 13U,
+    MediaPlayer = 14U,
+    Emulators = 15U,
+    MeshCommunicator = 16U,
+    TelegramCommunicator = 17U,
+};
+
+using SystemActionFn = void (*)(void* ctx, SystemAction action) noexcept;
+using ActiveDestroyFn = void (*)(void* storage) noexcept;
+
+// Portable zero-heap 320x240 RGB565 desktop shell for Gearbox6 OS.
+// Uses a single static aligned storage buffer for the active application view model
+// so total footprint remains well within 32 KiB on both Host and ESP32-S3 targets.
+class DesktopShell
+{
+public:
+    static constexpr std::uint16_t kDisplayWidth = 320U;
+    static constexpr std::uint16_t kDisplayHeight = 240U;
+    static constexpr std::size_t kFramebufferPixels =
+        static_cast<std::size_t>(kDisplayWidth) * static_cast<std::size_t>(kDisplayHeight);
+    static constexpr std::size_t kActiveAppStorageBytes = 11776U;
+    static constexpr std::size_t kActiveAppStorageAlign = 8U;
+    static constexpr std::size_t kMaxSearchQueryBytes = 32U;
+
+    DesktopShell() noexcept;
+    ~DesktopShell() noexcept;
+
+    DesktopShell(const DesktopShell&) = delete;
+    DesktopShell& operator=(const DesktopShell&) = delete;
+    DesktopShell(DesktopShell&&) = delete;
+    DesktopShell& operator=(DesktopShell&&) = delete;
+
+    void SetSystemActionCallback(SystemActionFn callback, void* ctx) noexcept
+    {
+        m_systemActionFn = callback;
+        m_systemActionCtx = ctx;
+    }
+    void RequestSystemAction(SystemAction action) noexcept
+    {
+        if (m_systemActionFn != nullptr)
+        {
+            m_systemActionFn(m_systemActionCtx, action);
+        }
+    }
+
+    void HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
+    void Tick(std::uint64_t nowMs) noexcept;
+    void Render(std::span<std::uint16_t> framebuffer320x240) noexcept;
+
+    void OpenApp(ActiveAppId appId, std::uint64_t nowMs = 0ULL) noexcept;
+    void OpenCatalogApp(std::string_view appId, std::uint64_t nowMs) noexcept;
+    void ReturnHome() noexcept;
+
+    void SetThemeMode(api::user_interface::UiThemeMode mode) noexcept
+    {
+        m_theme = api::user_interface::ThemePalette::ForMode(mode);
+    }
+    void ToggleTheme() noexcept
+    {
+        SetThemeMode(m_theme.m_mode == api::user_interface::UiThemeMode::ObsidianNight
+                         ? api::user_interface::UiThemeMode::DaylightHighContrast
+                         : api::user_interface::UiThemeMode::ObsidianNight);
+    }
+    void SetLocale(launcher::Locale locale) noexcept
+    {
+        m_launcher.SetLocale(locale);
+        SyncStatusBar(m_lastNowMs);
+    }
+    void ToggleLocale() noexcept
+    {
+        SetLocale(IsRussian() ? launcher::Locale::English : launcher::Locale::Russian);
+    }
+    void SetBatteryState(std::uint8_t percent, bool charging) noexcept
+    {
+        m_batteryPercent = (percent <= 100U) ? percent : 100U;
+        m_charging = charging;
+        SyncStatusBar(m_lastNowMs);
+    }
+
+    [[nodiscard]] ShellViewMode ViewMode() const noexcept { return m_viewMode; }
+    [[nodiscard]] ActiveAppId CurrentApp() const noexcept { return m_activeApp; }
+    [[nodiscard]] api::user_interface::UiThemeMode ThemeMode() const noexcept
+    {
+        return m_theme.m_mode;
+    }
+    [[nodiscard]] launcher::Locale CurrentLocale() const noexcept
+    {
+        return m_launcher.CurrentLocale();
+    }
+    [[nodiscard]] profiles::ProfileId ActiveProfile() const noexcept
+    {
+        return m_profiles.ActiveProfile();
+    }
+    [[nodiscard]] const launcher::LauncherModel& Launcher() const noexcept { return m_launcher; }
+    [[nodiscard]] launcher::LauncherModel& MutableLauncher() noexcept { return m_launcher; }
+    [[nodiscard]] const profiles::ProfileSwitcherModel& Profiles() const noexcept
+    {
+        return m_profiles;
+    }
+    [[nodiscard]] profiles::ProfileSwitcherModel& MutableProfiles() noexcept { return m_profiles; }
+    [[nodiscard]] const api::user_interface::ThemePalette& Theme() const noexcept
+    {
+        return m_theme;
+    }
+    [[nodiscard]] const api::user_interface::StatusBarState& StatusBar() const noexcept
+    {
+        return m_statusBar;
+    }
+    [[nodiscard]] std::uint64_t LastNowMs() const noexcept { return m_lastNowMs; }
+    [[nodiscard]] std::uint32_t FrameCounter() const noexcept { return m_frameCounter; }
+    [[nodiscard]] std::size_t ActiveCursor() const noexcept { return m_activeCursor; }
+    void SetActiveCursor(std::size_t cursor) noexcept { m_activeCursor = cursor; }
+    [[nodiscard]] std::uint8_t ActiveSubTab() const noexcept { return m_activeSubTab; }
+    void SetActiveSubTab(std::uint8_t tab) noexcept { m_activeSubTab = tab; }
+    [[nodiscard]] bool ActiveDetailOpen() const noexcept { return m_activeDetailOpen; }
+    void SetActiveDetailOpen(bool open) noexcept { m_activeDetailOpen = open; }
+    [[nodiscard]] std::uint64_t LastTickMs() const noexcept { return m_lastTickMs; }
+    void SetLastTickMs(std::uint64_t ms) noexcept { m_lastTickMs = ms; }
+
+    template <typename StateT> [[nodiscard]] StateT* ActiveStateAs() noexcept
+    {
+        return (m_activeStorageUsed != nullptr) ? reinterpret_cast<StateT*>(m_activeStorage.data())
+                                                : nullptr;
+    }
+    template <typename StateT> [[nodiscard]] const StateT* ActiveStateAs() const noexcept
+    {
+        return (m_activeStorageUsed != nullptr)
+                   ? reinterpret_cast<const StateT*>(m_activeStorage.data())
+                   : nullptr;
+    }
+    template <typename StateT> StateT* EmplaceActiveState() noexcept
+    {
+        static_assert(sizeof(StateT) <= kActiveAppStorageBytes, "App state exceeds union storage");
+        static_assert(alignof(StateT) <= kActiveAppStorageAlign, "App state alignment too large");
+        DestroyActiveState();
+        auto* ptr = new (m_activeStorage.data()) StateT();
+        m_activeStorageUsed = [](void* raw) noexcept { static_cast<StateT*>(raw)->~StateT(); };
+        return ptr;
+    }
+    void DestroyActiveState() noexcept
+    {
+        if (m_activeStorageUsed != nullptr)
+        {
+            m_activeStorageUsed(m_activeStorage.data());
+            m_activeStorageUsed = nullptr;
+        }
+    }
+
+    [[nodiscard]] bool IsRussian() const noexcept
+    {
+        return m_launcher.CurrentLocale() == launcher::Locale::Russian;
+    }
+    [[nodiscard]] std::string_view Tr(std::string_view en, std::string_view ru) const noexcept
+    {
+        return IsRussian() ? ru : en;
+    }
+    [[nodiscard]] std::string_view ActiveTitle() const noexcept;
+    void SyncStatusBar(std::uint64_t nowMs) noexcept;
+
+private:
+    void HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
+    void HandleSearchInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
+    void RenderChrome(api::graphics::Rgb565Canvas& canvas) const noexcept;
+    void RenderHomeGrid(api::graphics::Rgb565Canvas& canvas) const noexcept;
+    void RenderUniversalSearch(api::graphics::Rgb565Canvas& canvas) const noexcept;
+
+    launcher::LauncherModel m_launcher{};
+    profiles::ProfileSwitcherModel m_profiles{};
+    api::user_interface::ThemePalette m_theme{};
+    api::user_interface::StatusBarState m_statusBar{};
+    foundation::StaticString<kMaxSearchQueryBytes> m_searchQuery{};
+    std::size_t m_searchCursor{0U};
+    std::size_t m_activeCursor{0U};
+    std::uint8_t m_activeSubTab{0U};
+    bool m_activeDetailOpen{false};
+    std::uint8_t m_batteryPercent{88U};
+    bool m_charging{false};
+    ShellViewMode m_viewMode{ShellViewMode::HomeGrid};
+    ActiveAppId m_activeApp{ActiveAppId::None};
+    std::uint64_t m_lastNowMs{0ULL};
+    std::uint64_t m_lastTickMs{0ULL};
+    std::uint32_t m_frameCounter{0U};
+    SystemActionFn m_systemActionFn{nullptr};
+    void* m_systemActionCtx{nullptr};
+    ActiveDestroyFn m_activeStorageUsed{nullptr};
+    alignas(
+        kActiveAppStorageAlign) std::array<std::uint8_t, kActiveAppStorageBytes> m_activeStorage{};
+};
+
+static_assert(sizeof(DesktopShell) <= 32768U, "DesktopShell must fit in <= 32 KiB static memory");
+
+} // namespace gbx::apps::desktop_shell

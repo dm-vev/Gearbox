@@ -120,11 +120,19 @@ target_link_libraries(GbxMemoryManagement PUBLIC
   GbxKernelAbi
 )
 
-add_library(GbxBootloader INTERFACE)
-target_include_directories(GbxBootloader INTERFACE
+add_library(GbxBootloader STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootControlBlock.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootCrypto.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootDecisionEngine.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/FastbootProtocol.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/LockdownPolicy.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/RecoveryMenuModel.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/RecoveryRenderer.cpp"
+)
+target_include_directories(GbxBootloader PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/include"
 )
-target_link_libraries(GbxBootloader INTERFACE GbxFoundation)
+target_link_libraries(GbxBootloader PUBLIC GbxFoundation)
 
 add_library(GbxHardwareAbstract INTERFACE)
 target_include_directories(GbxHardwareAbstract INTERFACE
@@ -144,11 +152,15 @@ target_include_directories(GbxHardwareControllers PUBLIC
 )
 target_link_libraries(GbxHardwareControllers PUBLIC GbxHardwareAbstract)
 
-add_library(GbxHardwareRealizations INTERFACE)
-target_include_directories(GbxHardwareRealizations INTERFACE
+add_library(GbxHardwareRealizations STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3CryptoAccel.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Sx1262Driver.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiAdapter.cpp"
+)
+target_include_directories(GbxHardwareRealizations PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/include"
 )
-target_link_libraries(GbxHardwareRealizations INTERFACE GbxHardwareControllers)
+target_link_libraries(GbxHardwareRealizations PUBLIC GbxHardwareControllers)
 
 add_library(GbxKernelArchitecture STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/HostCpu/src/HostRelocator.cpp"
@@ -575,6 +587,14 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/AiAssistant/src/AiSessionModel.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/BookReader/src/BookReaderEngine.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Emulators/src/Chip8Vm.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Emulators/src/GameBoyVm.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Emulators/src/NesVm.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Emulators/src/ZMachineVm.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShell.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellCoreViews.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellFeedViews.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellPocketViews.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellUtilityViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/FileManager/src/FileBrowserCheckpoint.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/FileManager/src/FileBrowserModel.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Launcher/src/LauncherModel.cpp"
@@ -600,6 +620,7 @@ add_library(GbxApplications STATIC
 target_include_directories(GbxApplications PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/AiAssistant/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/BookReader/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Emulators/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/FileManager/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Launcher/include"
@@ -643,6 +664,7 @@ if(GEARBOX_TARGET STREQUAL "host")
   target_link_libraries(gbx_sim PRIVATE
     GbxMemoryManagement
     GbxDeviceHostSimulator
+    GbxApplications
     GbxApiGraphics
     GbxApiInput
     GbxApiUserInterface
@@ -766,7 +788,6 @@ if(GEARBOX_TARGET STREQUAL "host")
   target_link_libraries(TestAppsCoreWave1A PRIVATE GbxApplications GbxHostSystemRuntime)
   add_test(NAME TestAppsCoreWave1A COMMAND TestAppsCoreWave1A)
   set_tests_properties(TestAppsCoreWave1A PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-  set_tests_properties(TestAppsCoreWave1A PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
   add_executable(TestAppsMessengersWave1B "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestAppsMessengersWave1B.cpp")
   target_link_libraries(TestAppsMessengersWave1B PRIVATE GbxApplications GbxHostSystemRuntime)
@@ -788,5 +809,96 @@ if(GEARBOX_TARGET STREQUAL "host")
   target_link_libraries(TestAppsGamesWave2C PRIVATE GbxApplications GbxHostSystemRuntime)
   add_test(NAME TestAppsGamesWave2C COMMAND TestAppsGamesWave2C)
 
+  add_executable(TestBootloaderRecovery "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestBootloaderRecovery.cpp")
+  target_link_libraries(TestBootloaderRecovery PRIVATE GbxBootloader GbxFoundation)
+  add_test(NAME TestBootloaderRecovery COMMAND TestBootloaderRecovery)
+
+  add_executable(TestEmulatorsSuite "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestEmulatorsSuite.cpp")
+  target_link_libraries(TestEmulatorsSuite PRIVATE GbxApplications GbxFoundation)
+  add_test(NAME TestEmulatorsSuite COMMAND TestEmulatorsSuite)
+
+  add_executable(TestEsp32S3HalDrivers "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestEsp32S3HalDrivers.cpp")
+  target_link_libraries(TestEsp32S3HalDrivers PRIVATE GbxHardwareRealizations GbxFoundation)
+  add_test(NAME TestEsp32S3HalDrivers COMMAND TestEsp32S3HalDrivers)
+
+  add_executable(TestDesktopShell "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestDesktopShell.cpp")
+  target_link_libraries(TestDesktopShell PRIVATE GbxApplications GbxHostSystemRuntime)
+  add_test(NAME TestDesktopShell COMMAND TestDesktopShell)
+
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_FOUND)
+    add_test(NAME TestCompanionBridgeE2E
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/CompanionBridge/test_bridge_e2e.py"
+    )
+  endif()
+
   add_test(NAME SimulatorHeadlessSmoke COMMAND gbx_sim --headless --smoke-test)
+elseif(GEARBOX_TARGET STREQUAL "esp32s3")
+  add_library(GbxBootloaderEsp32S3Drivers STATIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/HardwareBringup.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/FlashStorage.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/InputTDeck.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/EfuseSecurity.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/ImageChainloader.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/UsbFastbootDevice.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/FreestandingRuntime.cpp"
+  )
+  target_include_directories(GbxBootloaderEsp32S3Drivers PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/include"
+  )
+  target_link_libraries(GbxBootloaderEsp32S3Drivers PUBLIC GbxBootloader)
+
+  find_program(GBX_ESPTOOL NAMES esptool esptool.py HINTS "$ENV{HOME}/.local/bin")
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  set(GBX_LD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/ld")
+  set(GBX_ESP_LINK_FLAGS "-nostdlib -nostartfiles -Wl,--gc-sections -L${GBX_LD_DIR}")
+
+  function(gbx_add_esp32s3_image target_name entry_src ld_script)
+    add_executable("${target_name}.elf" "${entry_src}")
+    target_link_libraries("${target_name}.elf" PRIVATE GbxBootloaderEsp32S3Drivers ${ARGN} gcc)
+    target_link_options("${target_name}.elf" PRIVATE
+      -nostdlib -nostartfiles "-L${GBX_LD_DIR}" "-T${GBX_LD_DIR}/${ld_script}"
+      "-Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/${target_name}.elf.map"
+    )
+    if(GBX_ESPTOOL)
+      add_custom_command(
+        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${target_name}.bin"
+        COMMAND "${GBX_ESPTOOL}" --chip esp32s3 elf2image
+          --flash-mode dio --flash-freq 80m --flash-size 16MB
+          -o "${CMAKE_CURRENT_BINARY_DIR}/${target_name}.bin"
+          "${CMAKE_CURRENT_BINARY_DIR}/${target_name}.elf"
+        DEPENDS "${target_name}.elf"
+        VERBATIM
+      )
+      list(APPEND GBX_ESP32S3_BINS "${CMAKE_CURRENT_BINARY_DIR}/${target_name}.bin")
+      set(GBX_ESP32S3_BINS "${GBX_ESP32S3_BINS}" PARENT_SCOPE)
+    endif()
+  endfunction()
+
+  set(GBX_ESP32S3_BINS "")
+  gbx_add_esp32s3_image(gbx_stage2
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/Stage2Main.cpp"
+    "esp32s3_stage2.ld")
+  gbx_add_esp32s3_image(gbx_recovery
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/RecoveryMain.cpp"
+    "esp32s3_recovery.ld")
+  gbx_add_esp32s3_image(gbx_kernel_stub
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/KernelStubMain.cpp"
+    "esp32s3_kernel.ld")
+  gbx_add_esp32s3_image(gbx_tdeck_os
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckPlusMain.cpp"
+    "esp32s3_kernel.ld"
+    GbxApplications)
+
+  add_custom_command(
+    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gbx_boot_meta.bin"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/tools/make_boot_meta.py"
+      --mode recovery --output "${CMAKE_CURRENT_BINARY_DIR}/gbx_boot_meta.bin"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/tools/make_boot_meta.py"
+    VERBATIM
+  )
+  list(APPEND GBX_ESP32S3_BINS "${CMAKE_CURRENT_BINARY_DIR}/gbx_boot_meta.bin")
+
+  add_custom_target(gbx_esp32s3_images ALL DEPENDS ${GBX_ESP32S3_BINS})
 endif()
