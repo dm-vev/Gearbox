@@ -22,7 +22,7 @@ int g_failures = 0;
     {                                                                                              \
         if (!(expr))                                                                               \
         {                                                                                          \
-            std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #expr);                           \
+            static_cast<void>(std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #expr));        \
             ++g_failures;                                                                          \
         }                                                                                          \
     } while (false)
@@ -123,7 +123,7 @@ void TestRadioOsiShim()
     void* p2 = shim.Calloc(8U, 4U);
     if (p1 == nullptr || p2 == nullptr)
     {
-        std::fprintf(stderr, "FAIL: allocation returned null\n");
+        static_cast<void>(std::fprintf(stderr, "FAIL: allocation returned null\n"));
         std::exit(1);
     }
     CHECK((reinterpret_cast<std::uintptr_t>(p1) % 8U) == 0U);
@@ -131,7 +131,7 @@ void TestRadioOsiShim()
     p1 = shim.Reallocate(p1, 256U);
     if (p1 == nullptr)
     {
-        std::fprintf(stderr, "FAIL: reallocation returned null\n");
+        static_cast<void>(std::fprintf(stderr, "FAIL: reallocation returned null\n"));
         std::exit(1);
     }
     CHECK(static_cast<const std::uint8_t*>(p1)[99] == 0x5AU);
@@ -383,9 +383,9 @@ int main()
     TestWifiBurstFsm();
     if (g_failures != 0)
     {
-        std::fprintf(stderr, "TestNetworkStack: %d failure(s)\n", g_failures);
+        static_cast<void>(std::fprintf(stderr, "TestNetworkStack: %d failure(s)\n", g_failures));
         return 1;
     }
-    std::printf("TestNetworkStack: ALL PASSED\n");
+    static_cast<void>(std::printf("TestNetworkStack: ALL PASSED\n"));
     return 0;
 }

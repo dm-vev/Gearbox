@@ -179,13 +179,13 @@ Status BookReaderEngine::RemoveBookmark(std::uint32_t id) noexcept
 }
 
 foundation::Expected<std::size_t>
-BookReaderEngine::SaveCheckpoint(std::span<std::uint8_t> dst) const noexcept
+BookReaderEngine::SaveCheckpoint(std::span<std::uint8_t> destination) const noexcept
 {
-    if (dst.size() < kHdrBytes)
+    if (destination.size() < kHdrBytes)
     {
         return foundation::unexpected(Status{StatusCode::BufferTooSmall});
     }
-    foundation::BinaryWriter w{dst.subspan(kHdrBytes)};
+    foundation::BinaryWriter w{destination.subspan(kHdrBytes)};
     bool ok = w.WriteU32(m_documentCrc32).is_ok() && w.WriteU16(m_charsPerLine).is_ok() &&
               w.WriteU16(m_linesPerPage).is_ok() &&
               w.WriteU16(static_cast<std::uint16_t>(m_currentPage)).is_ok() &&
@@ -197,8 +197,9 @@ BookReaderEngine::SaveCheckpoint(std::span<std::uint8_t> dst) const noexcept
              w.WriteU16(m_bookmarks[i].pageIndex).is_ok() &&
              w.WriteLengthPrefixedString(m_bookmarks[i].label.view()).is_ok();
     }
-    const auto crc = ok ? foundation::Crc32::Compute(dst.subspan(kHdrBytes, w.BytesWritten())) : 0U;
-    foundation::BinaryWriter h{dst.subspan(0U, kHdrBytes)};
+    const auto crc =
+        ok ? foundation::Crc32::Compute(destination.subspan(kHdrBytes, w.BytesWritten())) : 0U;
+    foundation::BinaryWriter h{destination.subspan(0U, kHdrBytes)};
     if (!ok || !h.WriteU32(kCheckpointMagic).is_ok() || !h.WriteU32(kSchemaVersion).is_ok() ||
         !h.WriteU32(static_cast<std::uint32_t>(w.BytesWritten())).is_ok() ||
         !h.WriteU32(crc).is_ok())

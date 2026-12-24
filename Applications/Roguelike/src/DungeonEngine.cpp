@@ -134,8 +134,9 @@ void DungeonEngine::PopulateEntities() noexcept
             const ItemKind k = ((i % 2U) == 0U) ? ItemKind::Potion : ItemKind::Gold;
             const std::uint32_t rawGold = 10U * static_cast<std::uint32_t>(m_core.depth);
             const std::uint8_t val =
-                (k == ItemKind::Potion) ? std::uint8_t{8U}
-                                        : static_cast<std::uint8_t>(rawGold > 255U ? 255U : rawGold);
+                (k == ItemKind::Potion)
+                    ? std::uint8_t{8U}
+                    : static_cast<std::uint8_t>(rawGold > 255U ? 255U : rawGold);
             m_items[m_core.itemCount++] = {static_cast<std::uint8_t>(r.x + r.width - 2U),
                                            static_cast<std::uint8_t>(r.y + r.height - 2U), k, val};
         }

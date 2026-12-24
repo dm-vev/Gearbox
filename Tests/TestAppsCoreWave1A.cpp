@@ -21,7 +21,7 @@ void Check(bool condition, const char* expr, int line) noexcept
 {
     if (!condition)
     {
-        std::fprintf(stderr, "FAIL line %d: %s\n", line, expr);
+        static_cast<void>(std::fprintf(stderr, "FAIL line %d: %s\n", line, expr));
         ++gFailures;
     }
 }
@@ -334,9 +334,10 @@ int main()
     TestProfileSwitcherModel();
     if (gFailures != 0)
     {
-        std::fprintf(stderr, "TestAppsCoreWave1A FAILED with %d failure(s)\n", gFailures);
+        static_cast<void>(
+            std::fprintf(stderr, "TestAppsCoreWave1A FAILED with %d failure(s)\n", gFailures));
         return 1;
     }
-    std::printf("TestAppsCoreWave1A PASSED\n");
+    static_cast<void>(std::printf("TestAppsCoreWave1A PASSED\n"));
     return 0;
 }

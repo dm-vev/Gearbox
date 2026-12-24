@@ -18,7 +18,7 @@ void ExpectTrue(bool cond, const char* expr, int line) noexcept
 {
     if (!cond)
     {
-        std::fprintf(stderr, "FAIL line %d: %s\n", line, expr);
+        static_cast<void>(std::fprintf(stderr, "FAIL line %d: %s\n", line, expr));
         ++g_failures;
     }
 }
@@ -155,9 +155,10 @@ int main()
     TestMediaDeckRecorder();
     if (g_failures != 0)
     {
-        std::fprintf(stderr, "TestAppsVaultMediaWave2B FAILED (%d)\n", g_failures);
+        static_cast<void>(
+            std::fprintf(stderr, "TestAppsVaultMediaWave2B FAILED (%d)\n", g_failures));
         return 1;
     }
-    std::printf("TestAppsVaultMediaWave2B PASSED\n");
+    static_cast<void>(std::printf("TestAppsVaultMediaWave2B PASSED\n"));
     return 0;
 }

@@ -254,7 +254,7 @@ fnd::Status MeshNodeDirectory::ReadRecord(fnd::BinaryReader& r, NodeRecord& out)
 }
 
 fnd::Expected<std::size_t>
-MeshNodeDirectory::SaveCheckpoint(std::span<std::uint8_t> dst,
+MeshNodeDirectory::SaveCheckpoint(std::span<std::uint8_t> destination,
                                   std::span<std::uint8_t> scratch) const noexcept
 {
     if (scratch.size() < kMaxSerializedPayloadBytes)
@@ -274,7 +274,7 @@ MeshNodeDirectory::SaveCheckpoint(std::span<std::uint8_t> dst,
         }
     }
     return fnd::CheckpointEnvelope::Seal(kCheckpointMagic, kCheckpointSchemaVersion,
-                                         writer.WrittenSpan(), dst);
+                                         writer.WrittenSpan(), destination);
 }
 
 fnd::Status MeshNodeDirectory::RestoreCheckpoint(std::span<const std::uint8_t> envelope) noexcept

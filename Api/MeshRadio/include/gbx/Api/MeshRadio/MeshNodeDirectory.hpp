@@ -61,9 +61,8 @@ public:
     [[nodiscard]] foundation::Status SetTrustState(const NodeIdentity& identity,
                                                    KeyTrustState trustState) noexcept;
 
-    // Purges non-favorite nodes unheard longer than maxSilenceSeconds; returns purged count.
-    [[nodiscard]] std::uint32_t PurgeStale(std::int64_t currentUtcSeconds,
-                                           std::int64_t maxSilenceSeconds) noexcept;
+    // Purges non-favorite nodes unheard longer than maxAgeSec; returns purged count.
+    [[nodiscard]] std::uint32_t PurgeStale(std::int64_t nowSec, std::int64_t maxAgeSec) noexcept;
 
     [[nodiscard]] std::size_t Snapshot(std::span<NodeRecord> outNodes,
                                        foundation::Optional<MeshProtocolKind> protocolFilter =
@@ -105,8 +104,7 @@ public:
 private:
     [[nodiscard]] std::size_t IndexOfIdentity(const NodeIdentity& identity) const noexcept;
     [[nodiscard]] std::size_t FindOldestNonFavoriteIndex() const noexcept;
-    static void MergeRecord(NodeRecord& existing, const NodeRecord& incoming,
-                            KeyTrustState trust) noexcept;
+    static void MergeRecord(NodeRecord& dst, const NodeRecord& src, KeyTrustState trust) noexcept;
     [[nodiscard]] static foundation::Status WriteRecord(foundation::BinaryWriter& writer,
                                                         const NodeRecord& record) noexcept;
     [[nodiscard]] static foundation::Status ReadRecord(foundation::BinaryReader& reader,

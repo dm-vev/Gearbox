@@ -17,7 +17,7 @@ void ExpectTrue(bool cond, const char* expr, int line) noexcept
 {
     if (!cond)
     {
-        std::fprintf(stderr, "FAIL line %d: %s\n", line, expr);
+        static_cast<void>(std::fprintf(stderr, "FAIL line %d: %s\n", line, expr));
         ++g_failures;
     }
 }
@@ -176,9 +176,10 @@ int main()
     TestTelegramCheckpoint();
     if (g_failures != 0)
     {
-        std::fprintf(stderr, "TestAppsMessengersWave1B FAILED (%d)\n", g_failures);
+        static_cast<void>(
+            std::fprintf(stderr, "TestAppsMessengersWave1B FAILED (%d)\n", g_failures));
         return 1;
     }
-    std::printf("TestAppsMessengersWave1B PASSED\n");
+    static_cast<void>(std::printf("TestAppsMessengersWave1B PASSED\n"));
     return 0;
 }

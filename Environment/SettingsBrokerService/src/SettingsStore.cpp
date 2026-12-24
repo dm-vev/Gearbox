@@ -21,19 +21,21 @@ Status SettingsStore::Set(SettingsScope scope, std::string_view key,
                           std::string_view value) noexcept
 {
     const std::string_view k = AsciiText::TrimWhitespace(key);
-    if (!IsValidScope(static_cast<std::uint8_t>(scope)) || !IsValidKey(k))
+    if (!IsValidScope(static_cast<std::uint8_t>(scope)) || !IsValidKey(k) ||
+        value.size() > SettingEntry::kMaxValueBytes)
     {
-        return StatusCode::InvalidArgument;
-    }
-    if (value.size() > SettingEntry::kMaxValueBytes)
-    {
-        return StatusCode::BufferTooSmall;
+        return (value.size() > SettingEntry::kMaxValueBytes) ? StatusCode::BufferTooSmall
+                                                             : StatusCode::InvalidArgument;
     }
     std::size_t idx = FindIndex(scope, k);
     const bool isNew = (idx == kMaxEntries);
-    if (isNew && (idx = FindFreeSlot()) == kMaxEntries)
+    if (isNew)
     {
-        return StatusCode::QuotaExceeded;
+        idx = FindFreeSlot();
+        if (idx == kMaxEntries)
+        {
+            return StatusCode::QuotaExceeded;
+        }
     }
     SettingEntry& entry = m_entries[idx];
     if (!isNew && entry.ValueView() == value)
@@ -344,5 +346,4 @@ Status SettingsStore::DecodePayload(std::span<const std::uint8_t> payload,
     outCount = count.value();
     return Status::ok();
 }
-
 } // namespace gbx::environment::settings_broker_service

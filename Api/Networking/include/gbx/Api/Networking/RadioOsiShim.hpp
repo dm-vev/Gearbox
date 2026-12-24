@@ -9,19 +9,15 @@
 
 namespace gbx::api::networking
 {
-
 using OsiMutexHandle = std::uint32_t;
 using OsiSemaphoreHandle = std::uint32_t;
 using OsiQueueHandle = std::uint32_t;
 using OsiTimerHandle = std::uint32_t;
 using OsiTaskHandle = std::uint32_t;
-
 inline constexpr OsiMutexHandle kInvalidOsiHandle = 0U;
 inline constexpr std::uint32_t kRadioOsiCoreZero = 0U;
-
 using OsiTimerCallback = void (*)(void* arg) noexcept;
 using OsiTaskEntry = void (*)(void* arg) noexcept;
-
 // FreeRTOS-free Core-0 radio OSI function-pointer vtable.
 struct RadioOsiFuncs
 {
@@ -68,14 +64,12 @@ struct RadioOsiStats
     std::uint32_t liveTasks{0U};
     std::uint32_t timerFires{0U};
     std::uint64_t nowUs{0ULL};
-
     [[nodiscard]] constexpr bool HasLeaks() const noexcept
     {
         return liveAllocations != 0U || liveBytes != 0U || liveMutexes != 0U ||
                liveSemaphores != 0U || liveQueues != 0U || liveTimers != 0U || liveTasks != 0U;
     }
 };
-
 // Typed C++20 wrapper enforcing complete vtable validation and Core-0 affinity.
 class RadioOsiShim
 {
@@ -83,9 +77,7 @@ public:
     using Status = foundation::Status;
     using Code = foundation::StatusCode;
     using HandleRes = foundation::Expected<std::uint32_t>;
-
     RadioOsiShim() noexcept = default;
-
     [[nodiscard]] Status Bind(const RadioOsiFuncs& funcs) noexcept;
     [[nodiscard]] bool IsBound() const noexcept { return m_bound; }
     [[nodiscard]] std::uint32_t CoreId() const noexcept
@@ -111,9 +103,10 @@ public:
     void Free(void* p) const noexcept
     {
         if (m_bound && p)
+        {
             m_f.freeBytes(m_f.ctx, p);
+        }
     }
-
     [[nodiscard]] HandleRes CreateMutex() const noexcept
     {
         return m_bound ? Wrap(m_f.mutexCreate(m_f.ctx)) : HandleRes{Code::InvalidState};
@@ -131,9 +124,10 @@ public:
     void DeleteMutex(OsiMutexHandle h) const noexcept
     {
         if (m_bound && h)
+        {
             m_f.mutexDelete(m_f.ctx, h);
+        }
     }
-
     [[nodiscard]] HandleRes CreateSemaphore(std::uint32_t m, std::uint32_t i) const noexcept
     {
         return (m_bound && m && i <= m) ? Wrap(m_f.semCreate(m_f.ctx, m, i))
@@ -152,9 +146,10 @@ public:
     void DeleteSemaphore(OsiSemaphoreHandle h) const noexcept
     {
         if (m_bound && h)
+        {
             m_f.semDelete(m_f.ctx, h);
+        }
     }
-
     [[nodiscard]] HandleRes CreateQueue(std::uint32_t l, std::uint32_t s) const noexcept
     {
         return (m_bound && l && s) ? Wrap(m_f.queueCreate(m_f.ctx, l, s))
@@ -173,9 +168,10 @@ public:
     void DeleteQueue(OsiQueueHandle h) const noexcept
     {
         if (m_bound && h)
+        {
             m_f.queueDelete(m_f.ctx, h);
+        }
     }
-
     [[nodiscard]] HandleRes CreateTimer(OsiTimerCallback cb, void* a) const noexcept
     {
         return (m_bound && cb) ? Wrap(m_f.timerCreate(m_f.ctx, cb, a))
@@ -194,15 +190,18 @@ public:
     void DeleteTimer(OsiTimerHandle h) const noexcept
     {
         if (m_bound && h)
+        {
             m_f.timerDelete(m_f.ctx, h);
+        }
     }
-
     [[nodiscard]] HandleRes CreateRadioTask(const char* name, OsiTaskEntry entry, void* arg,
                                             std::uint32_t core = kRadioOsiCoreZero) const noexcept;
     void DeleteTask(OsiTaskHandle h) const noexcept
     {
         if (m_bound && h)
+        {
             m_f.taskDelete(m_f.ctx, h);
+        }
     }
 
 private:
@@ -214,11 +213,9 @@ private:
     {
         return h ? HandleRes{h} : HandleRes{Code::OutOfMemory};
     }
-
     RadioOsiFuncs m_f{};
     bool m_bound{false};
 };
-
 // Deterministic static-pool fake host backend with leak accounting and clock-driven timers.
 class HostRadioOsiBackend
 {
@@ -232,9 +229,7 @@ public:
     static constexpr std::size_t kMaxQueueBytes = 512U;
     static constexpr std::size_t kMaxTimers = 8U;
     static constexpr std::size_t kMaxTasks = 4U;
-
     HostRadioOsiBackend() noexcept { Reset(); }
-
     void Reset() noexcept
     {
         m_heap.fill(0U);
@@ -302,9 +297,7 @@ private:
     [[nodiscard]] void* AllocImpl(std::size_t size) noexcept;
     [[nodiscard]] void* ReallocImpl(void* ptr, std::size_t newSize) noexcept;
     void FreeImpl(void* ptr) noexcept;
-
     friend struct HostOsiOps;
-
     alignas(8) std::array<std::uint8_t, kPoolBytes> m_heap{};
     std::array<PoolBlock, kMaxBlocks> m_blocks{};
     std::array<MutexSlot, kMaxMutexes> m_mutexes{};

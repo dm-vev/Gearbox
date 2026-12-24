@@ -167,15 +167,16 @@ void ArcadeGameEngine::SpawnFood() noexcept
     }
 }
 
-foundation::Status ArcadeGameEngine::DrawToBuffer(std::span<std::uint16_t> buf, std::uint16_t w,
-                                                  std::uint16_t h) const noexcept
+foundation::Status ArcadeGameEngine::DrawToBuffer(std::span<std::uint16_t> rgb565Buffer,
+                                                  std::uint16_t w, std::uint16_t h) const noexcept
 {
-    if (w < kGridWidth || h < kGridHeight || buf.size() < static_cast<std::size_t>(w) * h)
+    if (w < kGridWidth || h < kGridHeight || rgb565Buffer.size() < static_cast<std::size_t>(w) * h)
     {
         return foundation::StatusCode::BufferTooSmall;
     }
-    FillRect(buf, w, h, 0U, 0U, w, h, kColorBg);
-    (m_mode == ArcadeMode::Snake) ? DrawSnake(buf, w, h) : DrawBreakout(buf, w, h);
+    FillRect(rgb565Buffer, w, h, 0U, 0U, w, h, kColorBg);
+    (m_mode == ArcadeMode::Snake) ? DrawSnake(rgb565Buffer, w, h)
+                                  : DrawBreakout(rgb565Buffer, w, h);
     return foundation::Status::ok();
 }
 
@@ -204,7 +205,8 @@ void ArcadeGameEngine::DrawBreakout(std::span<std::uint16_t> buf, std::uint16_t 
     {
         for (std::int16_t c = 0; c < kBrickCols; ++c)
         {
-            if (m_bricks[static_cast<std::size_t>(r * kBrickCols + c)] != 0U)
+            if (m_bricks[static_cast<std::size_t>(r) * static_cast<std::size_t>(kBrickCols) +
+                         static_cast<std::size_t>(c)] != 0U)
             {
                 FillRect(buf, w, h, static_cast<std::uint16_t>(c * 2 * cw),
                          static_cast<std::uint16_t>((r + 1) * ch),

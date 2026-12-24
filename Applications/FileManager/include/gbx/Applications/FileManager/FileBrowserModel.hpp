@@ -123,6 +123,14 @@ public:
     RestoreCheckpoint(std::span<const std::uint8_t> envelopeBytes) noexcept;
 
 private:
+    static constexpr std::array<std::string_view, 5U> kRoots = {"/sd", "/flash", "/dev", "/sys",
+                                                                "/srv"};
+
+    [[nodiscard]] static gbx::foundation::Status
+    ValidatePath(std::string_view raw, gbx::foundation::StaticString<kMaxPathBytes>& out) noexcept;
+    [[nodiscard]] gbx::foundation::Status
+    ResolveEntry(std::string_view raw, gbx::foundation::StaticString<kMaxPathBytes>& norm,
+                 bool requireWritable) const noexcept;
     [[nodiscard]] gbx::foundation::Status
     StageClipboard(std::string_view sourcePath, ClipboardOp op, bool requireWritable) noexcept;
     void RebuildVisible() noexcept;

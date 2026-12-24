@@ -128,8 +128,12 @@ public:
     [[nodiscard]] foundation::Status SelectFolder(std::uint16_t fid) noexcept
     {
         for (std::size_t i = 0U; fid != 0U && i < m_folderCount; ++i)
+        {
             if (m_folders[i].folderId == fid)
+            {
                 return (m_activeFolderId = fid, foundation::Status::ok());
+            }
+        }
         return (fid == 0U) ? (m_activeFolderId = 0U, foundation::Status::ok())
                            : foundation::Status{foundation::StatusCode::NotFound};
     }
@@ -171,22 +175,30 @@ public:
     [[nodiscard]] const TelegramDialog* FindDialog(std::int64_t id) const noexcept
     {
         for (std::size_t i = 0U; i < m_dialogCount; ++i)
+        {
             if (m_dialogs[i].dialogId == id)
+            {
                 return &m_dialogs[i];
+            }
+        }
         return nullptr;
     }
     [[nodiscard]] std::size_t CountVisibleDialogs() const noexcept
     {
         std::size_t n = 0U;
         for (std::size_t i = 0U; i < m_dialogCount; ++i)
+        {
             n += (m_activeFolderId == 0U || m_dialogs[i].folderId == m_activeFolderId) ? 1U : 0U;
+        }
         return n;
     }
     [[nodiscard]] std::uint32_t TotalUnmutedUnread() const noexcept
     {
         std::uint32_t n = 0U;
         for (std::size_t i = 0U; i < m_dialogCount; ++i)
+        {
             n += (!m_dialogs[i].muted) ? m_dialogs[i].unreadCount : 0U;
+        }
         return n;
     }
 
@@ -196,8 +208,12 @@ public:
     [[nodiscard]] const TelegramDraftSlot* FindDraft(std::int64_t id) const noexcept
     {
         for (std::size_t i = 0U; i < m_draftCount; ++i)
+        {
             if (m_drafts[i].dialogId == id)
+            {
                 return &m_drafts[i];
+            }
+        }
         return nullptr;
     }
 
@@ -214,27 +230,7 @@ public:
         return AppendMessage(d, {}, t, r, true, m);
     }
     [[nodiscard]] foundation::Status UpdateReceipt(std::int64_t id,
-                                                   DeliveryReceipt receipt) noexcept
-    {
-        if (static_cast<std::uint8_t>(receipt) > static_cast<std::uint8_t>(DeliveryReceipt::Failed))
-        {
-            return foundation::StatusCode::InvalidArgument;
-        }
-        TelegramMessage* m = FindMutableMessage(id);
-        if (m == nullptr)
-        {
-            return foundation::StatusCode::NotFound;
-        }
-        if (!m->outgoing &&
-            (receipt == DeliveryReceipt::QueuedOffline || receipt == DeliveryReceipt::Uploading))
-        {
-            return foundation::StatusCode::InvalidArgument;
-        }
-        m->receipt = receipt;
-        m->queuedOutbox = (receipt == DeliveryReceipt::QueuedOffline);
-        RefreshOutboxFlags();
-        return foundation::Status::ok();
-    }
+                                                   DeliveryReceipt receipt) noexcept;
     [[nodiscard]] std::size_t MessageCount() const noexcept { return m_messageCount; }
     [[nodiscard]] const TelegramMessage* MessageAt(std::size_t i) const noexcept
     {
@@ -243,15 +239,21 @@ public:
     [[nodiscard]] const TelegramMessage* FindMessage(std::int64_t id) const noexcept
     {
         for (std::size_t i = 0U; i < m_messageCount; ++i)
+        {
             if (m_messages[i].messageId == id)
+            {
                 return &m_messages[i];
+            }
+        }
         return nullptr;
     }
     [[nodiscard]] std::size_t OutboxCount() const noexcept
     {
         std::size_t n = 0U;
         for (std::size_t i = 0U; i < m_messageCount; ++i)
+        {
             n += m_messages[i].queuedOutbox ? 1U : 0U;
+        }
         return n;
     }
     [[nodiscard]] std::size_t SearchLocal(std::string_view queryUtf8,
@@ -277,15 +279,7 @@ private:
     [[nodiscard]] foundation::Expected<std::int64_t>
     AppendMessage(std::int64_t did, std::string_view sender, std::string_view text,
                   std::int64_t replyTo, bool outgoing, const MediaPreviewMeta* media) noexcept;
-    void RefreshOutboxFlags() noexcept
-    {
-        for (std::size_t i = 0U; i < m_dialogCount; ++i)
-            m_dialogs[i].hasQueuedOutbox = false;
-        for (std::size_t i = 0U; i < m_messageCount; ++i)
-            if (auto* d = m_messages[i].queuedOutbox ? FindMutableDialog(m_messages[i].dialogId)
-                                                     : nullptr)
-                d->hasQueuedOutbox = true;
-    }
+    void RefreshOutboxFlags() noexcept;
     [[nodiscard]] foundation::Status WritePayload(foundation::BinaryWriter& w) const noexcept;
     [[nodiscard]] foundation::Status DecodePayload(std::span<const std::uint8_t> payload,
                                                    bool apply) noexcept;

@@ -145,8 +145,7 @@ public:
     }
 
     [[nodiscard]] foundation::Status DrawToBuffer(std::span<std::uint16_t> rgb565Buffer,
-                                                  std::uint16_t width,
-                                                  std::uint16_t height) const noexcept;
+                                                  std::uint16_t w, std::uint16_t h) const noexcept;
     [[nodiscard]] foundation::Expected<std::size_t>
     SaveCheckpoint(std::span<std::uint8_t> destination) const noexcept;
     [[nodiscard]] foundation::Status

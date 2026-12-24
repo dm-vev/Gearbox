@@ -115,7 +115,7 @@ public:
     [[nodiscard]] bool IsCurrentBold() const noexcept { return m_currentBold; }
 
     [[nodiscard]] foundation::StaticString<kColumns * 4U>
-    ReadLineUtf8(std::size_t linesBackFromHead = 0U) const noexcept;
+    ReadLineUtf8(std::size_t back = 0U) const noexcept;
     [[nodiscard]] foundation::Expected<TerminalCell> GetCell(std::size_t back,
                                                              std::size_t col) const noexcept
     {

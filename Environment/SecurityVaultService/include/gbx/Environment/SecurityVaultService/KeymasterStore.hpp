@@ -141,21 +141,19 @@ public:
                     api::security::EntropyMonitor& entropy) noexcept;
 
     [[nodiscard]] foundation::Status EncryptWithSlot(
-        KeySlotHandle handle, KeyDomain expectedDomain, std::span<const std::uint8_t> nonce,
-        std::span<const std::uint8_t> aad, std::span<const std::uint8_t> plaintext,
-        std::span<std::uint8_t> ciphertext,
-        std::span<std::uint8_t, api::security::Aes256Cipher::kTagBytes> outTag) const noexcept;
+        KeySlotHandle h, KeyDomain dom, std::span<const std::uint8_t> nonce,
+        std::span<const std::uint8_t> aad, std::span<const std::uint8_t> pt,
+        std::span<std::uint8_t> ct,
+        std::span<std::uint8_t, api::security::Aes256Cipher::kTagBytes> tag) const noexcept;
 
     [[nodiscard]] foundation::Status
-    DecryptWithSlot(KeySlotHandle handle, KeyDomain expectedDomain,
-                    std::span<const std::uint8_t> nonce, std::span<const std::uint8_t> aad,
-                    std::span<const std::uint8_t> ciphertext,
-                    std::span<const std::uint8_t> expectedTag,
-                    std::span<std::uint8_t> plaintext) const noexcept;
+    DecryptWithSlot(KeySlotHandle h, KeyDomain dom, std::span<const std::uint8_t> nonce,
+                    std::span<const std::uint8_t> aad, std::span<const std::uint8_t> ct,
+                    std::span<const std::uint8_t> tag, std::span<std::uint8_t> pt) const noexcept;
 
-    [[nodiscard]] foundation::Status SignWithSlot(
-        KeySlotHandle handle, KeyDomain expectedDomain, std::span<const std::uint8_t> message,
-        std::span<std::uint8_t, api::security::HmacEngine::kTagBytes> outMac) const noexcept;
+    [[nodiscard]] foundation::Status
+    SignWithSlot(KeySlotHandle h, KeyDomain dom, std::span<const std::uint8_t> msg,
+                 std::span<std::uint8_t, api::security::HmacEngine::kTagBytes> mac) const noexcept;
 
     [[nodiscard]] foundation::Status DestroySlot(KeySlotHandle handle,
                                                  KeyDomain expectedDomain) noexcept
@@ -171,7 +169,7 @@ public:
     }
 
     [[nodiscard]] foundation::Expected<std::size_t>
-    SaveVerifierCheckpoint(std::span<std::uint8_t> destination,
+    SaveVerifierCheckpoint(std::span<std::uint8_t> dst,
                            std::span<std::uint8_t> scratch) const noexcept;
 
     [[nodiscard]] foundation::Status

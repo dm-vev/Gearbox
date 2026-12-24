@@ -214,7 +214,7 @@ fnd::Expected<std::uint32_t> MeshChatController::IngestWireMessage(
 }
 
 fnd::Expected<std::size_t>
-MeshChatController::SaveCheckpoint(std::span<std::uint8_t> dst,
+MeshChatController::SaveCheckpoint(std::span<std::uint8_t> destination,
                                    std::span<std::uint8_t> scratch) const noexcept
 {
     const std::size_t hdrBytes = sizeof(WireHeader) + m_threadCount * sizeof(WireThread);
@@ -222,7 +222,7 @@ MeshChatController::SaveCheckpoint(std::span<std::uint8_t> dst,
     {
         return fnd::unexpected(fnd::Status{fnd::StatusCode::BufferTooSmall});
     }
-    const auto dirLen = m_nodes.SaveCheckpoint(scratch.subspan(hdrBytes), dst);
+    const auto dirLen = m_nodes.SaveCheckpoint(scratch.subspan(hdrBytes), destination);
     if (!dirLen.has_value())
     {
         return fnd::unexpected(dirLen.error());
@@ -272,7 +272,7 @@ MeshChatController::SaveCheckpoint(std::span<std::uint8_t> dst,
         return fnd::unexpected(fnd::Status{fnd::StatusCode::BufferTooSmall});
     }
     return fnd::CheckpointEnvelope::Seal(kCheckpointMagic, kCheckpointSchemaVersion,
-                                         scratch.subspan(0U, hdrBytes + *dirLen), dst);
+                                         scratch.subspan(0U, hdrBytes + *dirLen), destination);
 }
 
 fnd::Status MeshChatController::RestoreCheckpoint(std::span<const std::uint8_t> env) noexcept

@@ -142,13 +142,13 @@ TileCoord MapTileViewer::LonLatToTile(std::int32_t latE7, std::int32_t lonE7,
             static_cast<std::uint16_t>(wy % kTileSizePx)};
 }
 
-void MapTileViewer::PanPixels(std::int32_t dx, std::int32_t dy) noexcept
+void MapTileViewer::PanPixels(std::int32_t deltaX, std::int32_t deltaY) noexcept
 {
     const std::int64_t w = WorldPixelsAtZoom(m_zoom);
     const std::int64_t cx =
         ((static_cast<std::int64_t>(m_centerLonE7) + kMaxLonE7) * w) / kLonSpanE7;
-    const std::int64_t nx = ((cx + dx) % w + w) % w;
-    const std::int64_t dm = (static_cast<std::int64_t>(dy) * 2LL * kQ24Scale) / w;
+    const std::int64_t nx = ((cx + deltaX) % w + w) % w;
+    const std::int64_t dm = (static_cast<std::int64_t>(deltaY) * 2LL * kQ24Scale) / w;
     m_centerLonE7 = WrapLongitudeE7(static_cast<std::int32_t>((nx * kLonSpanE7) / w - kMaxLonE7));
     m_centerLatE7 = MercatorQ24ToLatE7(LatE7ToMercatorQ24(m_centerLatE7) - dm);
 }
@@ -170,7 +170,7 @@ ViewportBounds MapTileViewer::GetViewportBounds() const noexcept
             clampT(cy + kViewportHeightPx / 2)};
 }
 
-Status MapTileViewer::UpsertMeshPin(std::uint32_t id, std::string_view lbl, std::int32_t lat,
+Status MapTileViewer::UpsertMeshPin(std::uint32_t id, std::string_view label, std::int32_t lat,
                                     std::int32_t lon, std::int16_t rssi,
                                     std::uint64_t seen) noexcept
 {
@@ -189,7 +189,7 @@ Status MapTileViewer::UpsertMeshPin(std::uint32_t id, std::string_view lbl, std:
     }
     MeshNodePin& p = m_meshPins[slot];
     p.nodeId = id;
-    (void)p.label.assign(lbl);
+    (void)p.label.assign(label);
     p.latE7 = ClampLatitudeE7(lat);
     p.lonE7 = WrapLongitudeE7(lon);
     p.rssiDbm = rssi;
@@ -217,13 +217,13 @@ foundation::Expected<std::uint32_t> MapTileViewer::SaveWaypoint(std::string_view
 }
 
 foundation::Expected<std::size_t>
-MapTileViewer::SaveCheckpoint(std::span<std::uint8_t> dst) const noexcept
+MapTileViewer::SaveCheckpoint(std::span<std::uint8_t> destination) const noexcept
 {
-    if (dst.size() < kHdrBytes)
+    if (destination.size() < kHdrBytes)
     {
         return foundation::unexpected(Status{StatusCode::BufferTooSmall});
     }
-    foundation::BinaryWriter w{dst.subspan(kHdrBytes)};
+    foundation::BinaryWriter w{destination.subspan(kHdrBytes)};
     bool ok = WriteState(w, m_centerLatE7, m_centerLonE7, m_zoom, m_nextWaypointId, m_gpsFix,
                          m_meshPinCount, m_waypointCount);
     for (std::size_t i = 0U; ok && i < m_meshPinCount; ++i)
@@ -242,8 +242,9 @@ MapTileViewer::SaveCheckpoint(std::span<std::uint8_t> dst) const noexcept
              w.WriteU32(static_cast<std::uint32_t>(wp.latE7)).is_ok() &&
              w.WriteU32(static_cast<std::uint32_t>(wp.lonE7)).is_ok() && w.WriteU8(wp.zoom).is_ok();
     }
-    const auto crc = ok ? foundation::Crc32::Compute(dst.subspan(kHdrBytes, w.BytesWritten())) : 0U;
-    foundation::BinaryWriter h{dst.subspan(0U, kHdrBytes)};
+    const auto crc =
+        ok ? foundation::Crc32::Compute(destination.subspan(kHdrBytes, w.BytesWritten())) : 0U;
+    foundation::BinaryWriter h{destination.subspan(0U, kHdrBytes)};
     if (!ok || !h.WriteU32(kCheckpointMagic).is_ok() || !h.WriteU32(kSchemaVersion).is_ok() ||
         !h.WriteU32(static_cast<std::uint32_t>(w.BytesWritten())).is_ok() ||
         !h.WriteU32(crc).is_ok())

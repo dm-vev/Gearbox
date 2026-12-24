@@ -97,17 +97,7 @@ public:
     MeshDaemon() noexcept = default;
 
     [[nodiscard]] foundation::Status Init(const MeshDaemonConfig& config) noexcept;
-    [[nodiscard]] foundation::Status AttachPipe(VirtualLoraPipe& pipe) noexcept
-    {
-        if (const auto st = CheckCapability(); !st.is_ok())
-            return st;
-        const auto ep = pipe.RegisterEndpoint(CurrentRfParams());
-        if (!ep.has_value())
-            return ep.error();
-        m_pipe = &pipe;
-        m_pipeEndpointId = *ep;
-        return foundation::Status::ok();
-    }
+    [[nodiscard]] foundation::Status AttachPipe(VirtualLoraPipe& pipe) noexcept;
 
     [[nodiscard]] foundation::Expected<api::mesh_radio::ProtocolSwitchTimingReport>
     HotSwitch(api::mesh_radio::MeshProtocolKind targetProtocol,

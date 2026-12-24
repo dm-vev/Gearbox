@@ -136,10 +136,9 @@ public:
         return foundation::Status::ok();
     }
 
-    [[nodiscard]] foundation::Status UpsertMeshPin(std::uint32_t nodeId, std::string_view label,
-                                                   std::int32_t latE7, std::int32_t lonE7,
-                                                   std::int16_t rssiDbm,
-                                                   std::uint64_t seenSec) noexcept;
+    [[nodiscard]] foundation::Status UpsertMeshPin(std::uint32_t id, std::string_view label,
+                                                   std::int32_t lat, std::int32_t lon,
+                                                   std::int16_t rssi, std::uint64_t seen) noexcept;
     [[nodiscard]] foundation::Status RemoveMeshPin(std::uint32_t id) noexcept
     {
         for (std::size_t i = 0U; i < m_meshPinCount; ++i)

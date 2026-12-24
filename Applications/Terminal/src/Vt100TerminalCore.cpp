@@ -225,13 +225,13 @@ Vt100TerminalCore::ReadLineUtf8(std::size_t back) const noexcept
 }
 
 foundation::Expected<std::size_t>
-Vt100TerminalCore::SaveCheckpoint(std::span<std::uint8_t> dst) const noexcept
+Vt100TerminalCore::SaveCheckpoint(std::span<std::uint8_t> destination) const noexcept
 {
-    if (dst.size() < kHdrBytes)
+    if (destination.size() < kHdrBytes)
     {
         return foundation::unexpected(Status{StatusCode::BufferTooSmall});
     }
-    foundation::BinaryWriter w{dst.subspan(kHdrBytes)};
+    foundation::BinaryWriter w{destination.subspan(kHdrBytes)};
     const std::size_t rows = std::min(m_totalLines, kRows);
     bool ok = w.WriteU8(static_cast<std::uint8_t>(m_activeTab)).is_ok() &&
               w.WriteU32(static_cast<std::uint32_t>(m_totalLines)).is_ok() &&
@@ -254,8 +254,9 @@ Vt100TerminalCore::SaveCheckpoint(std::span<std::uint8_t> dst) const noexcept
             ok = w.WriteU32(row[c].packed).is_ok();
         }
     }
-    const auto crc = ok ? foundation::Crc32::Compute(dst.subspan(kHdrBytes, w.BytesWritten())) : 0U;
-    foundation::BinaryWriter h{dst.subspan(0U, kHdrBytes)};
+    const auto crc =
+        ok ? foundation::Crc32::Compute(destination.subspan(kHdrBytes, w.BytesWritten())) : 0U;
+    foundation::BinaryWriter h{destination.subspan(0U, kHdrBytes)};
     if (!ok || !h.WriteU32(kCheckpointMagic).is_ok() || !h.WriteU32(kSchemaVersion).is_ok() ||
         !h.WriteU32(static_cast<std::uint32_t>(w.BytesWritten())).is_ok() ||
         !h.WriteU32(crc).is_ok())

@@ -167,7 +167,7 @@ public:
     }
 
     [[nodiscard]] foundation::Expected<std::uint32_t> AddEvent(std::uint32_t dayKey,
-                                                               std::uint16_t startMinute,
+                                                               std::uint16_t startMin,
                                                                std::uint16_t durationMinutes,
                                                                std::string_view title) noexcept;
     [[nodiscard]] foundation::Status DeleteEvent(std::uint32_t id) noexcept

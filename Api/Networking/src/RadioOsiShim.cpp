@@ -111,12 +111,22 @@ struct HostOsiOps
     static bool STake(void* c, OsiSemaphoreHandle h, std::uint32_t) noexcept
     {
         auto* s = Find(As(c)->m_semaphores, h);
-        return s && s->count && (--s->count, true);
+        if (s == nullptr || s->count == 0U)
+        {
+            return false;
+        }
+        --s->count;
+        return true;
     }
     static bool SGive(void* c, OsiSemaphoreHandle h) noexcept
     {
         auto* s = Find(As(c)->m_semaphores, h);
-        return s && s->count < s->maxCount && (++s->count, true);
+        if (s == nullptr || s->count >= s->maxCount)
+        {
+            return false;
+        }
+        ++s->count;
+        return true;
     }
     static OsiQueueHandle QNew(void* c, std::uint32_t l, std::uint32_t sz) noexcept
     {

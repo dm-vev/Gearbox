@@ -102,10 +102,6 @@ Status TelegramChatController::SaveDraft(std::int64_t did, std::string_view draf
     {
         return StatusCode::MessageTooLarge;
     }
-    if (draftUtf8.size() > 127U)
-    {
-        return StatusCode::MessageTooLarge;
-    }
     TelegramDraftSlot* slot = FindMutableDraft(did);
     if (slot == nullptr)
     {
@@ -117,7 +113,7 @@ Status TelegramChatController::SaveDraft(std::int64_t did, std::string_view draf
     }
     if (!slot->text.assign(draftUtf8))
     {
-        return StatusCode::MessageTooLarge;
+        return StatusCode::BufferTooSmall;
     }
     slot->dialogId = did;
     slot->replyToMessageId = replyTo;
@@ -195,6 +191,44 @@ Expected<std::int64_t> TelegramChatController::AppendMessage(std::int64_t did,
     }
     RefreshOutboxFlags();
     return msg.messageId;
+}
+
+Status TelegramChatController::UpdateReceipt(std::int64_t id, DeliveryReceipt receipt) noexcept
+{
+    if (static_cast<std::uint8_t>(receipt) > static_cast<std::uint8_t>(DeliveryReceipt::Failed))
+    {
+        return StatusCode::InvalidArgument;
+    }
+    TelegramMessage* m = FindMutableMessage(id);
+    if (m == nullptr)
+    {
+        return StatusCode::NotFound;
+    }
+    if (!m->outgoing &&
+        (receipt == DeliveryReceipt::QueuedOffline || receipt == DeliveryReceipt::Uploading))
+    {
+        return StatusCode::InvalidArgument;
+    }
+    m->receipt = receipt;
+    m->queuedOutbox = (receipt == DeliveryReceipt::QueuedOffline);
+    RefreshOutboxFlags();
+    return Status::ok();
+}
+
+void TelegramChatController::RefreshOutboxFlags() noexcept
+{
+    for (std::size_t i = 0U; i < m_dialogCount; ++i)
+    {
+        m_dialogs[i].hasQueuedOutbox = false;
+    }
+    for (std::size_t i = 0U; i < m_messageCount; ++i)
+    {
+        if (auto* d =
+                m_messages[i].queuedOutbox ? FindMutableDialog(m_messages[i].dialogId) : nullptr)
+        {
+            d->hasQueuedOutbox = true;
+        }
+    }
 }
 
 std::size_t TelegramChatController::SearchLocal(std::string_view queryUtf8,

@@ -15,7 +15,6 @@ using api::security::ScopedMemoryZeroizer;
 using foundation::AsciiText;
 using foundation::BinaryReader;
 using foundation::BinaryWriter;
-using foundation::CheckpointEnvelope;
 using foundation::Expected;
 using foundation::Status;
 using foundation::StatusCode;

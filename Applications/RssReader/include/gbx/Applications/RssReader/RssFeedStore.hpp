@@ -92,7 +92,9 @@ public:
     {
         std::size_t n = 0U;
         for (std::size_t i = 0U; i < m_articleCount; ++i)
+        {
             n += m_articles[RingSlot(i)].IsSaved() ? 1U : 0U;
+        }
         return n;
     }
     [[nodiscard]] std::size_t FilterArticles(const RssFilter& filter,

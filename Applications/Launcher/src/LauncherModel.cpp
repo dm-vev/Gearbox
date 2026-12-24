@@ -98,9 +98,9 @@ void LauncherModel::MoveCursor(std::int32_t deltaCol, std::int32_t deltaRow) noe
     const std::int64_t col = std::clamp<std::int64_t>(
         static_cast<std::int64_t>(SelectedColumn()) + static_cast<std::int64_t>(deltaCol), 0,
         static_cast<std::int64_t>(kGridColumns - 1U));
-    const std::int64_t row = std::clamp<std::int64_t>(
-        static_cast<std::int64_t>(SelectedRow()) + static_cast<std::int64_t>(deltaRow), 0,
-        rowCount - 1);
+    const std::int64_t row = std::clamp<std::int64_t>(static_cast<std::int64_t>(SelectedRow()) +
+                                                          static_cast<std::int64_t>(deltaRow),
+                                                      0, rowCount - 1);
     m_selectedIndex = static_cast<std::size_t>(
         std::min(row * static_cast<std::int64_t>(kGridColumns) + col, maxIndex));
 }

@@ -181,10 +181,10 @@ foundation::Expected<std::uint32_t> PimNotebookModel::AddTask(std::string_view t
 
 foundation::Expected<std::uint32_t> PimNotebookModel::AddEvent(std::uint32_t dayKey,
                                                                std::uint16_t startMin,
-                                                               std::uint16_t durMin,
+                                                               std::uint16_t durationMinutes,
                                                                std::string_view title) noexcept
 {
-    if (title.empty() || startMin >= 1440U || durMin == 0U)
+    if (title.empty() || startMin >= 1440U || durationMinutes == 0U)
     {
         return foundation::unexpected(Status{StatusCode::InvalidArgument});
     }
@@ -196,7 +196,7 @@ foundation::Expected<std::uint32_t> PimNotebookModel::AddEvent(std::uint32_t day
     e.id = m_nextId++;
     e.dayKey = dayKey;
     e.startMinute = startMin;
-    e.durationMinutes = durMin;
+    e.durationMinutes = durationMinutes;
     (void)e.title.assign(title);
     return e.id;
 }
@@ -248,21 +248,22 @@ std::size_t PimNotebookModel::SearchAll(std::string_view q, std::span<SearchHit>
 }
 
 foundation::Expected<std::size_t>
-PimNotebookModel::SaveCheckpoint(std::span<std::uint8_t> dst) const noexcept
+PimNotebookModel::SaveCheckpoint(std::span<std::uint8_t> destination) const noexcept
 {
-    if (dst.size() < kHdrBytes)
+    if (destination.size() < kHdrBytes)
     {
         return foundation::unexpected(Status{StatusCode::BufferTooSmall});
     }
-    foundation::BinaryWriter w{dst.subspan(kHdrBytes)};
+    foundation::BinaryWriter w{destination.subspan(kHdrBytes)};
     const bool ok = w.WriteU32(m_nextId).is_ok() &&
                     w.WriteU8(static_cast<std::uint8_t>(m_contactCount)).is_ok() &&
                     w.WriteU8(static_cast<std::uint8_t>(m_noteCount)).is_ok() &&
                     w.WriteU8(static_cast<std::uint8_t>(m_taskCount)).is_ok() &&
                     w.WriteU8(static_cast<std::uint8_t>(m_eventCount)).is_ok() &&
                     WriteRecords(w, *this);
-    const auto crc = ok ? foundation::Crc32::Compute(dst.subspan(kHdrBytes, w.BytesWritten())) : 0U;
-    foundation::BinaryWriter h{dst.subspan(0U, kHdrBytes)};
+    const auto crc =
+        ok ? foundation::Crc32::Compute(destination.subspan(kHdrBytes, w.BytesWritten())) : 0U;
+    foundation::BinaryWriter h{destination.subspan(0U, kHdrBytes)};
     if (!ok || !h.WriteU32(kCheckpointMagic).is_ok() || !h.WriteU32(kSchemaVersion).is_ok() ||
         !h.WriteU32(static_cast<std::uint32_t>(w.BytesWritten())).is_ok() ||
         !h.WriteU32(crc).is_ok())
