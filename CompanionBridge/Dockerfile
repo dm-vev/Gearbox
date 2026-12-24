@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN useradd --create-home --shell /usr/sbin/nologin bridge
 WORKDIR /app
 
-COPY gearbox_bridge.py /app/gearbox_bridge.py
+COPY bridge_framing.py bridge_selftest.py telegram_gateway.py media_transcoder.py ai_proxy.py backup_store.py gearbox_bridge.py /app/
 RUN chmod 0755 /app/gearbox_bridge.py && chown -R bridge:bridge /app
 
 USER bridge

@@ -1,357 +1,317 @@
 #!/usr/bin/env python3
-"""Reference stdlib companion bridge (gearbox-bridge) for Gearbox6 OS (M3-03).
+"""Live TLS 1.3 CompanionBridge server (gearbox-bridge) for Gearbox6 OS.
 
-Matches Api/Companion/BridgeFrameCodec.{hpp,cpp} and BridgeMessageCodec.{hpp,cpp}
-byte-for-byte (little-endian framing + IEEE CRC-32 trailer).
+Preserves 100% wire-protocol compatibility with Api/Companion/src/
+{BridgeFrameCodec,BridgeMessageCodec}.cpp while dispatching Telegram, Media,
+AI proxy, and encrypted incremental Backup services over asyncio TLS 1.3.
 """
 
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
-from enum import IntEnum
+import asyncio
+from dataclasses import asdict, dataclass
+import hashlib
 import json
-import struct
+from pathlib import Path
+import secrets
+import signal
+import ssl
 import sys
-import zlib
+from typing import Any
 
-FRAME_MAGIC = 0x58425247  # "GRBX" little-endian
-FRAME_VERSION = 1
-HEADER_STRUCT = struct.Struct("<IHHII")
-TRAILER_STRUCT = struct.Struct("<I")
-MIN_FRAME_BYTES = HEADER_STRUCT.size + TRAILER_STRUCT.size
-MAX_PAYLOAD_BYTES = 4096
+_BRIDGE_DIR = str(Path(__file__).resolve().parent)
+if _BRIDGE_DIR not in sys.path:
+    sys.path.insert(0, _BRIDGE_DIR)
 
-
-class MessageType(IntEnum):
-    HELLO = 1
-    HELLO_ACK = 2
-    PING = 3
-    PONG = 4
-    TELEGRAM_DIGEST = 10
-    MAIL_DIGEST = 11
-    RSS_ITEM = 12
-    AI_CHUNK = 13
-    BACKUP_CHUNK = 14
-    OUTBOX_PUSH = 20
-    OUTBOX_ACK = 21
+from ai_proxy import AiProxyError, AiProxyService, DEFAULT_SESSION_TOKEN_BUDGET, TokenBudgetExceededError
+from backup_store import BackupIntegrityError, BackupStore, BackupStoreError
+import bridge_framing as bf
+from bridge_selftest import BridgeHandler, build_golden_vectors, run_selftest
+from media_transcoder import TranscodeError, transcode_to_rgb565
+from telegram_gateway import TelegramGateway, create_telegram_gateway
 
 
-_VALID_TYPES = {m.value for m in MessageType}
+def _json_bytes(obj: dict[str, Any]) -> bytes:
+    return json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
-class FrameCodecError(ValueError):
-    """Raised when a bridge frame violates length, header, or CRC rules."""
+def _extract_hello_token(payload: bytes) -> str:
+    if payload.startswith(b"{"):
+        try:
+            data = json.loads(payload.decode("utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("token"), str):
+                return data["token"]
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            pass
+    return payload.decode("utf-8", errors="replace")
 
 
-@dataclass(frozen=True)
-class BridgeFrame:
-    msg_type: MessageType
-    seq_id: int
-    payload: bytes
+@dataclass
+class BridgeServerConfig:
+    host: str = "127.0.0.1"
+    port: int = 8443
+    cert_path: str = ""
+    key_path: str = ""
+    ca_cert_path: str | None = None
+    auth_token: str | None = None
+    data_dir: str = "./bridge_data"
+    max_ai_tokens: int = DEFAULT_SESSION_TOKEN_BUDGET
 
 
-@dataclass(frozen=True)
-class TelegramDigest:
-    dialog_id: int
-    message_id: int
-    timestamp_utc_sec: int
-    flags: int
-    sender: str
-    preview: str
+def build_ssl_context(cert_path: str, key_path: str, ca_cert_path: str | None = None) -> ssl.SSLContext:
+    """Build a strict TLS 1.3 server SSLContext (optionally enforcing mTLS)."""
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
+    if ca_cert_path:
+        ctx.load_verify_locations(cafile=ca_cert_path)
+        ctx.verify_mode = ssl.CERT_REQUIRED
+    return ctx
 
 
-@dataclass(frozen=True)
-class MailDigest:
-    account_id: int
-    message_uid: int
-    timestamp_utc_sec: int
-    flags: int
-    sender: str
-    subject: str
-    snippet: str
+class CompanionBridgeServer:
+    """Asyncio TLS 1.3 companion bridge server with auth, replay guard, and services."""
+
+    def __init__(
+        self,
+        config: BridgeServerConfig,
+        *,
+        telegram: TelegramGateway | None = None,
+        ai_proxy: AiProxyService | None = None,
+        backup_store: BackupStore | None = None,
+    ) -> None:
+        self.config = config
+        self.telegram = telegram if telegram is not None else create_telegram_gateway()
+        self.ai_proxy = ai_proxy if ai_proxy is not None else AiProxyService(max_tokens_per_session=config.max_ai_tokens)
+        self.backup_store = backup_store if backup_store is not None else BackupStore(config.data_dir)
+        self._server: asyncio.AbstractServer | None = None
+        self._tasks: set[asyncio.Task[None]] = set()
+        self._bound_port: int = config.port
+
+    @property
+    def bound_port(self) -> int:
+        return self._bound_port
+
+    async def start(self) -> None:
+        ssl_ctx = build_ssl_context(self.config.cert_path, self.config.key_path, self.config.ca_cert_path)
+        self._server = await asyncio.start_server(
+            self._accept_client, host=self.config.host, port=self.config.port, ssl=ssl_ctx
+        )
+        if self._server.sockets:
+            self._bound_port = int(self._server.sockets[0].getsockname()[1])
+
+    async def stop(self) -> None:
+        if self._server is not None:
+            self._server.close()
+            await self._server.wait_closed()
+            self._server = None
+        for task in list(self._tasks):
+            task.cancel()
+        if self._tasks:
+            await asyncio.gather(*self._tasks, return_exceptions=True)
+            self._tasks.clear()
+
+    async def _send_ack(self, writer: asyncio.StreamWriter, seq_id: int, body: dict[str, Any]) -> None:
+        await bf.write_frame(writer, bf.MessageType.OUTBOX_ACK, seq_id, _json_bytes(body))
+
+    async def _accept_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        task = asyncio.current_task()
+        if task is not None:
+            self._tasks.add(task)
+        try:
+            await self._session_loop(reader, writer)
+        finally:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except OSError:
+                pass
+            if task is not None:
+                self._tasks.discard(task)
+
+    async def _session_loop(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        session_id = secrets.token_hex(8)
+        replay = bf.ReplayWindowGuard(window_size=64, strict_monotonic=True)
+        authenticated = False
+        while True:
+            try:
+                frame = await bf.read_frame(reader)
+            except (asyncio.IncompleteReadError, ConnectionResetError, ssl.SSLError):
+                return
+            except bf.FrameCodecError as exc:
+                await self._send_ack(writer, 0, {"ok": False, "error": str(exc)})
+                return
+
+            if frame.msg_type == bf.MessageType.HELLO:
+                if not bf.verify_auth_token(self.config.auth_token, _extract_hello_token(frame.payload)):
+                    await self._send_ack(writer, frame.seq_id, {"ok": False, "error": "auth_failed"})
+                    return
+                if not await self._check_replay(writer, replay, frame.seq_id):
+                    continue
+                authenticated = True
+                await bf.write_frame(writer, bf.MessageType.HELLO_ACK, frame.seq_id, bf.BRIDGE_HELLO_BANNER)
+                continue
+
+            if not authenticated:
+                await self._send_ack(writer, frame.seq_id, {"ok": False, "error": "unauthenticated"})
+                return
+            if not await self._check_replay(writer, replay, frame.seq_id):
+                continue
+            await self._dispatch(writer, session_id, frame)
+
+    async def _check_replay(
+        self, writer: asyncio.StreamWriter, replay: bf.ReplayWindowGuard, seq_id: int
+    ) -> bool:
+        try:
+            replay.accept(seq_id)
+            return True
+        except bf.ReplayError as exc:
+            await self._send_ack(writer, seq_id, {"ok": False, "error": "replay_rejected", "reason": str(exc)})
+            return False
+
+    async def _dispatch(self, writer: asyncio.StreamWriter, session_id: str, frame: bf.BridgeFrame) -> None:
+        mt = frame.msg_type
+        if mt == bf.MessageType.PING:
+            await bf.write_frame(writer, bf.MessageType.PONG, frame.seq_id, frame.payload)
+        elif mt == bf.MessageType.TELEGRAM_DIGEST:
+            try:
+                params = json.loads(frame.payload.decode("utf-8")) if frame.payload else {}
+                digests = self.telegram.pull_digests(int(params.get("since_message_id", 0)), int(params.get("limit", 16)))
+            except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+                await self._send_ack(writer, frame.seq_id, {"ok": False, "error": "bad_request", "detail": str(exc)})
+                return
+            for digest in digests:
+                await bf.write_frame(writer, bf.MessageType.TELEGRAM_DIGEST, frame.seq_id, bf.encode_telegram_digest(digest))
+            await self._send_ack(writer, frame.seq_id, {"ok": True, "op": "tg_pull_digests", "count": len(digests)})
+        elif mt == bf.MessageType.AI_CHUNK:
+            try:
+                req = bf.decode_ai_chunk(frame.payload)
+            except bf.FrameCodecError as exc:
+                await self._send_ack(writer, frame.seq_id, {"ok": False, "error": "bad_request", "detail": str(exc)})
+                return
+            await self._handle_ai(writer, session_id, frame.seq_id, req.request_id, req.token_text)
+        elif mt == bf.MessageType.BACKUP_CHUNK:
+            await self._handle_backup_chunk(writer, frame)
+        elif mt == bf.MessageType.OUTBOX_PUSH:
+            await self._handle_outbox(writer, session_id, frame)
+        else:
+            await self._send_ack(writer, frame.seq_id, {"ok": False, "error": f"unsupported_type:{int(mt)}"})
+
+    async def _handle_ai(
+        self, writer: asyncio.StreamWriter, session_id: str, seq_id: int, request_id: int, prompt: str, model: str = ""
+    ) -> None:
+        try:
+            chunks = self.ai_proxy.stream_completion(session_id, request_id, prompt, model=model)
+        except TokenBudgetExceededError as exc:
+            await self._send_ack(writer, seq_id, {"ok": False, "error": "token_budget_exceeded", "request_id": request_id, "detail": str(exc)})
+            return
+        except AiProxyError as exc:
+            await self._send_ack(writer, seq_id, {"ok": False, "error": "ai_error", "detail": str(exc)})
+            return
+        for chunk in chunks:
+            await bf.write_frame(writer, bf.MessageType.AI_CHUNK, seq_id, bf.encode_ai_chunk(chunk))
+
+    async def _handle_backup_chunk(self, writer: asyncio.StreamWriter, frame: bf.BridgeFrame) -> None:
+        try:
+            msg = bf.decode_backup_chunk(frame.payload)
+            digest, stored_new, completed = self.backup_store.ingest_wire_chunk(
+                msg.snapshot_id, msg.chunk_index, msg.total_chunks, msg.plaintext_bytes, msg.ciphertext
+            )
+            resp: dict[str, Any] = {
+                "ok": True, "op": "backup_chunk", "snapshot_id": msg.snapshot_id,
+                "chunk_index": msg.chunk_index, "sha256": digest, "stored_new": stored_new, "completed": completed,
+            }
+        except (bf.FrameCodecError, BackupIntegrityError, BackupStoreError) as exc:
+            resp = {"ok": False, "error": "backup_rejected", "detail": str(exc)}
+        await self._send_ack(writer, frame.seq_id, resp)
+
+    async def _handle_outbox(self, writer: asyncio.StreamWriter, session_id: str, frame: bf.BridgeFrame) -> None:
+        if not frame.payload.startswith(b"{"):
+            await bf.write_frame(writer, bf.MessageType.OUTBOX_ACK, frame.seq_id, frame.payload[:8])
+            return
+        try:
+            req = json.loads(frame.payload.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            await bf.write_frame(writer, bf.MessageType.OUTBOX_ACK, frame.seq_id, frame.payload[:8])
+            return
+        op = req.get("op")
+        try:
+            if op == "tg_list_folders":
+                out: dict[str, Any] = {"ok": True, "folders": [asdict(f) for f in self.telegram.list_folders()]}
+            elif op == "tg_list_dialogs":
+                fid = req.get("folder_id")
+                out = {"ok": True, "dialogs": [asdict(d) for d in self.telegram.list_dialogs(int(fid) if fid is not None else None)]}
+            elif op == "tg_send":
+                receipt = self.telegram.send_message(int(req["dialog_id"]), str(req["text"]), str(req.get("client_msg_id", "")))
+                out = {"ok": True, "op": "tg_send", "receipt": asdict(receipt)}
+            elif op == "tg_media_preview":
+                blob = self.telegram.fetch_media_preview(int(req["dialog_id"]), int(req["message_id"]))
+                img = transcode_to_rgb565(blob.data, source_format=blob.source_format)
+                out = {"ok": True, "op": "tg_media_preview", "width": img.width, "height": img.height,
+                       "source_format": img.source_format, "byte_len": len(img.rgb565_le),
+                       "sha256": hashlib.sha256(img.rgb565_le).hexdigest()}
+            elif op == "ai_complete":
+                await self._handle_ai(writer, session_id, frame.seq_id, int(req.get("request_id", 1)), str(req.get("prompt", "")), str(req.get("model", "")))
+                return
+            elif op == "backup_diff":
+                out = {"ok": True, "op": "backup_diff", "missing": self.backup_store.diff_missing_chunks(list(req.get("hashes", [])))}
+            elif op == "backup_list_snapshots":
+                out = {"ok": True, "op": "backup_list_snapshots", "snapshots": self.backup_store.list_snapshots()}
+            else:
+                await bf.write_frame(writer, bf.MessageType.OUTBOX_ACK, frame.seq_id, frame.payload[:8])
+                return
+        except (KeyError, ValueError, TypeError, TranscodeError) as exc:
+            out = {"ok": False, "error": "bad_request", "detail": str(exc)}
+        await self._send_ack(writer, frame.seq_id, out)
 
 
-@dataclass(frozen=True)
-class RssItem:
-    feed_id: int
-    article_id: int
-    published_utc_sec: int
-    read_minutes: int
-    title: str
-    url: str
-    summary: str
-
-
-@dataclass(frozen=True)
-class AiChunk:
-    request_id: int
-    chunk_index: int
-    is_final: bool
-    token_text: str
-
-
-@dataclass(frozen=True)
-class BackupChunk:
-    snapshot_id: int
-    chunk_index: int
-    total_chunks: int
-    plaintext_bytes: int
-    ciphertext: bytes
-
-
-def _write_lp_str(text: str) -> bytes:
-    raw = text.encode("utf-8")
-    if len(raw) > 0xFFFF:
-        raise FrameCodecError("string exceeds u16 length prefix")
-    return struct.pack("<H", len(raw)) + raw
-
-
-def _read_lp_str(data: bytes, offset: int) -> tuple[str, int]:
-    if offset + 2 > len(data):
-        raise FrameCodecError("truncated string length")
-    (length,) = struct.unpack_from("<H", data, offset)
-    offset += 2
-    if offset + length > len(data):
-        raise FrameCodecError("truncated string payload")
-    return data[offset : offset + length].decode("utf-8"), offset + length
-
-
-def encode_frame(msg_type: MessageType, seq_id: int, payload: bytes = b"") -> bytes:
-    if int(msg_type) not in _VALID_TYPES:
-        raise FrameCodecError(f"invalid msg_type: {msg_type}")
-    if len(payload) > MAX_PAYLOAD_BYTES:
-        raise FrameCodecError(f"payload too large: {len(payload)} > {MAX_PAYLOAD_BYTES}")
-    header = HEADER_STRUCT.pack(FRAME_MAGIC, FRAME_VERSION, int(msg_type), seq_id & 0xFFFFFFFF, len(payload))
-    body = header + payload
-    crc = zlib.crc32(body) & 0xFFFFFFFF
-    return body + TRAILER_STRUCT.pack(crc)
-
-
-def decode_frame(data: bytes) -> BridgeFrame:
-    if len(data) < MIN_FRAME_BYTES:
-        raise FrameCodecError("frame smaller than minimum 20 bytes")
-    magic, version, raw_type, seq_id, payload_len = HEADER_STRUCT.unpack_from(data, 0)
-    if magic != FRAME_MAGIC:
-        raise FrameCodecError(f"bad magic: 0x{magic:08x}")
-    if version != FRAME_VERSION:
-        raise FrameCodecError(f"unsupported version: {version}")
-    if raw_type not in _VALID_TYPES:
-        raise FrameCodecError(f"unknown msg_type: {raw_type}")
-    if payload_len > MAX_PAYLOAD_BYTES:
-        raise FrameCodecError(f"payload_len exceeds limit: {payload_len}")
-    expected_len = HEADER_STRUCT.size + payload_len + TRAILER_STRUCT.size
-    if len(data) != expected_len:
-        raise FrameCodecError(f"length mismatch: got {len(data)}, expected {expected_len}")
-    covered = data[:-4]
-    (wire_crc,) = TRAILER_STRUCT.unpack_from(data, len(data) - 4)
-    actual_crc = zlib.crc32(covered) & 0xFFFFFFFF
-    if actual_crc != wire_crc:
-        raise FrameCodecError(f"crc mismatch: got 0x{wire_crc:08x}, expected 0x{actual_crc:08x}")
-    return BridgeFrame(
-        msg_type=MessageType(raw_type),
-        seq_id=seq_id,
-        payload=bytes(data[HEADER_STRUCT.size : HEADER_STRUCT.size + payload_len]),
-    )
-
-
-def encode_telegram_digest(msg: TelegramDigest) -> bytes:
-    return (
-        struct.pack("<QQQB", msg.dialog_id, msg.message_id, msg.timestamp_utc_sec, msg.flags & 0xFF)
-        + _write_lp_str(msg.sender)
-        + _write_lp_str(msg.preview)
-    )
-
-
-def decode_telegram_digest(data: bytes) -> TelegramDigest:
-    if len(data) < 25:
-        raise FrameCodecError("truncated TelegramDigest")
-    dialog_id, message_id, ts, flags = struct.unpack_from("<QQQB", data, 0)
-    sender, off = _read_lp_str(data, 25)
-    preview, off = _read_lp_str(data, off)
-    if off != len(data):
-        raise FrameCodecError("trailing bytes in TelegramDigest")
-    return TelegramDigest(dialog_id, message_id, ts, flags, sender, preview)
-
-
-def encode_mail_digest(msg: MailDigest) -> bytes:
-    return (
-        struct.pack("<QQQB", msg.account_id, msg.message_uid, msg.timestamp_utc_sec, msg.flags & 0xFF)
-        + _write_lp_str(msg.sender)
-        + _write_lp_str(msg.subject)
-        + _write_lp_str(msg.snippet)
-    )
-
-
-def decode_mail_digest(data: bytes) -> MailDigest:
-    if len(data) < 25:
-        raise FrameCodecError("truncated MailDigest")
-    account_id, message_uid, ts, flags = struct.unpack_from("<QQQB", data, 0)
-    sender, off = _read_lp_str(data, 25)
-    subject, off = _read_lp_str(data, off)
-    snippet, off = _read_lp_str(data, off)
-    if off != len(data):
-        raise FrameCodecError("trailing bytes in MailDigest")
-    return MailDigest(account_id, message_uid, ts, flags, sender.strip(), subject, snippet)
-
-
-def encode_rss_item(msg: RssItem) -> bytes:
-    return (
-        struct.pack("<QQQH", msg.feed_id, msg.article_id, msg.published_utc_sec, msg.read_minutes & 0xFFFF)
-        + _write_lp_str(msg.title)
-        + _write_lp_str(msg.url)
-        + _write_lp_str(msg.summary)
-    )
-
-
-def decode_rss_item(data: bytes) -> RssItem:
-    if len(data) < 26:
-        raise FrameCodecError("truncated RssItem")
-    feed_id, article_id, published, read_minutes = struct.unpack_from("<QQQH", data, 0)
-    title, off = _read_lp_str(data, 26)
-    url, off = _read_lp_str(data, off)
-    summary, off = _read_lp_str(data, off)
-    if off != len(data):
-        raise FrameCodecError("trailing bytes in RssItem")
-    return RssItem(feed_id, article_id, published, read_minutes, title, url.strip(), summary)
-
-
-def encode_ai_chunk(msg: AiChunk) -> bytes:
-    return struct.pack("<QIB", msg.request_id, msg.chunk_index, 1 if msg.is_final else 0) + _write_lp_str(
-        msg.token_text
-    )
-
-
-def decode_ai_chunk(data: bytes) -> AiChunk:
-    if len(data) < 13:
-        raise FrameCodecError("truncated AiChunk")
-    request_id, chunk_index, raw_final = struct.unpack_from("<QIB", data, 0)
-    if raw_final > 1:
-        raise FrameCodecError("invalid is_final byte")
-    token_text, off = _read_lp_str(data, 13)
-    if off != len(data):
-        raise FrameCodecError("trailing bytes in AiChunk")
-    return AiChunk(request_id, chunk_index, raw_final == 1, token_text)
-
-
-def encode_backup_chunk(msg: BackupChunk) -> bytes:
-    if msg.total_chunks == 0 or msg.chunk_index >= msg.total_chunks:
-        raise FrameCodecError("invalid chunk index bounds")
-    if len(msg.ciphertext) > 2048:
-        raise FrameCodecError("backup ciphertext too large")
-    return (
-        struct.pack("<QIIIH", msg.snapshot_id, msg.chunk_index, msg.total_chunks, msg.plaintext_bytes, len(msg.ciphertext))
-        + msg.ciphertext
-    )
-
-
-def decode_backup_chunk(data: bytes) -> BackupChunk:
-    if len(data) < 22:
-        raise FrameCodecError("truncated BackupChunk")
-    snapshot_id, chunk_index, total_chunks, plaintext_bytes, cipher_len = struct.unpack_from("<QIIIH", data, 0)
-    if total_chunks == 0 or chunk_index >= total_chunks:
-        raise FrameCodecError("invalid chunk index bounds")
-    if 22 + cipher_len != len(data):
-        raise FrameCodecError("BackupChunk ciphertext length mismatch")
-    return BackupChunk(snapshot_id, chunk_index, total_chunks, plaintext_bytes, bytes(data[22:]))
-
-
-class BridgeHandler:
-    """Stateless reference request dispatcher for unit verification."""
-
-    def handle_frame(self, raw_frame: bytes) -> bytes:
-        frame = decode_frame(raw_frame)
-        if frame.msg_type == MessageType.HELLO:
-            return encode_frame(MessageType.HELLO_ACK, frame.seq_id, b"GBX-BRIDGE-V1")
-        if frame.msg_type == MessageType.PING:
-            return encode_frame(MessageType.PONG, frame.seq_id, frame.payload)
-        if frame.msg_type == MessageType.OUTBOX_PUSH:
-            return encode_frame(MessageType.OUTBOX_ACK, frame.seq_id, frame.payload[:8])
-        raise FrameCodecError(f"unsupported request type: {frame.msg_type}")
-
-
-def build_golden_vectors() -> dict[str, str]:
-    ping_frame = encode_frame(MessageType.PING, 42, b"gbx-ping")
-    tg = TelegramDigest(
-        dialog_id=1001,
-        message_id=2002,
-        timestamp_utc_sec=1735000000,
-        flags=1,
-        sender="Alice",
-        preview="Привет, Gearbox6!",
-    )
-    tg_payload = encode_telegram_digest(tg)
-    tg_frame = encode_frame(MessageType.TELEGRAM_DIGEST, 7, tg_payload)
-    return {
-        "ping_frame_hex": ping_frame.hex(),
-        "telegram_payload_hex": tg_payload.hex(),
-        "telegram_frame_hex": tg_frame.hex(),
-    }
-
-
-def run_selftest() -> int:
-    vectors = build_golden_vectors()
-    ping = decode_frame(bytes.fromhex(vectors["ping_frame_hex"]))
-    assert ping == BridgeFrame(MessageType.PING, 42, b"gbx-ping")
-
-    tg_frame = decode_frame(bytes.fromhex(vectors["telegram_frame_hex"]))
-    assert tg_frame.msg_type == MessageType.TELEGRAM_DIGEST and tg_frame.seq_id == 7
-    tg = decode_telegram_digest(tg_frame.payload)
-    assert tg.sender == "Alice" and tg.preview == "Привет, Gearbox6!"
-
-    mail = MailDigest(1, 99, 1735000001, 5, "ops@example.org", "Sync", "Hello")
-    assert decode_mail_digest(encode_mail_digest(mail)) == mail
-
-    rss = RssItem(4, 12, 1735000002, 3, "Title", "https://example.org", "Summary")
-    assert decode_rss_item(encode_rss_item(rss)) == rss
-
-    ai = AiChunk(77, 2, True, "ok")
-    assert decode_ai_chunk(encode_ai_chunk(ai)) == ai
-
-    bk = BackupChunk(55, 0, 2, 1024, b"\xde\xad\xbe\xef")
-    assert decode_backup_chunk(encode_backup_chunk(bk)) == bk
-
-    handler = BridgeHandler()
-    pong = decode_frame(handler.handle_frame(bytes.fromhex(vectors["ping_frame_hex"])))
-    assert pong.msg_type == MessageType.PONG and pong.seq_id == 42 and pong.payload == b"gbx-ping"
-
-    corrupted = bytearray(bytes.fromhex(vectors["ping_frame_hex"]))
-    corrupted[-1] ^= 0x01
-    try:
-        decode_frame(bytes(corrupted))
-        raise AssertionError("expected CRC failure")
-    except FrameCodecError:
-        pass
-
-    print("GEARBOX_BRIDGE SELFTEST OK")
+async def _run_server_cli(args: argparse.Namespace) -> int:
+    cfg = BridgeServerConfig(args.host, args.port, args.cert, args.key, args.ca_cert or None,
+                             args.token or None, args.data_dir, args.max_ai_tokens)
+    server = CompanionBridgeServer(cfg)
+    await server.start()
+    stop_event = asyncio.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            asyncio.get_running_loop().add_signal_handler(sig, stop_event.set)
+        except NotImplementedError:
+            pass
+    print(f"gearbox-bridge TLS 1.3 listening on {cfg.host}:{server.bound_port}", flush=True)
+    await stop_event.wait()
+    await server.stop()
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Gearbox6 companion bridge reference tool")
-    parser.add_argument("--selftest", action="store_true", help="Run protocol self-tests")
-    parser.add_argument("--emit-golden", action="store_true", help="Print golden vectors as JSON")
-    parser.add_argument("--encode-frame", action="store_true", help="Encode a frame to hex")
-    parser.add_argument("--decode-frame", action="store_true", help="Decode a hex frame to JSON")
-    parser.add_argument("--msg-type", type=int, default=int(MessageType.PING))
+    parser = argparse.ArgumentParser(description="Gearbox6 TLS 1.3 companion bridge server")
+    for flag in ("--selftest", "--emit-golden", "--encode-frame", "--decode-frame"):
+        parser.add_argument(flag, action="store_true")
+    parser.add_argument("--msg-type", type=int, default=int(bf.MessageType.PING))
     parser.add_argument("--seq-id", type=int, default=0)
-    parser.add_argument("--payload-hex", type=str, default="")
-    parser.add_argument("--frame-hex", type=str, default="")
+    parser.add_argument("--payload-hex", default="")
+    parser.add_argument("--frame-hex", default="")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8443)
+    for flag in ("--cert", "--key", "--ca-cert", "--token"):
+        parser.add_argument(flag, default="")
+    parser.add_argument("--data-dir", default="./bridge_data")
+    parser.add_argument("--max-ai-tokens", type=int, default=DEFAULT_SESSION_TOKEN_BUDGET)
     args = parser.parse_args(argv)
-
     if args.selftest:
         return run_selftest()
     if args.emit_golden:
         print(json.dumps(build_golden_vectors(), indent=2))
         return 0
     if args.encode_frame:
-        frame = encode_frame(MessageType(args.msg_type), args.seq_id, bytes.fromhex(args.payload_hex))
-        print(frame.hex())
+        print(bf.encode_frame(bf.MessageType(args.msg_type), args.seq_id, bytes.fromhex(args.payload_hex)).hex())
         return 0
     if args.decode_frame:
-        frame = decode_frame(bytes.fromhex(args.frame_hex))
-        print(json.dumps({"msg_type": int(frame.msg_type), "seq_id": frame.seq_id, "payload_hex": frame.payload.hex()}))
+        f = bf.decode_frame(bytes.fromhex(args.frame_hex))
+        print(json.dumps({"msg_type": int(f.msg_type), "seq_id": f.seq_id, "payload_hex": f.payload.hex()}))
         return 0
+    if args.cert and args.key:
+        return asyncio.run(_run_server_cli(args))
     parser.print_help()
     return 0
 
