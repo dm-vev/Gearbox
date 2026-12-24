@@ -79,7 +79,8 @@
         "PLL, Octal PSRAM, cache, and Core 0 + Core 1 boot initialization via low-level soc/hal regs"
       ],
       "verification_cmd": "./scripts/verify.sh --strict",
-      "verified_by": null
+      "verified_by": null,
+      "notes": "CMake/ESP32-S3 build & TestBootloaderRecovery wired (b29b483). Remaining: World1 .gbx .ld, PLL/Octal PSRAM/Core1 init, Bootloader lint exemption (10 files), SystemImage scan coverage, live /dev/ttyACM0 flash test of rebuilt bins & gbx_tdeck_os.bin."
     },
     {
       "id": "M1-01",
@@ -216,7 +217,8 @@
         "Panic wipe & decoy PIN modes verified by automated tests"
       ],
       "verification_cmd": "./scripts/verify.sh --strict",
-      "verified_by": null
+      "verified_by": null,
+      "notes": "M3-01A crypto/keymaster + standalone HAL drivers added (def675c). Remaining: closed wifi_osi_funcs_t blob binding, ISR/Core-0 critical sections, lwIP+TLS 1.3 glue, wire crypto accel into Keymaster, verify SHA-256 H_MEM endianness on ESP32-S3 silicon."
     },
     {
       "id": "M3-02",
@@ -254,7 +256,8 @@
         "Device-side syncd daemon handles burst Wi-Fi sync and SD offline outbox queue"
       ],
       "verification_cmd": "./scripts/verify.sh --strict",
-      "verified_by": null
+      "verified_by": null,
+      "notes": "Live TLS 1.3 server, HMAC backup store, PPM/BMP transcoder, AI proxy & E2E test added (f507f56). Remaining: CBOR/Protobuf (currently GRBX+JSON), MTProto (currently Bot API HTTPS), JPEG/PNG decode (raw tag mismatch at telegram_gateway.py:263), fail-closed auth default, live device syncd TLS client."
     },
     {
       "id": "M4-01",
@@ -275,7 +278,8 @@
         "All apps pass Host simulator end-to-end tests and suspend/resume state serialization"
       ],
       "verification_cmd": "./scripts/verify.sh --strict",
-      "verified_by": null
+      "verified_by": null,
+      "notes": "9 Wave 1 app models, canonical manifests (475bf5d) & DesktopShell (b29b483) passing. Remaining: M3-01/M3-03 deps, independent .gbx ELF builds, wire MeshChatController in DesktopShell (>11776 B cap) & replace demo seeded views with live daemon IPC."
     },
     {
       "id": "M4-02",
@@ -293,7 +297,8 @@
         "Every app verified under strict capability isolation and OOM suspend tests"
       ],
       "verification_cmd": "./scripts/verify.sh --strict",
-      "verified_by": null
+      "verified_by": null,
+      "notes": "9 Wave 2 apps, manifests & compact GB/NES/Z-Machine v3 VMs passing TestEmulatorsSuite (475bf5d). Remaining: M4-01 dep, independent .gbx ELF builds, expand VM limits (GB 64KB/NES NROM/ZM 16KB) & APU/sprites, expose GB/NES/ZM in DesktopShell, update M4-02-spec.md:62."
     }
   ]
 }

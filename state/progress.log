@@ -25,3 +25,21 @@
     - `M3-01`: live ESP32-S3 `wifi_osi_funcs_t`/lwIP/TLS 1.3 handshake glue and hardware AES/SHA/TRNG backends pending.
     - `M3-03`: live TLS 1.3 server, MTProto gateway, 320x240 image transcoder, AI proxy, and incremental encrypted backup in `gearbox_bridge.py` pending.
     - `M4-02`: `Applications/Emulators/` has `Chip8Vm` only; GB, NES, and Z-machine emulators pending.
+
+---
+## 2026-12-24 — Waves D & E (Bootloader CMake, Manifests, Emulators, TLS 1.3 Bridge, HAL, Live DesktopShell) (`b29b483`)
+- Commits `e48930c..b29b483` (5 atomic commits):
+  - `e48930c`: `GbxBootloader`, `TestBootloaderRecovery`, ESP32-S3 image targets, `InputTDeck::PollTrackball` split (fixing I2C starvation vs `PollRawAscii`), `FreestandingRuntime` (`memchr`, `__throw_out_of_range_fmt`), `scripts/{verify,flash_tdeck,lint}.sh`.
+  - `475bf5d`: Normalized 18/18 `Applications/*/manifest.json` + `GameBoyVm`, `NesVm`, `ZMachineVm` + `TestEmulatorsSuite`.
+  - `f507f56`: Live asyncio TLS 1.3 `CompanionBridge/` (`ai_proxy`, `backup_store`, `bridge_framing`, `media_transcoder`, `telegram_gateway`, `test_bridge_e2e`).
+  - `def675c`: Layer 1 `Esp32S3CryptoAccel`, `Esp32S3Sx1262Driver`, `Esp32S3WifiOsiAdapter` + `TestEsp32S3HalDrivers`.
+  - `b29b483`: Live zero-heap `Applications/DesktopShell/` (13,112 B) wired to SDL2 `gbx_sim` (`--dump-shell-ppm`) and bare-metal `SystemImage/TDeckPlusMain.cpp` (`gbx_tdeck_os.bin`).
+- Full `./scripts/verify.sh --strict` exited `0`:
+  - `INVARIANTS OK (720 C/C++ files scanned, strict=True)`
+  - `HEADER_COMPILE_OK: cpp_headers=553 c_abi_headers=41`
+  - Host ASan+UBSan CTest: **30/30 PASSED** (`0.74s`), `gbx_sim: OK (pixels=76800, crc32=0xdcfa9ec3)`
+  - `LINT_EMBEDDED OK (0 issues across 720 files, strict=True)`
+  - `clang-format: OK (291 files)`, `clang-tidy: OK (150 files, 73 legacy ignored)`, `cppcheck: OK (137 files, 18 legacy ignored)`
+  - Clean-regenerated ESP32-S3 images (`esptool v5.1.0`): `gbx_stage2.bin` 14176 B, `gbx_recovery.bin` 111920 B, `gbx_kernel_stub.bin` 77360 B, `gbx_tdeck_os.bin` 153184 B, `gbx_boot_meta.bin` 65536 B.
+- Independent Evaluator (`90b21cde`, Gemini Helium High) Verdict @ `b29b483`:
+  - Score remains honestly **10/15 `verified`/`true`**; 5 remain `in_progress`/`false` with specific findings recorded in `state/feature_list.json` `notes` (notably: SHA-256 `H_MEM` endianness check in `Esp32S3CryptoAccel`, missing critical sections on `WifiOsiAdapter` sync primitives, `telegram_gateway.py:263` `source_format="raw"` mismatch, `bridge_framing.py:262` fail-open empty token, `SystemImage` scan coverage, live `/dev/ttyACM0` flash test of `gbx_tdeck_os.bin`).
