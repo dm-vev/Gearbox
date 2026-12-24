@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Usage:
-#   ./scripts/flash_tdeck.sh [PORT=/dev/ttyACM0] [--mode recovery|fastboot|normal] [--with-kernel-stub]
+#   ./scripts/flash_tdeck.sh [PORT=/dev/ttyACM0] [--mode recovery|fastboot|normal] [--with-kernel-stub|--with-os]
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${ROOT_DIR}/build-esp32s3"
@@ -12,6 +12,7 @@ PORT="/dev/ttyACM0"
 PORT_SET=0
 MODE="recovery"
 WITH_KERNEL_STUB=0
+WITH_OS=0
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -31,8 +32,12 @@ while [ "$#" -gt 0 ]; do
       WITH_KERNEL_STUB=1
       shift
       ;;
+    --with-os)
+      WITH_OS=1
+      shift
+      ;;
     -h|--help)
-      echo "Usage: $0 [PORT=/dev/ttyACM0] [--mode recovery|fastboot|normal] [--with-kernel-stub]"
+      echo "Usage: $0 [PORT=/dev/ttyACM0] [--mode recovery|fastboot|normal] [--with-kernel-stub|--with-os]"
       exit 0
       ;;
     -*)
@@ -73,10 +78,16 @@ else
   exit 1
 fi
 
+if [ "$WITH_KERNEL_STUB" -eq 1 ] && [ "$WITH_OS" -eq 1 ]; then
+  echo "ERROR: --with-kernel-stub and --with-os are mutually exclusive" >&2
+  exit 2
+fi
+
 STAGE2_BIN="${BUILD_DIR}/gbx_stage2.bin"
 BOOT_META_BIN="${BUILD_DIR}/gbx_boot_meta.bin"
 RECOVERY_BIN="${BUILD_DIR}/gbx_recovery.bin"
 KERNEL_STUB_BIN="${BUILD_DIR}/gbx_kernel_stub.bin"
+OS_BIN="${BUILD_DIR}/gbx_tdeck_os.bin"
 
 for req in "$STAGE2_BIN" "$RECOVERY_BIN"; do
   if [ ! -f "$req" ]; then
@@ -115,13 +126,32 @@ if [ "$WITH_KERNEL_STUB" -eq 1 ]; then
   fi
   META_ARGS+=(--slot-a-size "$KERNEL_SIZE")
   FLASH_PAIRS+=(0x020000 "$KERNEL_STUB_BIN")
+elif [ "$WITH_OS" -eq 1 ]; then
+  if [ ! -f "$OS_BIN" ]; then
+    echo "ERROR: Missing image: $OS_BIN (run ESP32-S3 build first)" >&2
+    exit 1
+  fi
+  OS_SIZE="$(stat -c%s "$OS_BIN")"
+  if [ "$OS_SIZE" -gt 2097152 ]; then
+    echo "ERROR: $OS_BIN ($OS_SIZE B) exceeds 2 MB kernel_a partition" >&2
+    exit 1
+  fi
+  META_ARGS+=(--slot-a-size "$OS_SIZE")
+  FLASH_PAIRS+=(0x020000 "$OS_BIN")
+fi
+
+KERNEL_LABEL="skipped"
+if [ "$WITH_KERNEL_STUB" -eq 1 ]; then
+  KERNEL_LABEL="with gbx_kernel_stub.bin"
+elif [ "$WITH_OS" -eq 1 ]; then
+  KERNEL_LABEL="with gbx_tdeck_os.bin"
 fi
 
 echo "=== Gearbox6 T-Deck Plus Flash Tool ==="
 echo "  Port:     $PORT"
 echo "  Mode:     $MODE"
 echo "  esptool:  $ESPTOOL"
-echo "  Kernel:   $([ "$WITH_KERNEL_STUB" -eq 1 ] && echo "with gbx_kernel_stub.bin" || echo "skipped")"
+echo "  Kernel:   $KERNEL_LABEL"
 
 if [ ! -f "$BACKUP_PATH" ]; then
   echo "Saving one-time backup of original bootloader (0x000000, 64 KB) to $BACKUP_PATH ..."

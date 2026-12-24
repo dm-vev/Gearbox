@@ -229,7 +229,19 @@ BootTrackballState InputTDeck::ReadBootTrackball() noexcept
     return state;
 }
 
-BootInputEvent InputTDeck::Poll() noexcept
+bool InputTDeck::PollRawAscii(u8& outChar) noexcept
+{
+    outChar = 0;
+    const u32 nowMs = HardwareBringup::Instance().MonotonicMs();
+    if (!m_i2cEnabled || (nowMs - m_lastI2cPollMs) < kI2cPollIntervalMs)
+    {
+        return false;
+    }
+    m_lastI2cPollMs = nowMs;
+    return ReadKeyboardByte(outChar);
+}
+
+BootInputEvent InputTDeck::PollTrackball() noexcept
 {
     const HardwareBringup& hw = HardwareBringup::Instance();
     const u32 nowMs = hw.MonotonicMs();
@@ -273,8 +285,6 @@ BootInputEvent InputTDeck::Poll() noexcept
         {
             continue;
         }
-
-        // Always consume the edge so suppressed bounces never replay later.
         m_prevHallLevels[i] = level;
 
         const bool isVertical = (i < 2);
@@ -297,23 +307,30 @@ BootInputEvent InputTDeck::Poll() noexcept
         return BootInputEvent{kHallKeys[i], true, false, nowMs};
     }
 
-    // 3. Poll ESP32-C3 I2C keyboard (0x55); synthesize release on next Poll().
-    if (m_i2cEnabled && (nowMs - m_lastI2cPollMs) >= kI2cPollIntervalMs)
+    return BootInputEvent{BootInputKey::None, false, false, nowMs};
+}
+
+BootInputEvent InputTDeck::Poll() noexcept
+{
+    const BootInputEvent tb = PollTrackball();
+    if (tb.key != BootInputKey::None)
     {
-        m_lastI2cPollMs = nowMs;
-        u8 ascii = 0;
-        if (ReadKeyboardByte(ascii))
+        return tb;
+    }
+
+    // 3. Poll ESP32-C3 I2C keyboard (0x55); synthesize release on next Poll().
+    u8 ascii = 0;
+    if (PollRawAscii(ascii))
+    {
+        const BootInputKey mapped = MapAsciiToKey(ascii);
+        if (mapped != BootInputKey::None)
         {
-            const BootInputKey mapped = MapAsciiToKey(ascii);
-            if (mapped != BootInputKey::None)
-            {
-                m_pendingReleaseKey = mapped;
-                return BootInputEvent{mapped, true, false, nowMs};
-            }
+            m_pendingReleaseKey = mapped;
+            return BootInputEvent{mapped, true, false, HardwareBringup::Instance().MonotonicMs()};
         }
     }
 
-    return BootInputEvent{BootInputKey::None, false, false, nowMs};
+    return BootInputEvent{BootInputKey::None, false, false, tb.timestampMs};
 }
 
 } // namespace gbx::bootloader::esp32s3

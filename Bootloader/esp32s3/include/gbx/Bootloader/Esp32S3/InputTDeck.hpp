@@ -16,6 +16,8 @@ public:
     void Init(bool enableI2cKeyboard = true) noexcept;
 
     [[nodiscard]] BootInputEvent Poll() noexcept override;
+    [[nodiscard]] BootInputEvent PollTrackball() noexcept;
+    [[nodiscard]] bool PollRawAscii(u8& outChar) noexcept;
     [[nodiscard]] BootTrackballState ReadBootTrackball() noexcept override;
 
 private:

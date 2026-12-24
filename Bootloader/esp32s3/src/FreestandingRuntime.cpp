@@ -98,6 +98,22 @@ extern "C"
                static_cast<int>(static_cast<unsigned char>(*rhs));
     }
 
+    GBX_IRAM_RT void* memchr(const void* src, int value, std::size_t count)
+    {
+        const auto* in = static_cast<const std::uint8_t*>(src);
+        const auto target = static_cast<std::uint8_t>(value);
+
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            if (in[i] == target)
+            {
+                return const_cast<std::uint8_t*>(in + i);
+            }
+        }
+
+        return nullptr;
+    }
+
     void __cxa_pure_virtual()
     {
         for (;;)
@@ -106,6 +122,16 @@ extern "C"
     }
 
 } // extern "C"
+
+namespace std
+{
+[[noreturn]] void __throw_out_of_range_fmt(const char* /*fmt*/, ...)
+{
+    for (;;)
+    {
+    }
+}
+} // namespace std
 
 void operator delete(void*, std::size_t) noexcept {}
 

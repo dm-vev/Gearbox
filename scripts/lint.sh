@@ -27,7 +27,7 @@ excluded = {
     "Bootloader/include/gbx/Bootloader/RecoveryAssets.hpp",
     "Bootloader/include/gbx/Bootloader/BootPartitionTable.hpp",
 }
-dirs = ("Bootloader", "Libraries", "Hardware", "Devices", "Kernel", "Api", "Environment", "Applications", "Simulator", "Tests")
+dirs = ("Bootloader", "Libraries", "Hardware", "Devices", "Kernel", "Api", "Environment", "Applications", "Simulator", "SystemImage", "Tests")
 files = []
 for d in dirs:
     p = root / d
@@ -104,7 +104,7 @@ for base in ("Bootloader/src", "Bootloader/esp32s3/src"):
             if rel != "Bootloader/src/RecoveryRenderer.cpp":
                 files.append(rel)
 
-dirs = ("Libraries", "Hardware", "Devices", "Kernel", "Api", "Environment", "Applications", "Simulator")
+dirs = ("Libraries", "Hardware", "Devices", "Kernel", "Api", "Environment", "Applications", "Simulator", "SystemImage")
 for d in dirs:
     p = root / d
     if not p.exists():

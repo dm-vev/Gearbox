@@ -78,6 +78,7 @@ if [ -f "CMakeLists.txt" ] && command -v xtensa-esp32s3-elf-g++ >/dev/null 2>&1;
   check_bin_limit "$BUILD_ESP/gbx_stage2.bin" 65536 le
   check_bin_limit "$BUILD_ESP/gbx_recovery.bin" 1048576 le
   check_bin_limit "$BUILD_ESP/gbx_kernel_stub.bin" 2097152 le
+  check_bin_limit "$BUILD_ESP/gbx_tdeck_os.bin" 2097152 le
   check_bin_limit "$BUILD_ESP/gbx_boot_meta.bin" 65536 eq
 else
   echo "  (skipped: requires CMakeLists.txt and xtensa-esp32s3-elf-g++ in PATH)"
