@@ -11,10 +11,12 @@ Expected<std::size_t> CheckpointEnvelope::Seal(std::uint32_t magic, std::uint32_
                                                std::span<const std::uint8_t> payload,
                                                std::span<std::uint8_t> destination) noexcept
 {
+#if SIZE_MAX > UINT32_MAX
     if (payload.size() > 0xFFFFFFFFULL)
     {
         return unexpected(Status{StatusCode::OutOfRange});
     }
+#endif
     if (destination.size() < CheckpointHeader::kEncodedBytes ||
         payload.size() > (destination.size() - CheckpointHeader::kEncodedBytes))
     {
