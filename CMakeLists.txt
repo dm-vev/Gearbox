@@ -132,11 +132,17 @@ target_include_directories(GbxHardwareAbstract INTERFACE
 )
 target_link_libraries(GbxHardwareAbstract INTERFACE GbxFoundation)
 
-add_library(GbxHardwareControllers INTERFACE)
-target_include_directories(GbxHardwareControllers INTERFACE
+add_library(GbxHardwareControllers STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Controllers/src/SpiArbiterQueue.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Controllers/src/QwertyLayoutMapper.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Controllers/src/HallTrackballDecoder.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Controllers/src/TouchPointNormalizer.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Controllers/src/WakeSourceCoordinator.cpp"
+)
+target_include_directories(GbxHardwareControllers PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Controllers/include"
 )
-target_link_libraries(GbxHardwareControllers INTERFACE GbxHardwareAbstract)
+target_link_libraries(GbxHardwareControllers PUBLIC GbxHardwareAbstract)
 
 add_library(GbxHardwareRealizations INTERFACE)
 target_include_directories(GbxHardwareRealizations INTERFACE
@@ -144,15 +150,19 @@ target_include_directories(GbxHardwareRealizations INTERFACE
 )
 target_link_libraries(GbxHardwareRealizations INTERFACE GbxHardwareControllers)
 
-add_library(GbxKernelArchitecture INTERFACE)
-target_include_directories(GbxKernelArchitecture INTERFACE
+add_library(GbxKernelArchitecture STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/HostCpu/src/HostRelocator.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/Xtensa/src/XtensaRelocator.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Realizations/EspressifEsp32S3/src/HybridXipMmu.cpp"
+)
+target_include_directories(GbxKernelArchitecture PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Interfaces/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/Xtensa/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/HostCpu/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Realizations/EspressifEsp32S3/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Realizations/HostPosixSoC/include"
 )
-target_link_libraries(GbxKernelArchitecture INTERFACE
+target_link_libraries(GbxKernelArchitecture PUBLIC
   GbxFoundation
   GbxKernelAbi
 )
@@ -181,20 +191,24 @@ target_link_libraries(GbxDeviceHostSimulator PUBLIC
   GbxHardwareRealizations
 )
 
-add_library(GbxDeviceLilygoTDeckPlus INTERFACE)
-target_include_directories(GbxDeviceLilygoTDeckPlus INTERFACE
+add_library(GbxDeviceLilygoTDeckPlus STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Devices/LilygoTDeckPlus/src/TDeckPlusBoardProfile.cpp"
+)
+target_include_directories(GbxDeviceLilygoTDeckPlus PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Devices/LilygoTDeckPlus/include"
 )
-target_link_libraries(GbxDeviceLilygoTDeckPlus INTERFACE
+target_link_libraries(GbxDeviceLilygoTDeckPlus PUBLIC
   GbxDevicesInterfaces
   GbxHardwareRealizations
 )
 
-add_library(GbxDeviceLilygoTDeckStandard INTERFACE)
-target_include_directories(GbxDeviceLilygoTDeckStandard INTERFACE
+add_library(GbxDeviceLilygoTDeckStandard STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Devices/LilygoTDeckStandard/src/TDeckStandardBoardProfile.cpp"
+)
+target_include_directories(GbxDeviceLilygoTDeckStandard PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Devices/LilygoTDeckStandard/include"
 )
-target_link_libraries(GbxDeviceLilygoTDeckStandard INTERFACE
+target_link_libraries(GbxDeviceLilygoTDeckStandard PUBLIC
   GbxDevicesInterfaces
   GbxHardwareRealizations
 )
@@ -214,11 +228,16 @@ target_link_libraries(GbxKernelMemory PUBLIC
   GbxKernelArchitecture
 )
 
-add_library(GbxKernelProcess INTERFACE)
-target_include_directories(GbxKernelProcess INTERFACE
+add_library(GbxKernelProcess STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/src/RunQueue.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/src/TicklessTimerQueue.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/src/PriorityInheritanceLock.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/src/DualCoreScheduler.cpp"
+)
+target_include_directories(GbxKernelProcess PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/include"
 )
-target_link_libraries(GbxKernelProcess INTERFACE
+target_link_libraries(GbxKernelProcess PUBLIC
   GbxFoundation
   GbxMemoryManagement
   GbxKernelAbi
@@ -226,11 +245,14 @@ target_link_libraries(GbxKernelProcess INTERFACE
   GbxKernelMemory
 )
 
-add_library(GbxKernelImageLoader INTERFACE)
-target_include_directories(GbxKernelImageLoader INTERFACE
+add_library(GbxKernelImageLoader STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ImageLoader/src/ElfSegmentValidator.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ImageLoader/src/PackageVerifier.cpp"
+)
+target_include_directories(GbxKernelImageLoader PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ImageLoader/include"
 )
-target_link_libraries(GbxKernelImageLoader INTERFACE
+target_link_libraries(GbxKernelImageLoader PUBLIC
   GbxFoundation
   GbxKernelAbi
   GbxKernelArchitecture
@@ -238,34 +260,46 @@ target_link_libraries(GbxKernelImageLoader INTERFACE
   GbxKernelProcess
 )
 
-add_library(GbxKernelMessaging INTERFACE)
-target_include_directories(GbxKernelMessaging INTERFACE
+add_library(GbxKernelMessaging STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Messaging/src/CapabilityScopeMatcher.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Messaging/src/PubSubBroker.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Messaging/src/RpcChannelBroker.cpp"
+)
+target_include_directories(GbxKernelMessaging PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Messaging/include"
 )
-target_link_libraries(GbxKernelMessaging INTERFACE
+target_link_libraries(GbxKernelMessaging PUBLIC
   GbxFoundation
   GbxKernelAbi
   GbxKernelArchitecture
   GbxKernelProcess
 )
 
-add_library(GbxKernelVfs INTERFACE)
-target_include_directories(GbxKernelVfs INTERFACE
+add_library(GbxKernelVfs STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/VirtualFileSystem/src/PathNormalizer.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/VirtualFileSystem/src/MountTable.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/VirtualFileSystem/src/VfsRouter.cpp"
+)
+target_include_directories(GbxKernelVfs PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/VirtualFileSystem/include"
 )
-target_link_libraries(GbxKernelVfs INTERFACE
+target_link_libraries(GbxKernelVfs PUBLIC
   GbxFoundation
   GbxHardwareAbstract
   GbxKernelAbi
   GbxKernelMemory
   GbxKernelProcess
+  GbxKernelMessaging
 )
 
-add_library(GbxKernelCore INTERFACE)
-target_include_directories(GbxKernelCore INTERFACE
+add_library(GbxKernelCore STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Core/src/MinidumpCodec.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Core/src/WorldCallGate.cpp"
+)
+target_include_directories(GbxKernelCore PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Core/include"
 )
-target_link_libraries(GbxKernelCore INTERFACE
+target_link_libraries(GbxKernelCore PUBLIC
   GbxFoundation
   GbxMemoryManagement
   GbxKernelAbi
@@ -301,23 +335,32 @@ target_include_directories(GbxApiStorage INTERFACE
 )
 target_link_libraries(GbxApiStorage INTERFACE GbxFoundation GbxCoroutines GbxApiSystem GbxApiIpc)
 
-add_library(GbxApiGraphics INTERFACE)
-target_include_directories(GbxApiGraphics INTERFACE
+add_library(GbxApiGraphics STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/src/Rgb565Canvas.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/src/GlyphAtlas.cpp"
+)
+target_include_directories(GbxApiGraphics PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/include"
 )
-target_link_libraries(GbxApiGraphics INTERFACE GbxFoundation GbxCoroutines GbxApiSystem)
+target_link_libraries(GbxApiGraphics PUBLIC GbxFoundation GbxCoroutines GbxApiSystem)
 
-add_library(GbxApiInput INTERFACE)
-target_include_directories(GbxApiInput INTERFACE
+add_library(GbxApiInput STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Input/src/InputNormalizer.cpp"
+)
+target_include_directories(GbxApiInput PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Input/include"
 )
-target_link_libraries(GbxApiInput INTERFACE GbxFoundation GbxCoroutines GbxApiSystem GbxApiGraphics)
+target_link_libraries(GbxApiInput PUBLIC GbxFoundation GbxCoroutines GbxApiSystem GbxApiGraphics)
 
-add_library(GbxApiUserInterface INTERFACE)
-target_include_directories(GbxApiUserInterface INTERFACE
+add_library(GbxApiUserInterface STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/ThemePalette.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/StatusBarRenderer.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/FocusListWidget.cpp"
+)
+target_include_directories(GbxApiUserInterface PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/include"
 )
-target_link_libraries(GbxApiUserInterface INTERFACE GbxFoundation GbxApiGraphics GbxApiInput)
+target_link_libraries(GbxApiUserInterface PUBLIC GbxFoundation GbxApiGraphics GbxApiInput)
 
 add_library(GbxApiPower INTERFACE)
 target_include_directories(GbxApiPower INTERFACE
@@ -419,11 +462,14 @@ target_link_libraries(GbxApiHardwareIo INTERFACE
   GbxApiStorage
 )
 
-add_library(GbxApiCompanion INTERFACE)
-target_include_directories(GbxApiCompanion INTERFACE
+add_library(GbxApiCompanion STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Companion/src/BridgeFrameCodec.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Companion/src/BridgeMessageCodec.cpp"
+)
+target_include_directories(GbxApiCompanion PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Companion/include"
 )
-target_link_libraries(GbxApiCompanion INTERFACE
+target_link_libraries(GbxApiCompanion PUBLIC
   GbxFoundation
   GbxCoroutines
   GbxApiSystem
@@ -455,8 +501,13 @@ set(GBX_ALL_API_TARGETS
 # Layer 3 — Operating System Environment Daemons (Environment/*)
 # Strict visibility: links ONLY Api/* + Foundation + Coroutines
 # ---------------------------------------------------------------------------
-add_library(GbxEnvironment INTERFACE)
-target_include_directories(GbxEnvironment INTERFACE
+add_library(GbxEnvironment STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/DisplayCompositor/src/FrameCompositor.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/InputMethodService/src/ImeRouter.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/OfflineOutboxStore.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/BurstSyncFsm.cpp"
+)
+target_include_directories(GbxEnvironment PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/AudioMixerService/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/DisplayCompositor/include"
@@ -472,7 +523,7 @@ target_include_directories(GbxEnvironment INTERFACE
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/SettingsBrokerService/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/StorageMountService/include"
 )
-target_link_libraries(GbxEnvironment INTERFACE
+target_link_libraries(GbxEnvironment PUBLIC
   GbxFoundation
   GbxCoroutines
   ${GBX_ALL_API_TARGETS}
@@ -585,6 +636,34 @@ if(GEARBOX_TARGET STREQUAL "host")
   add_executable(TestKernelMemory "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestKernelMemory.cpp")
   target_link_libraries(TestKernelMemory PRIVATE GbxKernelMemory)
   add_test(NAME TestKernelMemory COMMAND TestKernelMemory)
+
+  add_executable(TestKernelScheduler "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestKernelScheduler.cpp")
+  target_link_libraries(TestKernelScheduler PRIVATE GbxKernelProcess GbxCoroutines)
+  add_test(NAME TestKernelScheduler COMMAND TestKernelScheduler)
+
+  add_executable(TestKernelIpcVfs "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestKernelIpcVfs.cpp")
+  target_link_libraries(TestKernelIpcVfs PRIVATE GbxKernelMessaging GbxKernelVfs)
+  add_test(NAME TestKernelIpcVfs COMMAND TestKernelIpcVfs)
+
+  add_executable(TestHardwareHal "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestHardwareHal.cpp")
+  target_link_libraries(TestHardwareHal PRIVATE
+    GbxHardwareControllers
+    GbxDeviceLilygoTDeckPlus
+    GbxDeviceLilygoTDeckStandard
+  )
+  add_test(NAME TestHardwareHal COMMAND TestHardwareHal)
+
+  add_executable(TestImageLoaderIsolation "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestImageLoaderIsolation.cpp")
+  target_link_libraries(TestImageLoaderIsolation PRIVATE GbxKernelImageLoader GbxKernelCore)
+  add_test(NAME TestImageLoaderIsolation COMMAND TestImageLoaderIsolation)
+
+  add_executable(TestUiKitRuntime "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestUiKitRuntime.cpp")
+  target_link_libraries(TestUiKitRuntime PRIVATE GbxEnvironment GbxHostSystemRuntime)
+  add_test(NAME TestUiKitRuntime COMMAND TestUiKitRuntime)
+
+  add_executable(TestCompanionSync "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestCompanionSync.cpp")
+  target_link_libraries(TestCompanionSync PRIVATE GbxEnvironment GbxApiCompanion)
+  add_test(NAME TestCompanionSync COMMAND TestCompanionSync)
 
   add_test(NAME SimulatorHeadlessSmoke COMMAND gbx_sim --headless --smoke-test)
 endif()
