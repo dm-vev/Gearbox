@@ -1,25 +1,24 @@
 {
-  "id": "gbx.mail",
-  "title_en": "Mail",
-  "title_ru": "Почта",
+  "app_id": "gbx.mail",
+  "display_title_en": "Mail",
+  "display_title_ru": "Почта",
   "version": "1.0.0",
   "kind": "interactive_application",
   "category": "communication",
-  "shortcut_key": "E",
-  "entry_binary": "mail.gbx",
   "psram_quota_bytes": 262144,
+  "main_thread_stack_bytes": 16384,
   "checkpoint_supported": true,
-  "prefer_flash_xip": false,
+  "checkpoint_magic": "0x474D4C31",
   "capabilities": [
     "display.access",
     "input.consume",
     "net.client",
-    "notification.post"
+    "ui.notification_post"
   ],
-  "storage_scopes": [
+  "directory_scopes": [
     {
-      "directory": "sd:/mail",
-      "access": "rw"
+      "path": "/sd/mail",
+      "access": "read_write"
     }
   ]
 }

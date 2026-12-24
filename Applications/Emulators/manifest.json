@@ -5,16 +5,23 @@
   "version": "1.0.0",
   "kind": "interactive_application",
   "category": "games",
-  "psram_quota_bytes": 524288,
+  "psram_quota_bytes": 2097152,
   "main_thread_stack_bytes": 16384,
   "checkpoint_supported": true,
-  "checkpoint_magic": "0x454D554C",
+  "checkpoint_magic": "0x43485038",
   "capabilities": [
     "display.access",
-    "input.consume"
+    "input.consume",
+    "audio.playback"
   ],
   "directory_scopes": [
-    { "path": "/sd/roms", "access": "read_only" },
-    { "path": "/sd/saves/emu", "access": "read_write" }
+    {
+      "path": "/sd/roms",
+      "access": "read_only"
+    },
+    {
+      "path": "/sd/saves/emu",
+      "access": "read_write"
+    }
   ]
 }

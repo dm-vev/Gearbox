@@ -14,6 +14,9 @@
     "input.consume"
   ],
   "directory_scopes": [
-    { "path": "/sd/saves/roguelike", "access": "read_write" }
+    {
+      "path": "/sd/saves/roguelike",
+      "access": "read_write"
+    }
   ]
 }

@@ -14,7 +14,13 @@
     "input.consume"
   ],
   "directory_scopes": [
-    { "path": "/sd/books", "access": "read_only" },
-    { "path": "/sd/reader_state", "access": "read_write" }
+    {
+      "path": "/sd/books",
+      "access": "read_only"
+    },
+    {
+      "path": "/sd/reader_state",
+      "access": "read_write"
+    }
   ]
 }

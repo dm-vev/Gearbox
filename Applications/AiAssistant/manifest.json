@@ -1,25 +1,24 @@
 {
-  "id": "gbx.ai",
-  "title_en": "AI Assistant",
-  "title_ru": "ИИ-ассистент",
+  "app_id": "gbx.ai",
+  "display_title_en": "AI Assistant",
+  "display_title_ru": "ИИ-ассистент",
   "version": "1.0.0",
   "kind": "interactive_application",
   "category": "artificial_intelligence",
-  "shortcut_key": "A",
-  "entry_binary": "ai.gbx",
   "psram_quota_bytes": 393216,
+  "main_thread_stack_bytes": 16384,
   "checkpoint_supported": true,
-  "prefer_flash_xip": false,
+  "checkpoint_magic": "0x47414931",
   "capabilities": [
     "display.access",
     "input.consume",
     "net.client",
     "wifi.control"
   ],
-  "storage_scopes": [
+  "directory_scopes": [
     {
-      "directory": "sd:/ai",
-      "access": "rw"
+      "path": "/sd/ai",
+      "access": "read_write"
     }
   ]
 }

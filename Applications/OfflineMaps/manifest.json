@@ -16,7 +16,13 @@
     "mesh.messaging"
   ],
   "directory_scopes": [
-    { "path": "/sd/maps", "access": "read_only" },
-    { "path": "/sd/waypoints", "access": "read_write" }
+    {
+      "path": "/sd/maps",
+      "access": "read_only"
+    },
+    {
+      "path": "/sd/waypoints",
+      "access": "read_write"
+    }
   ]
 }

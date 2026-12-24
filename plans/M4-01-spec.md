@@ -1,6 +1,6 @@
 # Spec: `M4-01` — Core Wave 1 `.gbx` Applications
 
-- **Status:** `in_progress` (M4-01A implemented; M4-01B and M4-01C queued)
+- **Status:** `implemented` (slices `M4-01A`, `M4-01B`, and `M4-01C` implemented; manifests normalized to canonical `snake_case` schema)
 - **Owner Module(s):** `Applications/`, `Tests/`
 - **Dependencies:** `M2-02`, `M3-01`, `M3-02`, `M3-03`
 - **Privilege Domain:** `World1` (isolated `.gbx` user applications using `Libraries/Foundation`, `Libraries/Coroutines`, and `Api/` only)
@@ -13,9 +13,9 @@ Wave 1 delivers nine core Gearbox6 OS `.gbx` applications split across three dis
 
 | Slice | Applications | Primary Responsibility |
 |---|---|---|
-| **M4-01A (This Slice)** | `Launcher`, `FileManager`, `Shell`, `Profiles` | 4-column home grid & search, virtual SD/flash browser, built-in command shell, Nokia-style communication profiles |
-| **M4-01B (Follow-up)** | `MeshCommunicator`, `TelegramCommunicator` | Dual-protocol LoRa UI model (`MeshCore`/`Meshtastic`), offline-first Telegram dialog & preview client |
-| **M4-01C (Follow-up)** | `MailClient`, `RssReader`, `AiAssistant` | Offline IMAP/SMTP client, OPML RSS reader, multi-provider AI chat client |
+| **M4-01A** | `Launcher`, `FileManager`, `Shell`, `Profiles` | 4-column home grid & search, virtual SD/flash browser, built-in command shell, Nokia-style communication profiles |
+| **M4-01B** | `MeshCommunicator`, `TelegramCommunicator` | Dual-protocol LoRa UI model (`MeshCore`/`Meshtastic`), offline-first Telegram dialog & preview client |
+| **M4-01C** | `MailClient`, `RssReader`, `AiAssistant` | Offline IMAP/SMTP client, OPML RSS reader, multi-provider AI chat client |
 
 ### Allowed Write Paths (M4-01A)
 - `plans/M4-01-spec.md`
@@ -37,21 +37,21 @@ Wave 1 delivers nine core Gearbox6 OS `.gbx` applications split across three dis
 
 ## 2. Capability Manifest Schema & PSRAM Quotas
 
-Every `.gbx` application ships a minimal `manifest.json` declaring identity, entry symbol, PSRAM TLSF arena quota, coroutine/task stack budget, suspend state path, and least-privilege capability grants:
+Every `.gbx` application ships a canonical `snake_case` `manifest.json` declaring `app_id`, `display_title_en`, `display_title_ru`, `version`, `kind`, `category`, `psram_quota_bytes`, `main_thread_stack_bytes`, `checkpoint_supported`, `checkpoint_magic` (matching `kCheckpointMagic` hex verbatim), `capabilities` (strictly valid `ServiceCapability.hpp` slugs), and `directory_scopes` (`{"path": "/sd/...", "access": "read_only"|"read_write"}`):
 
-| App ID | Directory | Shortcut | PSRAM Quota | Stack | Checkpoint Magic | State Path | Minimal Capabilities |
-|---|---|---|---|---|---|---|---|
-| `gbx.launcher` | `Applications/Launcher` | `H` | 256 KB | 8 KB | `LNCH` (`0x4C4E4348`) | `/sd/sys/state/gbx.launcher.bin` | `ui.surface`, `ui.input`, `app.launch`, `search.index_read`, `notification.badge_read`, `fs.state_rw` |
-| `gbx.files` | `Applications/FileManager` | `F` | 384 KB | 8 KB | `FMGR` (`0x464D4752`) | `/sd/sys/state/gbx.files.bin` | `ui.surface`, `ui.input`, `fs.sd_rw`, `fs.flash_ro`, `fs.state_rw` |
-| `gbx.shell` | `Applications/Shell` | `S` | 256 KB | 8 KB | `SHLL` (`0x53484C4C`) | `/sd/sys/state/gbx.shell.bin` | `ui.surface`, `ui.input`, `fs.sd_ro`, `sys.telemetry_read`, `power.profile_read`, `mesh.status_read`, `fs.state_rw` |
-| `gbx.profiles` | `Applications/Profiles` | `P` | 128 KB | 4 KB | `PROF` (`0x50524F46`) | `/sd/sys/state/gbx.profiles.bin` | `ui.surface`, `ui.input`, `power.profile_rw`, `notification.policy_write`, `fs.state_rw` |
-| `gbx.mesh` | `Applications/MeshCommunicator` | `M` | 512 KB | 8 KB | `MESH` (`0x4D455348`) | `/sd/sys/state/gbx.mesh.bin` | `ui.surface`, `ui.input`, `mesh.client`, `location.read`, `fs.state_rw` |
-| `gbx.telegram` | `Applications/TelegramCommunicator` | `T` | 768 KB | 12 KB | `TLGM` (`0x544C474D`) | `/sd/sys/state/gbx.telegram.bin` | `ui.surface`, `ui.input`, `sync.telegram`, `fs.sd_rw`, `fs.state_rw` |
-| `gbx.mail` | `Applications/MailClient` | `E` | 640 KB | 10 KB | `MAIL` (`0x4D41494C`) | `/sd/sys/state/gbx.mail.bin` | `ui.surface`, `ui.input`, `sync.mail`, `fs.sd_rw`, `fs.state_rw` |
-| `gbx.rss` | `Applications/RssReader` | `R` | 512 KB | 8 KB | `RSSR` (`0x52535352`) | `/sd/sys/state/gbx.rss.bin` | `ui.surface`, `ui.input`, `sync.rss`, `fs.sd_rw`, `fs.state_rw` |
-| `gbx.ai` | `Applications/AiAssistant` | `A` | 768 KB | 12 KB | `AICH` (`0x41494348`) | `/sd/sys/state/gbx.ai.bin` | `ui.surface`, `ui.input`, `net.ai_gateway`, `fs.sd_rw`, `fs.state_rw` |
+| Slice | App ID | Directory | PSRAM Quota | Stack | Checkpoint Magic | Directory Scopes | Capabilities (`ServiceCapability.hpp`) |
+|---|---|---|---:|---:|---|---|---|
+| M4-01A | `gbx.launcher` | `Applications/Launcher` | 256 KB (`262144`) | 16 KB | `0x4C4E4348` (`LNCH`) | `/sd/sys/state` (RW) | `display.access`, `input.consume`, `app.intent_dispatch`, `ui.notification_post` |
+| M4-01A | `gbx.files` | `Applications/FileManager` | 384 KB (`393216`) | 16 KB | `0x464D4752` (`FMGR`) | `/sd` (RW) | `display.access`, `input.consume`, `clipboard.access` |
+| M4-01A | `gbx.shell` | `Applications/Shell` | 256 KB (`262144`) | 16 KB | `0x53484C4C` (`SHLL`) | `/sd` (RO), `/sd/sys/state` (RW) | `display.access`, `input.consume` |
+| M4-01A | `gbx.profiles` | `Applications/Profiles` | 128 KB (`131072`) | 16 KB | `0x50524F46` (`PROF`) | `/sd/sys/state` (RW) | `display.access`, `input.consume`, `power.profile_control` |
+| M4-01B | `gbx.mesh` | `Applications/MeshCommunicator` | 512 KB (`524288`) | 16 KB | `0x434D4247` (`CMBG`) | `/sd/mesh` (RW) | `display.access`, `input.consume`, `mesh.messaging`, `mesh.radio_admin`, `gnss.location`, `ui.notification_post` |
+| M4-01B | `gbx.telegram` | `Applications/TelegramCommunicator` | 512 KB (`524288`) | 16 KB | `0x47544C47` (`GTLG`) | `/sd/telegram` (RW) | `display.access`, `input.consume`, `net.client`, `ui.notification_post` |
+| M4-01C | `gbx.mail` | `Applications/MailClient` | 256 KB (`262144`) | 16 KB | `0x474D4C31` (`GML1`) | `/sd/mail` (RW) | `display.access`, `input.consume`, `net.client`, `ui.notification_post` |
+| M4-01C | `gbx.rss` | `Applications/RssReader` | 256 KB (`262144`) | 16 KB | `0x47525331` (`GRS1`) | `/sd/rss` (RW) | `display.access`, `input.consume`, `net.client` |
+| M4-01C | `gbx.ai` | `Applications/AiAssistant` | 384 KB (`393216`) | 16 KB | `0x47414931` (`GAI1`) | `/sd/ai` (RW) | `display.access`, `input.consume`, `net.client`, `wifi.control` |
 
-Total Wave 1 worst-case concurrent quota cap is bounded under 4.0 MB PSRAM (leaving > 4.0 MB PSRAM for display framebuffers, caches, and World1 daemon arenas).
+Total Wave 1 worst-case concurrent quota cap is `2944 KB` (~2.88 MB PSRAM, leaving > 5.1 MB PSRAM for display framebuffers, caches, and World1 daemon arenas).
 
 ---
 
@@ -69,10 +69,9 @@ All Wave 1 applications serialize non-secret resumable UI state through `gbx::fo
 ## 4. Layer 4 Isolation & Module Contracts
 
 - Unique namespaces avoid collision with legacy headers:
-  - `gbx::apps::launcher::LauncherModel`
-  - `gbx::apps::file_manager::FileBrowserModel`
-  - `gbx::apps::shell::ShellCommandRunner`
-  - `gbx::apps::profiles::ProfileSwitcherModel`
+  - `M4-01A`: `LauncherModel`, `FileBrowserModel`, `ShellCommandRunner`, `ProfileSwitcherModel`
+  - `M4-01B`: `MeshChatController`, `TelegramChatController`
+  - `M4-01C`: `MailInboxModel`, `RssFeedStore`, `AiSessionModel`
 - Strict include boundary: only `gbx/Foundation/*`, `gbx/Coroutines/*`, `gbx/Api/*`, and the app's own headers.
 - Freestanding C++20 subset: `-fno-exceptions -fno-rtti`, zero heap STL containers, zero host-only std headers.
 
@@ -86,5 +85,5 @@ All Wave 1 applications serialize non-secret resumable UI state through `gbx::fo
 | `FileBrowserModel` | Virtual roots (`/sd`, `/flash`, `/dev`, `/sys`, `/srv`), sort modes, breadcrumb formatting, traversal rejection (`..`, `\`, relative), read-only enforcement, select/copy/move/delete/mkdir state machine, checkpoint round-trip & corruption rejection |
 | `ShellCommandRunner` | All 12 built-ins (`help`, `ls`, `cd`, `pwd`, `cat`, `ps`, `free`, `uptime`, `profile`, `radio`, `clear`, `echo`), quoted tokenizer & unclosed-quote error, history ring buffer navigation, checkpoint round-trip & corruption rejection |
 | `ProfileSwitcherModel` | All 5 Nokia-style profiles (`Normal`, `Silent`, `Outdoor`, `Eco`, `Airplane`), radio/backlight/vibration/Wi-Fi burst policy flags, timed silent override expiration & manual cancel, overflow safety, checkpoint round-trip & corruption rejection |
-| Manifest JSONs | All 4 `manifest.json` files exist, valid JSON structure, minimal capability lists, PSRAM quota bounds |
+| Manifest JSONs | All 18 `Applications/*/manifest.json` files validated in `TestAppsCoreWave1A` against the canonical `snake_case` schema, exact `kCheckpointMagic` hex constants, and `ServiceCapability.hpp` slugs |
 | Style & Invariants | `clang-format --dry-run --Werror`, `check_invariants.py --strict`, `lint_embedded.py --strict`, ASan+UBSan standalone test binary exit 0 |

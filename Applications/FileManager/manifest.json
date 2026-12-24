@@ -1,20 +1,23 @@
 {
-  "appId": "gbx.files",
+  "app_id": "gbx.files",
+  "display_title_en": "Files",
+  "display_title_ru": "Файлы",
   "version": "1.0.0",
-  "entry": "FileBrowserModel",
-  "titleEn": "Files",
-  "titleRu": "Файлы",
+  "kind": "interactive_application",
   "category": "tools",
-  "shortcut": "F",
-  "psramQuotaBytes": 393216,
-  "stackBytes": 8192,
-  "checkpointMagic": "FMGR",
-  "checkpointPath": "/sd/sys/state/gbx.files.bin",
+  "psram_quota_bytes": 393216,
+  "main_thread_stack_bytes": 16384,
+  "checkpoint_supported": true,
+  "checkpoint_magic": "0x464D4752",
   "capabilities": [
-    "cap:ui.surface",
-    "cap:ui.input",
-    "cap:fs.sd_rw",
-    "cap:fs.flash_ro",
-    "cap:fs.state_rw"
+    "display.access",
+    "input.consume",
+    "clipboard.access"
+  ],
+  "directory_scopes": [
+    {
+      "path": "/sd",
+      "access": "read_write"
+    }
   ]
 }

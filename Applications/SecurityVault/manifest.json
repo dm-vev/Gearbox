@@ -8,7 +8,7 @@
   "psram_quota_bytes": 524288,
   "main_thread_stack_bytes": 16384,
   "checkpoint_supported": true,
-  "checkpoint_magic": "0x5641554C",
+  "checkpoint_magic": "0x564C5436",
   "capabilities": [
     "display.access",
     "input.consume",
@@ -17,6 +17,9 @@
     "security.totp_generate"
   ],
   "directory_scopes": [
-    { "path": "/sd/vault", "access": "read_write" }
+    {
+      "path": "/sd/vault",
+      "access": "read_write"
+    }
   ]
 }

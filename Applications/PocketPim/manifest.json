@@ -15,6 +15,9 @@
     "clipboard.access"
   ],
   "directory_scopes": [
-    { "path": "/sd/pim", "access": "read_write" }
+    {
+      "path": "/sd/pim",
+      "access": "read_write"
+    }
   ]
 }

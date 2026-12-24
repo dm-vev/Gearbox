@@ -5,6 +5,7 @@
 #include <span>
 #include <string_view>
 
+#include "gbx/Api/Application/ServiceCapability.hpp"
 #include "gbx/Applications/FileManager/FileBrowserModel.hpp"
 #include "gbx/Applications/Launcher/LauncherModel.hpp"
 #include "gbx/Applications/Profiles/ProfileSwitcherModel.hpp"
@@ -41,33 +42,102 @@ void Check(bool condition, const char* expr, int line) noexcept
     return rc == 0 && outLen > 0U && outLen < buffer.size();
 }
 
+struct ManifestSpec
+{
+    const char* path;
+    const char* appId;
+    const char* checkpointMagic;
+};
+
+void ValidateCapabilities(std::string_view text) noexcept
+{
+    const std::size_t keyPos = text.find("\"capabilities\"");
+    CHECK(keyPos != std::string_view::npos);
+    const std::size_t openBracket =
+        (keyPos != std::string_view::npos) ? text.find('[', keyPos) : std::string_view::npos;
+    const std::size_t closeBracket = (openBracket != std::string_view::npos)
+                                         ? text.find(']', openBracket)
+                                         : std::string_view::npos;
+    CHECK(openBracket != std::string_view::npos && closeBracket != std::string_view::npos);
+    if (openBracket == std::string_view::npos || closeBracket == std::string_view::npos)
+    {
+        return;
+    }
+    const std::string_view section = text.substr(openBracket + 1U, closeBracket - openBracket - 1U);
+    std::size_t pos = 0U;
+    std::size_t count = 0U;
+    while (pos < section.size())
+    {
+        const std::size_t q1 = section.find('"', pos);
+        if (q1 == std::string_view::npos)
+        {
+            break;
+        }
+        const std::size_t q2 = section.find('"', q1 + 1U);
+        CHECK(q2 != std::string_view::npos);
+        if (q2 == std::string_view::npos)
+        {
+            break;
+        }
+        const std::string_view slug = section.substr(q1 + 1U, q2 - q1 - 1U);
+        CHECK(gbx::api::application::parse_service_capability(slug).has_value());
+        ++count;
+        pos = q2 + 1U;
+    }
+    CHECK(count > 0U);
+}
+
+void ValidateManifest(const ManifestSpec& spec, std::span<char> buf) noexcept
+{
+    std::size_t len = 0U;
+    CHECK(ReadFileSnippet(spec.path, buf, len));
+    const std::string_view text{buf.data(), len};
+    CHECK(text.starts_with("{"));
+    CHECK(text.find("\"app_id\"") != std::string_view::npos);
+    CHECK(text.find(spec.appId) != std::string_view::npos);
+    CHECK(text.find("\"display_title_en\"") != std::string_view::npos);
+    CHECK(text.find("\"display_title_ru\"") != std::string_view::npos);
+    CHECK(text.find("\"version\"") != std::string_view::npos);
+    CHECK(text.find("\"kind\"") != std::string_view::npos);
+    CHECK(text.find("\"category\"") != std::string_view::npos);
+    CHECK(text.find("\"psram_quota_bytes\"") != std::string_view::npos);
+    CHECK(text.find("\"main_thread_stack_bytes\"") != std::string_view::npos);
+    CHECK(text.find("\"checkpoint_supported\"") != std::string_view::npos);
+    CHECK(text.find("\"checkpoint_magic\"") != std::string_view::npos);
+    CHECK(text.find(spec.checkpointMagic) != std::string_view::npos);
+    CHECK(text.find("\"directory_scopes\"") != std::string_view::npos);
+    CHECK(text.find("cap:kernel") == std::string_view::npos);
+    CHECK(text.find("\"psramQuotaBytes\"") == std::string_view::npos);
+    CHECK(text.find("\"storage_scopes\"") == std::string_view::npos);
+    ValidateCapabilities(text);
+}
+
 void TestManifests() noexcept
 {
-    constexpr std::array<const char*, 4U> kManifests = {
-        "Applications/Launcher/manifest.json",
-        "Applications/FileManager/manifest.json",
-        "Applications/Shell/manifest.json",
-        "Applications/Profiles/manifest.json",
-    };
-    constexpr std::array<const char*, 4U> kIds = {
-        "\"gbx.launcher\"",
-        "\"gbx.files\"",
-        "\"gbx.shell\"",
-        "\"gbx.profiles\"",
-    };
+    constexpr std::array<ManifestSpec, 18U> kManifests = {{
+        {"Applications/AiAssistant/manifest.json", "\"gbx.ai\"", "\"0x47414931\""},
+        {"Applications/BookReader/manifest.json", "\"gbx.book_reader\"", "\"0x424F4F4B\""},
+        {"Applications/Emulators/manifest.json", "\"gbx.emulators\"", "\"0x43485038\""},
+        {"Applications/FileManager/manifest.json", "\"gbx.files\"", "\"0x464D4752\""},
+        {"Applications/Launcher/manifest.json", "\"gbx.launcher\"", "\"0x4C4E4348\""},
+        {"Applications/MailClient/manifest.json", "\"gbx.mail\"", "\"0x474D4C31\""},
+        {"Applications/MediaPlayer/manifest.json", "\"gbx.media_player\"", "\"0x4D444B36\""},
+        {"Applications/MeshCommunicator/manifest.json", "\"gbx.mesh\"", "\"0x434D4247\""},
+        {"Applications/NativeGames/manifest.json", "\"gbx.native_games\"", "\"0x47414D45\""},
+        {"Applications/OfflineMaps/manifest.json", "\"gbx.offline_maps\"", "\"0x4D415053\""},
+        {"Applications/PocketPim/manifest.json", "\"gbx.pocket_pim\"", "\"0x50494D31\""},
+        {"Applications/Profiles/manifest.json", "\"gbx.profiles\"", "\"0x50524F46\""},
+        {"Applications/Roguelike/manifest.json", "\"gbx.roguelike\"", "\"0x524F4755\""},
+        {"Applications/RssReader/manifest.json", "\"gbx.rss\"", "\"0x47525331\""},
+        {"Applications/SecurityVault/manifest.json", "\"gbx.security_vault\"", "\"0x564C5436\""},
+        {"Applications/Shell/manifest.json", "\"gbx.shell\"", "\"0x53484C4C\""},
+        {"Applications/TelegramCommunicator/manifest.json", "\"gbx.telegram\"", "\"0x47544C47\""},
+        {"Applications/Terminal/manifest.json", "\"gbx.terminal\"", "\"0x5445524D\""},
+    }};
     std::array<char, 2048U> buf{};
-    for (std::size_t i = 0U; i < kManifests.size(); ++i)
+    for (const auto& spec : kManifests)
     {
-        std::size_t len = 0U;
-        CHECK(ReadFileSnippet(kManifests[i], buf, len));
-        const std::string_view text{buf.data(), len};
-        CHECK(text.starts_with("{"));
-        CHECK(text.find(kIds[i]) != std::string_view::npos);
-        CHECK(text.find("\"psramQuotaBytes\"") != std::string_view::npos);
-        CHECK(text.find("\"capabilities\"") != std::string_view::npos);
-        CHECK(text.find("\"checkpointMagic\"") != std::string_view::npos);
-        CHECK(text.find("\"checkpointPath\"") != std::string_view::npos);
-        CHECK(text.find("cap:kernel") == std::string_view::npos);
+        ValidateManifest(spec, buf);
     }
 }
 

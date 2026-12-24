@@ -1,24 +1,23 @@
 {
-  "id": "gbx.rss",
-  "title_en": "RSS Reader",
-  "title_ru": "Лента RSS",
+  "app_id": "gbx.rss",
+  "display_title_en": "RSS Reader",
+  "display_title_ru": "Лента RSS",
   "version": "1.0.0",
   "kind": "interactive_application",
   "category": "personal_information",
-  "shortcut_key": "R",
-  "entry_binary": "rss.gbx",
   "psram_quota_bytes": 262144,
+  "main_thread_stack_bytes": 16384,
   "checkpoint_supported": true,
-  "prefer_flash_xip": false,
+  "checkpoint_magic": "0x47525331",
   "capabilities": [
     "display.access",
     "input.consume",
     "net.client"
   ],
-  "storage_scopes": [
+  "directory_scopes": [
     {
-      "directory": "sd:/rss",
-      "access": "rw"
+      "path": "/sd/rss",
+      "access": "read_write"
     }
   ]
 }

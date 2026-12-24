@@ -8,7 +8,7 @@
   "psram_quota_bytes": 524288,
   "main_thread_stack_bytes": 16384,
   "checkpoint_supported": true,
-  "checkpoint_magic": "0x4D454441",
+  "checkpoint_magic": "0x4D444B36",
   "capabilities": [
     "display.access",
     "input.consume",
@@ -16,7 +16,13 @@
     "audio.capture"
   ],
   "directory_scopes": [
-    { "path": "/sd/music", "access": "read_only" },
-    { "path": "/sd/recordings", "access": "read_write" }
+    {
+      "path": "/sd/music",
+      "access": "read_only"
+    },
+    {
+      "path": "/sd/recordings",
+      "access": "read_write"
+    }
   ]
 }
