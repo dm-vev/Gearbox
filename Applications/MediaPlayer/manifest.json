@@ -1,0 +1,22 @@
+{
+  "app_id": "gbx.media_player",
+  "display_title_en": "Media Player",
+  "display_title_ru": "Медиаплеер",
+  "version": "1.0.0",
+  "kind": "interactive_application",
+  "category": "media",
+  "psram_quota_bytes": 524288,
+  "main_thread_stack_bytes": 16384,
+  "checkpoint_supported": true,
+  "checkpoint_magic": "0x4D454441",
+  "capabilities": [
+    "display.access",
+    "input.consume",
+    "audio.playback",
+    "audio.capture"
+  ],
+  "directory_scopes": [
+    { "path": "/sd/music", "access": "read_only" },
+    { "path": "/sd/recordings", "access": "read_write" }
+  ]
+}

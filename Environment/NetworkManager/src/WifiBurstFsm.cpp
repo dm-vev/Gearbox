@@ -209,8 +209,10 @@ foundation::Status WifiBurstFsm::Tick(std::uint64_t nowMs) noexcept
         StartScanning(nowMs);
         return foundation::Status::ok();
     }
-    const std::uint64_t stateElapsed = (nowMs >= m_stateEnteredMs) ? (nowMs - m_stateEnteredMs) : 0ULL;
-    const std::uint64_t sleepElapsed = (nowMs >= m_sleepEnteredMs) ? (nowMs - m_sleepEnteredMs) : 0ULL;
+    const std::uint64_t stateElapsed =
+        (nowMs >= m_stateEnteredMs) ? (nowMs - m_stateEnteredMs) : 0ULL;
+    const std::uint64_t sleepElapsed =
+        (nowMs >= m_sleepEnteredMs) ? (nowMs - m_sleepEnteredMs) : 0ULL;
     if (m_state == WifiBurstState::Scanning && stateElapsed >= m_config.scanTimeoutMs)
     {
         ++m_metrics.scanTimeouts;

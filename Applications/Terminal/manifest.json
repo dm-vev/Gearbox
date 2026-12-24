@@ -1,0 +1,21 @@
+{
+  "app_id": "gbx.terminal",
+  "display_title_en": "Terminal",
+  "display_title_ru": "Терминал",
+  "version": "1.0.0",
+  "kind": "interactive_application",
+  "category": "developer_tools",
+  "psram_quota_bytes": 524288,
+  "main_thread_stack_bytes": 16384,
+  "checkpoint_supported": true,
+  "checkpoint_magic": "0x5445524D",
+  "capabilities": [
+    "display.access",
+    "input.consume",
+    "clipboard.access",
+    "net.client",
+    "serial.hardware",
+    "security.ssh_sign"
+  ],
+  "directory_scopes": []
+}

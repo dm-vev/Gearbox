@@ -1,0 +1,20 @@
+{
+  "app_id": "gbx.pocket_pim",
+  "display_title_en": "Pocket PIM",
+  "display_title_ru": "Органайзер",
+  "version": "1.0.0",
+  "kind": "interactive_application",
+  "category": "personal_information",
+  "psram_quota_bytes": 524288,
+  "main_thread_stack_bytes": 16384,
+  "checkpoint_supported": true,
+  "checkpoint_magic": "0x50494D31",
+  "capabilities": [
+    "display.access",
+    "input.consume",
+    "clipboard.access"
+  ],
+  "directory_scopes": [
+    { "path": "/sd/pim", "access": "read_write" }
+  ]
+}

@@ -1,0 +1,237 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string_view>
+
+#include "gbx/Foundation/Expected.hpp"
+#include "gbx/Foundation/StaticString.hpp"
+#include "gbx/Foundation/Status.hpp"
+
+namespace gbx::apps::pocket_pim
+{
+
+struct Contact
+{
+    std::uint32_t id{0U};
+    foundation::StaticString<31U> name{};
+    foundation::StaticString<31U> handle{};
+    foundation::StaticString<23U> phone{};
+};
+
+struct Note
+{
+    std::uint32_t id{0U};
+    foundation::StaticString<31U> title{};
+    foundation::StaticString<191U> body{};
+    std::uint32_t updatedDayKey{0U};
+};
+
+struct TaskItem
+{
+    std::uint32_t id{0U};
+    foundation::StaticString<47U> title{};
+    std::uint8_t priority{2U};
+    std::uint32_t dueDayKey{0U};
+    bool completed{false};
+};
+
+struct CalendarEvent
+{
+    std::uint32_t id{0U};
+    std::uint32_t dayKey{0U};
+    std::uint16_t startMinute{0U};
+    std::uint16_t durationMinutes{30U};
+    foundation::StaticString<39U> title{};
+};
+
+enum class SearchItemKind : std::uint8_t
+{
+    Contact = 0U,
+    Note = 1U,
+    Task = 2U,
+    Event = 3U,
+};
+
+struct SearchHit
+{
+    SearchItemKind kind{SearchItemKind::Contact};
+    std::uint32_t id{0U};
+};
+
+// Zero-heap Pocket PC PIM store: contacts, Markdown notes, tasks, calendar events,
+// case-insensitive AsciiText search, and CRC-32 checkpoint persistence.
+class PimNotebookModel
+{
+public:
+    static constexpr std::uint32_t kCheckpointMagic = 0x50494D31U;
+    static constexpr std::uint32_t kSchemaVersion = 1U;
+    static constexpr std::size_t kMaxContacts = 24U;
+    static constexpr std::size_t kMaxNotes = 16U;
+    static constexpr std::size_t kMaxTasks = 24U;
+    static constexpr std::size_t kMaxEvents = 24U;
+
+    PimNotebookModel() noexcept = default;
+
+    [[nodiscard]] foundation::Expected<std::uint32_t>
+    AddContact(std::string_view name, std::string_view handle, std::string_view phone) noexcept;
+    [[nodiscard]] foundation::Status DeleteContact(std::uint32_t id) noexcept
+    {
+        return EraseById(m_contacts, m_contactCount, id);
+    }
+    [[nodiscard]] std::size_t GetContactCount() const noexcept { return m_contactCount; }
+    [[nodiscard]] foundation::Expected<Contact> GetContactAt(std::size_t i) const noexcept
+    {
+        return i < m_contactCount
+                   ? foundation::Expected<Contact>{m_contacts[i]}
+                   : foundation::unexpected(foundation::Status{foundation::StatusCode::OutOfRange});
+    }
+
+    [[nodiscard]] foundation::Expected<std::uint32_t>
+    AddNote(std::string_view title, std::string_view body, std::uint32_t dayKey) noexcept;
+    [[nodiscard]] foundation::Status UpdateNote(std::uint32_t id, std::string_view title,
+                                                std::string_view body,
+                                                std::uint32_t dayKey) noexcept
+    {
+        if (title.empty())
+        {
+            return foundation::Status{foundation::StatusCode::InvalidArgument};
+        }
+        for (std::size_t i = 0U; i < m_noteCount; ++i)
+        {
+            if (m_notes[i].id == id)
+            {
+                (void)m_notes[i].title.assign(title);
+                (void)m_notes[i].body.assign(body);
+                m_notes[i].updatedDayKey = dayKey;
+                return foundation::Status::ok();
+            }
+        }
+        return foundation::Status{foundation::StatusCode::NotFound};
+    }
+    [[nodiscard]] foundation::Status DeleteNote(std::uint32_t id) noexcept
+    {
+        return EraseById(m_notes, m_noteCount, id);
+    }
+    [[nodiscard]] std::size_t GetNoteCount() const noexcept { return m_noteCount; }
+    [[nodiscard]] foundation::Expected<Note> GetNoteAt(std::size_t i) const noexcept
+    {
+        return i < m_noteCount
+                   ? foundation::Expected<Note>{m_notes[i]}
+                   : foundation::unexpected(foundation::Status{foundation::StatusCode::OutOfRange});
+    }
+
+    [[nodiscard]] foundation::Expected<std::uint32_t>
+    AddTask(std::string_view title, std::uint8_t priority, std::uint32_t dueDayKey) noexcept;
+    [[nodiscard]] foundation::Status SetTaskCompleted(std::uint32_t id, bool completed) noexcept
+    {
+        for (std::size_t i = 0U; i < m_taskCount; ++i)
+        {
+            if (m_tasks[i].id == id)
+            {
+                m_tasks[i].completed = completed;
+                return foundation::Status::ok();
+            }
+        }
+        return foundation::Status{foundation::StatusCode::NotFound};
+    }
+    [[nodiscard]] foundation::Status DeleteTask(std::uint32_t id) noexcept
+    {
+        return EraseById(m_tasks, m_taskCount, id);
+    }
+    void SortTasksByPriority() noexcept
+    {
+        std::sort(m_tasks.begin(), m_tasks.begin() + static_cast<std::ptrdiff_t>(m_taskCount),
+                  [](const TaskItem& a, const TaskItem& b)
+                  {
+                      if (a.completed != b.completed)
+                      {
+                          return !a.completed;
+                      }
+                      if (a.priority != b.priority)
+                      {
+                          return a.priority < b.priority;
+                      }
+                      return a.dueDayKey != b.dueDayKey ? a.dueDayKey < b.dueDayKey : a.id < b.id;
+                  });
+    }
+    [[nodiscard]] std::size_t GetTaskCount() const noexcept { return m_taskCount; }
+    [[nodiscard]] foundation::Expected<TaskItem> GetTaskAt(std::size_t i) const noexcept
+    {
+        return i < m_taskCount
+                   ? foundation::Expected<TaskItem>{m_tasks[i]}
+                   : foundation::unexpected(foundation::Status{foundation::StatusCode::OutOfRange});
+    }
+
+    [[nodiscard]] foundation::Expected<std::uint32_t> AddEvent(std::uint32_t dayKey,
+                                                               std::uint16_t startMinute,
+                                                               std::uint16_t durationMinutes,
+                                                               std::string_view title) noexcept;
+    [[nodiscard]] foundation::Status DeleteEvent(std::uint32_t id) noexcept
+    {
+        return EraseById(m_events, m_eventCount, id);
+    }
+    [[nodiscard]] std::size_t QueryEventsForDay(std::uint32_t dayKey,
+                                                std::span<std::size_t> out) const noexcept
+    {
+        std::size_t count = 0U;
+        for (std::size_t i = 0U; i < m_eventCount && count < out.size(); ++i)
+        {
+            if (m_events[i].dayKey == dayKey)
+            {
+                out[count++] = i;
+            }
+        }
+        return count;
+    }
+    [[nodiscard]] std::size_t GetEventCount() const noexcept { return m_eventCount; }
+    [[nodiscard]] foundation::Expected<CalendarEvent> GetEventAt(std::size_t i) const noexcept
+    {
+        return i < m_eventCount
+                   ? foundation::Expected<CalendarEvent>{m_events[i]}
+                   : foundation::unexpected(foundation::Status{foundation::StatusCode::OutOfRange});
+    }
+
+    [[nodiscard]] std::size_t SearchAll(std::string_view query,
+                                        std::span<SearchHit> outHits) const noexcept;
+
+    [[nodiscard]] foundation::Expected<std::size_t>
+    SaveCheckpoint(std::span<std::uint8_t> destination) const noexcept;
+    [[nodiscard]] foundation::Status
+    RestoreCheckpoint(std::span<const std::uint8_t> envelope) noexcept;
+
+private:
+    template <typename T, std::size_t N>
+    [[nodiscard]] static foundation::Status EraseById(std::array<T, N>& arr, std::size_t& count,
+                                                      std::uint32_t id) noexcept
+    {
+        for (std::size_t i = 0U; i < count; ++i)
+        {
+            if (arr[i].id == id)
+            {
+                for (std::size_t j = i + 1U; j < count; ++j)
+                {
+                    arr[j - 1U] = arr[j];
+                }
+                arr[--count] = T{};
+                return foundation::Status::ok();
+            }
+        }
+        return foundation::Status{foundation::StatusCode::NotFound};
+    }
+
+    std::array<Contact, kMaxContacts> m_contacts{};
+    std::size_t m_contactCount{0U};
+    std::array<Note, kMaxNotes> m_notes{};
+    std::size_t m_noteCount{0U};
+    std::array<TaskItem, kMaxTasks> m_tasks{};
+    std::size_t m_taskCount{0U};
+    std::array<CalendarEvent, kMaxEvents> m_events{};
+    std::size_t m_eventCount{0U};
+    std::uint32_t m_nextId{1U};
+};
+
+} // namespace gbx::apps::pocket_pim

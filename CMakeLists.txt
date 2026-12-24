@@ -568,14 +568,49 @@ target_link_libraries(GbxEnvironment PUBLIC
 # Layer 4 — World1 Applications (Applications/*)
 # Strict visibility: links ONLY Api/* + Foundation + Coroutines
 # ---------------------------------------------------------------------------
-add_library(GbxApplications INTERFACE)
-target_include_directories(GbxApplications INTERFACE
+add_library(GbxApplications STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/AiAssistant/src/AiSessionModel.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/BookReader/src/BookReaderEngine.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Emulators/src/Chip8Vm.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/FileManager/src/FileBrowserModel.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Launcher/src/LauncherModel.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/MailClient/src/MailInboxModel.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/MediaPlayer/src/MediaDeckModel.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/MeshCommunicator/src/MeshChatController.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/NativeGames/src/ArcadeGameEngine.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/OfflineMaps/src/MapTileViewer.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/PocketPim/src/PimNotebookModel.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Profiles/src/ProfileSwitcherModel.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Roguelike/src/DungeonEngine.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/RssReader/src/RssFeedStore.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/SecurityVault/src/TotpVaultCodec.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/SecurityVault/src/TotpVaultModel.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Shell/src/ShellCommandRunner.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/TelegramCommunicator/src/TelegramChatCodec.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/TelegramCommunicator/src/TelegramChatController.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Terminal/src/Vt100TerminalCore.cpp"
+)
+target_include_directories(GbxApplications PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/AiAssistant/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/BookReader/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Emulators/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/FileManager/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Launcher/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/MailClient/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/MediaPlayer/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/MeshCommunicator/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/NativeGames/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/OfflineMaps/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/PocketPim/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Profiles/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Roguelike/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/RssReader/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/SecurityVault/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Shell/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/TelegramCommunicator/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Terminal/include"
 )
-target_link_libraries(GbxApplications INTERFACE
+target_link_libraries(GbxApplications PUBLIC
   GbxFoundation
   GbxCoroutines
   ${GBX_ALL_API_TARGETS}
@@ -719,6 +754,32 @@ if(GEARBOX_TARGET STREQUAL "host")
   add_executable(TestPlatformAuxServices "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestPlatformAuxServices.cpp")
   target_link_libraries(TestPlatformAuxServices PRIVATE GbxEnvironment GbxFoundation)
   add_test(NAME TestPlatformAuxServices COMMAND TestPlatformAuxServices)
+
+  add_executable(TestAppsCoreWave1A "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestAppsCoreWave1A.cpp")
+  target_link_libraries(TestAppsCoreWave1A PRIVATE GbxApplications GbxHostSystemRuntime)
+  add_test(NAME TestAppsCoreWave1A COMMAND TestAppsCoreWave1A)
+  set_tests_properties(TestAppsCoreWave1A PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  set_tests_properties(TestAppsCoreWave1A PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+  add_executable(TestAppsMessengersWave1B "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestAppsMessengersWave1B.cpp")
+  target_link_libraries(TestAppsMessengersWave1B PRIVATE GbxApplications GbxHostSystemRuntime)
+  add_test(NAME TestAppsMessengersWave1B COMMAND TestAppsMessengersWave1B)
+
+  add_executable(TestAppsInfoAiWave1C "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestAppsInfoAiWave1C.cpp")
+  target_link_libraries(TestAppsInfoAiWave1C PRIVATE GbxApplications GbxHostSystemRuntime)
+  add_test(NAME TestAppsInfoAiWave1C COMMAND TestAppsInfoAiWave1C)
+
+  add_executable(TestAppsPocketWave2A "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestAppsPocketWave2A.cpp")
+  target_link_libraries(TestAppsPocketWave2A PRIVATE GbxApplications GbxHostSystemRuntime)
+  add_test(NAME TestAppsPocketWave2A COMMAND TestAppsPocketWave2A)
+
+  add_executable(TestAppsVaultMediaWave2B "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestAppsVaultMediaWave2B.cpp")
+  target_link_libraries(TestAppsVaultMediaWave2B PRIVATE GbxApplications GbxHostSystemRuntime)
+  add_test(NAME TestAppsVaultMediaWave2B COMMAND TestAppsVaultMediaWave2B)
+
+  add_executable(TestAppsGamesWave2C "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestAppsGamesWave2C.cpp")
+  target_link_libraries(TestAppsGamesWave2C PRIVATE GbxApplications GbxHostSystemRuntime)
+  add_test(NAME TestAppsGamesWave2C COMMAND TestAppsGamesWave2C)
 
   add_test(NAME SimulatorHeadlessSmoke COMMAND gbx_sim --headless --smoke-test)
 endif()

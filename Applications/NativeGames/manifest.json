@@ -1,0 +1,19 @@
+{
+  "app_id": "gbx.native_games",
+  "display_title_en": "Native Games",
+  "display_title_ru": "Игры",
+  "version": "1.0.0",
+  "kind": "interactive_application",
+  "category": "games",
+  "psram_quota_bytes": 262144,
+  "main_thread_stack_bytes": 12288,
+  "checkpoint_supported": true,
+  "checkpoint_magic": "0x47414D45",
+  "capabilities": [
+    "display.access",
+    "input.consume"
+  ],
+  "directory_scopes": [
+    { "path": "/sd/saves/games", "access": "read_write" }
+  ]
+}
