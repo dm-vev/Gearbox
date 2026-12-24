@@ -166,11 +166,17 @@ target_link_libraries(GbxDevicesInterfaces INTERFACE
   GbxKernelArchitecture
 )
 
-add_library(GbxDeviceHostSimulator INTERFACE)
-target_include_directories(GbxDeviceHostSimulator INTERFACE
+add_library(GbxDeviceHostSimulator STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Devices/HostSimulatorDevice/src/VirtualDisplayDevice.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Devices/HostSimulatorDevice/src/VirtualKeyboardDevice.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Devices/HostSimulatorDevice/src/VirtualTrackballDevice.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Devices/HostSimulatorDevice/src/VirtualTouchDevice.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Devices/HostSimulatorDevice/src/VirtualSdStorageDevice.cpp"
+)
+target_include_directories(GbxDeviceHostSimulator PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Devices/HostSimulatorDevice/include"
 )
-target_link_libraries(GbxDeviceHostSimulator INTERFACE
+target_link_libraries(GbxDeviceHostSimulator PUBLIC
   GbxDevicesInterfaces
   GbxHardwareRealizations
 )
@@ -496,12 +502,15 @@ if(GEARBOX_TARGET STREQUAL "host")
 
   add_executable(gbx_sim
     "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/SimulatorMain.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostDirectoryBlockBackend.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/PpmFrameExporter.cpp"
   )
   target_include_directories(gbx_sim PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/include"
   )
   target_link_libraries(gbx_sim PRIVATE
     GbxMemoryManagement
+    GbxDeviceHostSimulator
     GbxApiGraphics
     GbxApiInput
     GbxApiUserInterface
@@ -557,6 +566,17 @@ if(GEARBOX_TARGET STREQUAL "host")
   add_executable(TestApiLayers "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestApiLayers.cpp")
   target_link_libraries(TestApiLayers PRIVATE GbxEnvironment GbxApplications GbxHostSystemRuntime)
   add_test(NAME TestApiLayers COMMAND TestApiLayers)
+
+  add_executable(TestHostSimulator
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestHostSimulator.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostDirectoryBlockBackend.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/PpmFrameExporter.cpp"
+  )
+  target_include_directories(TestHostSimulator PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/include"
+  )
+  target_link_libraries(TestHostSimulator PRIVATE GbxFoundation GbxHardwareAbstract GbxDeviceHostSimulator)
+  add_test(NAME TestHostSimulator COMMAND TestHostSimulator)
 
   add_test(NAME SimulatorHeadlessSmoke COMMAND gbx_sim --headless --smoke-test)
 endif()
