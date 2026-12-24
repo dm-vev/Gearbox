@@ -78,6 +78,11 @@ endif()
 # ---------------------------------------------------------------------------
 add_library(GbxFoundation STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/Foundation/src/PlatformFoundationRuntime.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/Foundation/src/Crc32.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/Foundation/src/BinaryWriter.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/Foundation/src/BinaryReader.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/Foundation/src/AsciiText.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/Foundation/src/CheckpointEnvelope.cpp"
 )
 target_include_directories(GbxFoundation PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/Foundation/include"
@@ -536,6 +541,10 @@ if(GEARBOX_TARGET STREQUAL "host")
   add_executable(TestFoundationCore "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestFoundationCore.cpp")
   target_link_libraries(TestFoundationCore PRIVATE GbxFoundation)
   add_test(NAME TestFoundationCore COMMAND TestFoundationCore)
+
+  add_executable(TestFoundationCodec "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestFoundationCodec.cpp")
+  target_link_libraries(TestFoundationCodec PRIVATE GbxFoundation)
+  add_test(NAME TestFoundationCodec COMMAND TestFoundationCodec)
 
   add_executable(TestCoroutinesMemory "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestCoroutinesMemory.cpp")
   target_link_libraries(TestCoroutinesMemory PRIVATE GbxCoroutines GbxMemoryManagement)
