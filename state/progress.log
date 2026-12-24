@@ -5,3 +5,23 @@
 [2026-12-13 19:08] ROLE=codex-ui FEATURE=DESIGN_SYSTEM COMMIT=pending STATUS=delivered :: Codex (gpt-6.3-astra) produced design/DESIGN_SYSTEM.md (RGB565 palette, Cyrillic bitmap fonts, 320x240 grid) and self-contained interactive gallery design/mockups.html (13 screens).
 [2026-12-19 19:10] ROLE=harness-init FEATURE=HARNESS COMMIT=pending STATUS=ready :: Installed Anthropic + Google distributed agentic harness (AGENTS.md, CLAUDE.md, state/feature_list.json, .agents/skills/*, .agents/hooks.json, scripts/init.sh, verify.sh, check_invariants.py, worktree.sh). Next unblocked feature: M0-01.
 [2026-12-20 14:52] ROLE=architect+implementer+evaluator FEATURE=M0-01,M0-02 COMMIT=initial STATUS=verified :: Completed strict 4-layer PascalCase architecture (Layer 1: Libraries/Bootloader/Hardware/Devices/Kernel/Kernel-Abi; Layer 2: 15 deep C++20 Api/* libraries [239 single-concept headers]; Layer 3: 14 Environment/* daemons; Layer 4: 4 starter Applications/*), CMake+Ninja dual-target build, Host Simulator gbx_sim, and 5/5 ASan+UBSan CTest suites (431 C/C++ files, 0 *And* identifiers, 4/4 Principal Critics consensus + independent gearbox-evaluator PASS). Next unblocked features: M0-03, M0-04, M1-01, M3-03.
+
+---
+## 2026-12-24 — Waves A, B, C + Strict Lint Gate + Independent Evaluator (`c028954`)
+- Commits `e5ddad2..c028954` (20 atomic commits) completed clean modular implementations across:
+  - `M0-03` (Simulator), `M0-04` (Bootloader/Recovery/Fastboot), `M1-01` (Memory/TLSF), `M1-02` (Scheduler/Coroutines), `M1-03` (IPC/VFS), `M1-04` (HAL controllers/board profiles), `M2-01` (ELF loader/MMU XIP/WorldCallGate), `M2-02` (UI Kit/Compositor/IME), `M3-01` (Crypto/Keymaster/RadioOsiShim/Net codecs/WifiBurstFsm), `M3-02` (MeshCore/Meshtastic `meshd`), `M3-03` (CompanionBridge framing/outbox/syncd/Python interop), `M4-01` (9 Wave 1 `.gbx` apps), `M4-02` (9 Wave 2 `.gbx` apps).
+- Full `./scripts/verify.sh --strict` exited `0`:
+  - `INVARIANTS OK (698 C/C++ files scanned, strict=True)`
+  - `HEADER_COMPILE_OK: cpp_headers=545 c_abi_headers=41`
+  - Host ASan+UBSan CTest: **25/25 PASSED** (`0.28s`), `gbx_sim: OK (pixels=76800, crc32=0xdcfa9ec3)`
+  - `LINT_EMBEDDED OK (0 issues across 698 files, strict=True)`
+  - `clang-format: OK (268 files)`, `clang-tidy: OK (128 files)`, `cppcheck: OK (125 files)`
+  - ESP32-S3 cross-compile & image size assertions: PASS (`stage2` 12912 B, `recovery` 100800 B, `kernel_stub` 75824 B, `boot_meta` 65536 B).
+- Independent Evaluator (`ec318fed`, Gemini Helium High) Verdict:
+  - **PASS (8/13 -> `verified`/`true`, total 10/15):** `M0-03`, `M1-01`, `M1-02`, `M1-03`, `M1-04`, `M2-01`, `M2-02`, `M3-02`.
+  - **Conditional PASS (`in_progress`/`false`):** `M4-01` (normalize 3 `manifest.json` schemas, remove duplicate `CMakeLists.txt:768`, update `plans/M4-01-spec.md` status).
+  - **FAIL strict AC (`in_progress`/`false`):**
+    - `M0-04`: 18 `Bootloader/**/*.cpp` + `TestBootloaderRecovery.cpp` are not wired into `CMakeLists.txt`/CTest/`build-esp32s3/build.ninja` (stale pre-built bins); 10 `Bootloader/` files exceed 350/450 line cap under `is_bootloader` exemption.
+    - `M3-01`: live ESP32-S3 `wifi_osi_funcs_t`/lwIP/TLS 1.3 handshake glue and hardware AES/SHA/TRNG backends pending.
+    - `M3-03`: live TLS 1.3 server, MTProto gateway, 320x240 image transcoder, AI proxy, and incremental encrypted backup in `gearbox_bridge.py` pending.
+    - `M4-02`: `Applications/Emulators/` has `Chip8Vm` only; GB, NES, and Z-machine emulators pending.

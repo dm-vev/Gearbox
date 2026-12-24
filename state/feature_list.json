@@ -30,7 +30,9 @@
       "milestone": "M0",
       "title": "Frozen 4-Layer Contracts (Kernel/Abi, Libraries, Hardware, Devices, Bootloader, Kernel, Api, Environment, Applications, Simulator, CompanionBridge, Tests)",
       "owner_module": "Libraries/, Hardware/, Devices/, Bootloader/, Kernel/, Api/, Environment/, Applications/, Simulator/, CompanionBridge/, Tests/",
-      "depends_on": ["M0-01"],
+      "depends_on": [
+        "M0-01"
+      ],
       "status": "verified",
       "passes": true,
       "spec_path": "plans/M0-02-spec.md",
@@ -47,24 +49,28 @@
       "milestone": "M0",
       "title": "Linux Host Simulator Skeleton (SDL2 320x240 + Virtual Input + Virtual SD)",
       "owner_module": "sim",
-      "depends_on": ["M0-02"],
-      "status": "pending",
-      "passes": false,
+      "depends_on": [
+        "M0-02"
+      ],
+      "status": "verified",
+      "passes": true,
       "spec_path": "plans/M0-03-spec.md",
       "acceptance_criteria": [
         "Implements hal/include/ display (RGB565 partial refresh), input queue, and host-directory virtual SD",
         "Supports headless mode for automated CI/CTest verification without X11/Wayland"
       ],
       "verification_cmd": "./scripts/verify.sh --strict",
-      "verified_by": null
+      "verified_by": "gearbox-evaluator (Gemini Helium High, ec318fed, 2026-12-24 @ c028954)"
     },
     {
       "id": "M0-04",
       "milestone": "M0",
       "title": "ESP32-S3 2nd-Stage Bootloader, Linker Scripts & Dual-Core Bring-Up",
       "owner_module": "bootloader",
-      "depends_on": ["M0-02"],
-      "status": "pending",
+      "depends_on": [
+        "M0-02"
+      ],
+      "status": "in_progress",
       "passes": false,
       "spec_path": "plans/M0-04-spec.md",
       "acceptance_criteria": [
@@ -80,9 +86,11 @@
       "milestone": "M1",
       "title": "Kernel Memory Allocators (SRAM Slab Pools + Per-App PSRAM TLSF Arenas)",
       "owner_module": "kernel",
-      "depends_on": ["M0-02"],
-      "status": "pending",
-      "passes": false,
+      "depends_on": [
+        "M0-02"
+      ],
+      "status": "verified",
+      "passes": true,
       "spec_path": "plans/M1-01-spec.md",
       "acceptance_criteria": [
         "Zero-fragmentation static slab allocator for World0 SRAM",
@@ -90,16 +98,18 @@
         "Unit + fuzz tests passing under ASan/UBSan on Host"
       ],
       "verification_cmd": "./scripts/verify.sh --strict",
-      "verified_by": null
+      "verified_by": "gearbox-evaluator (Gemini Helium High, ec318fed, 2026-12-24 @ c028954)"
     },
     {
       "id": "M1-02",
       "milestone": "M1",
       "title": "Asymmetric Preemptive Tickless Scheduler (Core 0 / Core 1) & C++20 Coroutines",
       "owner_module": "kernel",
-      "depends_on": ["M1-01"],
-      "status": "pending",
-      "passes": false,
+      "depends_on": [
+        "M1-01"
+      ],
+      "status": "verified",
+      "passes": true,
       "spec_path": "plans/M1-02-spec.md",
       "acceptance_criteria": [
         "Priority preemptive tickless scheduler with Core 0 (realtime) and Core 1 (apps) affinity",
@@ -107,16 +117,18 @@
         "Deterministic host scheduler simulation tests pass under ASan/UBSan"
       ],
       "verification_cmd": "./scripts/verify.sh --strict",
-      "verified_by": null
+      "verified_by": "gearbox-evaluator (Gemini Helium High, ec318fed, 2026-12-24 @ c028954)"
     },
     {
       "id": "M1-03",
       "milestone": "M1",
       "title": "Hybrid IPC Message Bus & Plan 9-Style Lightweight VFS (/dev, /sys, /srv)",
       "owner_module": "kernel",
-      "depends_on": ["M1-01"],
-      "status": "pending",
-      "passes": false,
+      "depends_on": [
+        "M1-01"
+      ],
+      "status": "verified",
+      "passes": true,
       "spec_path": "plans/M1-03-spec.md",
       "acceptance_criteria": [
         "Typed pub/sub and RPC bus backed by SRAM slab pools + zero-copy PSRAM descriptors",
@@ -124,16 +136,19 @@
         "Host integration tests verify concurrency, isolation, and error handling"
       ],
       "verification_cmd": "./scripts/verify.sh --strict",
-      "verified_by": null
+      "verified_by": "gearbox-evaluator (Gemini Helium High, ec318fed, 2026-12-24 @ c028954)"
     },
     {
       "id": "M1-04",
       "milestone": "M1",
       "title": "T-Deck Plus Hardware HAL (SPI Arbiter, ST7789, GT911, QWERTY RU/EN, Trackball, SD, LittleFS, Sleep)",
       "owner_module": "hal",
-      "depends_on": ["M0-04", "M1-02"],
-      "status": "pending",
-      "passes": false,
+      "depends_on": [
+        "M0-04",
+        "M1-02"
+      ],
+      "status": "verified",
+      "passes": true,
       "spec_path": "plans/M1-04-spec.md",
       "acceptance_criteria": [
         "Priority-inheriting SPI bus arbiter shared safely across ST7789, microSD, and SX1262",
@@ -141,16 +156,20 @@
         "Light Sleep with EXT0/EXT1 wakeup on SX1262 DIO1, keyboard, and trackball"
       ],
       "verification_cmd": "./scripts/verify.sh --strict",
-      "verified_by": null
+      "verified_by": "gearbox-evaluator (Gemini Helium High, ec318fed, 2026-12-24 @ c028954)"
     },
     {
       "id": "M2-01",
       "milestone": "M2",
       "title": "Custom .gbx ELF Loader, 64 KB MMU Hybrid XIP & World0/World1 Isolation + Crash Handler",
       "owner_module": "kernel",
-      "depends_on": ["M1-01", "M1-02", "M1-03"],
-      "status": "pending",
-      "passes": false,
+      "depends_on": [
+        "M1-01",
+        "M1-02",
+        "M1-03"
+      ],
+      "status": "verified",
+      "passes": true,
       "spec_path": "plans/M2-01-spec.md",
       "acceptance_criteria": [
         "Custom ELF relocator/loader mapping .gbx into 64 KB External Memory MMU pages (PSRAM XIP + optional Flash XIP LRU cache)",
@@ -158,31 +177,37 @@
         "World1 fault catches exception, writes minidump to LittleFS/SD, reclaims arena, and returns to launcher without reboot"
       ],
       "verification_cmd": "./scripts/verify.sh --strict",
-      "verified_by": null
+      "verified_by": "gearbox-evaluator (Gemini Helium High, ec318fed, 2026-12-24 @ c028954)"
     },
     {
       "id": "M2-02",
       "milestone": "M2",
       "title": "UI Kit Runtime Implementing Codex Design System (320x240 RGB565)",
       "owner_module": "ui",
-      "depends_on": ["M0-03", "M2-01"],
-      "status": "pending",
-      "passes": false,
+      "depends_on": [
+        "M0-03",
+        "M2-01"
+      ],
+      "status": "verified",
+      "passes": true,
       "spec_path": "plans/M2-02-spec.md",
       "acceptance_criteria": [
         "Implements palette, Cyrillic bitmap typography, focus rings, status bar, and core widgets strictly from design/DESIGN_SYSTEM.md",
         "Verified via headless Host framebuffer golden-image tests"
       ],
       "verification_cmd": "./scripts/verify.sh --strict",
-      "verified_by": null
+      "verified_by": "gearbox-evaluator (Gemini Helium High, ec318fed, 2026-12-24 @ c028954)"
     },
     {
       "id": "M3-01",
       "milestone": "M3",
       "title": "Wi-Fi/BLE OSI Adapter (wifi_osi_funcs_t), lwIP + TLS, Crypto Keymaster & Panic Mode",
       "owner_module": "kernel",
-      "depends_on": ["M1-04", "M2-01"],
-      "status": "pending",
+      "depends_on": [
+        "M1-04",
+        "M2-01"
+      ],
+      "status": "in_progress",
       "passes": false,
       "spec_path": "plans/M3-01-spec.md",
       "acceptance_criteria": [
@@ -198,9 +223,12 @@
       "milestone": "M3",
       "title": "Isolated meshd Daemon (MeshCore + Meshtastic Hot-Switch on SX1262)",
       "owner_module": "services",
-      "depends_on": ["M1-03", "M2-01"],
-      "status": "pending",
-      "passes": false,
+      "depends_on": [
+        "M1-03",
+        "M2-01"
+      ],
+      "status": "verified",
+      "passes": true,
       "spec_path": "plans/M3-02-spec.md",
       "acceptance_criteria": [
         "Runs in World1 with cap:mesh.radio_raw",
@@ -208,15 +236,17 @@
         "Tested end-to-end across 2+ Host simulator instances over virtual LoRa UDP pipe"
       ],
       "verification_cmd": "./scripts/verify.sh --strict",
-      "verified_by": null
+      "verified_by": "gearbox-evaluator (Gemini Helium High, ec318fed, 2026-12-24 @ c028954)"
     },
     {
       "id": "M3-03",
       "milestone": "M3",
       "title": "Self-Hosted Companion Bridge (gearbox-bridge) & syncd Offline Queue",
       "owner_module": "bridge",
-      "depends_on": ["M0-02"],
-      "status": "pending",
+      "depends_on": [
+        "M0-02"
+      ],
+      "status": "in_progress",
       "passes": false,
       "spec_path": "plans/M3-03-spec.md",
       "acceptance_criteria": [
@@ -231,8 +261,13 @@
       "milestone": "M4",
       "title": "Core .gbx Apps Wave 1 (Launcher, Files, Shell, Profiles, Mesh, Telegram, Mail, RSS, AI)",
       "owner_module": "apps",
-      "depends_on": ["M2-02", "M3-01", "M3-02", "M3-03"],
-      "status": "pending",
+      "depends_on": [
+        "M2-02",
+        "M3-01",
+        "M3-02",
+        "M3-03"
+      ],
+      "status": "in_progress",
       "passes": false,
       "spec_path": "plans/M4-01-spec.md",
       "acceptance_criteria": [
@@ -247,8 +282,10 @@
       "milestone": "M4",
       "title": "Pocket PC, Maps, Terminal, Security & Games Wave 2 (.gbx Suite)",
       "owner_module": "apps",
-      "depends_on": ["M4-01"],
-      "status": "pending",
+      "depends_on": [
+        "M4-01"
+      ],
+      "status": "in_progress",
       "passes": false,
       "spec_path": "plans/M4-02-spec.md",
       "acceptance_criteria": [
