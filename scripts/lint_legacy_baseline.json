@@ -421,7 +421,6 @@
   "Libraries/MemoryManagement/include/gbx/MemoryManagement/PhysicalFrameAllocator.hpp": 156,
   "Libraries/MemoryManagement/include/gbx/MemoryManagement/SlabCache.hpp": 102,
   "Libraries/MemoryManagement/include/gbx/MemoryManagement/TlsfAllocator.hpp": 58,
-  "Libraries/MemoryManagement/src/TlsfAllocator.cpp": 630,
   "Simulator/include/gbx/Simulator/HostSimulatorRunner.hpp": 368,
   "Simulator/src/HostSystemRuntime.cpp": 454,
   "Tests/TestApiLayers.cpp": 332,

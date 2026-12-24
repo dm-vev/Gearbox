@@ -199,11 +199,15 @@ target_link_libraries(GbxDeviceLilygoTDeckStandard INTERFACE
   GbxHardwareRealizations
 )
 
-add_library(GbxKernelMemory INTERFACE)
-target_include_directories(GbxKernelMemory INTERFACE
+add_library(GbxKernelMemory STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/MemoryManagement/src/MemoryQuotaTracker.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/MemoryManagement/src/AppPsramArena.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/MemoryManagement/src/ArenaManager.cpp"
+)
+target_include_directories(GbxKernelMemory PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/MemoryManagement/include"
 )
-target_link_libraries(GbxKernelMemory INTERFACE
+target_link_libraries(GbxKernelMemory PUBLIC
   GbxFoundation
   GbxMemoryManagement
   GbxKernelAbi
@@ -577,6 +581,10 @@ if(GEARBOX_TARGET STREQUAL "host")
   )
   target_link_libraries(TestHostSimulator PRIVATE GbxFoundation GbxHardwareAbstract GbxDeviceHostSimulator)
   add_test(NAME TestHostSimulator COMMAND TestHostSimulator)
+
+  add_executable(TestKernelMemory "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestKernelMemory.cpp")
+  target_link_libraries(TestKernelMemory PRIVATE GbxKernelMemory)
+  add_test(NAME TestKernelMemory COMMAND TestKernelMemory)
 
   add_test(NAME SimulatorHeadlessSmoke COMMAND gbx_sim --headless --smoke-test)
 endif()
