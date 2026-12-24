@@ -29,6 +29,6 @@ Checks: >-
   readability-inconsistent-declaration-parameter-name,
   readability-else-after-return
 WarningsAsErrors: ''
-HeaderFilterRegex: 'Bootloader/include/.*'
+HeaderFilterRegex: '(Bootloader|Libraries|Hardware|Devices|Kernel|Api|Environment|Applications|Simulator)/.*/include/.*'
 FormatStyle: file
 ...

@@ -17,19 +17,125 @@ done
 echo "=== Gearbox6 Auto-Linter Suite (strict=$STRICT, fix=$FIX) ==="
 
 mapfile -t FORMAT_FILES < <(
-  find Bootloader -type f \( -name '*.hpp' -o -name '*.cpp' \) \
-    ! -name 'RecoveryAssets.hpp' \
-    ! -name 'BootPartitionTable.hpp' | sort
-  if [ -f "Tests/TestBootloaderRecovery.cpp" ]; then
-    echo "Tests/TestBootloaderRecovery.cpp"
-  fi
+  python3 - <<'PY'
+import json, pathlib
+
+root = pathlib.Path(".")
+baseline_path = root / "scripts" / "lint_legacy_baseline.json"
+baseline = set(json.loads(baseline_path.read_text(encoding="utf-8")).keys()) if baseline_path.is_file() else set()
+excluded = {
+    "Bootloader/include/gbx/Bootloader/RecoveryAssets.hpp",
+    "Bootloader/include/gbx/Bootloader/BootPartitionTable.hpp",
+}
+dirs = ("Bootloader", "Libraries", "Hardware", "Devices", "Kernel", "Api", "Environment", "Applications", "Simulator", "Tests")
+files = []
+for d in dirs:
+    p = root / d
+    if not p.exists():
+        continue
+    for f in sorted(p.rglob("*")):
+        if not f.is_file() or f.suffix not in {".hpp", ".cpp"}:
+            continue
+        rel = f.as_posix()
+        if rel in excluded:
+            continue
+        if rel.startswith("Bootloader/") or rel == "Tests/TestBootloaderRecovery.cpp" or rel not in baseline:
+            files.append(rel)
+for rel in sorted(set(files)):
+    print(rel)
+PY
 )
 
 mapfile -t TIDY_FILES < <(
-  find Bootloader/src -type f -name '*.cpp' | sort
-  if [ -f "Tests/TestBootloaderRecovery.cpp" ]; then
-    echo "Tests/TestBootloaderRecovery.cpp"
-  fi
+  python3 - <<'PY'
+import json, pathlib
+
+root = pathlib.Path(".")
+baseline_path = root / "scripts" / "lint_legacy_baseline.json"
+baseline = set(json.loads(baseline_path.read_text(encoding="utf-8")).keys()) if baseline_path.is_file() else set()
+cc_path = root / "build-host" / "compile_commands.json"
+cc_files = set()
+if cc_path.is_file():
+    for entry in json.loads(cc_path.read_text(encoding="utf-8")):
+        p = pathlib.Path(entry["file"])
+        try:
+            cc_files.add(p.resolve().relative_to(root.resolve()).as_posix())
+        except ValueError:
+            pass
+
+files = []
+for f in sorted((root / "Bootloader" / "src").glob("*.cpp")):
+    rel = f.as_posix()
+    if rel in cc_files:
+        files.append(rel)
+if (root / "Tests" / "TestBootloaderRecovery.cpp").is_file():
+    if "Tests/TestBootloaderRecovery.cpp" in cc_files:
+        files.append("Tests/TestBootloaderRecovery.cpp")
+
+dirs = ("Libraries", "Hardware", "Devices", "Kernel", "Api", "Environment", "Applications", "Simulator", "Tests")
+for d in dirs:
+    p = root / d
+    if not p.exists():
+        continue
+    for f in sorted(p.rglob("*.cpp")):
+        rel = f.as_posix()
+        if rel not in baseline and rel in cc_files:
+            files.append(rel)
+
+for rel in sorted(set(files)):
+    print(rel)
+PY
+)
+
+mapfile -t CPPCHECK_FILES < <(
+  python3 - <<'PY'
+import json, pathlib
+
+root = pathlib.Path(".")
+baseline_path = root / "scripts" / "lint_legacy_baseline.json"
+baseline = set(json.loads(baseline_path.read_text(encoding="utf-8")).keys()) if baseline_path.is_file() else set()
+
+files = []
+for base in ("Bootloader/src", "Bootloader/esp32s3/src"):
+    p = root / base
+    if p.exists():
+        for f in sorted(p.glob("*.cpp")):
+            rel = f.as_posix()
+            if rel != "Bootloader/src/RecoveryRenderer.cpp":
+                files.append(rel)
+
+dirs = ("Libraries", "Hardware", "Devices", "Kernel", "Api", "Environment", "Applications", "Simulator")
+for d in dirs:
+    p = root / d
+    if not p.exists():
+        continue
+    for f in sorted(p.rglob("*.cpp")):
+        rel = f.as_posix()
+        if rel not in baseline:
+            files.append(rel)
+
+for rel in sorted(set(files)):
+    print(rel)
+PY
+)
+
+mapfile -t INCLUDE_ARGS < <(
+  python3 - <<'PY'
+import pathlib
+
+root = pathlib.Path(".")
+dirs = ("Bootloader", "Libraries", "Hardware", "Devices", "Kernel", "Api", "Environment", "Applications", "Simulator")
+incs = []
+for d in dirs:
+    p = root / d
+    if not p.exists():
+        continue
+    for inc in sorted(p.rglob("include")):
+        if inc.is_dir():
+            incs.append(f"-I{inc.as_posix()}")
+for item in incs:
+    print(item)
+PY
 )
 
 FAILED=0
@@ -39,7 +145,7 @@ if ! python3 scripts/check_invariants.py --strict; then
   FAILED=1
 fi
 
-echo "[2/5] Embedded bare-metal style & safety linter (lint_embedded.py)..."
+echo "[2/5] Embedded bare-metal style, modularity & safety linter (lint_embedded.py)..."
 if [ "$STRICT" -eq 1 ]; then
   if ! python3 scripts/lint_embedded.py --strict; then
     FAILED=1
@@ -48,7 +154,7 @@ else
   python3 scripts/lint_embedded.py || true
 fi
 
-echo "[3/5] Formatting check (clang-format)..."
+echo "[3/5] Formatting check (clang-format, ${#FORMAT_FILES[@]} files)..."
 if command -v clang-format >/dev/null 2>&1; then
   if [ "$FIX" -eq 1 ]; then
     clang-format -i -style=file "${FORMAT_FILES[@]}"
@@ -65,8 +171,8 @@ else
   echo "  (skipped: clang-format not installed)"
 fi
 
-echo "[4/5] C++ static analysis (clang-tidy)..."
-if command -v clang-tidy >/dev/null 2>&1; then
+echo "[4/5] C++ static analysis (clang-tidy, ${#TIDY_FILES[@]} files)..."
+if command -v clang-tidy >/dev/null 2>&1 && [ "${#TIDY_FILES[@]}" -gt 0 ]; then
   if [ ! -f "build-host/compile_commands.json" ] && [ -f "CMakeLists.txt" ]; then
     cmake -S . -B build-host -G Ninja \
       -DGEARBOX_TARGET=host \
@@ -87,10 +193,10 @@ if command -v clang-tidy >/dev/null 2>&1; then
     echo "  (skipped: build-host/compile_commands.json missing)"
   fi
 else
-  echo "  (skipped: clang-tidy not installed)"
+  echo "  (skipped: no matching files in build-host/compile_commands.json or clang-tidy missing)"
 fi
 
-echo "[5/5] Deep C++ analysis (cppcheck)..."
+echo "[5/5] Deep C++ analysis (cppcheck, ${#CPPCHECK_FILES[@]} files)..."
 if command -v cppcheck >/dev/null 2>&1; then
   # RecoveryRenderer.cpp pulls in generated 14K-pixel RecoveryAssets.hpp which causes
   # cppcheck 2.13 AST expansion to hang; RecoveryRenderer.cpp is still checked by clang-tidy
@@ -104,15 +210,11 @@ if command -v cppcheck >/dev/null 2>&1; then
       --suppress=unmatchedSuppression \
       --error-exitcode=1 \
       --quiet \
-      -iBootloader/src/RecoveryRenderer.cpp \
-      -IBootloader/include \
-      -IBootloader/esp32s3/include \
-      -ILibraries/Foundation/include \
-      Bootloader/src \
-      Bootloader/esp32s3/src; then
+      "${INCLUDE_ARGS[@]}" \
+      "${CPPCHECK_FILES[@]}"; then
     FAILED=1
   else
-    echo "  cppcheck: OK"
+    echo "  cppcheck: OK (${#CPPCHECK_FILES[@]} files)"
   fi
 else
   echo "  (skipped: cppcheck not installed)"

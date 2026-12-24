@@ -35,7 +35,7 @@ Complements `gearbox-evaluator` (functional/spec/invariant audit) with a dedicat
 
 ---
 
-## 2. Eight Production Embedded Hardening Gates
+## 2. Nine Production Embedded Hardening Gates
 
 1. **Board & Target Isolation:** Keep board names, hardware labels, PSRAM sizes,
    and watchdog timeouts in `BoardConfig.hpp` / `Devices/`, never hardcoded as
@@ -69,6 +69,14 @@ Complements `gearbox-evaluator` (functional/spec/invariant audit) with a dedicat
 8. **Zero Dead Reads or Silent Stubs:** Never leave unused reads suppressed by
    `(void)var;` or silent empty `switch` arms. Remove dead reads and log explicit
    `NotSupported` messages for unimplemented UI actions.
+9. **Modularity & Anti-God-File Discipline:** Every newly created or decomposed
+   `.hpp`/`.cpp` file MUST be `<= 350` lines (`Tests/*.cpp` `<= 450` lines) and
+   every function/method body MUST be `<= 80` lines. Keep one primary class or
+   responsibility per file, reuse shared `Libraries/Foundation/` codecs (`Crc32`,
+   `BinaryWriter`, `BinaryReader`, `AsciiText`, `CheckpointEnvelope`) instead of
+   copy-pasting boilerplate, forbid `<chrono>`/`<iostream>`/`<fstream>`/`<thread>`
+   in embedded layers, and forbid `trailing_underscore_` members (use `m_camelCase`).
+   Legacy files recorded in `scripts/lint_legacy_baseline.json` must never grow.
 
 ---
 
@@ -77,20 +85,20 @@ Complements `gearbox-evaluator` (functional/spec/invariant audit) with a dedicat
 Run before and after every stylistic/hardening pass:
 
 ```bash
-# Read-only check (default scope: Bootloader/ + Tests/TestBootloaderRecovery.cpp)
+# Read-only check (Bootloader/ + all non-legacy files across the entire repo)
 ./scripts/lint.sh
 
 # Auto-format in place with .clang-format
 ./scripts/lint.sh --fix
 
-# Hard gate (all 5 checks must exit 0)
+# Hard gate (mandatory before ANY subagent returns or ANY commit lands)
 ./scripts/lint.sh --strict
 ```
 
 Checks executed by `./scripts/lint.sh`:
 1. `python3 scripts/check_invariants.py --strict` — 4-layer isolation, zero `*And*`, freestanding C++20 subset.
-2. `python3 scripts/lint_embedded.py` — custom deterministic bare-metal safety & style rules.
-3. `clang-format` — canonical Allman formatting.
+2. `python3 scripts/lint_embedded.py` — repo-wide bare-metal safety, style & anti-god-file rules (`[GOD-FILE]`, `[GOD-FUNC]`, `[EMBEDDED-STD]`, `[TRAILING-UNDERSCORE]`, `[MIXED-STYLE]`, `[NODISCARD]`, `[DISCARD-STATUS]`, plus bare-metal boot rules).
+3. `clang-format` — canonical Allman formatting across `Bootloader/` and all non-legacy files.
 4. `clang-tidy` — `bugprone-*`, `cert-*`, `cppcoreguidelines-*`, `misc-*`, `performance-*`, `readability-*`.
 5. `cppcheck` — `warning,performance,portability` static analysis.
 
