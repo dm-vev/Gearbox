@@ -398,7 +398,13 @@ def check_file(
 
     # [GOD-FUNC] (non-legacy, non-Bootloader files; Bootloader already passed Helium review)
     if not is_legacy and not is_bootloader and not is_frozen and path.suffix.lower() in {".cpp", ".hpp"}:
-        check_function_lengths(strip_comments_and_strings(raw), rel, findings)
+        pp_stripped = re.sub(
+            r"^[ \t]*#(?:[^\n\\]|\\\n)*",
+            lambda m: "\n" * m.group(0).count("\n"),
+            strip_comments_and_strings(raw),
+            flags=re.M,
+        )
+        check_function_lengths(pp_stripped, rel, findings)
 
     # Bootloader-specific bare-metal rules
     if is_bootloader:
