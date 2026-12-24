@@ -1,0 +1,293 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string_view>
+
+#include "gbx/Api/Security/Aes256Cipher.hpp"
+#include "gbx/Api/Security/EntropyMonitor.hpp"
+#include "gbx/Api/Security/HmacEngine.hpp"
+#include "gbx/Api/Security/SecureBuffer.hpp"
+#include "gbx/Foundation/CheckpointEnvelope.hpp"
+#include "gbx/Foundation/Expected.hpp"
+#include "gbx/Foundation/Status.hpp"
+
+namespace gbx::environment::security_vault_service
+{
+
+enum class KeyDomain : std::uint8_t
+{
+    Vault = 0U,
+    Ssh = 1U,
+    Tls = 2U,
+    Mesh = 3U,
+    Backup = 4U,
+};
+
+enum class PinOutcome : std::uint8_t
+{
+    Invalid = 0U,
+    PrimaryUnlocked = 1U,
+    DecoyUnlocked = 2U,
+    PanicWiped = 3U,
+    CooldownActive = 4U,
+};
+
+enum class KeymasterMode : std::uint8_t
+{
+    Unprovisioned = 0U,
+    Locked = 1U,
+    PrimaryActive = 2U,
+    DecoyActive = 3U,
+    PanicWiped = 4U,
+};
+
+using WipeCallback = void (*)(void* userContext, KeyDomain domain, bool isPanic) noexcept;
+
+struct KeymasterConfig
+{
+    std::uint32_t pbkdf2Iterations{1000U};
+    std::uint32_t freeAttemptsBeforeCooldown{3U};
+    std::uint64_t baseCooldownMs{1000ULL};
+    std::uint64_t maxCooldownMs{60000ULL};
+};
+
+struct KeySlotHandle
+{
+    std::uint8_t index{0xFFU};
+    std::uint32_t generation{0U};
+
+    [[nodiscard]] constexpr bool IsValid() const noexcept { return index != 0xFFU; }
+};
+
+struct KeySlotMetadata
+{
+    static constexpr std::size_t kMaxLabelBytes = 24U;
+
+    KeyDomain domain{KeyDomain::Vault};
+    bool occupied{false};
+    bool active{false};
+    std::uint32_t generation{0U};
+    std::uint8_t labelLen{0U};
+    std::array<char, kMaxLabelBytes> label{};
+};
+
+// Domain-isolated Keymaster store with zero raw key export, constant-time Primary/Decoy/Panic PIN
+// evaluation, exponential brute-force cooldown, volatile wipe callbacks, and verifier checkpoints.
+class KeymasterStore
+{
+public:
+    static constexpr std::size_t kMaxKeySlots = 8U;
+    static constexpr std::size_t kMaxWipeCallbacks = 8U;
+    static constexpr std::size_t kKeyBytes = 32U;
+    static constexpr std::size_t kSaltBytes = 16U;
+    static constexpr std::size_t kVerifierBytes = 32U;
+    static constexpr std::size_t kMinPinBytes = 4U;
+    static constexpr std::size_t kMaxPinBytes = 32U;
+    static constexpr std::size_t kPinSlotCount = 3U;
+    static constexpr std::uint32_t kCheckpointMagic = 0x54534D4BU;
+    static constexpr std::uint32_t kCheckpointSchemaVersion = 1U;
+    static constexpr std::size_t kCheckpointPayloadBytes =
+        16U + kPinSlotCount * (kSaltBytes + kVerifierBytes);
+    static constexpr std::size_t kMaxCheckpointBytes =
+        foundation::CheckpointHeader::kEncodedBytes + kCheckpointPayloadBytes;
+
+    explicit KeymasterStore(const KeymasterConfig& config = {}) noexcept;
+    ~KeymasterStore() noexcept { ZeroizeAllMaterial(); }
+
+    KeymasterStore(const KeymasterStore&) = delete;
+    KeymasterStore& operator=(const KeymasterStore&) = delete;
+    KeymasterStore(KeymasterStore&&) = delete;
+    KeymasterStore& operator=(KeymasterStore&&) = delete;
+
+    [[nodiscard]] foundation::Status ProvisionPins(std::string_view primaryPin,
+                                                   std::string_view decoyPin,
+                                                   std::string_view panicPin,
+                                                   api::security::EntropyMonitor& entropy) noexcept;
+
+    [[nodiscard]] foundation::Status RegisterWipeCallback(WipeCallback callback,
+                                                          void* userContext) noexcept
+    {
+        if (callback == nullptr)
+        {
+            return foundation::StatusCode::InvalidArgument;
+        }
+        if (m_hookCount >= kMaxWipeCallbacks)
+        {
+            return foundation::StatusCode::QueueFull;
+        }
+        m_hooks[m_hookCount++] = WipeHook{callback, userContext};
+        return foundation::Status::ok();
+    }
+
+    [[nodiscard]] foundation::Expected<PinOutcome> SubmitPin(std::string_view pin,
+                                                             std::uint64_t nowMs) noexcept;
+
+    void LockSession() noexcept
+    {
+        WipeVolatileKeys();
+        if (m_mode == KeymasterMode::PrimaryActive || m_mode == KeymasterMode::DecoyActive)
+        {
+            m_mode = KeymasterMode::Locked;
+        }
+        NotifyWipeCallbacks(false);
+    }
+    void EmergencyPanicWipe() noexcept;
+
+    [[nodiscard]] foundation::Expected<KeySlotHandle>
+    GenerateSlotKey(KeyDomain domain, std::string_view label,
+                    api::security::EntropyMonitor& entropy) noexcept;
+
+    [[nodiscard]] foundation::Status EncryptWithSlot(
+        KeySlotHandle handle, KeyDomain expectedDomain, std::span<const std::uint8_t> nonce,
+        std::span<const std::uint8_t> aad, std::span<const std::uint8_t> plaintext,
+        std::span<std::uint8_t> ciphertext,
+        std::span<std::uint8_t, api::security::Aes256Cipher::kTagBytes> outTag) const noexcept;
+
+    [[nodiscard]] foundation::Status
+    DecryptWithSlot(KeySlotHandle handle, KeyDomain expectedDomain,
+                    std::span<const std::uint8_t> nonce, std::span<const std::uint8_t> aad,
+                    std::span<const std::uint8_t> ciphertext,
+                    std::span<const std::uint8_t> expectedTag,
+                    std::span<std::uint8_t> plaintext) const noexcept;
+
+    [[nodiscard]] foundation::Status SignWithSlot(
+        KeySlotHandle handle, KeyDomain expectedDomain, std::span<const std::uint8_t> message,
+        std::span<std::uint8_t, api::security::HmacEngine::kTagBytes> outMac) const noexcept;
+
+    [[nodiscard]] foundation::Status DestroySlot(KeySlotHandle handle,
+                                                 KeyDomain expectedDomain) noexcept
+    {
+        if (ResolveSlot(handle, expectedDomain) == nullptr)
+        {
+            return foundation::StatusCode::AccessDenied;
+        }
+        api::security::secure_zero_bytes(m_slots[handle.index].secret);
+        m_slots[handle.index].meta = KeySlotMetadata{};
+        m_slots[handle.index].isDecoy = false;
+        return foundation::Status::ok();
+    }
+
+    [[nodiscard]] foundation::Expected<std::size_t>
+    SaveVerifierCheckpoint(std::span<std::uint8_t> destination,
+                           std::span<std::uint8_t> scratch) const noexcept;
+
+    [[nodiscard]] foundation::Status
+    LoadVerifierCheckpoint(std::span<const std::uint8_t> envelopeBytes) noexcept;
+
+    [[nodiscard]] KeymasterMode Mode() const noexcept { return m_mode; }
+    [[nodiscard]] std::uint32_t FailedAttempts() const noexcept { return m_failedAttempts; }
+    [[nodiscard]] std::uint64_t CooldownUntilMs() const noexcept { return m_cooldownUntilMs; }
+
+    [[nodiscard]] std::size_t ActiveSlotCount() const noexcept
+    {
+        std::size_t count = 0U;
+        for (const KeySlot& slot : m_slots)
+        {
+            count += (slot.meta.occupied && slot.meta.active) ? 1U : 0U;
+        }
+        return count;
+    }
+
+    [[nodiscard]] foundation::Expected<KeySlotMetadata>
+    GetSlotMetadata(KeySlotHandle handle) const noexcept
+    {
+        if ((m_mode != KeymasterMode::PrimaryActive && m_mode != KeymasterMode::DecoyActive) ||
+            !handle.IsValid() || handle.index >= kMaxKeySlots)
+        {
+            return foundation::Status{foundation::StatusCode::InvalidArgument};
+        }
+        const KeySlot& slot = m_slots[handle.index];
+        if (!slot.meta.occupied || !slot.meta.active || slot.meta.generation != handle.generation ||
+            slot.isDecoy != (m_mode == KeymasterMode::DecoyActive))
+        {
+            return foundation::Status{foundation::StatusCode::KeyNotFound};
+        }
+        return slot.meta;
+    }
+
+private:
+    struct PinVerifier
+    {
+        std::array<std::uint8_t, kSaltBytes> salt{};
+        std::array<std::uint8_t, kVerifierBytes> hash{};
+    };
+
+    struct KeySlot
+    {
+        KeySlotMetadata meta{};
+        bool isDecoy{false};
+        std::array<std::uint8_t, kKeyBytes> secret{};
+    };
+
+    struct WipeHook
+    {
+        WipeCallback callback{nullptr};
+        void* userContext{nullptr};
+    };
+
+    [[nodiscard]] const KeySlot* ResolveSlot(KeySlotHandle handle,
+                                             KeyDomain expectedDomain) const noexcept
+    {
+        if ((m_mode != KeymasterMode::PrimaryActive && m_mode != KeymasterMode::DecoyActive) ||
+            !handle.IsValid() || handle.index >= kMaxKeySlots)
+        {
+            return nullptr;
+        }
+        const KeySlot& s = m_slots[handle.index];
+        return (s.meta.occupied && s.meta.active && s.meta.generation == handle.generation &&
+                s.meta.domain == expectedDomain &&
+                s.isDecoy == (m_mode == KeymasterMode::DecoyActive))
+                   ? &s
+                   : nullptr;
+    }
+    [[nodiscard]] std::uint64_t ComputeCooldownMs() const noexcept
+    {
+        if (m_failedAttempts < m_config.freeAttemptsBeforeCooldown)
+        {
+            return 0ULL;
+        }
+        const std::uint32_t exp = m_failedAttempts - m_config.freeAttemptsBeforeCooldown;
+        const std::uint32_t shift = exp < 10U ? exp : 10U;
+        if (m_config.baseCooldownMs > (m_config.maxCooldownMs >> shift))
+        {
+            return m_config.maxCooldownMs;
+        }
+        return m_config.baseCooldownMs << shift;
+    }
+    void ZeroizeAllMaterial() noexcept;
+    void WipeVolatileKeys() noexcept
+    {
+        api::security::secure_zero_bytes(m_sessionKey);
+        for (KeySlot& s : m_slots)
+        {
+            api::security::secure_zero_bytes(s.secret);
+            s.meta.active = false;
+        }
+    }
+    void NotifyWipeCallbacks(bool isPanic) noexcept
+    {
+        for (std::size_t i = 0U; i < m_hookCount; ++i)
+        {
+            if (m_hooks[i].callback != nullptr)
+            {
+                m_hooks[i].callback(m_hooks[i].userContext, KeyDomain::Vault, isPanic);
+            }
+        }
+    }
+
+    KeymasterConfig m_config{};
+    KeymasterMode m_mode{KeymasterMode::Unprovisioned};
+    std::array<PinVerifier, kPinSlotCount> m_pins{};
+    std::array<std::uint8_t, kKeyBytes> m_sessionKey{};
+    std::array<KeySlot, kMaxKeySlots> m_slots{};
+    std::array<WipeHook, kMaxWipeCallbacks> m_hooks{};
+    std::size_t m_hookCount{0U};
+    std::uint32_t m_nextGeneration{1U};
+    std::uint32_t m_failedAttempts{0U};
+    std::uint64_t m_cooldownUntilMs{0ULL};
+};
+
+} // namespace gbx::environment::security_vault_service
