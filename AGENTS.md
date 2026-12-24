@@ -13,10 +13,15 @@
 # 2. Mandatory verification gate (static architectural invariants + host ASan/UBSan tests + gbx_sim + optional ESP32-S3 build)
 ./scripts/verify.sh
 
-# 3. Strict verification mode (adds --strict invariants + full 420+ header syntax check via ./scripts/verify_headers.sh)
+# 3. Strict verification mode (adds --strict invariants + full 420+ header syntax check + auto-linter suite)
 ./scripts/verify.sh --strict
 
-# 4. Isolated parallel agent worktrees (for distributed multi-agent coding)
+# 4. Auto-linter suite (check_invariants + lint_embedded + clang-format + clang-tidy + cppcheck)
+./scripts/lint.sh
+./scripts/lint.sh --fix
+./scripts/lint.sh --strict
+
+# 5. Isolated parallel agent worktrees (for distributed multi-agent coding)
 ./scripts/worktree.sh create <feature-id>
 ./scripts/worktree.sh list
 ./scripts/worktree.sh clean <feature-id>
@@ -93,3 +98,4 @@ Activate specialized skills in `.agents/skills/` only when performing that role:
 3. **Evaluate (Independent Verifier):** `.agents/skills/gearbox-evaluator/SKILL.md` → clean-context adversarial review + `./scripts/verify.sh --strict` before setting `"passes": true`.
 4. **Parallel Fan-Out:** `.agents/skills/gearbox-parallel-swarm/SKILL.md` → coordinates concurrent worktrees & merge gates.
 5. **UI Handoff to Codex:** `.agents/skills/gearbox-codex-ui-handoff/SKILL.md` → delegates visual/UX work to Codex (`gpt-6.3-astra`).
+6. **Code Style & Embedded Review:** `.agents/skills/gearbox-code-style-review/SKILL.md` → Gemini Helium stylistic + production-embedded audit backed by `./scripts/lint.sh`.

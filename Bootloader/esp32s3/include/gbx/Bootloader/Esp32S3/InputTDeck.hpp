@@ -1,0 +1,38 @@
+#pragma once
+
+#include <array>
+
+#include "gbx/Bootloader/BootPlatform.hpp"
+#include "gbx/Bootloader/BootTypes.hpp"
+
+namespace gbx::bootloader::esp32s3
+{
+
+class InputTDeck final : public IBootInput
+{
+public:
+    InputTDeck() noexcept = default;
+
+    void Init(bool enableI2cKeyboard = true) noexcept;
+
+    [[nodiscard]] BootInputEvent Poll() noexcept override;
+    [[nodiscard]] BootTrackballState ReadBootTrackball() noexcept override;
+
+private:
+    void InitI2c0() noexcept;
+    void ConfigureOpenDrainPin(u8 gpio, u32 signalIdx) noexcept;
+    void ResetI2cFifos() noexcept;
+    [[nodiscard]] bool ReadKeyboardByte(u8& outChar) noexcept;
+    [[nodiscard]] static BootInputKey MapAsciiToKey(u8 ch) noexcept;
+
+    bool m_i2cEnabled{false};
+    u32 m_lastI2cPollMs{0};
+    std::array<bool, 4> m_prevHallLevels{};
+    std::array<u32, 4> m_lastAxisPulseMs{};
+    u32 m_lastVerticalPulseMs{0};
+    bool m_clickPressed{false};
+    u32 m_lastClickChangeMs{0};
+    BootInputKey m_pendingReleaseKey{BootInputKey::None};
+};
+
+} // namespace gbx::bootloader::esp32s3

@@ -1,0 +1,112 @@
+#include <cstddef>
+#include <cstdint>
+
+#if defined(__XTENSA__)
+#define GBX_IRAM_RT __attribute__((section(".iram1")))
+#else
+#define GBX_IRAM_RT
+#endif
+
+extern "C"
+{
+
+    GBX_IRAM_RT void* memcpy(void* dst, const void* src, std::size_t count)
+    {
+        auto* out = static_cast<std::uint8_t*>(dst);
+        const auto* in = static_cast<const std::uint8_t*>(src);
+
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            out[i] = in[i];
+        }
+
+        return dst;
+    }
+
+    GBX_IRAM_RT void* memmove(void* dst, const void* src, std::size_t count)
+    {
+        auto* out = static_cast<std::uint8_t*>(dst);
+        const auto* in = static_cast<const std::uint8_t*>(src);
+
+        if (out < in || out >= in + count)
+        {
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                out[i] = in[i];
+            }
+        }
+        else
+        {
+            for (std::size_t i = count; i > 0; --i)
+            {
+                out[i - 1] = in[i - 1];
+            }
+        }
+
+        return dst;
+    }
+
+    GBX_IRAM_RT void* memset(void* dst, int value, std::size_t count)
+    {
+        auto* out = static_cast<std::uint8_t*>(dst);
+        auto byte = static_cast<std::uint8_t>(value);
+
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            out[i] = byte;
+        }
+
+        return dst;
+    }
+
+    GBX_IRAM_RT int memcmp(const void* lhs, const void* rhs, std::size_t count)
+    {
+        const auto* a = static_cast<const std::uint8_t*>(lhs);
+        const auto* b = static_cast<const std::uint8_t*>(rhs);
+
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            if (a[i] != b[i])
+            {
+                return static_cast<int>(a[i]) - static_cast<int>(b[i]);
+            }
+        }
+
+        return 0;
+    }
+
+    std::size_t strlen(const char* text)
+    {
+        std::size_t len = 0;
+        while (text[len] != '\0')
+        {
+            ++len;
+        }
+
+        return len;
+    }
+
+    int strcmp(const char* lhs, const char* rhs)
+    {
+        while (*lhs != '\0' && *lhs == *rhs)
+        {
+            ++lhs;
+            ++rhs;
+        }
+
+        return static_cast<int>(static_cast<unsigned char>(*lhs)) -
+               static_cast<int>(static_cast<unsigned char>(*rhs));
+    }
+
+    void __cxa_pure_virtual()
+    {
+        for (;;)
+        {
+        }
+    }
+
+} // extern "C"
+
+void operator delete(void*, std::size_t) noexcept {}
+
+void operator delete(void*) noexcept {}

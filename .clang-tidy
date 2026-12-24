@@ -1,0 +1,34 @@
+---
+Checks: >-
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-branch-clone,
+  -bugprone-narrowing-conversions,
+  cert-*,
+  -cert-err58-cpp,
+  -cert-dcl50-cpp,
+  -cert-msc50-cpp,
+  -cert-msc51-cpp,
+  cppcoreguidelines-init-variables,
+  cppcoreguidelines-pro-type-member-init,
+  cppcoreguidelines-slicing,
+  misc-unused-parameters,
+  misc-unused-using-decls,
+  misc-redundant-expression,
+  misc-misplaced-const,
+  performance-*,
+  -performance-no-int-to-ptr,
+  -performance-avoid-endl,
+  -performance-enum-size,
+  readability-braces-around-statements,
+  readability-const-return-type,
+  readability-redundant-control-flow,
+  readability-duplicate-include,
+  readability-inconsistent-declaration-parameter-name,
+  readability-else-after-return
+WarningsAsErrors: ''
+HeaderFilterRegex: 'Bootloader/include/.*'
+FormatStyle: file
+...
