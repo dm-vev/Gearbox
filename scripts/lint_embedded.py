@@ -60,6 +60,7 @@ EXCLUDED_FILES = {
 }
 FROZEN_ABI_FILES = {
     "Bootloader/include/gbx/Bootloader/BootPartitionTable.hpp",
+    "Bootloader/include/gbx/Bootloader/RecoveryAssets.hpp",
     "Bootloader/esp32s3/include/gbx/Bootloader/Esp32S3/RomApi.hpp",
 }
 ENTRY_MAIN_FILES = {
@@ -315,8 +316,8 @@ def check_header_style(
                         f"snake_case method '{name}()' in class; use PascalCase",
                     )
 
-        # [TRAILING-UNDERSCORE]: check private/protected data members in non-legacy, non-Bootloader headers
-        if not is_legacy and not is_bootloader and in_access in {"private", "protected"}:
+        # [TRAILING-UNDERSCORE]: check private/protected data members in non-legacy headers
+        if not is_legacy and in_access in {"private", "protected"}:
             if "(" not in stripped or stripped.find("{") != -1 and stripped.find("(") > stripped.find("{"):
                 m_mem = RE_TRAILING_MEMBER.match(line)
                 if m_mem:
@@ -365,7 +366,7 @@ def check_file(
                 line_count,
                 f"Legacy file grew from {limit} to {line_count} lines; extract new code into focused modules",
             )
-    elif not is_bootloader and not is_frozen:
+    elif not is_frozen:
         limit = MAX_TEST_LINES if is_test else MAX_IMPL_LINES
         if line_count > limit:
             add_finding(
@@ -397,8 +398,8 @@ def check_file(
             f"Discarded Status from '{m.group(1)}()'; check and handle/log error explicitly",
         )
 
-    # [GOD-FUNC] (non-legacy, non-Bootloader files; Bootloader already passed Helium review)
-    if not is_legacy and not is_bootloader and not is_frozen and path.suffix.lower() in {".cpp", ".hpp"}:
+    # [GOD-FUNC] (all non-legacy, non-frozen files including Bootloader/)
+    if not is_legacy and not is_frozen and path.suffix.lower() in {".cpp", ".hpp"}:
         pp_stripped = re.sub(
             r"^[ \t]*#(?:[^\n\\]|\\\n)*",
             lambda m: "\n" * m.group(0).count("\n"),

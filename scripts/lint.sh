@@ -101,7 +101,7 @@ for base in ("Bootloader/src", "Bootloader/esp32s3/src"):
     if p.exists():
         for f in sorted(p.glob("*.cpp")):
             rel = f.as_posix()
-            if rel != "Bootloader/src/RecoveryRenderer.cpp":
+            if rel not in {"Bootloader/src/RecoveryRenderer.cpp", "Bootloader/src/RecoveryRendererFont.cpp"}:
                 files.append(rel)
 
 dirs = ("Libraries", "Hardware", "Devices", "Kernel", "Api", "Environment", "Applications", "Simulator", "SystemImage")

@@ -122,12 +122,20 @@ target_link_libraries(GbxMemoryManagement PUBLIC
 
 add_library(GbxBootloader STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootControlBlock.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootMetadataStore.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootCrypto.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootSha256.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootDecisionEngine.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/FastbootProtocol.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/FastbootVars.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/FastbootCommands.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/FastbootFlashOps.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/LockdownPolicy.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/RecoveryMenuModel.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/RecoveryMenuActions.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/RecoveryRenderer.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/RecoveryRendererFont.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/RecoveryRendererScreens.cpp"
 )
 target_include_directories(GbxBootloader PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/include"
@@ -156,6 +164,7 @@ add_library(GbxHardwareRealizations STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3CryptoAccel.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Sx1262Driver.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiAdapter.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiTable.cpp"
 )
 target_include_directories(GbxHardwareRealizations PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/include"
@@ -387,6 +396,7 @@ target_include_directories(GbxApiPower INTERFACE
 target_link_libraries(GbxApiPower INTERFACE GbxFoundation GbxCoroutines GbxApiSystem GbxApiIpc)
 
 add_library(GbxApiSecurity STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/CryptoBackendHook.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/Sha256Engine.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/HmacEngine.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/Aes256Cipher.cpp"
@@ -458,6 +468,7 @@ add_library(GbxApiNetworking STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/src/DnsWireCodec.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/src/HttpWireCodec.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/src/TlsPinValidator.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/src/TlsRecordSession.cpp"
 )
 target_include_directories(GbxApiNetworking PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/include"
@@ -499,6 +510,7 @@ target_link_libraries(GbxApiHardwareIo INTERFACE
 add_library(GbxApiCompanion STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Companion/src/BridgeFrameCodec.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Companion/src/BridgeMessageCodec.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Companion/src/CborMiniCodec.cpp"
 )
 target_include_directories(GbxApiCompanion PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Companion/include"
@@ -540,12 +552,12 @@ add_library(GbxEnvironment STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/InputMethodService/src/ImeRouter.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/OfflineOutboxStore.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/BurstSyncFsm.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/SyncSessionClient.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/SecurityVaultService/src/KeymasterStore.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/NetworkManager/src/WifiBurstFsm.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/MeshRadioService/src/VirtualLoraPipe.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/MeshRadioService/src/MeshStackPersister.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/MeshRadioService/src/MeshDaemon.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/MeshRadioService/src/MeshDaemonRx.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/MeshRadioService/src/MeshDaemonRx.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/InitSupervisor/src/InitSupervisorLoop.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/NotificationCenterService/src/NotificationRouter.cpp"
@@ -592,6 +604,7 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Emulators/src/ZMachineVm.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShell.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellCoreViews.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellEmulatorViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellFeedViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellPocketViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellUtilityViews.cpp"
@@ -813,6 +826,21 @@ if(GEARBOX_TARGET STREQUAL "host")
   target_link_libraries(TestBootloaderRecovery PRIVATE GbxBootloader GbxFoundation)
   add_test(NAME TestBootloaderRecovery COMMAND TestBootloaderRecovery)
 
+  add_executable(TestBootloaderFastboot "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestBootloaderFastboot.cpp")
+  target_link_libraries(TestBootloaderFastboot PRIVATE GbxBootloader GbxFoundation)
+  add_test(NAME TestBootloaderFastboot COMMAND TestBootloaderFastboot)
+
+  add_executable(TestSocBringup
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestSocBringup.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringup.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Applications/World1Entry/GbxAppStub.cpp"
+  )
+  target_include_directories(TestSocBringup PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/include"
+  )
+  target_link_libraries(TestSocBringup PRIVATE GbxBootloader GbxFoundation)
+  add_test(NAME TestSocBringup COMMAND TestSocBringup)
+
   add_executable(TestEmulatorsSuite "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestEmulatorsSuite.cpp")
   target_link_libraries(TestEmulatorsSuite PRIVATE GbxApplications GbxFoundation)
   add_test(NAME TestEmulatorsSuite COMMAND TestEmulatorsSuite)
@@ -836,12 +864,15 @@ if(GEARBOX_TARGET STREQUAL "host")
 elseif(GEARBOX_TARGET STREQUAL "esp32s3")
   add_library(GbxBootloaderEsp32S3Drivers STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/HardwareBringup.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringup.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/FlashStorage.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/InputTDeck.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/EfuseSecurity.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/ImageChainloader.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/UsbFastbootDevice.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/UsbFastbootDescriptors.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/UsbFastbootTransfers.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/FreestandingRuntime.cpp"
   )
   target_include_directories(GbxBootloaderEsp32S3Drivers PUBLIC
@@ -883,13 +914,25 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
   gbx_add_esp32s3_image(gbx_recovery
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/RecoveryMain.cpp"
     "esp32s3_recovery.ld")
+  target_sources(gbx_recovery.elf PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/RecoveryAppActions.cpp"
+  )
   gbx_add_esp32s3_image(gbx_kernel_stub
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/KernelStubMain.cpp"
     "esp32s3_kernel.ld")
   gbx_add_esp32s3_image(gbx_tdeck_os
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckPlusMain.cpp"
     "esp32s3_kernel.ld"
-    GbxApplications)
+    GbxApplications
+    GbxHardwareRealizations)
+
+  add_executable(gbx_sample_app.gbx
+    "${CMAKE_CURRENT_SOURCE_DIR}/Applications/World1Entry/GbxAppStub.cpp"
+  )
+  target_link_options(gbx_sample_app.gbx PRIVATE
+    -nostdlib -nostartfiles "-L${GBX_LD_DIR}" "-T${GBX_LD_DIR}/esp32s3_world1_gbx.ld"
+  )
+  list(APPEND GBX_ESP32S3_BINS "$<TARGET_FILE:gbx_sample_app.gbx>")
 
   add_custom_command(
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gbx_boot_meta.bin"

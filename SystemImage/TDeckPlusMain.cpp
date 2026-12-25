@@ -3,6 +3,7 @@
 #include <new>
 #include <span>
 
+#include "gbx/Api/Security/CryptoBackendHook.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Bootloader/BootControlBlock.hpp"
 #include "gbx/Bootloader/BootTypes.hpp"
@@ -12,6 +13,8 @@
 #include "gbx/Bootloader/Esp32S3/FlashStorage.hpp"
 #include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"
 #include "gbx/Bootloader/Esp32S3/InputTDeck.hpp"
+#include "gbx/Bootloader/Esp32S3/SocBringup.hpp"
+#include "gbx/Hardware/Realizations/Esp32S3CryptoAccel.hpp"
 
 namespace gbx::system_image
 {
@@ -27,6 +30,56 @@ using gbx::apps::desktop_shell::SystemAction;
 
 alignas(16) std::array<std::uint16_t, DesktopShell::kFramebufferPixels> g_framebuffer{};
 alignas(DesktopShell) std::array<std::uint8_t, sizeof(DesktopShell)> g_shellStorage{};
+gbx::hardware::realizations::Esp32S3CryptoAccel g_cryptoAccel{};
+
+bool HwSha256Block(void* ctx, std::uint32_t stateWords[8], const std::uint8_t block[64]) noexcept
+{
+    auto* accel = static_cast<gbx::hardware::realizations::Esp32S3CryptoAccel*>(ctx);
+    gbx::hardware::realizations::Sha256BlockState st{};
+    for (std::size_t i = 0U; i < 8U; ++i)
+    {
+        st.words[i] = stateWords[i];
+    }
+    const bool ok = accel->Sha256Block(st, std::span<const std::uint8_t, 64>{block, 64U}).is_ok();
+    if (ok)
+    {
+        for (std::size_t i = 0U; i < 8U; ++i)
+        {
+            stateWords[i] = st.words[i];
+        }
+    }
+    return ok;
+}
+
+bool HwAes256EncryptBlock(void* ctx, const std::uint8_t key[32], const std::uint8_t pt[16],
+                          std::uint8_t ct[16]) noexcept
+{
+    auto* accel = static_cast<gbx::hardware::realizations::Esp32S3CryptoAccel*>(ctx);
+    return accel
+        ->Aes256EncryptBlock(std::span<const std::uint8_t, 32>{key, 32U},
+                             std::span<const std::uint8_t, 16>{pt, 16U},
+                             std::span<std::uint8_t, 16>{ct, 16U})
+        .is_ok();
+}
+
+bool HwTrngWord(void* ctx, std::uint32_t* outWord) noexcept
+{
+    auto* accel = static_cast<gbx::hardware::realizations::Esp32S3CryptoAccel*>(ctx);
+    const auto res = accel->ReadTrngWord();
+    if (!res.has_value() || outWord == nullptr)
+    {
+        return false;
+    }
+    *outWord = res.value();
+    return true;
+}
+
+const gbx::api::security::CryptoHardwareBackend g_cryptoBackend{
+    HwSha256Block,
+    HwAes256EncryptBlock,
+    HwTrngWord,
+    &g_cryptoAccel,
+};
 
 class TDeckOsRunner
 {
@@ -44,6 +97,16 @@ public:
         m_hw.ConfigureWatchdog(esp::board::kBootWatchdogTimeoutMs);
         m_hw.EnableSystimer();
         m_hw.LatchBoardPower();
+        if (!esp::SocBringup::ConfigureCpuPll240Mhz())
+        {
+            m_hw.LogLine("[OS] Warning: PLL 240MHz setup failed");
+        }
+        const bl::u32 psramBytes = esp::SocBringup::ProbeExternalPsramBytes();
+        m_hw.LogLine(psramBytes > 0U ? "[OS] External PSRAM online" : "[OS] PSRAM probe: 0 B");
+        if (g_cryptoAccel.Initialize().is_ok())
+        {
+            gbx::api::security::RegisterCryptoBackend(&g_cryptoBackend);
+        }
 
         m_hw.LogLine("=== Gearbox6 OS (T-Deck Plus) Booted ===");
         m_flash.Init();
