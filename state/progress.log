@@ -43,3 +43,21 @@
   - Clean-regenerated ESP32-S3 images (`esptool v5.1.0`): `gbx_stage2.bin` 14176 B, `gbx_recovery.bin` 111920 B, `gbx_kernel_stub.bin` 77360 B, `gbx_tdeck_os.bin` 153184 B, `gbx_boot_meta.bin` 65536 B.
 - Independent Evaluator (`90b21cde`, Gemini Helium High) Verdict @ `b29b483`:
   - Score remains honestly **10/15 `verified`/`true`**; 5 remain `in_progress`/`false` with specific findings recorded in `state/feature_list.json` `notes` (notably: SHA-256 `H_MEM` endianness check in `Esp32S3CryptoAccel`, missing critical sections on `WifiOsiAdapter` sync primitives, `telegram_gateway.py:263` `source_format="raw"` mismatch, `bridge_framing.py:262` fail-open empty token, `SystemImage` scan coverage, live `/dev/ttyACM0` flash test of `gbx_tdeck_os.bin`).
+
+---
+## 2026-12-25 — Wave F, Hardening, Live T-Deck Plus Silicon Boot & Evaluator (`1fd0bad`)
+- Commits `55f8213` (hardening), `e237b3d..a0b70ed` (Wave F, 5 atomic commits), `124df8e` (PLL/SHA silicon-safety guards), `1fd0bad` (`FreestandingRuntime` `-fno-tree-loop-distribute-patterns -fno-builtin` + `volatile` byte loops fixing GCC 14 self-recursive `memset()` stack overflow discovered on live silicon).
+- Full `./scripts/verify.sh --strict` exited `0` @ `a0b70ed` (+ Host 32/32 & ESP32-S3 rebuild @ `124df8e`, `1fd0bad`):
+  - `INVARIANTS OK (755 C/C++ files scanned, strict=True)`, `HEADER_COMPILE_OK: cpp_headers=565 c_abi_headers=41`
+  - Host ASan+UBSan CTest: **32/32 PASSED**, `gbx_sim: OK (pixels=76800, crc32=0xdcfa9ec3)`
+  - `LINT_EMBEDDED OK (0 issues across 755 files, strict=True)` (**`is_bootloader` exemption REMOVED!**)
+  - `clang-format: OK (325)`, `clang-tidy: OK (167)`, `cppcheck: OK (155)`
+  - `python3 CompanionBridge/test_bridge_e2e.py`: **6/6 PASSED (`0.305s`)** with Pillow 12.3.0 (JPEG/PNG -> RGB565 LE + CBOR RFC 8949 + TLS 1.3)
+  - ESP32-S3 images: `gbx_stage2.bin` 15392 B, `gbx_recovery.bin` 113616 B, `gbx_kernel_stub.bin` 77760 B, `gbx_tdeck_os.bin` 195456 B, `gbx_sample_app.gbx` 8172 B, `gbx_boot_meta.bin` 65536 B.
+- **Live LilyGO T-Deck Plus (`/dev/ttyACM0`, `MAC f0:9e:9e:00:ad:18`) flash & serial boot VERIFIED:**
+  - Original bootloader backed up to `/tmp/tdeck_orig_bootloader_backup.bin` (65536 B).
+  - Flashed `gbx_stage2.bin`, `gbx_boot_meta.bin` (`mode=normal`), `gbx_recovery.bin`, `gbx_tdeck_os.bin` (all hashes verified).
+  - Live boot log confirmed: `=== Gearbox6 Stage-2 Bootloader ===` -> `[Stage2] Decision target: kernel_a` -> `[Stage2] Jumping to entry 0x403780E4` -> `[OS] External PSRAM online` -> `=== Gearbox6 OS (T-Deck Plus) Booted ===` -> `[OS] OTA slot confirmed healthy`.
+- Independent Evaluator (`bddb9442`, Gemini Helium High) @ `a0b70ed`:
+  - **`M3-03` -> `PASS` (`verified`/`true`, score now 11/15!).**
+  - `M0-04`, `M3-01`, `M4-01`, `M4-02` stay honestly `in_progress`/`false` with exact remaining items logged in `state/feature_list.json` `notes`.

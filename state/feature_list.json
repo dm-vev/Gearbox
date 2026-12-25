@@ -80,7 +80,7 @@
       ],
       "verification_cmd": "./scripts/verify.sh --strict",
       "verified_by": null,
-      "notes": "CMake/ESP32-S3 build & TestBootloaderRecovery wired (b29b483). Remaining: World1 .gbx .ld, PLL/Octal PSRAM/Core1 init, Bootloader lint exemption (10 files), SystemImage scan coverage, live /dev/ttyACM0 flash test of rebuilt bins & gbx_tdeck_os.bin."
+      "notes": "Modularized, is_bootloader lint exemption removed (0/755 strict issues), World1 .gbx linker script & stub built (e237b3d), FreestandingRuntime recursive memset fixed (1fd0bad), live /dev/ttyACM0 flash & boot verified (Stage-2 -> kernel_a gbx_tdeck_os.bin -> PSRAM online -> OTA slot confirmed healthy). Remaining: full BBPLL power/lock bringup (currently guarded safe fallback 124df8e), real Octal PSRAM MSPI/OPI init, esp32s3_world1_gbx.ld MMU comment cleanup, Fastboot 18d1:4ee0 live test."
     },
     {
       "id": "M1-01",
@@ -218,7 +218,7 @@
       ],
       "verification_cmd": "./scripts/verify.sh --strict",
       "verified_by": null,
-      "notes": "M3-01A crypto/keymaster + standalone HAL drivers added (def675c). Remaining: closed wifi_osi_funcs_t blob binding, ISR/Core-0 critical sections, lwIP+TLS 1.3 glue, wire crypto accel into Keymaster, verify SHA-256 H_MEM endianness on ESP32-S3 silicon."
+      "notes": "CryptoBackendHook, GbxWifiOsiFuncsTable, CriticalGuard, BE SHA_M_MEM & RFC 8446 TlsRecordSession landed (4c2220e); HwSha256Block multi-block IV fallback guard added (124df8e). Remaining: full HW SHA-256 H_MEM context save/restore + multi-block test, lwIP TCP/IP + TLS 1.3 handshake, g_queueItemSizes critical guard, content-type validation in TlsRecordSession, proprietary wifi_osi_funcs_t blob binding (absent offline)."
     },
     {
       "id": "M3-02",
@@ -248,16 +248,15 @@
       "depends_on": [
         "M0-02"
       ],
-      "status": "in_progress",
-      "passes": false,
+      "status": "verified",
+      "passes": true,
       "spec_path": "plans/M3-03-spec.md",
       "acceptance_criteria": [
         "TLS 1.3 + CBOR/Protobuf bridge server with Telegram MTProto gateway, 320x240 image transcoder, AI proxy, and incremental encrypted backup",
         "Device-side syncd daemon handles burst Wi-Fi sync and SD offline outbox queue"
       ],
       "verification_cmd": "./scripts/verify.sh --strict",
-      "verified_by": null,
-      "notes": "Live TLS 1.3 server, HMAC backup store, PPM/BMP transcoder, AI proxy & E2E test added (f507f56). Remaining: CBOR/Protobuf (currently GRBX+JSON), MTProto (currently Bot API HTTPS), JPEG/PNG decode (raw tag mismatch at telegram_gateway.py:263), fail-closed auth default, live device syncd TLS client."
+      "verified_by": "gearbox-evaluator (Gemini Helium High, bddb9442, 2026-12-25 @ a0b70ed; caveats: Bot API HTTPS instead of MTProto/no keys, ISyncTransport host-verified pending M3-01 lwIP+TLS handshake; minor SyncSessionClient failSt/IsAckOk follow-ups)"
     },
     {
       "id": "M4-01",
@@ -279,7 +278,7 @@
       ],
       "verification_cmd": "./scripts/verify.sh --strict",
       "verified_by": null,
-      "notes": "9 Wave 1 app models, canonical manifests (475bf5d) & DesktopShell (b29b483) passing. Remaining: M3-01/M3-03 deps, independent .gbx ELF builds, wire MeshChatController in DesktopShell (>11776 B cap) & replace demo seeded views with live daemon IPC."
+      "notes": "Live MeshChatController wired in DesktopShell (105f99d; 82432 B slot, ~23.4 KB stack left in gbx_tdeck_os.bin). Remaining: M3-01 dep, 9 independent .gbx ELF builds, live meshd/syncd IPC replacing seeded demo views, check ComposeWireMessage return before MarkActiveRead()."
     },
     {
       "id": "M4-02",
@@ -298,7 +297,7 @@
       ],
       "verification_cmd": "./scripts/verify.sh --strict",
       "verified_by": null,
-      "notes": "9 Wave 2 apps, manifests & compact GB/NES/Z-Machine v3 VMs passing TestEmulatorsSuite (475bf5d). Remaining: M4-01 dep, independent .gbx ELF builds, expand VM limits (GB 64KB/NES NROM/ZM 16KB) & APU/sprites, expose GB/NES/ZM in DesktopShell, update M4-02-spec.md:62."
+      "notes": "All 4 emulators (CHIP-8/GB SM83/NES 6502/Z-MACH v3) live in DesktopShell (105f99d). Remaining: M4-01 dep, 9 independent .gbx ELF builds, APU/sprites/expanded VM limits, reconcile plans/M4-02-spec.md:3,21 with line 62."
     }
   ]
 }
