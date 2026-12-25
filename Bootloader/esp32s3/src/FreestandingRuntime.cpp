@@ -12,8 +12,8 @@ extern "C"
 
     GBX_IRAM_RT void* memcpy(void* dst, const void* src, std::size_t count)
     {
-        auto* out = static_cast<std::uint8_t*>(dst);
-        const auto* in = static_cast<const std::uint8_t*>(src);
+        auto* out = static_cast<volatile std::uint8_t*>(dst);
+        const auto* in = static_cast<const volatile std::uint8_t*>(src);
 
         for (std::size_t i = 0; i < count; ++i)
         {
@@ -25,8 +25,8 @@ extern "C"
 
     GBX_IRAM_RT void* memmove(void* dst, const void* src, std::size_t count)
     {
-        auto* out = static_cast<std::uint8_t*>(dst);
-        const auto* in = static_cast<const std::uint8_t*>(src);
+        auto* out = static_cast<volatile std::uint8_t*>(dst);
+        const auto* in = static_cast<const volatile std::uint8_t*>(src);
 
         if (out < in || out >= in + count)
         {
@@ -48,8 +48,8 @@ extern "C"
 
     GBX_IRAM_RT void* memset(void* dst, int value, std::size_t count)
     {
-        auto* out = static_cast<std::uint8_t*>(dst);
-        auto byte = static_cast<std::uint8_t>(value);
+        auto* out = static_cast<volatile std::uint8_t*>(dst);
+        const auto byte = static_cast<std::uint8_t>(value);
 
         for (std::size_t i = 0; i < count; ++i)
         {
@@ -61,14 +61,16 @@ extern "C"
 
     GBX_IRAM_RT int memcmp(const void* lhs, const void* rhs, std::size_t count)
     {
-        const auto* a = static_cast<const std::uint8_t*>(lhs);
-        const auto* b = static_cast<const std::uint8_t*>(rhs);
+        const auto* a = static_cast<const volatile std::uint8_t*>(lhs);
+        const auto* b = static_cast<const volatile std::uint8_t*>(rhs);
 
         for (std::size_t i = 0; i < count; ++i)
         {
-            if (a[i] != b[i])
+            const std::uint8_t va = a[i];
+            const std::uint8_t vb = b[i];
+            if (va != vb)
             {
-                return static_cast<int>(a[i]) - static_cast<int>(b[i]);
+                return static_cast<int>(va) - static_cast<int>(vb);
             }
         }
 
@@ -100,7 +102,7 @@ extern "C"
 
     GBX_IRAM_RT void* memchr(const void* src, int value, std::size_t count)
     {
-        const auto* in = static_cast<const std::uint8_t*>(src);
+        const auto* in = static_cast<const volatile std::uint8_t*>(src);
         const auto target = static_cast<std::uint8_t>(value);
 
         for (std::size_t i = 0; i < count; ++i)

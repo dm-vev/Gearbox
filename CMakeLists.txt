@@ -879,6 +879,10 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/include"
   )
   target_link_libraries(GbxBootloaderEsp32S3Drivers PUBLIC GbxBootloader)
+  set_source_files_properties(
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/FreestandingRuntime.cpp"
+    PROPERTIES COMPILE_OPTIONS "-fno-tree-loop-distribute-patterns;-fno-builtin"
+  )
 
   find_program(GBX_ESPTOOL NAMES esptool esptool.py HINTS "$ENV{HOME}/.local/bin")
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
