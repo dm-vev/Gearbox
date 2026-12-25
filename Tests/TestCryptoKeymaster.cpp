@@ -6,6 +6,7 @@
 #include <string_view>
 
 #include "gbx/Api/Security/Aes256Cipher.hpp"
+#include "gbx/Api/Security/CryptoBackendHook.hpp"
 #include "gbx/Api/Security/EntropyMonitor.hpp"
 #include "gbx/Api/Security/HmacEngine.hpp"
 #include "gbx/Api/Security/Sha256Engine.hpp"
@@ -15,17 +16,8 @@
 namespace
 {
 
-using gbx::api::security::Aes256Cipher;
-using gbx::api::security::EntropyHealthStatus;
-using gbx::api::security::EntropyMonitor;
-using gbx::api::security::EntropyMonitorConfig;
-using gbx::api::security::HmacEngine;
-using gbx::api::security::Sha256Engine;
-using gbx::environment::security_vault_service::KeyDomain;
-using gbx::environment::security_vault_service::KeymasterConfig;
-using gbx::environment::security_vault_service::KeymasterMode;
-using gbx::environment::security_vault_service::KeymasterStore;
-using gbx::environment::security_vault_service::PinOutcome;
+using namespace gbx::api::security;
+using namespace gbx::environment::security_vault_service;
 using gbx::foundation::StatusCode;
 
 int g_failures = 0;
@@ -363,6 +355,72 @@ void TestKeymasterLifecycle()
     CHECK(!km.SubmitPin("1111", 2000ULL).has_value());
 }
 
+struct HookCounters
+{
+    std::uint32_t shaCalls{0U};
+    std::uint32_t aesCalls{0U};
+    bool accept{false};
+};
+
+bool MockShaBlock(void* ctx, std::uint32_t state[8], const std::uint8_t block[64]) noexcept
+{
+    auto* c = static_cast<HookCounters*>(ctx);
+    ++c->shaCalls;
+    if (!c->accept)
+    {
+        return false;
+    }
+    state[0] ^= static_cast<std::uint32_t>(block[0]) | 0xA5000000U;
+    return true;
+}
+
+bool MockAesBlock(void* ctx, const std::uint8_t key[32], const std::uint8_t pt[16],
+                  std::uint8_t ct[16]) noexcept
+{
+    auto* c = static_cast<HookCounters*>(ctx);
+    ++c->aesCalls;
+    if (!c->accept)
+    {
+        return false;
+    }
+    for (std::size_t i = 0U; i < 16U; ++i)
+    {
+        ct[i] = static_cast<std::uint8_t>(pt[i] ^ key[i]);
+    }
+    return true;
+}
+
+void TestCryptoBackendHook()
+{
+    CHECK(ActiveCryptoBackend() == nullptr);
+    HookCounters cnt{};
+    const CryptoHardwareBackend hook{MockShaBlock, MockAesBlock, nullptr, &cnt};
+    RegisterCryptoBackend(&hook);
+    CHECK(ActiveCryptoBackend() == &hook);
+
+    std::array<std::uint8_t, 32U> expSha{}, key{};
+    std::array<std::uint8_t, 16U> pt{}, ct{}, expCt{};
+    DecodeHex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", expSha);
+    DecodeHex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", key);
+    DecodeHex("00112233445566778899aabbccddeeff", pt);
+    DecodeHex("8ea2b7ca516745bfeafc49904b496089", expCt);
+    CHECK(Sha256Engine::Compute(TextBytes("abc")) == expSha && cnt.shaCalls == 1U);
+    Aes256Cipher cipher{};
+    CHECK(cipher.SetKey(key).is_ok() && cipher.EncryptBlock(pt, ct).is_ok());
+    CHECK(ct == expCt && cnt.aesCalls == 1U);
+
+    cnt.accept = true;
+    CHECK(Sha256Engine::Compute(TextBytes("abc")) != expSha && cipher.EncryptBlock(pt, ct).is_ok());
+    CHECK(ct[0] == (pt[0] ^ key[0]) && cnt.shaCalls == 2U && cnt.aesCalls == 2U);
+
+    cnt.accept = false;
+    cnt.shaCalls = cnt.aesCalls = 0U;
+    TestKeymasterLifecycle();
+    CHECK(cnt.shaCalls > 0U && cnt.aesCalls > 0U);
+    RegisterCryptoBackend(nullptr);
+    CHECK(ActiveCryptoBackend() == nullptr);
+}
+
 } // namespace
 
 int main()
@@ -371,7 +429,7 @@ int main()
     TestHmacHkdfPbkdf2Vectors();
     TestAes256Vectors();
     TestEntropyMonitorHealth();
-    TestKeymasterLifecycle();
+    TestCryptoBackendHook();
     if (g_failures != 0)
     {
         std::printf("TEST_CRYPTO_KEYMASTER FAILED (%d failure(s))\n", g_failures);

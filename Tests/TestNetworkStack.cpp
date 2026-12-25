@@ -10,6 +10,7 @@
 #include "gbx/Api/Networking/HttpWireCodec.hpp"
 #include "gbx/Api/Networking/RadioOsiShim.hpp"
 #include "gbx/Api/Networking/TlsPinValidator.hpp"
+#include "gbx/Api/Networking/TlsRecordSession.hpp"
 #include "gbx/Environment/NetworkManager/WifiBurstFsm.hpp"
 
 namespace
@@ -29,28 +30,22 @@ int g_failures = 0;
 
 struct TimerTestCtx
 {
-    std::uint32_t oneShotHits{0U};
-    std::uint32_t periodicHits{0U};
+    std::uint32_t oneShotHits{0U}, periodicHits{0U};
     gbx::api::networking::RadioOsiShim* shim{nullptr};
     gbx::api::networking::OsiTimerHandle selfHandle{0U};
 };
-
 void OnOneShotTimer(void* arg) noexcept
 {
-    auto* ctx = static_cast<TimerTestCtx*>(arg);
-    ++ctx->oneShotHits;
+    ++static_cast<TimerTestCtx*>(arg)->oneShotHits;
 }
-
 void OnPeriodicTimer(void* arg) noexcept
 {
     auto* ctx = static_cast<TimerTestCtx*>(arg);
-    ++ctx->periodicHits;
-    if (ctx->periodicHits == 3U && ctx->shim != nullptr)
+    if (++ctx->periodicHits == 3U && ctx->shim != nullptr)
     {
         CHECK(ctx->shim->DisarmTimer(ctx->selfHandle).is_ok());
     }
 }
-
 void DummyTask(void*) noexcept {}
 
 void TestRadioOsiSync(gbx::api::networking::RadioOsiShim& shim,
@@ -372,6 +367,56 @@ void TestWifiBurstFsm()
     CHECK(fsm.State() == WifiBurstState::Off);
 }
 
+void TestTlsRecordSession()
+{
+    using namespace gbx::api::networking;
+    std::array<std::uint8_t, 32U> cliSec{}, srvSec{};
+    for (std::size_t i = 0U; i < 32U; ++i)
+    {
+        cliSec[i] = static_cast<std::uint8_t>(0x10U + i);
+        srvSec[i] = static_cast<std::uint8_t>(0x90U + i);
+    }
+    TlsRecordSession client{}, server{};
+    CHECK(client.Initialize(cliSec, srvSec, true).is_ok());
+    CHECK(server.Initialize(cliSec, srvSec, false).is_ok());
+
+    const std::array<std::uint8_t, 5U> msg{'h', 'e', 'l', 'l', 'o'};
+    std::array<std::uint8_t, 64U> rec{}, rec2{}, pt{};
+    TlsContentType ct = TlsContentType::Invalid;
+    const auto l1 = client.SealRecord(TlsContentType::ApplicationData, msg, rec);
+    const auto l2 = client.SealRecord(TlsContentType::Handshake, msg, rec2);
+    CHECK(l1.has_value() && l2.has_value() && client.SendSequence() == 2ULL);
+    const std::span<const std::uint8_t> r1{rec.data(), l1.value()}, r2{rec2.data(), l2.value()};
+    rec[4U] ^= 0x01U;
+    pt.fill(0xAAU);
+    CHECK(!server.OpenRecord(r1, ct, pt).has_value() && pt[0] == 0U && pt[10] == 0U);
+    CHECK(server.RecvSequence() == 0ULL);
+    rec[4U] ^= 0x01U;
+    const auto o1 = server.OpenRecord(r1, ct, pt);
+    CHECK(o1.has_value() && o1.value() == 5U && ct == TlsContentType::ApplicationData);
+    CHECK(std::memcmp(pt.data(), msg.data(), 5U) == 0 && server.RecvSequence() == 1ULL);
+    pt.fill(0x55U);
+    CHECK(!server.OpenRecord(r1, ct, pt).has_value() && pt[0] == 0U);
+    const auto o2 = server.OpenRecord(r2, ct, pt);
+    CHECK(o2.has_value() && ct == TlsContentType::Handshake && server.RecvSequence() == 2ULL);
+    CHECK(client.KeyUpdate(true, false).is_ok() && client.SendSequence() == 0ULL);
+    const auto srvLen = server.SealRecord(TlsContentType::ApplicationData, msg, rec2);
+    CHECK(srvLen.has_value() && server.SendSequence() == 1ULL);
+    const auto srvOpen =
+        client.OpenRecord(std::span<const std::uint8_t>{rec2.data(), srvLen.value()}, ct, pt);
+    CHECK(srvOpen.has_value() && srvOpen.value() == 5U && client.RecvSequence() == 1ULL);
+    const auto l3 = client.SealRecord(TlsContentType::ApplicationData, msg, rec);
+    CHECK(l3.has_value());
+    const std::span<const std::uint8_t> r3{rec.data(), l3.value()};
+    CHECK(!server.OpenRecord(r3, ct, pt).has_value());
+    CHECK(server.KeyUpdate(false, true).is_ok() && server.RecvSequence() == 0ULL);
+    const auto o3 = server.OpenRecord(r3, ct, pt);
+    CHECK(o3.has_value() && o3.value() == 5U && std::memcmp(pt.data(), msg.data(), 5U) == 0);
+    client.Wipe();
+    server.Wipe();
+    CHECK(!client.IsInitialized() && !server.IsInitialized());
+}
+
 } // namespace
 
 int main()
@@ -381,6 +426,7 @@ int main()
     TestHttpWireCodec();
     TestTlsPinValidator();
     TestWifiBurstFsm();
+    TestTlsRecordSession();
     if (g_failures != 0)
     {
         static_cast<void>(std::fprintf(stderr, "TestNetworkStack: %d failure(s)\n", g_failures));

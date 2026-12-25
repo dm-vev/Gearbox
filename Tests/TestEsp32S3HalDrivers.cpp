@@ -9,26 +9,13 @@
 #include "gbx/Hardware/Realizations/Esp32S3CryptoAccel.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3Sx1262Driver.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3WifiOsiAdapter.hpp"
+#include "gbx/Hardware/Realizations/Esp32S3WifiOsiTable.hpp"
 
 namespace
 {
 
 using gbx::foundation::StatusCode;
-using gbx::hardware::realizations::Esp32S3CryptoAccel;
-using gbx::hardware::realizations::Esp32S3Sx1262Driver;
-using gbx::hardware::realizations::Esp32S3WifiOsiAdapter;
-using gbx::hardware::realizations::ISx1262Bus;
-using gbx::hardware::realizations::Sx1262Bandwidth;
-using gbx::hardware::realizations::Sx1262CodingRate;
-using gbx::hardware::realizations::Sx1262ModulationConfig;
-using gbx::hardware::realizations::Sx1262Opcode;
-using gbx::hardware::realizations::Sx1262PacketConfig;
-using gbx::hardware::realizations::Sx1262PacketType;
-using gbx::hardware::realizations::Sx1262PaConfig;
-using gbx::hardware::realizations::Sx1262RadioState;
-using gbx::hardware::realizations::Sx1262RampTime;
-using gbx::hardware::realizations::Sx1262StandbyMode;
-using gbx::hardware::realizations::WifiOsiHooks;
+using namespace gbx::hardware::realizations;
 
 struct RecordedSpiFrame
 {
@@ -101,32 +88,28 @@ private:
 struct MockOsiEnv
 {
     std::uint64_t timeUs{1'000ULL};
-    std::uint32_t coreId{0U};
-    std::uint32_t irqCalls{0U};
-    std::uint32_t timerHits{0U};
+    std::uint32_t coreId{0U}, irqCalls{0U}, timerHits{0U};
 };
-
-std::uint64_t MockTimeUs(void* ctx) noexcept
+std::uint64_t MockTimeUs(void* c) noexcept
 {
-    return static_cast<MockOsiEnv*>(ctx)->timeUs;
+    return static_cast<MockOsiEnv*>(c)->timeUs;
 }
-std::uint32_t MockCoreId(void* ctx) noexcept
+std::uint32_t MockCoreId(void* c) noexcept
 {
-    return static_cast<MockOsiEnv*>(ctx)->coreId;
+    return static_cast<MockOsiEnv*>(c)->coreId;
 }
-std::uint32_t MockIrqSave(void* ctx) noexcept
+std::uint32_t MockIrqSave(void* c) noexcept
 {
-    auto* env = static_cast<MockOsiEnv*>(ctx);
-    return ++env->irqCalls;
+    return ++static_cast<MockOsiEnv*>(c)->irqCalls;
 }
-void MockIrqRestore(void* ctx, std::uint32_t savedState) noexcept
+void MockIrqRestore(void* c, std::uint32_t s) noexcept
 {
-    assert(savedState > 0U);
-    ++static_cast<MockOsiEnv*>(ctx)->irqCalls;
+    assert(s > 0U);
+    ++static_cast<MockOsiEnv*>(c)->irqCalls;
 }
-void MockTimerCb(void* ctx) noexcept
+void MockTimerCb(void* c) noexcept
 {
-    ++static_cast<MockOsiEnv*>(ctx)->timerHits;
+    ++static_cast<MockOsiEnv*>(c)->timerHits;
 }
 
 void TestCryptoTrngEntropy()
@@ -400,6 +383,44 @@ void TestWifiOsiPrimitives()
     assert(osi.ReadEventBits(eg.value()).value() == 0x04U);
     assert(osi.DestroyEventGroup(eg.value()).is_ok());
 }
+void TestWifiOsiTable()
+{
+    const GbxWifiOsiFuncsTable* tbl = GetWifiOsiFuncsTable();
+    assert(tbl != nullptr);
+    BindWifiOsiAdapter(nullptr);
+    assert(tbl->malloc(16U) == nullptr && tbl->semphrCreate(2U, 1U) == nullptr);
+    assert(tbl->mutexCreate() == nullptr && tbl->queueCreate(2U, 4U) == nullptr);
+    assert(tbl->timerCreate(MockTimerCb, nullptr) == nullptr);
+    assert(tbl->semphrTake(nullptr, 0U) == 0 && tbl->mutexLock(nullptr) == 0);
+    assert(tbl->queueSend(nullptr, nullptr, 0U) == 0 && tbl->timerArm(nullptr, 10U, false) == 0);
+    assert(tbl->getTimeUs() == 0ULL);
+    MockOsiEnv env{};
+    const WifiOsiHooks hooks{MockTimeUs, MockCoreId, MockIrqSave, MockIrqRestore, &env};
+    Esp32S3WifiOsiAdapter osi{hooks};
+    BindWifiOsiAdapter(&osi);
+    assert(tbl->getTimeUs() == 1'000ULL);
+    tbl->exitCritical(tbl->enterCritical());
+    void* mem = tbl->malloc(24U);
+    assert(mem != nullptr);
+    mem = tbl->realloc(mem, 64U);
+    assert(mem != nullptr);
+    tbl->free(mem);
+    void* sem = tbl->semphrCreate(2U, 1U);
+    assert(sem != nullptr && tbl->semphrTake(sem, 0U) == 1 && tbl->semphrTake(sem, 0U) == 0);
+    assert(tbl->semphrGive(sem) == 1);
+    void* mtx = tbl->mutexCreate();
+    assert(mtx != nullptr && tbl->mutexLock(mtx) == 1 && tbl->mutexLock(mtx) == 0);
+    assert(tbl->mutexUnlock(mtx) == 1);
+    tbl->mutexDelete(mtx);
+    void* q = tbl->queueCreate(2U, sizeof(std::uint32_t));
+    std::uint32_t tx = 0xCAFEBABEU, rx = 0U;
+    assert(q != nullptr && tbl->queueSend(q, &tx, 0U) == 1 && tbl->queueRecv(q, &rx, 0U) == 1);
+    assert(rx == 0xCAFEBABEU && tbl->queueRecv(q, &rx, 0U) == 0);
+    void* tmr = tbl->timerCreate(MockTimerCb, &env);
+    assert(tmr != nullptr && tbl->timerArm(tmr, 200ULL, false) == 1);
+    assert(osi.PollTimers(1'200ULL) == 1U && env.timerHits == 1U && osi.LeakCount() == 0U);
+    BindWifiOsiAdapter(nullptr);
+}
 
 } // namespace
 
@@ -412,6 +433,7 @@ int main()
     TestSx1262TxRxErrors();
     TestWifiOsiPoolCore0();
     TestWifiOsiPrimitives();
+    TestWifiOsiTable();
     static_cast<void>(std::fprintf(stdout, "PASS TestEsp32S3HalDrivers\n"));
     return 0;
 }

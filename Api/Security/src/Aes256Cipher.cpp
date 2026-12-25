@@ -2,6 +2,7 @@
 
 #include <cstring>
 
+#include "gbx/Api/Security/CryptoBackendHook.hpp"
 #include "gbx/Api/Security/SecureBuffer.hpp"
 #include "gbx/Foundation/ByteOrder.hpp"
 
@@ -179,6 +180,21 @@ Status Aes256Cipher::EncryptBlock(std::span<const std::uint8_t, kBlockBytes> inp
     if (!m_keyLoaded)
     {
         return StatusCode::InvalidState;
+    }
+    const CryptoHardwareBackend* backend = ActiveCryptoBackend();
+    if (backend != nullptr && backend->aes256EncryptBlockFn != nullptr)
+    {
+        std::array<std::uint8_t, kKeyBytes> rawKey{};
+        ScopedMemoryZeroizer keyGuard{rawKey};
+        for (std::size_t i = 0U; i < 8U; ++i)
+        {
+            foundation::write_big_endian_u32(rawKey.data() + (i * 4U), m_roundKeys[i]);
+        }
+        if (backend->aes256EncryptBlockFn(backend->context, rawKey.data(), input.data(),
+                                          output.data()))
+        {
+            return Status::ok();
+        }
     }
     Block state{};
     std::memcpy(state.data(), input.data(), kBlockBytes);

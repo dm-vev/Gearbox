@@ -2,6 +2,7 @@
 
 #include <cstring>
 
+#include "gbx/Api/Security/CryptoBackendHook.hpp"
 #include "gbx/Api/Security/SecureBuffer.hpp"
 #include "gbx/Foundation/ByteOrder.hpp"
 
@@ -96,6 +97,13 @@ void Sha256Engine::Wipe() noexcept
 void Sha256Engine::CompressBlock(std::array<std::uint32_t, kStateWords>& state,
                                  const std::uint8_t* block) noexcept
 {
+    const CryptoHardwareBackend* backend = ActiveCryptoBackend();
+    if (backend != nullptr && backend->sha256BlockFn != nullptr &&
+        backend->sha256BlockFn(backend->context, state.data(), block))
+    {
+        return;
+    }
+
     std::array<std::uint32_t, 64U> schedule{};
     for (std::size_t i = 0U; i < 16U; ++i)
     {

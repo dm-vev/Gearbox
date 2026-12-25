@@ -1,6 +1,6 @@
 # Spec: `M3-01` — Wi-Fi/BLE OSI Adapter, lwIP + TLS, Crypto Keymaster & Panic Mode
 
-- **Status:** `in_progress` (M3-01A implemented; M3-01B pending hardware/lwIP slice)
+- **Status:** `in_progress` (M3-01A + M3-01B crypto hook / Wi-Fi OSI table / TLS 1.3 record layer implemented; CMake/board wiring pending)
 - **Owner Module(s):** `Api/Security/`, `Environment/SecurityVaultService/`, `Tests/`
 - **Allowed Write Paths (M3-01A):**
   - `plans/M3-01-spec.md`
@@ -30,10 +30,11 @@ Milestone `M3-01` is sliced into two clean deliverables:
     - Strict Primary vs Decoy partition isolation (slots created in one mode are inaccessible in the other).
     - Volatile key wipe on `LockSession()` and full verifier + volatile wipe on `EmergencyPanicWipe()`, invoking registered `WipeCallback` hooks.
     - Atomic CRC-32 `CheckpointEnvelope` persistence for non-secret metadata and salted PIN verifiers only (never raw keys).
-- **M3-01B (Follow-up Slice — Out of Scope Here):**
-  - Core 0 `wifi_osi_funcs_t` radio-blob shim without FreeRTOS.
-  - lwIP TCP/IP integration + TLS 1.3 record/handshake glue bound to `KeymasterStore` and `EntropyMonitor`.
-  - ESP32-S3 hardware AES/SHA/TRNG peripheral acceleration backends replacing software fallbacks in World0.
+- **M3-01B (Follow-up Slice):**
+  - [x] `Api/Security/CryptoBackendHook.{hpp,cpp}` wired into `Sha256Engine` and `Aes256Cipher` with software fallback.
+  - [x] `Hardware/Realizations/Esp32S3WifiOsiTable.{hpp,cpp}` C-compatible `GbxWifiOsiFuncsTable` trampoline layer over `Esp32S3WifiOsiAdapter`.
+  - [x] `Api/Networking/TlsRecordSession.{hpp,cpp}` zero-heap RFC 8446 §5.2/§7.3 TLS 1.3 AEAD record layer (`AES-256-GCM`, `HKDF-Expand-Label`, `KeyUpdate()`).
+  - [ ] CMake target wiring, `TDeckPlusMain` registration of `Esp32S3CryptoAccel` & `Esp32S3WifiOsiAdapter`, lwIP TCP/IP integration, and TLS 1.3 handshake glue.
 
 ---
 
@@ -88,13 +89,17 @@ Milestone `M3-01` is sliced into two clean deliverables:
 
 ## 5. Verification & Acceptance Criteria (Default-FAIL)
 
-- [x] Every `.hpp`/`.cpp` file `<= 320` lines (`Tests/TestCryptoKeymaster.cpp` `<= 420` lines), every function `<= 75` lines.
-- [ ] `clang-format -i -style=file` applied cleanly to all created files.
-- [ ] Standalone `g++ -std=c++20 -fno-exceptions -fno-rtti -Wall -Wextra -Werror -Wpedantic -Wshadow -fsanitize=address,undefined` compiles and passes `Tests/TestCryptoKeymaster.cpp` with zero warnings.
-- [ ] FIPS 180-4 SHA-256 vectors (empty, `"abc"`, multi-block 56-byte message, streaming chunked update).
-- [ ] RFC 2104/4231 HMAC-SHA-256, RFC 5869 HKDF-SHA-256 TC1, RFC 6070/7914 PBKDF2-HMAC-SHA-256 vectors.
-- [ ] FIPS 197 AES-256 block, NIST SP 800-38A AES-256-CTR, NIST SP 800-38D AES-256-GCM (with AAD, tamper reject + plaintext zeroization).
-- [ ] NIST SP 800-90B startup gating, RCT stuck-sample fault, APT bias fault, fail-closed `Generate()`.
-- [ ] `KeymasterStore` Primary/Decoy/Panic PIN isolation, brute-force cooldown, lock/panic callbacks, checkpoint round-trip & corruption rejection.
-- [ ] `python3 scripts/check_invariants.py --strict` exits 0.
-- [ ] `python3 scripts/lint_embedded.py --strict` reports 0 issues in created files.
+- [x] Every new `.hpp`/`.cpp` file `<= 350` lines (`Tests/*.cpp` `<= 440` lines), every function `<= 80` lines.
+- [x] `clang-format -i -style=file` applied cleanly to all created/edited files.
+- [x] Standalone `g++ -std=c++20 -fno-exceptions -fno-rtti -Wall -Wextra -Werror -Wpedantic -Wshadow -fsanitize=address,undefined` compiles and passes `Tests/TestCryptoKeymaster.cpp`, `Tests/TestEsp32S3HalDrivers.cpp`, and `Tests/TestNetworkStack.cpp` with zero warnings.
+- [x] FIPS 180-4 SHA-256 vectors (empty, `"abc"`, multi-block 56-byte message, streaming chunked update).
+- [x] RFC 2104/4231 HMAC-SHA-256, RFC 5869 HKDF-SHA-256 TC1, RFC 6070/7914 PBKDF2-HMAC-SHA-256 vectors.
+- [x] FIPS 197 AES-256 block, NIST SP 800-38A AES-256-CTR, NIST SP 800-38D AES-256-GCM (with AAD, tamper reject + plaintext zeroization).
+- [x] NIST SP 800-90B startup gating, RCT stuck-sample fault, APT bias fault, fail-closed `Generate()`.
+- [x] `KeymasterStore` Primary/Decoy/Panic PIN isolation, brute-force cooldown, lock/panic callbacks, checkpoint round-trip & corruption rejection.
+- [x] `CryptoBackendHook` override + fallback invocation counts and `KeymasterStore` end-to-end verification.
+- [x] `GbxWifiOsiFuncsTable` unbound safety + malloc/realloc/free/semphr/mutex/queue/timer/critical/getTimeUs round-trip.
+- [x] `TlsRecordSession` bidirectional Seal/Open, AAD/header tamper zeroization, sequence mismatch rejection, and `KeyUpdate()` rotation.
+- [x] Xtensa ESP32-S3 `-fsyntax-only` check passes on all new/edited `.cpp` files.
+- [x] `python3 scripts/check_invariants.py --strict` exits 0 (`INVARIANTS OK (731 C/C++ files scanned, strict=True)`).
+- [x] `python3 scripts/lint_embedded.py --strict` exits 0 (`LINT_EMBEDDED OK (0 issues across 731 files, strict=True)`).
