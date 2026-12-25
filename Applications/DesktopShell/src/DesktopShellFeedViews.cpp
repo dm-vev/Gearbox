@@ -5,6 +5,7 @@
 
 #include "gbx/Applications/AiAssistant/AiSessionModel.hpp"
 #include "gbx/Applications/MailClient/MailInboxModel.hpp"
+#include "gbx/Applications/MeshCommunicator/MeshChatController.hpp"
 #include "gbx/Applications/RssReader/RssFeedStore.hpp"
 #include "gbx/Applications/TelegramCommunicator/TelegramChatController.hpp"
 
@@ -129,13 +130,84 @@ void RenderTelegram(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
 
 void RenderMesh(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
 {
+    using api::mesh_radio::MeshProtocolKind;
+    const auto* mesh = shell.ActiveStateAs<mesh_communicator::MeshChatController>();
     const ThemePalette& t = shell.Theme();
-    DrawFocusRow(canvas, {8, 56, 304U, 28U}, "MeshCore EU868 (Active)", "CH0",
-                 shell.ActiveCursor() == 0U, t);
-    DrawFocusRow(canvas, {8, 92, 304U, 28U}, "Meshtastic LongFast", "STANDBY",
-                 shell.ActiveCursor() == 1U, t);
-    DrawClippedText(canvas, {10, 140, 300U, 14U}, "Nodes: 3 nearby  RSSI: -78 dBm", t.m_readyOk);
-    DrawSoftKeys(canvas, "Back:Home", "LoRa Radio", "Dual-Stack", t);
+    if (mesh != nullptr)
+    {
+        std::array<char, 64U> hdr{};
+        foundation::BufferWriter hw{hdr};
+        hw.write(mesh->ActiveProtocol() == MeshProtocolKind::MeshCore ? "MC EU868" : "MT LF")
+            .write(" SW:")
+            .write_u64(mesh->SwitchCount())
+            .write(" ACK:")
+            .write_u64(mesh->PendingAckCount());
+        DrawClippedText(canvas, {8, 46, 304U, 11U}, hw.view(), t.m_accentLink);
+        for (std::size_t i = 0U; i < mesh->ThreadCount() && i < 3U; ++i)
+        {
+            const auto* th = mesh->ThreadAt(i);
+            const std::string_view badge =
+                th->parked ? "PARKED" : (th->protocol == MeshProtocolKind::MeshCore ? "MC" : "MT");
+            DrawFocusRow(canvas, MakeRect(6, 60 + static_cast<std::int32_t>(i) * 28, 308, 25),
+                         th->title.view(), badge, i == mesh->SelectedThreadIndex(), t);
+        }
+        if (const auto* active = mesh->ActiveThread(); active != nullptr)
+        {
+            std::array<char, 96U> line{};
+            foundation::BufferWriter lw{line};
+            lw.write(active->parked ? "[PARKED] " : "LAST> ");
+            lw.write(active->lastPreview.view().empty() ? "(empty)" : active->lastPreview.view());
+            DrawClippedText(canvas, {8, 152, 304U, 14U}, lw.view(),
+                            active->parked ? t.m_pendingAmber : t.m_readyOk);
+            const std::string_view prompt =
+                active->parked ? "PARK> "
+                               : (active->protocol == MeshProtocolKind::MeshCore ? "MC> " : "MT> ");
+            DrawInputLine(canvas, {6, 194, 308U, 20U}, prompt, active->draftUtf8.view(), t);
+        }
+    }
+    DrawSoftKeys(canvas, "Back:Home", "Tab:Stack", "Enter:Send", t);
+}
+
+void HandleMeshInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
+{
+    auto* mesh = shell.ActiveStateAs<mesh_communicator::MeshChatController>();
+    if (mesh == nullptr)
+    {
+        return;
+    }
+    const std::size_t sel = mesh->SelectedThreadIndex();
+    if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
+    {
+        const std::size_t next = (ev.key == ShellKey::Up)
+                                     ? (sel > 0U ? sel - 1U : 0U)
+                                     : (sel + 1U < mesh->ThreadCount() ? sel + 1U : sel);
+        (void)mesh->SelectThread(next);
+        shell.SetActiveCursor(next);
+    }
+    else if (ev.key == ShellKey::Tab)
+    {
+        (void)mesh->HotSwitchProtocol();
+    }
+    else if (ev.key == ShellKey::Enter)
+    {
+        const auto* th = mesh->ActiveThread();
+        if (th != nullptr && !th->draftUtf8.view().empty())
+        {
+            std::array<std::uint8_t, 256U> wire{};
+            (void)mesh->ComposeWireMessage(th->draftUtf8.view(), wire, nowMs);
+            mesh->MarkActiveRead();
+        }
+    }
+    else if (const auto* th = mesh->ActiveThread(); th != nullptr)
+    {
+        std::array<char, mesh_communicator::MeshThreadRecord::kMaxDraftBytes + 1U> buf{};
+        std::size_t len = th->draftUtf8.size();
+        std::copy_n(th->draftUtf8.view().data(), len, buf.data());
+        if (EditLineInput(buf.data(), buf.size(), len, ev))
+        {
+            (void)mesh->SetThreadDraft(sel, {buf.data(), len});
+        }
+    }
 }
 
 } // namespace
@@ -179,6 +251,14 @@ void InitFeedView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) n
         (void)tg->AddDialog(102LL, 0U, telegram_communicator::DialogKind::Group, "T-Deck Builders");
         (void)tg->IngestIncoming(101LL, "Ops", "Bridge online!");
     }
+    else if (appId == ActiveAppId::MeshCommunicator)
+    {
+        auto* mesh = shell.EmplaceActiveState<mesh_communicator::MeshChatController>();
+        (void)mesh->UpsertThread(0xA1B2C3D4U, api::mesh_radio::MeshProtocolKind::MeshCore,
+                                 "Relay Alpha EU868");
+        (void)mesh->UpsertThread(0xD4C3B2A1U, api::mesh_radio::MeshProtocolKind::Meshtastic,
+                                 "Camp LongFast");
+    }
 }
 
 void HandleFeedInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
@@ -199,6 +279,11 @@ void HandleFeedInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
             st->input[0U] = '\0';
             st->inputLen = 0U;
         }
+        return;
+    }
+    if (app == ActiveAppId::MeshCommunicator)
+    {
+        ev.key == ShellKey::Back ? shell.ReturnHome() : HandleMeshInput(shell, ev, nowMs);
         return;
     }
     if (ev.key == ShellKey::Back)

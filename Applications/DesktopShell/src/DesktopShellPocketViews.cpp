@@ -4,7 +4,6 @@
 #include <array>
 
 #include "gbx/Api/Graphics/GlyphAtlas.hpp"
-#include "gbx/Applications/Emulators/Chip8Vm.hpp"
 #include "gbx/Applications/NativeGames/ArcadeGameEngine.hpp"
 #include "gbx/Applications/Roguelike/DungeonEngine.hpp"
 #include "gbx/Applications/Terminal/Vt100TerminalCore.hpp"
@@ -19,12 +18,6 @@ using api::graphics::ColorRgb565;
 using api::graphics::GlyphAtlas;
 using api::graphics::Rgb565Canvas;
 using api::user_interface::ThemePalette;
-
-constexpr std::array<std::uint8_t, 38U> kChip8DemoRom{{
-    0x60U, 0x08U, 0x61U, 0x06U, 0x62U, 0x02U, 0x63U, 0x01U, 0xA2U, 0x20U, 0x00U, 0xE0U, 0xD0U,
-    0x16U, 0x80U, 0x24U, 0x30U, 0x38U, 0x12U, 0x16U, 0x60U, 0x04U, 0x81U, 0x34U, 0x31U, 0x18U,
-    0x12U, 0x1EU, 0x61U, 0x04U, 0x12U, 0x0AU, 0x3CU, 0x7EU, 0xDBU, 0xFFU, 0x66U, 0x3CU,
-}};
 
 [[nodiscard]] ColorRgb565 AnsiToColor(terminal::AnsiColor c, const ThemePalette& t) noexcept
 {
@@ -96,37 +89,6 @@ void DrawRoguelike(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
                         t.m_accentLink);
     }
     DrawSoftKeys(canvas, "Back:Home", "Arrows:Move", "Enter:New", t);
-}
-
-void DrawChip8(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
-{
-    const auto* vm = shell.ActiveStateAs<emulators::Chip8Vm>();
-    const ThemePalette& t = shell.Theme();
-    if (vm != nullptr)
-    {
-        constexpr std::int32_t kScale = 4;
-        canvas.FillRect({30, 56, 260U, 132U}, ColorRgb565::from_raw(0x0000U));
-        canvas.StrokeRect({30, 56, 260U, 132U}, t.m_accentLink);
-        for (std::uint8_t y = 0U; y < emulators::Chip8Vm::kDisplayHeight; ++y)
-        {
-            for (std::uint8_t x = 0U; x < emulators::Chip8Vm::kDisplayWidth; ++x)
-            {
-                if (vm->GetPixel(x, y))
-                {
-                    canvas.FillRect(MakeRect(32 + x * kScale, 58 + y * kScale, kScale, kScale),
-                                    t.m_readyOk);
-                }
-            }
-        }
-        std::array<char, 32U> info{};
-        foundation::BufferWriter w{info};
-        w.write("PC:")
-            .write_hex(vm->ProgramCounter(), 3U)
-            .write(" CYC:")
-            .write_u64(vm->CycleCount());
-        DrawClippedText(canvas, {32, 194, 256U, 12U}, w.view(), t.m_textMuted);
-    }
-    DrawSoftKeys(canvas, "Back:Home", "CHIP-8 Demo", "Enter:Reset", t);
 }
 
 void DrawTerminal(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
@@ -223,9 +185,7 @@ void InitPocketView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs)
     }
     else if (appId == ActiveAppId::Emulators)
     {
-        auto* vm = shell.EmplaceActiveState<emulators::Chip8Vm>();
-        (void)vm->LoadRom(kChip8DemoRom);
-        (void)vm->RunCycles(12U);
+        InitEmulatorView(shell, nowMs);
     }
     else if (appId == ActiveAppId::Terminal)
     {
@@ -258,13 +218,9 @@ void HandlePocketInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint
     {
         HandleRoguelikeInput(shell, ev);
     }
-    else if (app == ActiveAppId::Emulators && ev.key == ShellKey::Enter)
+    else if (app == ActiveAppId::Emulators)
     {
-        auto* vm = shell.ActiveStateAs<emulators::Chip8Vm>();
-        if (vm != nullptr)
-        {
-            (void)vm->LoadRom(kChip8DemoRom);
-        }
+        HandleEmulatorInput(shell, ev, nowMs);
     }
     else if (app == ActiveAppId::Terminal)
     {
@@ -303,12 +259,7 @@ void TickPocketView(DesktopShell& shell, std::uint64_t nowMs) noexcept
     }
     else if (shell.CurrentApp() == ActiveAppId::Emulators)
     {
-        auto* vm = shell.ActiveStateAs<emulators::Chip8Vm>();
-        if (vm != nullptr && dt32 > 0U)
-        {
-            (void)vm->RunCycles(12U);
-            vm->TickTimers();
-        }
+        TickEmulatorView(shell, nowMs);
     }
     else
     {
@@ -329,7 +280,7 @@ void RenderPocketView(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
     }
     if (app == ActiveAppId::Emulators)
     {
-        return DrawChip8(shell, canvas);
+        return RenderEmulatorView(shell, canvas);
     }
     if (app == ActiveAppId::Terminal)
     {

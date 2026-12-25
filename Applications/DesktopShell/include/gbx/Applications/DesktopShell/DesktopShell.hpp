@@ -82,7 +82,7 @@ using ActiveDestroyFn = void (*)(void* storage) noexcept;
 
 // Portable zero-heap 320x240 RGB565 desktop shell for Gearbox6 OS.
 // Uses a single static aligned storage buffer for the active application view model
-// so total footprint remains well within 32 KiB on both Host and ESP32-S3 targets.
+// so total footprint remains within 84 KiB on both Host and ESP32-S3 targets.
 class DesktopShell
 {
 public:
@@ -90,7 +90,7 @@ public:
     static constexpr std::uint16_t kDisplayHeight = 240U;
     static constexpr std::size_t kFramebufferPixels =
         static_cast<std::size_t>(kDisplayWidth) * static_cast<std::size_t>(kDisplayHeight);
-    static constexpr std::size_t kActiveAppStorageBytes = 11776U;
+    static constexpr std::size_t kActiveAppStorageBytes = 82432U;
     static constexpr std::size_t kActiveAppStorageAlign = 8U;
     static constexpr std::size_t kMaxSearchQueryBytes = 32U;
 
@@ -184,6 +184,8 @@ public:
     void SetActiveCursor(std::size_t cursor) noexcept { m_activeCursor = cursor; }
     [[nodiscard]] std::uint8_t ActiveSubTab() const noexcept { return m_activeSubTab; }
     void SetActiveSubTab(std::uint8_t tab) noexcept { m_activeSubTab = tab; }
+    [[nodiscard]] std::uint8_t ActiveEmulatorCore() const noexcept { return m_activeEmulatorCore; }
+    void SetActiveEmulatorCore(std::uint8_t core) noexcept { m_activeEmulatorCore = core; }
     [[nodiscard]] bool ActiveDetailOpen() const noexcept { return m_activeDetailOpen; }
     void SetActiveDetailOpen(bool open) noexcept { m_activeDetailOpen = open; }
     [[nodiscard]] std::uint64_t LastTickMs() const noexcept { return m_lastTickMs; }
@@ -244,6 +246,7 @@ private:
     std::size_t m_searchCursor{0U};
     std::size_t m_activeCursor{0U};
     std::uint8_t m_activeSubTab{0U};
+    std::uint8_t m_activeEmulatorCore{0U};
     bool m_activeDetailOpen{false};
     std::uint8_t m_batteryPercent{88U};
     bool m_charging{false};
@@ -259,6 +262,6 @@ private:
         kActiveAppStorageAlign) std::array<std::uint8_t, kActiveAppStorageBytes> m_activeStorage{};
 };
 
-static_assert(sizeof(DesktopShell) <= 32768U, "DesktopShell must fit in <= 32 KiB static memory");
+static_assert(sizeof(DesktopShell) <= 86016U, "DesktopShell must fit in <= 84 KiB static memory");
 
 } // namespace gbx::apps::desktop_shell

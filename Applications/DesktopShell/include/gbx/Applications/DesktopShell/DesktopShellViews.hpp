@@ -55,7 +55,7 @@ inline constexpr std::array<AppEntryMeta, 20U> kApps{{
     {"gbx.totp", ActiveAppId::SecurityVault, 0U, "Vault / 2FA", "Сейф / 2FA"},
     {"gbx.maps", ActiveAppId::OfflineMaps, 0U, "Offline Maps", "Карты"},
     {"gbx.music", ActiveAppId::MediaPlayer, 0U, "Music Deck", "Музыка"},
-    {"", ActiveAppId::Emulators, 0U, "CHIP-8", "CHIP-8"},
+    {"", ActiveAppId::Emulators, 0U, "Emulators", "Эмуляторы"},
     {"gbx.mesh", ActiveAppId::MeshCommunicator, 0U, "LoRa Mesh", "LoRa Mesh"},
     {"gbx.telegram", ActiveAppId::TelegramCommunicator, 0U, "Telegram", "Телеграм"},
 }};
@@ -275,5 +275,11 @@ void HandleUtilityInput(DesktopShell& shell, const ShellInputEvent& ev,
                         std::uint64_t nowMs) noexcept;
 void TickUtilityView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
 void RenderUtilityView(const DesktopShell& shell, api::graphics::Rgb565Canvas& canvas) noexcept;
+
+void InitEmulatorView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
+void HandleEmulatorInput(DesktopShell& shell, const ShellInputEvent& ev,
+                         std::uint64_t nowMs) noexcept;
+void TickEmulatorView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
+void RenderEmulatorView(const DesktopShell& shell, api::graphics::Rgb565Canvas& canvas) noexcept;
 
 } // namespace gbx::apps::desktop_shell::views

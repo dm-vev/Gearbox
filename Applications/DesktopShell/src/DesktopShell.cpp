@@ -46,6 +46,7 @@ void DesktopShell::OpenApp(ActiveAppId appId, std::uint64_t nowMs) noexcept
     m_activeApp = appId;
     m_activeCursor = 0U;
     m_activeSubTab = 0U;
+    m_activeEmulatorCore = 0U;
     m_activeDetailOpen = false;
     m_lastTickMs = nowMs;
     m_viewMode = ShellViewMode::ActiveApp;
@@ -240,6 +241,10 @@ void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
     {
         views::IsCoreApp(m_activeApp) ? views::RenderCoreView(*this, canvas)
                                       : views::RenderPocketView(*this, canvas);
+        if (m_activeApp == ActiveAppId::Emulators)
+        {
+            RenderChrome(canvas);
+        }
     }
     ++m_frameCounter;
 }

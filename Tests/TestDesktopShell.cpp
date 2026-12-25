@@ -7,6 +7,10 @@
 #include "gbx/Api/Graphics/Rgb565Canvas.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Applications/Emulators/Chip8Vm.hpp"
+#include "gbx/Applications/Emulators/GameBoyVm.hpp"
+#include "gbx/Applications/Emulators/NesVm.hpp"
+#include "gbx/Applications/Emulators/ZMachineVm.hpp"
+#include "gbx/Applications/MeshCommunicator/MeshChatController.hpp"
 #include "gbx/Applications/NativeGames/ArcadeGameEngine.hpp"
 #include "gbx/Applications/Roguelike/DungeonEngine.hpp"
 #include "gbx/Applications/SecurityVault/TotpVaultModel.hpp"
@@ -232,23 +236,96 @@ bool TestGamesRoguelike() noexcept
            Expect(crcR0 != 0U && HasNonBlackPixels(), "Roguelike rendered");
 }
 
-bool TestChip8VaultSmoke() noexcept
+bool TestMeshLiveController() noexcept
+{
+    ResetShell();
+    g_shell.OpenApp(ActiveAppId::MeshCommunicator, 82000ULL);
+    const auto* mesh = g_shell.ActiveStateAs<gbx::apps::mesh_communicator::MeshChatController>();
+    if (!Expect(mesh != nullptr && mesh->ThreadCount() == 2U, "Mesh seeded 2 live threads"))
+    {
+        return false;
+    }
+    const std::uint32_t crc0 = RenderCrc();
+    TypeText("Hello", 82050ULL);
+    PressKey(ShellKey::Backspace, '\0', 82060ULL);
+    TypeText("!", 82070ULL);
+    const auto* th0 = mesh->ActiveThread();
+    if (!Expect(th0 != nullptr && th0->draftUtf8.view() == "Hell!", "Mesh draft edit works"))
+    {
+        return false;
+    }
+    PressKey(ShellKey::Enter, '\0', 82100ULL);
+    if (!Expect(th0->draftUtf8.view().empty() && th0->lastPreview.view() == "Hell!",
+                "Mesh Enter sends via ComposeWireMessage"))
+    {
+        return false;
+    }
+    PressKey(ShellKey::Down, '\0', 82120ULL);
+    if (!Expect(mesh->SelectedThreadIndex() == 1U, "Mesh Down selects Meshtastic thread"))
+    {
+        return false;
+    }
+    PressKey(ShellKey::Tab, '\0', 82140ULL);
+    const bool okSw =
+        Expect(mesh->SwitchCount() == 1U &&
+                   mesh->ActiveProtocol() == gbx::api::mesh_radio::MeshProtocolKind::Meshtastic,
+               "Mesh Tab hot-switches protocol");
+    const std::uint32_t crc1 = RenderCrc();
+    PressKey(ShellKey::Back, '\0', 82200ULL);
+    return okSw && Expect(crc1 != crc0 && HasNonBlackPixels(), "Mesh view updates on live state");
+}
+
+bool TestAllFourEmulators() noexcept
 {
     ResetShell();
     g_shell.OpenApp(ActiveAppId::Emulators, 12000ULL);
     const std::uint32_t crcC0 = RenderCrc();
     g_shell.Tick(12080ULL);
     g_shell.Tick(12160ULL);
-    const auto* vm = g_shell.ActiveStateAs<gbx::apps::emulators::Chip8Vm>();
-    if (!Expect(vm != nullptr && vm->CycleCount() > 12U, "CHIP-8 VM stepped cycles"))
-    {
-        return false;
-    }
+    const auto* c8 = g_shell.ActiveStateAs<gbx::apps::emulators::Chip8Vm>();
     const std::uint32_t crcC1 = RenderCrc();
-    if (!Expect(crcC0 != 0U && crcC1 != crcC0, "CHIP-8 demo animated frame"))
+    if (!Expect(c8 != nullptr && c8->CycleCount() > 12U && crcC1 != crcC0, "CHIP-8 animated"))
     {
         return false;
     }
+    PressKey(ShellKey::Tab, '\0', 12200ULL);
+    const auto* gb = g_shell.ActiveStateAs<gbx::apps::emulators::GameBoyVm>();
+    const std::uint32_t crcGb0 = RenderCrc();
+    g_shell.Tick(12240ULL);
+    PressKey(ShellKey::Right, '\0', 12260ULL);
+    const std::uint32_t crcGb1 = RenderCrc();
+    if (!Expect(gb != nullptr && gb->StepCount() > 100U && crcGb1 != crcGb0 && crcGb1 != crcC1,
+                "GameBoy SM83 rendered & scrolled"))
+    {
+        return false;
+    }
+    PressKey(ShellKey::Tab, '\0', 12300ULL);
+    const auto* nes = g_shell.ActiveStateAs<gbx::apps::emulators::NesVm>();
+    const std::uint32_t crcNes = RenderCrc();
+    g_shell.Tick(12340ULL);
+    PressKey(ShellKey::Up, '\0', 12360ULL);
+    if (!Expect(nes != nullptr && nes->StepCount() > 100U && crcNes != crcGb1 &&
+                    HasNonBlackPixels(),
+                "NES 6502 rendered"))
+    {
+        return false;
+    }
+    PressKey(ShellKey::Tab, '\0', 12400ULL);
+    const auto* zm = g_shell.ActiveStateAs<gbx::apps::emulators::ZMachineVm>();
+    std::array<char, 64U> tr{};
+    const std::size_t trLen = (zm != nullptr) ? zm->CopyTranscript(tr) : 0U;
+    const std::uint32_t crcZm = RenderCrc();
+    PressKey(ShellKey::Tab, '\0', 12450ULL);
+    return Expect(zm != nullptr && zm->HasQuit() &&
+                      std::string_view{tr.data(), trLen} == "Gearbox Z3!\nReady",
+                  "Z-Machine v3 transcript exact") &&
+           Expect(crcZm != crcNes && HasNonBlackPixels(), "Z-Machine v3 rendered") &&
+           Expect(g_shell.ActiveEmulatorCore() == 0U, "Tab wraps back to CHIP-8");
+}
+
+bool TestChip8VaultSmoke() noexcept
+{
+    ResetShell();
     g_shell.OpenApp(ActiveAppId::SecurityVault, 13000ULL);
     const auto* vault = g_shell.ActiveStateAs<gbx::apps::security_vault::TotpVaultModel>();
     if (!Expect(vault != nullptr &&
@@ -284,11 +361,8 @@ bool TestChip8VaultSmoke() noexcept
     }
     g_shell.OpenApp(ActiveAppId::TelegramCommunicator, 81000ULL);
     const bool tgOk = Expect(RenderCrc() != 0U && HasNonBlackPixels(), "Telegram rendered");
-    g_shell.OpenApp(ActiveAppId::MeshCommunicator, 82000ULL);
-    const bool meshOk = Expect(RenderCrc() != 0U && HasNonBlackPixels(), "Mesh card rendered");
-    PressKey(ShellKey::Back, '\0', 82100ULL);
-    return tgOk && meshOk &&
-           Expect(g_shell.ViewMode() == ShellViewMode::HomeGrid, "Final Back returns Home");
+    PressKey(ShellKey::Back, '\0', 81100ULL);
+    return tgOk && Expect(g_shell.ViewMode() == ShellViewMode::HomeGrid, "Final Back returns Home");
 }
 
 } // namespace
@@ -298,7 +372,8 @@ int main()
     static_cast<void>(
         std::fprintf(stdout, "sizeof(DesktopShell) = %zu bytes\n", sizeof(DesktopShell)));
     if (!TestHomeThemesLocale() || !TestUniversalSearch() || !TestShellFastboot() ||
-        !TestProfilesFiles() || !TestGamesRoguelike() || !TestChip8VaultSmoke())
+        !TestProfilesFiles() || !TestGamesRoguelike() || !TestAllFourEmulators() ||
+        !TestChip8VaultSmoke() || !TestMeshLiveController())
     {
         return 1;
     }
