@@ -1,7 +1,5 @@
 #include "gbx/Bootloader/RecoveryMenuModel.hpp"
 
-#include "gbx/Bootloader/LockdownPolicy.hpp"
-
 namespace gbx::bootloader
 {
 
@@ -170,79 +168,6 @@ bool RecoveryMenu::CanInstallSdUpdate() const noexcept
            m_sd.signature_verified;
 }
 
-RecoveryActionRequest RecoveryMenu::HandleInput(const BootInputEvent& ev) noexcept
-{
-    RecoveryActionRequest none{};
-
-    if (ev.key == BootInputKey::None)
-    {
-        return none;
-    }
-
-    // Swallow the key held during Recovery entry until it is released.
-    if (m_swallowUntilRelease)
-    {
-        if (!ev.pressed)
-        {
-            m_swallowUntilRelease = false;
-        }
-        return none;
-    }
-
-    // Lock out navigation while an erase pass is running.
-    if (m_screen == RecoveryScreenId::WipeProgress && m_wipe.inProgress)
-    {
-        return none;
-    }
-
-    if (!ev.pressed)
-    {
-        if (ev.key == m_heldRepeatKey)
-        {
-            m_heldRepeatKey = BootInputKey::None;
-            m_nextRepeatMs = 0;
-        }
-        return none;
-    }
-
-    if (ev.key == BootInputKey::Up || ev.key == BootInputKey::Down)
-    {
-        const i32 delta = (ev.key == BootInputKey::Down) ? 1 : -1;
-        MoveSelection(delta);
-
-        if (!ev.repeated)
-        {
-            m_heldRepeatKey = ev.key;
-            m_nextRepeatMs = ev.timestampMs + kMenuRepeatInitialDelayMs;
-        }
-        return none;
-    }
-
-    // Non-navigation keys never auto-repeat.
-    if (ev.repeated)
-    {
-        return none;
-    }
-
-    switch (ev.key)
-    {
-    case BootInputKey::Left:
-    case BootInputKey::Back:
-        return HandleBack();
-
-    case BootInputKey::Right:
-        HandleRight();
-        return none;
-
-    case BootInputKey::Click:
-    case BootInputKey::Enter:
-        return HandleSelect();
-
-    default:
-        return none;
-    }
-}
-
 void RecoveryMenu::Tick(u32 nowMs) noexcept
 {
     if (m_heldRepeatKey == BootInputKey::None || m_swallowUntilRelease)
@@ -261,6 +186,13 @@ void RecoveryMenu::Tick(u32 nowMs) noexcept
         MoveSelection(delta);
         m_nextRepeatMs = nowMs + kMenuRepeatIntervalMs;
     }
+}
+
+void RecoveryMenu::ReturnToMainMenu() noexcept
+{
+    m_screen = RecoveryScreenId::RecoveryMain;
+    m_selectedRow = m_mainCursor;
+    m_dirty = true;
 }
 
 void RecoveryMenu::MoveSelection(i32 delta) noexcept
@@ -308,230 +240,6 @@ void RecoveryMenu::MoveSelection(i32 delta) noexcept
             m_dirty = true;
         }
     }
-}
-
-void RecoveryMenu::HandleRight() noexcept
-{
-    // Right opens informational submenus only; never runs destructive actions.
-    if (m_screen != RecoveryScreenId::RecoveryMain)
-    {
-        return;
-    }
-
-    m_mainCursor = m_selectedRow;
-
-    switch (m_selectedRow)
-    {
-    case 2:
-        ShowScreen(RecoveryScreenId::ApplyUpdateSd);
-        break;
-    case 3:
-        ShowScreen(RecoveryScreenId::SlotManager);
-        break;
-    case 5:
-        ShowScreen(RecoveryScreenId::WipeConfirm);
-        break;
-    case 6:
-        ShowScreen(RecoveryScreenId::CrashLogs);
-        break;
-    case 8:
-        ShowScreen(RecoveryScreenId::SecurityLockdown);
-        break;
-    default:
-        break;
-    }
-}
-
-RecoveryActionRequest RecoveryMenu::HandleSelect() noexcept
-{
-    RecoveryActionRequest req{};
-
-    if (m_screen == RecoveryScreenId::WipeProgress)
-    {
-        if (!m_wipe.inProgress)
-        {
-            ReturnToMainMenu();
-        }
-        return req;
-    }
-
-    if (m_screen == RecoveryScreenId::RecoveryMain)
-    {
-        m_mainCursor = m_selectedRow;
-        m_dirty = true;
-
-        switch (m_selectedRow)
-        {
-        case 0:
-            req.kind = RecoveryActionKind::RebootSystem;
-            break;
-        case 1:
-            req.kind = RecoveryActionKind::EnterFastbootMode;
-            break;
-        case 2:
-            ShowScreen(RecoveryScreenId::ApplyUpdateSd);
-            break;
-        case 3:
-            ShowScreen(RecoveryScreenId::SlotManager);
-            break;
-        case 4:
-            req.kind = RecoveryActionKind::ExecuteWipeXip;
-            break;
-        case 5:
-            ShowScreen(RecoveryScreenId::WipeConfirm);
-            break;
-        case 6:
-            ShowScreen(RecoveryScreenId::CrashLogs);
-            break;
-        case 7:
-            req.kind = RecoveryActionKind::RescueMassStorage;
-            break;
-        case 8:
-            ShowScreen(RecoveryScreenId::SecurityLockdown);
-            break;
-        case 9:
-            req.kind = RecoveryActionKind::PowerOff;
-            break;
-        default:
-            break;
-        }
-        return req;
-    }
-
-    if (m_screen == RecoveryScreenId::WipeConfirm)
-    {
-        if (m_selectedRow == 0)
-        {
-            m_scrubSd = !m_scrubSd;
-            m_dirty = true;
-        }
-        else if (m_selectedRow == 1)
-        {
-            m_scrubSd = false;
-            ReturnToMainMenu();
-        }
-        else
-        {
-            req.kind = RecoveryActionKind::ExecuteFactoryReset;
-            req.scrubSd = m_scrubSd;
-        }
-        return req;
-    }
-
-    if (m_screen == RecoveryScreenId::ApplyUpdateSd)
-    {
-        if (CanInstallSdUpdate())
-        {
-            req.kind = RecoveryActionKind::InstallSdUpdate;
-        }
-        return req;
-    }
-
-    if (m_screen == RecoveryScreenId::SlotManager)
-    {
-        if (!m_otaValid || m_selectedRow == 3)
-        {
-            ReturnToMainMenu();
-            return req;
-        }
-
-        const usize activeIdx = (m_ota.active_slot == BootSlotId::SlotB) ? 1 : 0;
-        const usize inactiveIdx = activeIdx ^ 1;
-        const BootSlotId inactiveSlot = (inactiveIdx == 0) ? BootSlotId::SlotA : BootSlotId::SlotB;
-
-        if (m_selectedRow == 0 && CanSwitchInactiveSlot())
-        {
-            req.kind = RecoveryActionKind::SwitchSlot;
-            req.targetSlot = inactiveSlot;
-        }
-        else if (m_selectedRow == 1 &&
-                 m_ota.slots[activeIdx].health_state == BootSlotHealthState::PendingVerify)
-        {
-            req.kind = RecoveryActionKind::ConfirmActiveSlot;
-            req.targetSlot = m_ota.active_slot;
-        }
-        else if (m_selectedRow == 2 && CanSwitchInactiveSlot())
-        {
-            req.kind = RecoveryActionKind::MarkActiveBad;
-            req.targetSlot = m_ota.active_slot;
-        }
-        return req;
-    }
-
-    if (m_screen == RecoveryScreenId::SecurityLockdown)
-    {
-        if (m_pendingUnlockConfirm)
-        {
-            m_pendingUnlockConfirm = false;
-            req.kind = RecoveryActionKind::ConfirmPhysicalUnlock;
-            m_dirty = true;
-            return req;
-        }
-
-        const LockdownEvaluation eval = LockdownGuard::Evaluate(m_security, m_bcb);
-        if (!eval.effective_locked_status)
-        {
-            req.kind = RecoveryActionKind::AttemptLockdown;
-            m_dirty = true;
-        }
-        return req;
-    }
-
-    if (m_screen == RecoveryScreenId::CrashLogs)
-    {
-        ReturnToMainMenu();
-    }
-
-    return req;
-}
-
-RecoveryActionRequest RecoveryMenu::HandleBack() noexcept
-{
-    RecoveryActionRequest req{};
-
-    if (m_screen == RecoveryScreenId::WipeProgress)
-    {
-        if (!m_wipe.inProgress)
-        {
-            ReturnToMainMenu();
-        }
-        return req;
-    }
-
-    if (m_screen == RecoveryScreenId::WipeConfirm)
-    {
-        m_scrubSd = false;
-        ReturnToMainMenu();
-        return req;
-    }
-
-    if (m_screen == RecoveryScreenId::FastbootFlashing)
-    {
-        ShowScreen(RecoveryScreenId::FastbootIdle);
-        return req;
-    }
-
-    if (m_screen == RecoveryScreenId::SecurityLockdown && m_pendingUnlockConfirm)
-    {
-        m_pendingUnlockConfirm = false;
-        req.kind = RecoveryActionKind::CancelPhysicalUnlock;
-        m_dirty = true;
-        return req;
-    }
-
-    if (m_screen != RecoveryScreenId::RecoveryMain && m_screen != RecoveryScreenId::FastbootIdle)
-    {
-        ReturnToMainMenu();
-    }
-
-    return req;
-}
-
-void RecoveryMenu::ReturnToMainMenu() noexcept
-{
-    m_screen = RecoveryScreenId::RecoveryMain;
-    m_selectedRow = m_mainCursor;
-    m_dirty = true;
 }
 
 } // namespace gbx::bootloader

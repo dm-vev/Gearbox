@@ -10,6 +10,7 @@
 #include "gbx/Bootloader/Esp32S3/ImageChainloader.hpp"
 #include "gbx/Bootloader/Esp32S3/InputTDeck.hpp"
 #include "gbx/Bootloader/Esp32S3/Registers.hpp"
+#include "gbx/Bootloader/Esp32S3/SocBringup.hpp"
 
 namespace gbx::bootloader::esp32s3
 {
@@ -32,6 +33,10 @@ public:
     [[noreturn]] void Run() noexcept
     {
         m_hw.EarlyInit();
+        if (!SocBringup::ConfigureCpuPll240Mhz())
+        {
+            m_hw.LogLine("[Stage2] WARN: CPU PLL 240 MHz bringup failed.");
+        }
         m_hw.ConfigureWatchdog(board::kBootWatchdogTimeoutMs);
 
         m_hw.LogLine("=== Gearbox6 Stage-2 Bootloader ===");

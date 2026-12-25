@@ -47,6 +47,9 @@ public:
 private:
     void RecordEvent(u64 seq, u8 slot, u8 fromState, u8 toState, u32 resetReason,
                      u32 detailCode) noexcept;
+    BootDecision HandleOneShotRequest(BootControlBlock& bcb, BootOtaMetadata& meta, bool metaOk,
+                                      u32 resetReason) noexcept;
+    BootDecision HandleMetadataBoot(BootOtaMetadata& meta, bool bcbOk, u32 resetReason) noexcept;
 
     BootMetadataStore m_store;
 };

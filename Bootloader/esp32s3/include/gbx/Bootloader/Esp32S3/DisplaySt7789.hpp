@@ -8,6 +8,8 @@
 namespace gbx::bootloader::esp32s3
 {
 
+class HardwareBringup;
+
 class DisplaySt7789 final : public IBootDisplay
 {
 public:
@@ -21,6 +23,7 @@ public:
     void SetBacklight(bool enabled) noexcept override;
 
 private:
+    void SendPanelInitSequence(HardwareBringup& hw) noexcept;
     void SetWindow(u16 x0, u16 y0, u16 x1, u16 y1) noexcept;
     void BlitBand(const u16* pixels, u16 yStart, u16 yEnd) noexcept;
     [[nodiscard]] static u32 HashScanline(const u16* row) noexcept;

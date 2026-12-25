@@ -1,0 +1,152 @@
+#include "gbx/Bootloader/Esp32S3/SocBringup.hpp"
+
+#include <cstdint>
+
+#include "gbx/Bootloader/Esp32S3/Registers.hpp"
+#include "gbx/Bootloader/Esp32S3/RomApi.hpp"
+
+namespace gbx::bootloader::esp32s3
+{
+namespace
+{
+
+// ESP32-S3 SoC bringup register addresses and bitfields.
+inline constexpr u32 kSystemCore1Control0Reg = 0x600C0000U;
+inline constexpr u32 kSystemCore1Control1Reg = 0x600C0004U;
+inline constexpr u32 kSystemCpuPerConfReg = regs::kSystemCpuPerConfReg;
+inline constexpr u32 kSystemSysclkConfReg = regs::kSystemSysclkConfReg;
+inline constexpr u32 kRtcCntlSwCpuStallReg = 0x600080BCU;
+inline constexpr u32 kExtmemDcacheCtrlReg = regs::kExtmemBase;
+
+static_assert(kSystemCpuPerConfReg == 0x600C0010U, "Unexpected SYSTEM_CPU_PER_CONF_REG address");
+static_assert(kSystemSysclkConfReg == 0x600C0060U, "Unexpected SYSTEM_SYSCLK_CONF_REG address");
+static_assert(kExtmemDcacheCtrlReg == 0x600C4000U, "Unexpected EXTMEM_DCACHE_CTRL_REG address");
+
+// SYSTEM_CPU_PER_CONF_REG bitfields (240 MHz from 480 MHz PLL).
+inline constexpr u32 kCpuPeriodSelMask = 0x3U;
+inline constexpr u32 kCpuPeriodSel240Mhz = 2U;
+inline constexpr u32 kPllFreqSel480Mhz = 1U << 2U;
+
+// SYSTEM_SYSCLK_CONF_REG bitfields (select PLL as SOC clock source).
+inline constexpr u32 kSocClkSelShift = 10U;
+inline constexpr u32 kSocClkSelMask = 0x3U << kSocClkSelShift;
+inline constexpr u32 kSocClkSelPll = 1U << kSocClkSelShift;
+
+// EXTMEM_DCACHE_CTRL_REG bitfields.
+inline constexpr u32 kExtmemDcacheEnable = 1U << 0U;
+
+// SYSTEM_CORE_1_CONTROL_0_REG and RTC_CNTL_SW_CPU_STALL_REG bitfields.
+inline constexpr u32 kCore1RunstallBit = 1U << 0U;
+inline constexpr u32 kCore1ClkGateEnBit = 1U << 1U;
+inline constexpr u32 kCore1ResettingBit = 1U << 2U;
+inline constexpr u32 kRtcSwStallAppCpuC1Mask = 0x3FU << 20U;
+
+u32 g_cpuFreqMhz = 0U;
+bool g_pllConfigured = false;
+bool g_core1Booted = false;
+SocBringup::Core1EntryFn g_core1Entry = nullptr;
+u32 g_hostMockPsramBytes = 0U;
+
+} // namespace
+
+bool SocBringup::ConfigureCpuPll240Mhz() noexcept
+{
+#if defined(__XTENSA__)
+    u32 cpuPerConf = regs::ReadReg(kSystemCpuPerConfReg);
+    cpuPerConf &= ~(kCpuPeriodSelMask | kPllFreqSel480Mhz);
+    cpuPerConf |= kPllFreqSel480Mhz | kCpuPeriodSel240Mhz;
+    regs::WriteReg(kSystemCpuPerConfReg, cpuPerConf);
+
+    u32 sysclkConf = regs::ReadReg(kSystemSysclkConfReg);
+    sysclkConf &= ~kSocClkSelMask;
+    sysclkConf |= kSocClkSelPll;
+    regs::WriteReg(kSystemSysclkConfReg, sysclkConf);
+
+    ets_update_cpu_frequency(kTargetCpuFreqMhz);
+#endif
+
+    g_cpuFreqMhz = kTargetCpuFreqMhz;
+    g_pllConfigured = true;
+    return true;
+}
+
+u32 SocBringup::ProbeExternalPsramBytes() noexcept
+{
+#if defined(__XTENSA__)
+    const u32 dcacheCtrl = regs::ReadReg(kExtmemDcacheCtrlReg);
+    const u32 dcacheCtrl1 = regs::ReadReg(regs::kExtmemDcacheCtrl1Reg);
+    const bool dcacheEnabled = (dcacheCtrl & kExtmemDcacheEnable) != 0U;
+    const bool core0BusActive = (dcacheCtrl1 & regs::kExtmemDcacheShutCore0Bus) == 0U;
+    if (dcacheEnabled && core0BusActive)
+    {
+        return kDefaultPsramBytes;
+    }
+
+    return 0U;
+#else
+    return g_hostMockPsramBytes;
+#endif
+}
+
+bool SocBringup::BootAppCpuCore1(Core1EntryFn entryPoint) noexcept
+{
+    if (entryPoint == nullptr)
+    {
+        return false;
+    }
+
+#if defined(__XTENSA__)
+    const u32 entryAddr = static_cast<u32>(reinterpret_cast<std::uintptr_t>(entryPoint));
+    regs::WriteReg(kSystemCore1Control1Reg, entryAddr);
+
+    // Clear software stall bits for APP_CPU before ungating and releasing reset.
+    regs::ClearBits(kRtcCntlSwCpuStallReg, kRtcSwStallAppCpuC1Mask);
+
+    u32 ctrl0 = regs::ReadReg(kSystemCore1Control0Reg);
+    ctrl0 |= kCore1ClkGateEnBit | kCore1ResettingBit;
+    regs::WriteReg(kSystemCore1Control0Reg, ctrl0);
+
+    ctrl0 &= ~(kCore1ResettingBit | kCore1RunstallBit);
+    regs::WriteReg(kSystemCore1Control0Reg, ctrl0);
+#endif
+
+    g_core1Entry = entryPoint;
+    g_core1Booted = true;
+    return true;
+}
+
+u32 SocBringup::CpuFreqMhz() noexcept
+{
+    return g_cpuFreqMhz;
+}
+
+bool SocBringup::PllConfigured() noexcept
+{
+    return g_pllConfigured;
+}
+
+bool SocBringup::IsCore1Booted() noexcept
+{
+    return g_core1Booted;
+}
+
+SocBringup::Core1EntryFn SocBringup::Core1Entry() noexcept
+{
+    return g_core1Entry;
+}
+
+void SocBringup::SetHostMockPsramBytes(u32 bytes) noexcept
+{
+    g_hostMockPsramBytes = bytes;
+}
+
+void SocBringup::ResetHostState() noexcept
+{
+    g_cpuFreqMhz = 0U;
+    g_pllConfigured = false;
+    g_core1Booted = false;
+    g_core1Entry = nullptr;
+    g_hostMockPsramBytes = 0U;
+}
+
+} // namespace gbx::bootloader::esp32s3

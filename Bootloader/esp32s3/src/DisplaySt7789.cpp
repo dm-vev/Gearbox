@@ -60,6 +60,15 @@ void DisplaySt7789::Init() noexcept
         }
     }
 
+    SendPanelInitSequence(hw);
+    SetBacklight(true);
+    m_hasPrevFrame = false;
+    m_rowHashes.fill(0);
+    m_initialized = true;
+}
+
+void DisplaySt7789::SendPanelInitSequence(HardwareBringup& hw) noexcept
+{
     // ST7789V IPS landscape initialization sequence (320x240, MADCTL=0x60, RGB565).
     SendCommand(0x01); // SWRESET
     hw.DelayUs(120000);
@@ -82,11 +91,6 @@ void DisplaySt7789::Init() noexcept
     hw.DelayUs(10000);
     SendCommand(0x29); // DISPON
     hw.DelayUs(20000);
-
-    SetBacklight(true);
-    m_hasPrevFrame = false;
-    m_rowHashes.fill(0);
-    m_initialized = true;
 }
 
 void DisplaySt7789::WaitSpiIdle() const noexcept

@@ -110,6 +110,40 @@ Status ImageChainloader::ReadXorSegment(u32 flashOffset, u32 len, u8& xorAcc, u3
     return Status::ok();
 }
 
+#if defined(__XTENSA__)
+namespace
+{
+[[nodiscard]] Status MapFlashMmuWindow(bool isIbus, u32 loadAddr, u32 absOff, u32 dataLen) noexcept
+{
+    const u32 vaddrStart = loadAddr & ~(kFlashMmuPageBytes - 1);
+    const u32 vaddrEnd = (loadAddr + dataLen + kFlashMmuPageBytes - 1) & ~(kFlashMmuPageBytes - 1);
+    const u32 pages = (vaddrEnd - vaddrStart) / kFlashMmuPageBytes;
+    const u32 paddrStart = absOff & ~(kFlashMmuPageBytes - 1);
+    const int rc =
+        isIbus ? Cache_Ibus_MMU_Set(kSocMmuAccessFlash, vaddrStart, paddrStart, 64, pages, 0)
+               : Cache_Dbus_MMU_Set(kSocMmuAccessFlash, vaddrStart, paddrStart, 64, pages, 0);
+    return (rc == 0) ? Status::ok() : StatusCode::InputOutputError;
+}
+
+void EnableCachesAfterMap() noexcept
+{
+    Cache_Owner_Init();
+    Cache_Occupy_ICache_MEMORY(1u << 0, 0);
+    regs::ClearBits(regs::kExtmemIcacheCtrl1Reg,
+                    regs::kExtmemIcacheShutCore0Bus | regs::kExtmemIcacheShutCore1Bus);
+    regs::ClearBits(regs::kExtmemDcacheCtrl1Reg,
+                    regs::kExtmemDcacheShutCore0Bus | regs::kExtmemDcacheShutCore1Bus);
+    Cache_Set_Default_Mode();
+    Cache_Enable_Defalut_ICache_Mode();
+    Cache_Invalidate_ICache_All();
+    Cache_Invalidate_DCache_All();
+    Cache_Enable_ICache(0);
+    Cache_Enable_DCache(0);
+    asm volatile("memw; isync" ::: "memory");
+}
+} // namespace
+#endif
+
 Status ImageChainloader::Validate(u32 partitionOffset, u32 partitionSize,
                                   ChainloadValidation& out) noexcept
 {
@@ -118,101 +152,66 @@ Status ImageChainloader::Validate(u32 partitionOffset, u32 partitionSize,
     {
         return StatusCode::InvalidArgument;
     }
-
     u8 hdr[kEspImageHeaderBytes]{};
     Status st = m_flash.Read(partitionOffset, hdr, sizeof(hdr));
     if (!st.is_ok())
     {
         return st;
     }
-
-    if (hdr[0] != kEspImageMagic)
-    {
-        return StatusCode::InvalidElfHeader;
-    }
-
     const u8 segCount = hdr[1];
-    if (segCount == 0 || segCount > kEspMaxSegments)
-    {
-        return StatusCode::InvalidElfHeader;
-    }
-
     const u32 entryAddr = foundation::read_little_endian_u32(hdr + 4);
-    if (entryAddr == 0)
+    if (hdr[0] != kEspImageMagic || segCount == 0 || segCount > kEspMaxSegments || entryAddr == 0)
     {
         return StatusCode::InvalidElfHeader;
     }
-
     u32 relOff = kEspImageHeaderBytes;
     u8 xorAcc = kEspChecksumSeed;
-
     for (u8 s = 0; s < segCount; ++s)
     {
         if (relOff + kEspSegmentHeaderBytes > partitionSize)
         {
             return StatusCode::InvalidElfHeader;
         }
-
         u8 segHdr[kEspSegmentHeaderBytes]{};
         st = m_flash.Read(partitionOffset + relOff, segHdr, sizeof(segHdr));
         if (!st.is_ok())
         {
             return st;
         }
-
         const u32 loadAddr = foundation::read_little_endian_u32(segHdr + 0);
         const u32 dataLen = foundation::read_little_endian_u32(segHdr + 4);
         relOff += kEspSegmentHeaderBytes;
-
-        if (dataLen > partitionSize - relOff)
+        const bool isXip = IsIromAddr(loadAddr, dataLen) || IsDromAddr(loadAddr, dataLen);
+        const bool badXip = isXip && (((partitionOffset + relOff) & (kFlashMmuPageBytes - 1)) !=
+                                      (loadAddr & (kFlashMmuPageBytes - 1)));
+        if (dataLen > partitionSize - relOff || badXip ||
+            (!isXip && loadAddr != 0 && !IsSafeRamSegment(loadAddr, dataLen)))
         {
             return StatusCode::InvalidElfHeader;
         }
-
-        if (IsIromAddr(loadAddr, dataLen) || IsDromAddr(loadAddr, dataLen))
-        {
-            const u32 absOff = partitionOffset + relOff;
-            if ((absOff & (kFlashMmuPageBytes - 1)) != (loadAddr & (kFlashMmuPageBytes - 1)))
-            {
-                return StatusCode::InvalidElfHeader;
-            }
-        }
-        else if (loadAddr != 0 && !IsSafeRamSegment(loadAddr, dataLen))
-        {
-            return StatusCode::InvalidElfHeader;
-        }
-
         st = ReadXorSegment(partitionOffset + relOff, dataLen, xorAcc, 0, false);
         if (!st.is_ok())
         {
             return st;
         }
-
         relOff += dataLen;
     }
-
     const u32 checksumRelOff = relOff | 0x0F;
+    u8 storedChecksum = 0;
     if (checksumRelOff >= partitionSize)
     {
         return StatusCode::InvalidElfHeader;
     }
-
-    u8 storedChecksum = 0;
     st = m_flash.Read(partitionOffset + checksumRelOff, &storedChecksum, 1);
     if (!st.is_ok())
     {
         return st;
     }
-
     if (storedChecksum != xorAcc)
     {
         return StatusCode::InvalidElfHeader;
     }
-
-    out.entryAddr = entryAddr;
-    out.segmentCount = segCount;
-    out.totalImageBytes = checksumRelOff + 1;
-    out.checksumValid = true;
+    out = {entryAddr, segCount, checksumRelOff + 1, true};
     return Status::ok();
 }
 
@@ -224,15 +223,12 @@ Status ImageChainloader::Chainload(u32 partitionOffset, u32 partitionSize) noexc
     {
         return st;
     }
-
 #if defined(__XTENSA__)
     Cache_Disable_ICache();
     Cache_Disable_DCache();
     Cache_MMU_Init();
-
     u32 relOff = kEspImageHeaderBytes;
     u8 xorAcc = kEspChecksumSeed;
-
     for (u8 s = 0; s < info.segmentCount; ++s)
     {
         u8 segHdr[kEspSegmentHeaderBytes]{};
@@ -241,79 +237,32 @@ Status ImageChainloader::Chainload(u32 partitionOffset, u32 partitionSize) noexc
         {
             return st;
         }
-
         const u32 loadAddr = foundation::read_little_endian_u32(segHdr + 0);
         const u32 dataLen = foundation::read_little_endian_u32(segHdr + 4);
         relOff += kEspSegmentHeaderBytes;
-
         const u32 absOff = partitionOffset + relOff;
-        if (IsIromAddr(loadAddr, dataLen))
+        if (IsIromAddr(loadAddr, dataLen) || IsDromAddr(loadAddr, dataLen))
         {
-            const u32 vaddrStart = loadAddr & ~(kFlashMmuPageBytes - 1);
-            const u32 vaddrEnd =
-                (loadAddr + dataLen + kFlashMmuPageBytes - 1) & ~(kFlashMmuPageBytes - 1);
-            const u32 pages = (vaddrEnd - vaddrStart) / kFlashMmuPageBytes;
-            const u32 paddrStart = absOff & ~(kFlashMmuPageBytes - 1);
-            if (Cache_Ibus_MMU_Set(kSocMmuAccessFlash, vaddrStart, paddrStart, 64, pages, 0) != 0)
-            {
-                return StatusCode::InputOutputError;
-            }
+            st = MapFlashMmuWindow(IsIromAddr(loadAddr, dataLen), loadAddr, absOff, dataLen);
         }
-        else if (IsDromAddr(loadAddr, dataLen))
-        {
-            const u32 vaddrStart = loadAddr & ~(kFlashMmuPageBytes - 1);
-            const u32 vaddrEnd =
-                (loadAddr + dataLen + kFlashMmuPageBytes - 1) & ~(kFlashMmuPageBytes - 1);
-            const u32 pages = (vaddrEnd - vaddrStart) / kFlashMmuPageBytes;
-            const u32 paddrStart = absOff & ~(kFlashMmuPageBytes - 1);
-            if (Cache_Dbus_MMU_Set(kSocMmuAccessFlash, vaddrStart, paddrStart, 64, pages, 0) != 0)
-            {
-                return StatusCode::InputOutputError;
-            }
-        }
-        else if (loadAddr == 0)
-        {
-            // Alignment padding segment emitted by esptool elf2image.
-        }
-        else
+        else if (loadAddr != 0)
         {
             st = ReadXorSegment(absOff, dataLen, xorAcc, loadAddr, true);
-            if (!st.is_ok())
-            {
-                return st;
-            }
         }
-
+        if (!st.is_ok())
+        {
+            return st;
+        }
         relOff += dataLen;
     }
-
-    // Assign ICache SRAM bank 0 (0x40370000..0x40373FFF) and un-gate IBUS/DBUS.
-    Cache_Owner_Init();
-    Cache_Occupy_ICache_MEMORY(1u << 0, 0);
-    regs::ClearBits(regs::kExtmemIcacheCtrl1Reg,
-                    regs::kExtmemIcacheShutCore0Bus | regs::kExtmemIcacheShutCore1Bus);
-    regs::ClearBits(regs::kExtmemDcacheCtrl1Reg,
-                    regs::kExtmemDcacheShutCore0Bus | regs::kExtmemDcacheShutCore1Bus);
-
-    Cache_Set_Default_Mode();
-    Cache_Enable_Defalut_ICache_Mode();
-    Cache_Invalidate_ICache_All();
-    Cache_Invalidate_DCache_All();
-    Cache_Enable_ICache(0);
-    Cache_Enable_DCache(0);
-
-    asm volatile("memw; isync" ::: "memory");
-
+    EnableCachesAfterMap();
     HardwareBringup& hw = HardwareBringup::Instance();
     hw.Log("[Stage2] Jumping to entry ");
     hw.LogHex(info.entryAddr);
     hw.LogLine("");
     hw.DelayUs(2000);
-
     using EntryFn = void (*)();
-    const auto entry = reinterpret_cast<EntryFn>(static_cast<uintptr_t>(info.entryAddr));
-    entry();
-
+    reinterpret_cast<EntryFn>(static_cast<uintptr_t>(info.entryAddr))();
     for (;;)
     {
     }
