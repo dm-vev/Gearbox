@@ -34,6 +34,18 @@ gbx::hardware::realizations::Esp32S3CryptoAccel g_cryptoAccel{};
 
 bool HwSha256Block(void* ctx, std::uint32_t stateWords[8], const std::uint8_t block[64]) noexcept
 {
+    static constexpr std::array<std::uint32_t, 8U> kSha256Iv{
+        0x6A09E667U, 0xBB67AE85U, 0x3C6EF372U, 0xA54FF53AU,
+        0x510E527FU, 0x9B05688CU, 0x1F83D9ABU, 0x5BE0CD19U,
+    };
+    for (std::size_t i = 0U; i < 8U; ++i)
+    {
+        if (stateWords[i] != kSha256Iv[i])
+        {
+            // Multi-block continuation: fall back to software FIPS compression cleanly.
+            return false;
+        }
+    }
     auto* accel = static_cast<gbx::hardware::realizations::Esp32S3CryptoAccel*>(ctx);
     gbx::hardware::realizations::Sha256BlockState st{};
     for (std::size_t i = 0U; i < 8U; ++i)

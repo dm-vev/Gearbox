@@ -52,16 +52,18 @@ u32 g_hostMockPsramBytes = 0U;
 bool SocBringup::ConfigureCpuPll240Mhz() noexcept
 {
 #if defined(__XTENSA__)
+    const u32 sysclkConf = regs::ReadReg(kSystemSysclkConfReg);
+    if ((sysclkConf & kSocClkSelMask) != kSocClkSelPll)
+    {
+        g_cpuFreqMhz = ets_get_cpu_frequency();
+        g_pllConfigured = false;
+        return true;
+    }
+
     u32 cpuPerConf = regs::ReadReg(kSystemCpuPerConfReg);
     cpuPerConf &= ~(kCpuPeriodSelMask | kPllFreqSel480Mhz);
     cpuPerConf |= kPllFreqSel480Mhz | kCpuPeriodSel240Mhz;
     regs::WriteReg(kSystemCpuPerConfReg, cpuPerConf);
-
-    u32 sysclkConf = regs::ReadReg(kSystemSysclkConfReg);
-    sysclkConf &= ~kSocClkSelMask;
-    sysclkConf |= kSocClkSelPll;
-    regs::WriteReg(kSystemSysclkConfReg, sysclkConf);
-
     ets_update_cpu_frequency(kTargetCpuFreqMhz);
 #endif
 
