@@ -3,10 +3,11 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-RUN useradd --create-home --shell /usr/sbin/nologin bridge
+RUN useradd --create-home --shell /usr/sbin/nologin bridge && \
+    pip install --no-cache-dir pillow
 WORKDIR /app
 
-COPY bridge_framing.py bridge_selftest.py telegram_gateway.py media_transcoder.py ai_proxy.py backup_store.py gearbox_bridge.py /app/
+COPY bridge_framing.py bridge_selftest.py cbor_codec.py telegram_gateway.py media_transcoder.py ai_proxy.py backup_store.py gearbox_bridge.py /app/
 RUN chmod 0755 /app/gearbox_bridge.py && chown -R bridge:bridge /app
 
 USER bridge

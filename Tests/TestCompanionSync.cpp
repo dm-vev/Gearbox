@@ -7,8 +7,10 @@
 
 #include "gbx/Api/Companion/BridgeFrameCodec.hpp"
 #include "gbx/Api/Companion/BridgeMessageCodec.hpp"
+#include "gbx/Api/Companion/CborMiniCodec.hpp"
 #include "gbx/Environment/CompanionSyncService/BurstSyncFsm.hpp"
 #include "gbx/Environment/CompanionSyncService/OfflineOutboxStore.hpp"
+#include "gbx/Environment/CompanionSyncService/SyncSessionClient.hpp"
 #include "gbx/Foundation/Status.hpp"
 
 namespace
@@ -19,14 +21,18 @@ using gbx::api::companion::BackupChunkMessage;
 using gbx::api::companion::BridgeFrameCodec;
 using gbx::api::companion::BridgeMessageCodec;
 using gbx::api::companion::BridgeMessageType;
+using gbx::api::companion::CborReader;
+using gbx::api::companion::CborWriter;
 using gbx::api::companion::MailDigestMessage;
 using gbx::api::companion::RssItemMessage;
 using gbx::api::companion::TelegramDigestMessage;
 using gbx::environment::companion_sync_service::BurstSyncConfig;
 using gbx::environment::companion_sync_service::BurstSyncFsm;
 using gbx::environment::companion_sync_service::BurstSyncState;
+using gbx::environment::companion_sync_service::ISyncTransport;
 using gbx::environment::companion_sync_service::OfflineOutboxStore;
 using gbx::environment::companion_sync_service::OutboxEntryKind;
+using gbx::environment::companion_sync_service::SyncSessionClient;
 using gbx::foundation::StatusCode;
 
 int g_failures = 0;
@@ -44,11 +50,7 @@ void Check(bool cond, const char* expr, int line)
 
 [[nodiscard]] std::uint8_t HexNibble(char c) noexcept
 {
-    if (c >= '0' && c <= '9')
-    {
-        return static_cast<std::uint8_t>(c - '0');
-    }
-    return static_cast<std::uint8_t>(c - 'a' + 10);
+    return static_cast<std::uint8_t>((c >= '0' && c <= '9') ? (c - '0') : (c - 'a' + 10));
 }
 
 template <std::size_t N>
@@ -65,59 +67,37 @@ template <std::size_t N>
 
 [[nodiscard]] std::span<const std::uint8_t> AsBytes(std::string_view text) noexcept
 {
-    return std::span<const std::uint8_t>{reinterpret_cast<const std::uint8_t*>(text.data()),
-                                         text.size()};
+    return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
 }
 
 void TestFrameCodecRejection()
 {
     std::array<std::uint8_t, 128U> buf{};
     const auto emptyLen = BridgeFrameCodec::Encode(BridgeMessageType::Ping, 9U, {}, buf);
-    CHECK(emptyLen.has_value() && emptyLen.value() == BridgeFrameCodec::kMinFrameBytes);
-    const auto emptyDecoded = BridgeFrameCodec::Decode(std::span{buf.data(), emptyLen.value()});
-    CHECK(emptyDecoded.has_value() && emptyDecoded.value().seqId == 9U);
-    CHECK(emptyDecoded.value().payload.empty());
-
+    const auto emptyDecoded = BridgeFrameCodec::Decode({buf.data(), emptyLen.value()});
+    CHECK(emptyLen && emptyLen.value() == BridgeFrameCodec::kMinFrameBytes && emptyDecoded &&
+          emptyDecoded.value().seqId == 9U && emptyDecoded.value().payload.empty());
     const auto payload = AsBytes("hello-bridge");
     const auto len = BridgeFrameCodec::Encode(BridgeMessageType::OutboxPush, 77U, payload, buf);
-    CHECK(len.has_value());
-    const auto decoded = BridgeFrameCodec::Decode(std::span{buf.data(), len.value()});
-    CHECK(decoded.has_value() && decoded.value().msgType == BridgeMessageType::OutboxPush);
-    CHECK(decoded.value().seqId == 77U && decoded.value().payload.size() == payload.size());
-
+    const auto decoded = BridgeFrameCodec::Decode({buf.data(), len.value()});
+    CHECK(len && decoded && decoded.value().msgType == BridgeMessageType::OutboxPush &&
+          decoded.value().seqId == 77U && decoded.value().payload.size() == payload.size());
     std::array<std::uint8_t, 8U> tiny{};
     CHECK(BridgeFrameCodec::Encode(BridgeMessageType::Ping, 1U, payload, tiny).error().code() ==
           StatusCode::BufferTooSmall);
-    CHECK(BridgeFrameCodec::Decode(std::span{buf.data(), 10U}).error().code() ==
-          StatusCode::BufferTooSmall);
-
-    auto badMagic = buf;
-    badMagic[0] ^= 0xFFU;
-    CHECK(BridgeFrameCodec::Decode(std::span{badMagic.data(), len.value()}).error().code() ==
-          StatusCode::InvalidPackageMagic);
-
-    auto badVersion = buf;
-    badVersion[4] = 2U;
-    CHECK(BridgeFrameCodec::Decode(std::span{badVersion.data(), len.value()}).error().code() ==
-          StatusCode::SchemaVersionMismatch);
-
-    auto badType = buf;
-    badType[6] = 99U;
-    CHECK(BridgeFrameCodec::Decode(std::span{badType.data(), len.value()}).error().code() ==
-          StatusCode::MalformedPayload);
-
-    auto badCrc = buf;
-    badCrc[len.value() - 1U] ^= 0x01U;
-    CHECK(BridgeFrameCodec::Decode(std::span{badCrc.data(), len.value()}).error().code() ==
-          StatusCode::ChecksumMismatch);
-
-    auto badPayload = buf;
-    badPayload[BridgeFrameCodec::kHeaderBytes] ^= 0x10U;
-    CHECK(BridgeFrameCodec::Decode(std::span{badPayload.data(), len.value()}).error().code() ==
-          StatusCode::ChecksumMismatch);
-
-    CHECK(BridgeFrameCodec::Decode(std::span{buf.data(), len.value() + 1U}).error().code() ==
-          StatusCode::MalformedPayload);
+    CHECK(BridgeFrameCodec::Decode({buf.data(), 10U}).error().code() == StatusCode::BufferTooSmall);
+    auto corrupt = [&](std::size_t idx, std::uint8_t xorVal, std::size_t extra, StatusCode exp)
+    {
+        auto copy = buf;
+        copy[idx] ^= xorVal;
+        CHECK(BridgeFrameCodec::Decode({copy.data(), len.value() + extra}).error().code() == exp);
+    };
+    corrupt(0U, 0xFFU, 0U, StatusCode::InvalidPackageMagic);
+    corrupt(4U, 0x03U, 0U, StatusCode::SchemaVersionMismatch);
+    corrupt(6U, 0x60U, 0U, StatusCode::MalformedPayload);
+    corrupt(len.value() - 1U, 0x01U, 0U, StatusCode::ChecksumMismatch);
+    corrupt(BridgeFrameCodec::kHeaderBytes, 0x10U, 0U, StatusCode::ChecksumMismatch);
+    corrupt(0U, 0x00U, 1U, StatusCode::MalformedPayload);
 }
 
 void TestMessageCodecs()
@@ -323,6 +303,119 @@ void TestBurstSyncFsm()
     CHECK(fsm.State() == BurstSyncState::Cooldown && fsm.Metrics().leaseTimeouts == 1U);
 }
 
+void TestCborMiniCodec()
+{
+    std::array<std::uint8_t, 128U> buf{};
+    std::array<std::uint8_t, 64U> exp{};
+    auto checkHex = [&](std::span<const std::uint8_t> got, std::string_view hex, int line)
+    {
+        const std::size_t len = DecodeHex(hex, exp);
+        Check(got.size() == len && std::memcmp(got.data(), exp.data(), len) == 0, "cbor_hex", line);
+    };
+    CborWriter w{buf};
+    CHECK(w.WriteMapHeader(1U) && w.WriteText("token") && w.WriteText("secret-gbx-token"));
+    checkHex(w.WrittenSpan(), "a165746f6b656e707365637265742d6762782d746f6b656e", __LINE__);
+    CborReader r{w.WrittenSpan()};
+    CHECK(r.ReadMapHeader().value() == 1U && r.ReadText().value() == "token" &&
+          r.ReadText().value() == "secret-gbx-token" && r.IsAtEnd());
+    CborWriter v{buf};
+    CHECK(v.WriteArrayHeader(4U) && v.WriteUInt(1U) && v.WriteBool(true) && v.WriteBool(false) &&
+          v.WriteNull());
+    checkHex(v.WrittenSpan(), "8401f5f4f6", __LINE__);
+    CborWriter n{buf};
+    const std::array<std::uint8_t, 3U> raw{1U, 2U, 3U};
+    CHECK(n.WriteUInt(1000U) && n.WriteNegInt(-100) && n.WriteText("Привет") && n.WriteBytes(raw));
+    CborReader nr{n.WrittenSpan()};
+    CHECK(nr.ReadUInt().value() == 1000U && nr.ReadNegInt().value() == -100 &&
+          nr.ReadText().value() == "Привет" && nr.ReadBytes().value().size() == 3U && nr.IsAtEnd());
+    const std::array<std::uint8_t, 3U> bad{0xBFU, 0xFFU, 0x18U};
+    const std::span<const std::uint8_t> bMap{bad.data(), 2U};
+    const std::span<const std::uint8_t> bInt{bad.data() + 2U, 1U};
+    CHECK(!CborReader{bMap}.ReadMapHeader() && !CborReader{bInt}.ReadUInt() &&
+          !CborReader{{}}.ReadNull());
+}
+
+class MockSyncTransport final : public ISyncTransport
+{
+public:
+    bool m_failNext{false};
+    std::array<std::uint8_t, 256U> m_resp{};
+    std::size_t m_respLen{0U};
+    [[nodiscard]] gbx::foundation::Status
+    Send(std::span<const std::uint8_t> bytes) noexcept override
+    {
+        const auto f = BridgeFrameCodec::Decode(bytes);
+        if (!f)
+        {
+            return f.error();
+        }
+        if (f->msgType == BridgeMessageType::Hello)
+        {
+            CborReader r{f->payload};
+            if (!r.ReadMapHeader() || r.ReadText().value() != "token" ||
+                r.ReadText().value() != "tok-1")
+            {
+                return StatusCode::AuthenticationFailed;
+            }
+            m_respLen =
+                BridgeFrameCodec::Encode(BridgeMessageType::HelloAck, f->seqId, {}, m_resp).value();
+        }
+        else if (f->msgType == BridgeMessageType::Ping)
+        {
+            m_respLen =
+                BridgeFrameCodec::Encode(BridgeMessageType::Pong, f->seqId, f->payload, m_resp)
+                    .value();
+        }
+        else if (f->msgType == BridgeMessageType::OutboxPush)
+        {
+            std::array<std::uint8_t, 16U> cb{};
+            CborWriter cw{cb};
+            CHECK(cw.WriteMapHeader(1U) && cw.WriteText("ok") && cw.WriteBool(!m_failNext));
+            m_failNext = false;
+            m_respLen = BridgeFrameCodec::Encode(BridgeMessageType::OutboxAck, f->seqId,
+                                                 cw.WrittenSpan(), m_resp)
+                            .value();
+        }
+        return gbx::foundation::Status::ok();
+    }
+    [[nodiscard]] gbx::foundation::Expected<std::size_t>
+    Receive(std::span<std::uint8_t> dst) noexcept override
+    {
+        std::memcpy(dst.data(), m_resp.data(), m_respLen);
+        return m_respLen;
+    }
+};
+
+void TestSyncSessionClient()
+{
+    OfflineOutboxStore outbox{};
+    BurstSyncFsm fsm{outbox, BurstSyncConfig{10000ULL, 5000ULL, 8U}};
+    MockSyncTransport mock{};
+    SyncSessionClient client{mock, fsm};
+    CHECK(client.SendPing(10ULL).code() == StatusCode::AuthenticationFailed);
+    CHECK(fsm.QueueOffline(OutboxEntryKind::TelegramReply, AsBytes("m1"), 100ULL) &&
+          fsm.QueueOffline(OutboxEntryKind::MailDraft, AsBytes("m2"), 101ULL));
+    CHECK(fsm.RequestBurst(200ULL, true) && client.HandshakeHello("tok-1", 250ULL) &&
+          client.IsAuthenticated());
+    CHECK(fsm.State() == BurstSyncState::Syncing && client.SendPing(300ULL) &&
+          fsm.OnDeltasSynced(310ULL));
+    mock.m_failNext = true;
+    const auto flushed = client.FlushOutbox(320ULL);
+    CHECK(flushed && flushed.value() == 1U && outbox.Count() == 1U &&
+          fsm.Metrics().itemsFailed == 1U && fsm.Metrics().itemsFlushed == 1U);
+    TelegramDigestMessage tg{7ULL, 9ULL, 0ULL, 0U, {}, {}}, outTg{};
+    CHECK(tg.sender.assign("Bob") && tg.preview.assign("ping"));
+    std::array<std::uint8_t, 128U> payload{};
+    std::array<std::uint8_t, 256U> wire{};
+    const auto pLen = BridgeMessageCodec::EncodeTelegramDigest(tg, payload);
+    const auto wLen = BridgeFrameCodec::Encode(BridgeMessageType::TelegramDigest, 55U,
+                                               {payload.data(), pLen.value()}, wire);
+    CHECK(client.IngestInboundFrame({wire.data(), wLen.value()}, outTg) &&
+          outTg.sender.view() == "Bob");
+    wire[wLen.value() - 1U] ^= 0xFFU;
+    CHECK(!client.IngestInboundFrame({wire.data(), wLen.value()}, outTg));
+}
+
 } // namespace
 
 int main()
@@ -332,6 +425,8 @@ int main()
     TestGoldenInteropWithPythonBridge();
     TestOutboxStorePersistence();
     TestBurstSyncFsm();
+    TestCborMiniCodec();
+    TestSyncSessionClient();
 
     if (g_failures != 0)
     {

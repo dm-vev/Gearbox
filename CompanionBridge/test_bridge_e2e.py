@@ -31,8 +31,16 @@ from bridge_framing import (
     read_frame,
     write_frame,
 )
+from cbor_codec import CborError, dumps as cbor_dumps, loads as cbor_loads
 from gearbox_bridge import BridgeServerConfig, CompanionBridgeServer, run_selftest
 from media_transcoder import transcode_to_rgb565
+import io
+
+try:
+    from PIL import Image
+    HAVE_PIL = True
+except ImportError:
+    HAVE_PIL = False
 
 
 def _generate_self_signed_cert(cert_path: Path, key_path: Path) -> None:
@@ -129,6 +137,34 @@ class CompanionBridgeE2ETest(unittest.TestCase):
         out_p3 = transcode_to_rgb565(p3)
         self.assertEqual((out_p3.width, out_p3.height), (2, 2))
         self.assertEqual(struct.unpack_from("<H", out_p3.rgb565_le, 0)[0], 0xF800)
+
+    @unittest.skipUnless(HAVE_PIL, "Pillow (PIL) not installed in this Python interpreter")
+    def test_media_transcode_pillow_jpeg_and_png(self) -> None:
+        img = Image.new("RGB", (640, 320), (255, 0, 0))
+        for fmt, expected in (("JPEG", "jpeg"), ("PNG", "png")):
+            buf = io.BytesIO()
+            img.save(buf, format=fmt)
+            out = transcode_to_rgb565(buf.getvalue(), source_format="auto")
+            self.assertEqual((out.width, out.height), (320, 160))
+            self.assertEqual(out.source_format, expected)
+            self.assertEqual(len(out.rgb565_le), 320 * 160 * 2)
+            px = struct.unpack_from("<H", out.rgb565_le, (80 * 320 + 160) * 2)[0]
+            self.assertGreater(px >> 11, 28)
+
+    def test_cbor_codec_roundtrip_and_rejection(self) -> None:
+        sample = {"token": "abc", "n": 42, "neg": -7, "b": b"\x01\x02", "ok": True, "no": False, "nil": None, "arr": [1, "Привет"]}
+        encoded = cbor_dumps(sample)
+        self.assertEqual(cbor_loads(encoded), sample)
+        # Canonical bytewise key ordering independent of insertion order
+        self.assertEqual(cbor_dumps({"bb": 1, "a": 2}), cbor_dumps({"a": 2, "bb": 1}))
+        for bad in (b"", encoded + b"\x00", b"\xbf\xff", b"\x7f\xff", b"\x61\xff", b"\x1c", b"\x18"):
+            with self.assertRaises(CborError):
+                cbor_loads(bad)
+        deep: object = 0
+        for _ in range(18):
+            deep = [deep]
+        with self.assertRaises(CborError):
+            cbor_dumps(deep)
 
     def test_backup_dedup_tamper_and_restore(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -304,6 +340,17 @@ class CompanionBridgeE2ETest(unittest.TestCase):
                 bad_ack = json.loads((await read_frame(r)).payload)
                 self.assertFalse(bad_ack["ok"])
                 self.assertEqual(bad_ack["error"], "backup_rejected")
+
+                # CBOR control requests over TLS 1.3 (backup_list_snapshots, tg_list_folders, malformed CBOR)
+                await write_frame(w, MessageType.OUTBOX_PUSH, 12, cbor_dumps({"op": "backup_list_snapshots"}))
+                snap_ack = cbor_loads((await read_frame(r)).payload)
+                self.assertTrue(snap_ack["ok"] and snap_ack["op"] == "backup_list_snapshots")
+                await write_frame(w, MessageType.OUTBOX_PUSH, 13, cbor_dumps({"op": "tg_list_folders"}))
+                fold_ack = cbor_loads((await read_frame(r)).payload)
+                self.assertTrue(fold_ack["ok"] and isinstance(fold_ack["folders"], list))
+                await write_frame(w, MessageType.OUTBOX_PUSH, 14, b"\xbf\xff")
+                bad_cbor = cbor_loads((await read_frame(r)).payload)
+                self.assertFalse(bad_cbor["ok"])
 
                 w.close()
                 await w.wait_closed()

@@ -1,19 +1,29 @@
 #!/usr/bin/env python3
-"""Pure-Python aspect-preserving image transcoder to <=320x240 RGB565 LE.
+"""Aspect-preserving image transcoder to <=320x240 RGB565 LE.
 
-Supports PPM (P6 binary / P3 ASCII), uncompressed 24-bit BMP, and raw RGB888.
-Zero external dependencies.
+Supports JPEG, PNG, WebP, and GIF via Pillow (when installed) plus zero-dep
+fallback decoders for PPM (P6/P3), uncompressed 24-bit BMP, and raw RGB888.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+import io
 import struct
+
+try:
+    from PIL import Image
+
+    _HAS_PILLOW = True
+except ImportError:
+    Image = None  # type: ignore[assignment]
+    _HAS_PILLOW = False
 
 MAX_OUTPUT_WIDTH = 320
 MAX_OUTPUT_HEIGHT = 240
 MAX_INPUT_DIMENSION = 8192
 MAX_INPUT_PIXELS = 4096 * 4096
+_PILLOW_FORMATS = ("jpeg", "jpg", "png", "webp", "gif")
 
 
 class TranscodeError(ValueError):
@@ -32,9 +42,9 @@ def _skip_ppm_ws_and_comments(data: bytes, idx: int) -> int:
     n = len(data)
     while idx < n:
         ch = data[idx]
-        if ch in (9, 10, 12, 13, 32):  # \t \n \f \r space
+        if ch in (9, 10, 12, 13, 32):
             idx += 1
-        elif ch == 35:  # '#'
+        elif ch == 35:
             while idx < n and data[idx] != 10:
                 idx += 1
         else:
@@ -46,8 +56,7 @@ def _read_ppm_token(data: bytes, idx: int) -> tuple[bytes, int]:
     idx = _skip_ppm_ws_and_comments(data, idx)
     if idx >= len(data):
         raise TranscodeError("unexpected EOF in PPM header")
-    start = idx
-    n = len(data)
+    start, n = idx, len(data)
     while idx < n and data[idx] not in (9, 10, 12, 13, 32, 35):
         idx += 1
     return data[start:idx], idx
@@ -73,9 +82,7 @@ def decode_ppm(data: bytes) -> tuple[int, int, bytes, str]:
     h_tok, idx = _read_ppm_token(data, idx)
     max_tok, idx = _read_ppm_token(data, idx)
     try:
-        width = int(w_tok)
-        height = int(h_tok)
-        maxval = int(max_tok)
+        width, height, maxval = int(w_tok), int(h_tok), int(max_tok)
     except ValueError as exc:
         raise TranscodeError("invalid integer in PPM header") from exc
     _validate_dims(width, height)
@@ -95,16 +102,11 @@ def decode_ppm(data: bytes) -> tuple[int, int, bytes, str]:
         if maxval == 255:
             return width, height, bytes(raw), "ppm-p6"
         out = bytearray(expected_samples)
-        if sample_size == 1:
-            for i in range(expected_samples):
-                out[i] = (raw[i] * 255) // maxval
-        else:
-            for i in range(expected_samples):
-                val = (raw[2 * i] << 8) | raw[2 * i + 1]
-                out[i] = (val * 255) // maxval
+        for i in range(expected_samples):
+            val = raw[i] if sample_size == 1 else (raw[2 * i] << 8) | raw[2 * i + 1]
+            out[i] = (val * 255) // maxval
         return width, height, bytes(out), "ppm-p6"
 
-    # P3 ASCII
     out = bytearray(expected_samples)
     for i in range(expected_samples):
         tok, idx = _read_ppm_token(data, idx)
@@ -120,10 +122,8 @@ def decode_ppm(data: bytes) -> tuple[int, int, bytes, str]:
 
 def decode_bmp24(data: bytes) -> tuple[int, int, bytes, str]:
     """Decode uncompressed 24-bit BMP into (width, height, rgb888, 'bmp24')."""
-    if len(data) < 54:
-        raise TranscodeError("BMP data too short")
-    if data[0:2] != b"BM":
-        raise TranscodeError("bad BMP magic")
+    if len(data) < 54 or data[0:2] != b"BM":
+        raise TranscodeError("invalid or truncated BMP header")
     file_size, _r1, _r2, pixel_offset = struct.unpack_from("<IHHI", data, 2)
     dib_size = struct.unpack_from("<I", data, 14)[0]
     if dib_size < 40:
@@ -134,26 +134,17 @@ def decode_bmp24(data: bytes) -> tuple[int, int, bytes, str]:
     _validate_dims(width, height)
     if planes != 1 or bpp != 24 or compression != 0:
         raise TranscodeError(f"unsupported BMP format: planes={planes} bpp={bpp} comp={compression}")
-    if file_size > len(data):
-        raise TranscodeError("truncated BMP file")
-
     row_stride = (width * 3 + 3) & ~3
-    required_end = pixel_offset + row_stride * height
-    if required_end > len(data):
+    if file_size > len(data) or pixel_offset + row_stride * height > len(data):
         raise TranscodeError("truncated BMP pixel array")
 
     rgb = bytearray(width * height * 3)
     for dst_y in range(height):
-        src_y = dst_y if top_down else (height - 1 - dst_y)
-        src_row = pixel_offset + src_y * row_stride
+        src_row = pixel_offset + (dst_y if top_down else (height - 1 - dst_y)) * row_stride
         dst_row = dst_y * width * 3
         for x in range(width):
-            sp = src_row + x * 3
-            dp = dst_row + x * 3
-            # BMP stores BGR
-            rgb[dp] = data[sp + 2]
-            rgb[dp + 1] = data[sp + 1]
-            rgb[dp + 2] = data[sp]
+            sp, dp = src_row + x * 3, dst_row + x * 3
+            rgb[dp], rgb[dp + 1], rgb[dp + 2] = data[sp + 2], data[sp + 1], data[sp]
     return width, height, bytes(rgb), "bmp24"
 
 
@@ -167,11 +158,9 @@ def compute_fit_dimensions(
     if src_w <= max_w and src_h <= max_h:
         return src_w, src_h
     if src_w * max_h >= src_h * max_w:
-        out_w = max_w
-        out_h = max(1, (src_h * max_w + src_w // 2) // src_w)
+        out_w, out_h = max_w, max(1, (src_h * max_w + src_w // 2) // src_w)
     else:
-        out_h = max_h
-        out_w = max(1, (src_w * max_h + src_h // 2) // src_h)
+        out_h, out_w = max_h, max(1, (src_w * max_h + src_h // 2) // src_h)
     return min(out_w, max_w), min(out_h, max_h)
 
 
@@ -190,26 +179,19 @@ def resize_rgb888(
     if mode == "nearest" or (dst_w > src_w and dst_h > src_h):
         x_map = [(x * src_w) // dst_w for x in range(dst_w)]
         for dy in range(dst_h):
-            sy = (dy * src_h) // dst_h
-            srow = sy * src_w * 3
-            drow = dy * dst_w * 3
+            srow, drow = ((dy * src_h) // dst_h) * src_w * 3, dy * dst_w * 3
             for dx, sx in enumerate(x_map):
-                sp = srow + sx * 3
-                dp = drow + dx * 3
+                sp, dp = srow + sx * 3, drow + dx * 3
                 out[dp : dp + 3] = src_rgb[sp : sp + 3]
         return bytes(out)
 
-    # Box average downsampling
     x_spans = [((dx * src_w) // dst_w, max(((dx * src_w) // dst_w) + 1, ((dx + 1) * src_w) // dst_w)) for dx in range(dst_w)]
     for dy in range(dst_h):
         y0 = (dy * src_h) // dst_h
         y1 = max(y0 + 1, ((dy + 1) * src_h) // dst_h)
         drow = dy * dst_w * 3
         for dx, (x0, x1) in enumerate(x_spans):
-            r_sum = 0
-            g_sum = 0
-            b_sum = 0
-            count = 0
+            r_sum = g_sum = b_sum = count = 0
             for sy in range(y0, y1):
                 base = sy * src_w * 3
                 for sx in range(x0, x1):
@@ -219,9 +201,7 @@ def resize_rgb888(
                     b_sum += src_rgb[p + 2]
                     count += 1
             dp = drow + dx * 3
-            out[dp] = r_sum // count
-            out[dp + 1] = g_sum // count
-            out[dp + 2] = b_sum // count
+            out[dp], out[dp + 1], out[dp + 2] = r_sum // count, g_sum // count, b_sum // count
     return bytes(out)
 
 
@@ -234,12 +214,54 @@ def rgb888_to_rgb565_le(rgb: bytes) -> bytes:
     pack_into = struct.Struct("<H").pack_into
     for i in range(pixel_count):
         base = i * 3
-        r = rgb[base]
-        g = rgb[base + 1]
-        b = rgb[base + 2]
-        val = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
+        val = ((rgb[base] & 0xF8) << 8) | ((rgb[base + 1] & 0xFC) << 3) | (rgb[base + 2] >> 3)
         pack_into(out, i * 2, val)
     return bytes(out)
+
+
+def _detect_format(data: bytes) -> str:
+    if data[:2] in (b"P6", b"P3"):
+        return "ppm"
+    if data[:2] == b"BM":
+        return "bmp"
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "gif"
+    raise TranscodeError("cannot auto-detect image format")
+
+
+def _transcode_with_pillow(
+    data: bytes, fmt_hint: str, max_width: int, max_height: int
+) -> TranscodedImage:
+    if not _HAS_PILLOW or Image is None:
+        raise TranscodeError(f"Pillow is required to decode {fmt_hint} images")
+    prev_max = Image.MAX_IMAGE_PIXELS
+    Image.MAX_IMAGE_PIXELS = MAX_INPUT_PIXELS
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            src_w, src_h = img.size
+            _validate_dims(src_w, src_h)
+            raw_fmt = (img.format or fmt_hint).lower()
+            detected = "jpeg" if raw_fmt == "jpg" else raw_fmt
+            if detected not in _PILLOW_FORMATS:
+                raise TranscodeError(f"unsupported Pillow image format: {raw_fmt}")
+            rgb_img = img.convert("RGB")
+            dst_w, dst_h = compute_fit_dimensions(src_w, src_h, max_width, max_height)
+            if (dst_w, dst_h) != (src_w, src_h):
+                rgb_img = rgb_img.resize((dst_w, dst_h), Image.Resampling.LANCZOS)
+            rgb_bytes = rgb_img.tobytes()
+    except TranscodeError:
+        raise
+    except (OSError, SyntaxError, ValueError) as exc:
+        raise TranscodeError(f"Pillow decode failed: {exc}") from exc
+    finally:
+        Image.MAX_IMAGE_PIXELS = prev_max
+    return TranscodedImage(dst_w, dst_h, rgb888_to_rgb565_le(rgb_bytes), detected)
 
 
 def transcode_to_rgb565(
@@ -252,16 +274,13 @@ def transcode_to_rgb565(
     max_height: int = MAX_OUTPUT_HEIGHT,
     mode: str = "box",
 ) -> TranscodedImage:
-    """Transcode PPM (P6/P3), 24-bit BMP, or raw RGB888 to <=320x240 RGB565 LE."""
+    """Transcode JPEG/PNG/WebP/GIF (Pillow), PPM, BMP24, or raw RGB888 to RGB565 LE."""
     fmt = source_format.lower()
     if fmt == "auto":
-        if data[:2] in (b"P6", b"P3"):
-            fmt = "ppm"
-        elif data[:2] == b"BM":
-            fmt = "bmp"
-        else:
-            raise TranscodeError("cannot auto-detect image format")
+        fmt = _detect_format(data)
 
+    if fmt in _PILLOW_FORMATS:
+        return _transcode_with_pillow(data, fmt, max_width, max_height)
     if fmt in ("ppm", "ppm-p6", "ppm-p3"):
         src_w, src_h, rgb, detected = decode_ppm(data)
     elif fmt in ("bmp", "bmp24"):

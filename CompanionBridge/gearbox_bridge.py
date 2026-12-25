@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Live TLS 1.3 CompanionBridge server (gearbox-bridge) for Gearbox6 OS.
 
-Preserves 100% wire-protocol compatibility with Api/Companion/src/
-{BridgeFrameCodec,BridgeMessageCodec}.cpp while dispatching Telegram, Media,
-AI proxy, and encrypted incremental Backup services over asyncio TLS 1.3.
+Wire-compatible with Api/Companion/{BridgeFrame,BridgeMessage,CborMini}Codec.
+Dispatches Telegram, Media, AI proxy, and encrypted Backup over asyncio TLS 1.3.
 """
 
 from __future__ import annotations
@@ -28,6 +27,7 @@ from ai_proxy import AiProxyError, AiProxyService, DEFAULT_SESSION_TOKEN_BUDGET,
 from backup_store import BackupIntegrityError, BackupStore, BackupStoreError
 import bridge_framing as bf
 from bridge_selftest import BridgeHandler, build_golden_vectors, run_selftest
+from cbor_codec import CborError, dumps as cbor_dumps, loads as cbor_loads
 from media_transcoder import TranscodeError, transcode_to_rgb565
 from telegram_gateway import TelegramGateway, create_telegram_gateway
 
@@ -36,13 +36,28 @@ def _json_bytes(obj: dict[str, Any]) -> bytes:
     return json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
+def _is_cbor_map(payload: bytes) -> bool:
+    return bool(payload) and ((0xA0 <= payload[0] <= 0xBB) or payload[0] == 0xBF)
+
+
+def _decode_control_payload(payload: bytes) -> tuple[dict[str, Any], bool]:
+    """Decode control payload from CBOR map or JSON object -> (dict, used_cbor)."""
+    if not payload:
+        return {}, False
+    is_cbor = _is_cbor_map(payload)
+    data = cbor_loads(payload) if is_cbor else json.loads(payload.decode("utf-8"))
+    if not isinstance(data, dict):
+        raise (CborError if is_cbor else ValueError)("control payload must be a map/object")
+    return data, is_cbor
+
+
 def _extract_hello_token(payload: bytes) -> str:
-    if payload.startswith(b"{"):
+    if _is_cbor_map(payload) or payload.startswith(b"{"):
         try:
-            data = json.loads(payload.decode("utf-8"))
-            if isinstance(data, dict) and isinstance(data.get("token"), str):
+            data, _ = _decode_control_payload(payload)
+            if isinstance(data.get("token"), str):
                 return data["token"]
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (UnicodeDecodeError, json.JSONDecodeError, CborError, ValueError):
             pass
     return payload.decode("utf-8", errors="replace")
 
@@ -74,14 +89,8 @@ def build_ssl_context(cert_path: str, key_path: str, ca_cert_path: str | None = 
 class CompanionBridgeServer:
     """Asyncio TLS 1.3 companion bridge server with auth, replay guard, and services."""
 
-    def __init__(
-        self,
-        config: BridgeServerConfig,
-        *,
-        telegram: TelegramGateway | None = None,
-        ai_proxy: AiProxyService | None = None,
-        backup_store: BackupStore | None = None,
-    ) -> None:
+    def __init__(self, config: BridgeServerConfig, *, telegram: TelegramGateway | None = None,
+                 ai_proxy: AiProxyService | None = None, backup_store: BackupStore | None = None) -> None:
         self.config = config
         self.telegram = telegram if telegram is not None else create_telegram_gateway()
         self.ai_proxy = ai_proxy if ai_proxy is not None else AiProxyService(max_tokens_per_session=config.max_ai_tokens)
@@ -96,9 +105,7 @@ class CompanionBridgeServer:
 
     async def start(self) -> None:
         ssl_ctx = build_ssl_context(self.config.cert_path, self.config.key_path, self.config.ca_cert_path)
-        self._server = await asyncio.start_server(
-            self._accept_client, host=self.config.host, port=self.config.port, ssl=ssl_ctx
-        )
+        self._server = await asyncio.start_server(self._accept_client, host=self.config.host, port=self.config.port, ssl=ssl_ctx)
         if self._server.sockets:
             self._bound_port = int(self._server.sockets[0].getsockname()[1])
 
@@ -113,8 +120,8 @@ class CompanionBridgeServer:
             await asyncio.gather(*self._tasks, return_exceptions=True)
             self._tasks.clear()
 
-    async def _send_ack(self, writer: asyncio.StreamWriter, seq_id: int, body: dict[str, Any]) -> None:
-        await bf.write_frame(writer, bf.MessageType.OUTBOX_ACK, seq_id, _json_bytes(body))
+    async def _send_ack(self, writer: asyncio.StreamWriter, seq_id: int, body: dict[str, Any], *, use_cbor: bool = False) -> None:
+        await bf.write_frame(writer, bf.MessageType.OUTBOX_ACK, seq_id, cbor_dumps(body) if use_cbor else _json_bytes(body))
 
     async def _accept_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         task = asyncio.current_task()
@@ -128,13 +135,10 @@ class CompanionBridgeServer:
                 await writer.wait_closed()
             except OSError:
                 pass
-            if task is not None:
-                self._tasks.discard(task)
+            self._tasks.discard(task) if task is not None else None
 
     async def _session_loop(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        session_id = secrets.token_hex(8)
-        replay = bf.ReplayWindowGuard(window_size=64, strict_monotonic=True)
-        authenticated = False
+        session_id, replay, authenticated = secrets.token_hex(8), bf.ReplayWindowGuard(64, True), False
         while True:
             try:
                 frame = await bf.read_frame(reader)
@@ -143,11 +147,8 @@ class CompanionBridgeServer:
             except bf.FrameCodecError as exc:
                 await self._send_ack(writer, 0, {"ok": False, "error": str(exc)})
                 return
-
             if frame.msg_type == bf.MessageType.HELLO:
-                ok = self.config.allow_unauthenticated or bf.verify_auth_token(
-                    self.config.auth_token, _extract_hello_token(frame.payload)
-                )
+                ok = self.config.allow_unauthenticated or bf.verify_auth_token(self.config.auth_token, _extract_hello_token(frame.payload))
                 if not ok:
                     await self._send_ack(writer, frame.seq_id, {"ok": False, "error": "auth_failed"})
                     return
@@ -156,7 +157,6 @@ class CompanionBridgeServer:
                 authenticated = True
                 await bf.write_frame(writer, bf.MessageType.HELLO_ACK, frame.seq_id, bf.BRIDGE_HELLO_BANNER)
                 continue
-
             if not authenticated:
                 await self._send_ack(writer, frame.seq_id, {"ok": False, "error": "unauthenticated"})
                 return
@@ -164,9 +164,7 @@ class CompanionBridgeServer:
                 continue
             await self._dispatch(writer, session_id, frame)
 
-    async def _check_replay(
-        self, writer: asyncio.StreamWriter, replay: bf.ReplayWindowGuard, seq_id: int
-    ) -> bool:
+    async def _check_replay(self, writer: asyncio.StreamWriter, replay: bf.ReplayWindowGuard, seq_id: int) -> bool:
         try:
             replay.accept(seq_id)
             return True
@@ -179,22 +177,22 @@ class CompanionBridgeServer:
         if mt == bf.MessageType.PING:
             await bf.write_frame(writer, bf.MessageType.PONG, frame.seq_id, frame.payload)
         elif mt == bf.MessageType.TELEGRAM_DIGEST:
+            use_cbor = _is_cbor_map(frame.payload)
             try:
-                params = json.loads(frame.payload.decode("utf-8")) if frame.payload else {}
+                params, use_cbor = _decode_control_payload(frame.payload)
                 digests = self.telegram.pull_digests(int(params.get("since_message_id", 0)), int(params.get("limit", 16)))
-            except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
-                await self._send_ack(writer, frame.seq_id, {"ok": False, "error": "bad_request", "detail": str(exc)})
+            except (UnicodeDecodeError, json.JSONDecodeError, CborError, ValueError) as exc:
+                await self._send_ack(writer, frame.seq_id, {"ok": False, "error": "bad_request", "detail": str(exc)}, use_cbor=use_cbor)
                 return
             for digest in digests:
                 await bf.write_frame(writer, bf.MessageType.TELEGRAM_DIGEST, frame.seq_id, bf.encode_telegram_digest(digest))
-            await self._send_ack(writer, frame.seq_id, {"ok": True, "op": "tg_pull_digests", "count": len(digests)})
+            await self._send_ack(writer, frame.seq_id, {"ok": True, "op": "tg_pull_digests", "count": len(digests)}, use_cbor=use_cbor)
         elif mt == bf.MessageType.AI_CHUNK:
             try:
                 req = bf.decode_ai_chunk(frame.payload)
+                await self._handle_ai(writer, session_id, frame.seq_id, req.request_id, req.token_text)
             except bf.FrameCodecError as exc:
                 await self._send_ack(writer, frame.seq_id, {"ok": False, "error": "bad_request", "detail": str(exc)})
-                return
-            await self._handle_ai(writer, session_id, frame.seq_id, req.request_id, req.token_text)
         elif mt == bf.MessageType.BACKUP_CHUNK:
             await self._handle_backup_chunk(writer, frame)
         elif mt == bf.MessageType.OUTBOX_PUSH:
@@ -202,9 +200,8 @@ class CompanionBridgeServer:
         else:
             await self._send_ack(writer, frame.seq_id, {"ok": False, "error": f"unsupported_type:{int(mt)}"})
 
-    async def _handle_ai(
-        self, writer: asyncio.StreamWriter, session_id: str, seq_id: int, request_id: int, prompt: str, model: str = ""
-    ) -> None:
+    async def _handle_ai(self, writer: asyncio.StreamWriter, session_id: str, seq_id: int,
+                         request_id: int, prompt: str, model: str = "") -> None:
         try:
             chunks = self.ai_proxy.stream_completion(session_id, request_id, prompt, model=model)
         except TokenBudgetExceededError as exc:
@@ -222,22 +219,22 @@ class CompanionBridgeServer:
             digest, stored_new, completed = self.backup_store.ingest_wire_chunk(
                 msg.snapshot_id, msg.chunk_index, msg.total_chunks, msg.plaintext_bytes, msg.ciphertext
             )
-            resp: dict[str, Any] = {
-                "ok": True, "op": "backup_chunk", "snapshot_id": msg.snapshot_id,
-                "chunk_index": msg.chunk_index, "sha256": digest, "stored_new": stored_new, "completed": completed,
-            }
+            resp: dict[str, Any] = {"ok": True, "op": "backup_chunk", "snapshot_id": msg.snapshot_id,
+                                    "chunk_index": msg.chunk_index, "sha256": digest, "stored_new": stored_new, "completed": completed}
         except (bf.FrameCodecError, BackupIntegrityError, BackupStoreError) as exc:
             resp = {"ok": False, "error": "backup_rejected", "detail": str(exc)}
         await self._send_ack(writer, frame.seq_id, resp)
 
     async def _handle_outbox(self, writer: asyncio.StreamWriter, session_id: str, frame: bf.BridgeFrame) -> None:
-        if not frame.payload.startswith(b"{"):
+        is_cbor = _is_cbor_map(frame.payload)
+        if not is_cbor and not frame.payload.startswith(b"{"):
             await bf.write_frame(writer, bf.MessageType.OUTBOX_ACK, frame.seq_id, frame.payload[:8])
             return
         try:
-            req = json.loads(frame.payload.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            await bf.write_frame(writer, bf.MessageType.OUTBOX_ACK, frame.seq_id, frame.payload[:8])
+            req, use_cbor = _decode_control_payload(frame.payload)
+        except (UnicodeDecodeError, json.JSONDecodeError, CborError, ValueError) as exc:
+            await (self._send_ack(writer, frame.seq_id, {"ok": False, "error": "bad_request", "detail": str(exc)}, use_cbor=True)
+                   if is_cbor else bf.write_frame(writer, bf.MessageType.OUTBOX_ACK, frame.seq_id, frame.payload[:8]))
             return
         op = req.get("op")
         try:
@@ -247,14 +244,12 @@ class CompanionBridgeServer:
                 fid = req.get("folder_id")
                 out = {"ok": True, "dialogs": [asdict(d) for d in self.telegram.list_dialogs(int(fid) if fid is not None else None)]}
             elif op == "tg_send":
-                receipt = self.telegram.send_message(int(req["dialog_id"]), str(req["text"]), str(req.get("client_msg_id", "")))
-                out = {"ok": True, "op": "tg_send", "receipt": asdict(receipt)}
+                out = {"ok": True, "op": "tg_send", "receipt": asdict(self.telegram.send_message(int(req["dialog_id"]), str(req["text"]), str(req.get("client_msg_id", ""))))}
             elif op == "tg_media_preview":
                 blob = self.telegram.fetch_media_preview(int(req["dialog_id"]), int(req["message_id"]))
                 img = transcode_to_rgb565(blob.data, source_format=blob.source_format)
                 out = {"ok": True, "op": "tg_media_preview", "width": img.width, "height": img.height,
-                       "source_format": img.source_format, "byte_len": len(img.rgb565_le),
-                       "sha256": hashlib.sha256(img.rgb565_le).hexdigest()}
+                       "source_format": img.source_format, "byte_len": len(img.rgb565_le), "sha256": hashlib.sha256(img.rgb565_le).hexdigest()}
             elif op == "ai_complete":
                 await self._handle_ai(writer, session_id, frame.seq_id, int(req.get("request_id", 1)), str(req.get("prompt", "")), str(req.get("model", "")))
                 return
@@ -267,14 +262,12 @@ class CompanionBridgeServer:
                 return
         except (KeyError, ValueError, TypeError, TranscodeError) as exc:
             out = {"ok": False, "error": "bad_request", "detail": str(exc)}
-        await self._send_ack(writer, frame.seq_id, out)
+        await self._send_ack(writer, frame.seq_id, out, use_cbor=use_cbor)
 
 
 async def _run_server_cli(args: argparse.Namespace) -> int:
-    cfg = BridgeServerConfig(
-        args.host, args.port, args.cert, args.key, args.ca_cert or None,
-        args.token or None, args.allow_unauthenticated, args.data_dir, args.max_ai_tokens,
-    )
+    cfg = BridgeServerConfig(args.host, args.port, args.cert, args.key, args.ca_cert or None,
+                             args.token or None, args.allow_unauthenticated, args.data_dir, args.max_ai_tokens)
     server = CompanionBridgeServer(cfg)
     await server.start()
     stop_event = asyncio.Event()
@@ -295,12 +288,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.add_argument(flag, action="store_true")
     parser.add_argument("--msg-type", type=int, default=int(bf.MessageType.PING))
     parser.add_argument("--seq-id", type=int, default=0)
-    parser.add_argument("--payload-hex", default="")
-    parser.add_argument("--frame-hex", default="")
+    for flag in ("--payload-hex", "--frame-hex", "--cert", "--key", "--ca-cert", "--token"):
+        parser.add_argument(flag, default="")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8443)
-    for flag in ("--cert", "--key", "--ca-cert", "--token"):
-        parser.add_argument(flag, default="")
     parser.add_argument("--data-dir", default="./bridge_data")
     parser.add_argument("--max-ai-tokens", type=int, default=DEFAULT_SESSION_TOKEN_BUDGET)
     args = parser.parse_args(argv)
