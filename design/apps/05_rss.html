@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>05 · RSS Reader · Gearbox6 OS</title>
+  <link rel="stylesheet" href="_e72_card.css">
+</head>
+<body>
+<script src="_e72_kit.js"></script>
+<script>
+(() => {
+  "use strict";
+
+  const ink = "#131217";
+  const muted = "#534f59";
+  const rule = "#cecbd2";
+  const clock = "10:29 am";
+  const feeds = [
+    { name: "Gearbox6 OS", count: 3, colors: ["#ffb337", "#f36a00", "#ac3900"] },
+    { name: "Hackaday", count: 8, colors: ["#a9d745", "#579915", "#316209"] },
+    { name: "Embedded FM", count: 2, colors: ["#b38de5", "#7d4cb7", "#482177"] },
+    { name: "ESP32 News", count: 4, colors: ["#59c5ff", "#167bcd", "#13467f"] },
+    { name: "Linux Weekly", count: 1, colors: ["#ff8270", "#d4362b", "#8e1919"] }
+  ];
+  const unread = [
+    ["Offline maps for the T-Deck", 0, "2h ago"],
+    ["A pocket radio from scrap", 1, "3h ago"],
+    ["Inside a tiny flight recorder", 2, "4h ago"],
+    ["Deep sleep on the ESP32-S3", 3, "6h ago"]
+  ];
+  const saved = [
+    ["Building a solar weather station", 1, "25 Dec"],
+    ["Getting started with packet radio", 0, "23 Dec"],
+    ["A closer look at the Linux kernel", 4, "20 Dec"],
+    ["Measuring current in sleep mode", 3, "18 Dec"]
+  ];
+
+  function screen(title, tab) {
+    const s = E72Kit.createScreen("zodium_graphite");
+    s.status(title, { badge: "3G", wifi: tab !== 1 });
+    if (tab !== 1) s.paper();
+    if (tab !== undefined) s.tabs(["Unread", "Feeds", "Saved"], tab);
+    if (tab === 2) s.soft("Select", "Cancel", clock);
+    else s.soft("Options", "Back", clock);
+    return s;
+  }
+
+  function feedBadge(s, top, height, feed) {
+    const [light, mid, dark] = feed.colors;
+    s.ctx.save();
+    s.ctx.translate(8, top + (height - 26) / 2);
+    s.b(0, 0, 26, 26, dark, 5);
+    s.b(1, 1, 24, 24, s.g(1, 24, light, mid, dark), 4, "#ffffff66");
+    s.b(2, 2, 22, 11, s.g(2, 11, "#ffffff80", "#ffffff18"), 3);
+    s.o(7, 19, 2.4, 2.4, "#fff");
+    s.p("M5 6A15 15 0 0 1 20 21M5 12A9 9 0 0 1 14 21", null, "#fff", 3);
+    s.ctx.restore();
+  }
+
+  function headline(s, title, x, y, size, width) {
+    s.ctx.save();
+    s.ctx.font = "700 " + size + "px " + E72Kit.SPEC.fonts.family;
+    s.ctx.fillStyle = ink;
+    s.ctx.fillText(title, x, y, width);
+    s.ctx.restore();
+  }
+
+  function articles(isSaved) {
+    const s = screen("RSS Reader", isSaved ? 2 : 0);
+    const rows = isSaved ? saved : unread;
+    const total = isSaved ? rows.length : feeds.reduce((sum, feed) => sum + feed.count, 0);
+    s.b(0, 45, 310, 21, s.g(45, 21, "#f5f4f6", "#d9d7dd"));
+    s.b(0, 65, 310, 1, "#aaa7af");
+    if (!isSaved) s.text("Today", 8, 60, "body", ink);
+    s.text(total + (isSaved ? " saved offline" : " unread"), 302, 60, "time", muted, 140, "right");
+
+    rows.forEach(([title, source, age], i) => {
+      const y = 66 + i * 38;
+      if (i === 0) s.card(1, y, 309, 38, 3);
+      else if (i < rows.length - 1) s.b(1, y + 37, 309, 1, rule);
+      feedBadge(s, y, 38, feeds[source]);
+      if (isSaved) s.text(title, 42, y + 16, "body", ink, 254);
+      else headline(s, title, 42, y + 16, 15, 244);
+      s.text(feeds[source].name, 42, y + 31, "small", muted);
+      s.text(age, 302, y + 31, "small", muted, 64, "right");
+      if (!isSaved) s.unreadDot(298, y + 11);
+    });
+    if (isSaved) {
+      s.popupMenu(["Read article", { label: "Save offline", checked: true }, "Open link",
+                   "Mark all read", "Add feed", "Refresh feeds", "Remove"], 0, 4, 216, 152);
+    } else {
+      s.scroll(total, rows.length, 0, 48, 215);
+    }
+    return s.canvas;
+  }
+
+  function reader() {
+    const s = screen("Article");
+    s.b(0, 22, 310, 196, "#fff");
+    headline(s, unread[0][0], 10, 44, 18, 290);
+    s.text(feeds[0].name, 10, 62, "time", "#315e8b");
+    s.text("26 Dec 2026", 300, 62, "time", muted, 120, "right");
+    s.b(10, 69, 290, 1, rule);
+    const lines = [
+      "The last cell tower is two miles",
+      "behind us. At the fork in the trail,",
+      "the T-Deck still shows both paths.",
+      "Before we left, we copied the map",
+      "tiles to a microSD card. Now a turn",
+      "of the trackball brings the next",
+      "stretch of trail into view."
+    ];
+    lines.forEach((line, i) => {
+      s.text(line, 10, 88 + i * 19 + (i >= 3 ? 7 : 0), "body", ink, 290);
+    });
+    s.scroll(28, lines.length, 0, 26, 214);
+    return s.canvas;
+  }
+
+  function subscriptions() {
+    const s = screen("RSS Reader", 1);
+    s.text("Last sync 14m ago", 285, 15, "small", "#e3e3e6", 120, "right");
+    feeds.forEach((feed, i) => {
+      const y = 46 + i * 34;
+      if (i === 0) s.card(3, y, 314, 34, 3);
+      feedBadge(s, y, 34, feed);
+      s.text(feed.name, 42, y + 23, "row", i === 0 ? ink : s.t.ink);
+      s.unreadDot(306, y + 10, feed.count);
+    });
+    return s.canvas;
+  }
+
+  E72Kit.mountAppCard({
+    appNumber: "05",
+    appName: "RSS Reader",
+    subtitle: "RSS and Atom feeds for offline reading",
+    footer: "Gearbox6 OS · LilyGO T-Deck Plus",
+    screens: [
+      { title: "Unread Articles Feed", tag: "Unread", canvas: articles(false) },
+      { title: "Article Reader", tag: "Gearbox6 OS", canvas: reader() },
+      { title: "Subscriptions & Feeds", tag: "5 feeds", canvas: subscriptions() },
+      { title: "Saved & Options Popup", tag: "Offline", canvas: articles(true) }
+    ]
+  });
+})();
+</script>
+</body>
+</html>

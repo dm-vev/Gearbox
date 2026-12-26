@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>16 · Shell &amp; Terminal · Gearbox6 OS</title>
+  <link rel="stylesheet" href="_e72_card.css">
+</head>
+<body>
+<script src="_e72_kit.js"></script>
+<script>
+"use strict";
+
+const green = "#89ef94";
+const white = "#f0f3f4";
+const amber = "#ffca70";
+const clock = "6:06 pm";
+
+function terminal(title, tab, rightText) {
+  const s = E72Kit.createScreen("zodium_graphite");
+  s.status(title, { badge: "", rightText });
+  s.tabs(["Local", "SSH", "UART"], tab);
+
+  // The lower lip catches the light below the recessed glass.
+  s.b(4, 49, 312, 165, "#26252b", 5);
+  s.b(5, 50, 310, 163, s.g(50, 163, "#68666e", "#aaa8b0", "#f7f5fa"), 4);
+  s.b(6, 51, 308, 161, s.g(51, 161, "#09090c", "#53535b", "#9d9ba4"), 3);
+  s.b(7, 52, 306, 159, "#111618", 2);
+  s.b(9, 52, 302, 2, s.g(52, 2, "#0008", "#0001"));
+
+  let y = 70;
+  function line(prefix, body = "", color = green) {
+    const end = 12 + prefix.length * 8;
+    s.text(prefix, 12, y, "mono", color, end - 12);
+    if (body) s.text(body, end + 8, y, "mono", white, body.length * 8);
+    y += 19;
+  }
+  function cursor(prompt) {
+    const top = y - 12;
+    line(prompt);
+    s.b(12 + (prompt.length + 1) * 8, top, 8, 15, green);
+  }
+  return { s, line, cursor };
+}
+
+function local(options = false) {
+  const { s, line, cursor } = terminal("Shell", 0);
+  line("gbx$", "uname -a");
+  line("Gearbox6 ESP32-S3 r0.4", "", white);
+  line("gbx$", "free");
+  line("SRAM 242/256K  PSRAM 6.2M free", "", amber);
+  line("gbx$", "ls /sd");
+  line("apps/    logs/    maps/    music/", "", amber);
+  line("boot.log          relay_log.txt", "", white);
+  cursor("gbx$");
+  if (options) {
+    s.popupMenu([
+      { label: "New tab", right: "▶" },
+      "Send Ctrl+C",
+      "Send Esc",
+      { label: "Font size", right: "▶" },
+      { label: "Color scheme", right: "▶" },
+      "Clear buffer",
+      "Save log to SD"
+    ], 0, 4, 216, 146);
+    s.soft("Select", "Cancel", clock);
+  } else {
+    s.soft("Options", "Exit", clock);
+  }
+  return s.canvas;
+}
+
+function ssh() {
+  const { s, line, cursor } = terminal("SSH session", 1, "24 ms");
+  const prompt = "ops@bridge:~$";
+  line(prompt, "systemctl status relay");
+  line("●", "relay.service - Gearbox6 relay");
+  line("Loaded:", "loaded (enabled)", amber);
+  line("Active: active (running) • 2h 14min");
+  line("Main PID:", "418 (relay)", amber);
+  line("15:52:01", "bridge relay[418]: started");
+  line("18:06:01", "bridge relay[418]: link up");
+  cursor(prompt);
+  s.soft("Options", "Back", clock);
+  return s.canvas;
+}
+
+function uart() {
+  const { s, line } = terminal("Serial console", 2, "115200 8N1");
+  line("ESP-ROM:esp32s3-20210327", "", amber);
+  line("[INF]", "Gearbox6 r0.4 boot");
+  line("[INF]", "PSRAM 8MB ok");
+  line("[INF]", "SD mounted 32GB");
+  line("[INF]", "SX1262 EU868 ok");
+  line("[INF]", "RX 868.1 MHz  SF7  BW125");
+  line("[WRN] RSSI -114 dBm", "", amber);
+  line("[INF]", "Packet 418 received");
+  s.soft("Options", "Back", clock);
+  return s.canvas;
+}
+
+E72Kit.mountAppCard({
+  appNumber: "16",
+  appName: "Shell & Terminal",
+  subtitle: "VT100 terminal for local commands, SSH sessions and serial logs",
+  footer: "Gearbox6 OS · LilyGO T-Deck Plus",
+  screens: [
+    { title: "Local Shell VT100", tag: "ESP32-S3", canvas: local() },
+    { title: "SSH Session", tag: "ops@bridge", canvas: ssh() },
+    { title: "Serial UART Console", tag: "115200 8N1", canvas: uart() },
+    { title: "Shell Options Popup", tag: "Local", canvas: local(true) }
+  ]
+});
+</script>
+</body>
+</html>

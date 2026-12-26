@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>12 · Clock &amp; Alarms · Gearbox6 OS</title>
+  <link rel="stylesheet" href="_e72_card.css">
+</head>
+<body>
+<script src="_e72_kit.js"></script>
+<script>
+"use strict";
+
+function clockScreen(tab) {
+  const s = E72Kit.createScreen("zodium_graphite");
+  s.status(["Clock", "Alarms", "World clock", "Stopwatch"][tab], { badge: "3G", bars: 5 });
+  s.tabs(["Clock", "Alarms", "World", "Timer"], tab);
+  s.soft("Options", "Back", "10:07 am");
+  return s;
+}
+
+function digits(s, value, x, y, size, color, align = "left") {
+  const c = s.ctx;
+  c.save();
+  c.translate(x, y);
+  c.scale(0.82, 1);
+  c.font = "700 " + size + "px " + E72Kit.SPEC.fonts.family;
+  c.textAlign = align;
+  c.fillStyle = color === s.t.ink ? "#0007" : "#fffc";
+  c.fillText(value, 0, 1);
+  c.fillStyle = color;
+  c.fillText(value, 0, 0);
+  c.restore();
+}
+
+function frame(s, x, y, w, h) {
+  s.b(x, y + 2, w, h, "#16141999", 6);
+  s.b(x, y, w, h, s.g(y, h, "#fffbff", "#aba6ae", "#faf8fc", "#89868e", "#efeaf1"), 6);
+  s.b(x + 2, y + 2, w - 4, h - 4, s.g(y, h, "#413f45", "#aaa6ad"), 4);
+  s.b(x + 3, y + 3, w - 6, h - 6, s.g(y, h, "#827d85", "#555157", "#37353a", "#514e55"), 3);
+  s.b(x + 3, y + 3, w - 6, Math.floor(h / 2) - 3, s.g(y, h / 2, "#fff5", "#fff1"), 3);
+}
+
+function dial(s) {
+  frame(s, 12, 56, 96, 96);
+  const c = s.ctx;
+  c.save();
+  c.translate(60, 104);
+  // Project the hour marks onto the square edge of the E72 dial.
+  for (let i = 0; i < 12; i++) {
+    const a = i * Math.PI / 6;
+    const r = 39 / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a)));
+    const x = Math.round(r * Math.sin(a)), y = -Math.round(r * Math.cos(a));
+    const w = i % 3 ? 4 : 6;
+    s.b(x - w / 2, y - w / 2 + 1, w, w, "#201f2577", 0.5);
+    s.b(x - w / 2, y - w / 2, w, w, s.g(y - 3, 6, "#fff", "#e7e4eb"), 0.5);
+  }
+  function hand(turn, length, width, color) {
+    c.save();
+    c.rotate(turn * Math.PI * 2);
+    s.l(0, 5, 0, -length, "#24212988", width + 1.5);
+    s.l(0, 5, 0, -length, color, width);
+    c.restore();
+  }
+  hand((10 + 7 / 60) / 12, 25, 5, "#fff");
+  hand(7 / 60, 38, 3, "#fff");
+  hand(38 / 60, 40, 1.5, "#e4e0e8");
+  s.o(0, 0, 4, 4, s.g(-4, 8, "#fff", "#bcb7c0"), "#4a474e");
+  s.o(0, 0, 1.5, 1.5, "#5e5960");
+  c.restore();
+}
+
+function badge(s, label, x, y, w) {
+  s.bevelBox(x + 0.5, y + 0.5, w - 1, 23, "#847f86", "#625d64", "#49454b", 3);
+  s.b(x + 2, y + 1, w - 4, 1, "#ffffff66");
+  s.text(label, x + w / 2, y + 17, "row", s.t.ink, w - 10, "center");
+}
+
+function clock() {
+  const s = clockScreen(0);
+  dial(s);
+  s.text("Current time", 127, 68, "row");
+  digits(s, "10:07", 124, 108, 44, s.t.ink);
+  s.text("Fri 25 Dec 2026", 127, 130, "date");
+  s.text("Moscow · UTC+3", 127, 151, "body");
+  s.card(5, 164, 310, 45);
+  s.icon("clock", 14, 174, 24);
+  s.text("Next alarm:", 47, 192, "row", s.t.selected);
+  digits(s, "07:00", 148, 194, 21, s.t.selected);
+  badge(s, "Mon–Fri", 220, 174, 86);
+  return s.canvas;
+}
+
+function alarms() {
+  const s = clockScreen(1);
+  const rows = [["07:00", "Mon–Fri", "On"], ["08:30", "Weekends", "Off"], ["21:00", "Once", "Off"]];
+  rows.forEach(([time, repeat, state], i) => {
+    const y = 47 + i * 57;
+    const ink = i ? s.t.ink : s.t.selected;
+    if (!i) s.card(2, y, 307, 56);
+    if (i === 2) s.dots(8, y - 1, 304, "#ffffff70");
+    s.icon("clock", 12, y + 16, 24);
+    digits(s, time, 47, y + 26, 25, ink);
+    s.text(repeat, 48, y + 47, "body", ink);
+    badge(s, state, 217, y + 16, 80);
+  });
+  s.scroll(4, 3, 0, 48, 215);
+  return s.canvas;
+}
+
+function sky(s, y, day) {
+  const c = s.ctx;
+  c.save();
+  c.translate(23, y);
+  if (day) {
+    for (let i = 0; i < 12; i++) {
+      s.l(0, -8, 0, -11.5, "#ac6818", 2);
+      s.l(0, -8, 0, -11.5, "#ffe388", 1.2);
+      c.rotate(Math.PI / 6);
+    }
+    s.o(0, 0, 6.5, 6.5, s.g(-7, 14, "#fffbd5", "#ffd358", "#ef9c23"), "#ad711d");
+  } else {
+    s.p("M2 -10 A10 10 0 1 0 10 4 A10 10 0 0 1 2 -10Z", s.g(-10, 20, "#fff", "#c2cfeb"), "#70788d");
+    s.p("M7 -10L8 -7L11 -6L8 -5L7 -2L6 -5L3 -6L6 -7Z", "#fff3ba");
+  }
+  c.restore();
+}
+
+function world() {
+  const s = clockScreen(2);
+  const cities = [
+    ["Moscow", "10:07", "UTC+3", true],
+    ["London", "07:07", "UTC+0", false],
+    ["Tokyo", "16:07", "UTC+9", true],
+    ["New York", "02:07", "UTC-5", false]
+  ];
+  cities.forEach(([city, time, zone, day], i) => {
+    const y = 46 + i * 43;
+    const ink = i ? s.t.ink : s.t.selected;
+    const detail = i ? "#e1dee4" : "#514d54";
+    if (!i) s.card(2, y, 316, 43);
+    if (i > 1) s.dots(8, y, 312, "#ffffff70");
+    sky(s, y + 22, day);
+    s.text(city, 46, y + 19, "row", ink);
+    s.text(zone, 46, y + 36, "time", detail);
+    digits(s, time, 306, y + 21, 21, ink, "right");
+    s.text("Today", 306, y + 37, "small", detail, 80, "right");
+  });
+  return s.canvas;
+}
+
+function stopwatch(first = 0) {
+  const s = clockScreen(3);
+  frame(s, 7, 50, 306, 54);
+  digits(s, "00:42.87", 160, 91, 39, s.t.ink, "center");
+  ["Start", "Lap", "Reset"].forEach((label, i) => {
+    const x = 7 + i * 104;
+    if (i) badge(s, label, x, 111, 98);
+    else {
+      s.card(x, 110, 98, 26);
+      s.text(label, x + 49, 129, "row", s.t.selected, 84, "center");
+    }
+  });
+  s.text("Lap", 13, 154, "small");
+  s.text("Split", 174, 154, "small", s.t.ink, 90, "right");
+  s.text("Total", 298, 154, "small", s.t.ink, 90, "right");
+  const laps = [["Lap 3", "+00:12.44", "00:42.87"], ["Lap 2", "+00:15.20", "00:30.43"], ["Lap 1", "+00:15.23", "00:15.23"]];
+  laps.slice(first, first + 2).forEach(([lap, split, total], i) => {
+    const y = 159 + i * 29;
+    s.dots(9, y, 304, "#ffffff94");
+    s.text(lap, 13, y + 20, "row");
+    s.text(split, 174, y + 20, "body", s.t.ink, 102, "right");
+    s.text(total, 298, y + 20, "row", s.t.ink, 102, "right");
+  });
+  s.scroll(laps.length, 2, first, 161, 214);
+  return s.canvas;
+}
+
+E72Kit.mountAppCard({
+  appNumber: "12",
+  appName: "Clock & Alarms",
+  subtitle: "Local time, alarms, world clocks and stopwatch",
+  footer: "Gearbox6 OS · LilyGO T-Deck Plus",
+  screens: [
+    { title: "Main Clock", tag: "Moscow", canvas: clock() },
+    { title: "Alarms List", tag: "07:00 · Mon–Fri", canvas: alarms() },
+    { title: "World Clocks", tag: "4 cities", canvas: world() },
+    { title: "Stopwatch & Laps", tag: "Paused · 3 laps", canvas: stopwatch() }
+  ]
+});
+
+// The kit mounts a 2× copy. Redraw it when browsing the two lap positions.
+const timer = document.querySelectorAll(".e72-screen-frame canvas")[3];
+timer.tabIndex = 0;
+timer.setAttribute("aria-label", "Stopwatch laps. Use the up and down arrows to scroll.");
+let firstLap = 0;
+function scrollLaps(event, next) {
+  if (next === firstLap) return;
+  event.preventDefault();
+  firstLap = next;
+  timer.getContext("2d").drawImage(stopwatch(next), 0, 0, timer.width, timer.height);
+}
+timer.addEventListener("keydown", event => {
+  if (event.key === "ArrowUp") scrollLaps(event, 0);
+  if (event.key === "ArrowDown") scrollLaps(event, 1);
+});
+timer.addEventListener("wheel", event => {
+  if (!event.ctrlKey && event.offsetY >= 318 && event.deltaY) scrollLaps(event, event.deltaY > 0 ? 1 : 0);
+}, { passive: false });
+</script>
+</body>
+</html>

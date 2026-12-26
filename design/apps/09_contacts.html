@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>09 · Contacts · Gearbox6 OS</title>
+  <link rel="stylesheet" href="_e72_card.css">
+</head>
+<body>
+<script src="_e72_kit.js"></script>
+<script>
+"use strict";
+
+const contact = "Alexey Morozov";
+const fields = [
+  ["Telegram", "@alexey_m", "telegram"],
+  ["LoRa Mesh", "!k3pl94b2", "mesh"],
+  ["Email", "alexey@gearbox.local", "messaging"],
+  ["Mobile", "+7 999 014-82-10", "phone"],
+  ["Group", "Field Ops", "contacts"]
+];
+const clock = "10:07 am";
+
+function screen(title) {
+  const s = E72Kit.createScreen("zodium_graphite");
+  s.status(title, { badge: "3G", bars: 5 });
+  return s;
+}
+
+function portrait(s, x, y) {
+  s.ctx.save();
+  s.ctx.translate(x, y);
+  s.b(1, 2, 50, 51, "#0005", 3);
+  s.bevelBox(0.5, 0.5, 49, 50, "#f7f7f8", "#88858b", "#1a1b22", 2);
+  s.b(2, 2, 46, 47, s.g(2, 40, "#087fb7", "#78d8ef", "#fffbe1"));
+  s.p("M2 32L12 18L26 33L40 15L48 25V49H2Z", "#39779a");
+  s.p("M2 32L12 18L18 25L12 22L10 26L9 25ZM33 24L40 15L48 25L41 21L39 23L39 19Z", "#fff");
+  s.p("M2 40L16 32L36 33L48 28V49H2Z", "#13445d");
+  // Orange parka, raised collar and goggles.
+  s.p("M3 49Q5 41 13 38L11 32L35 30L38 38Q46 41 47 49Z", s.g(30, 19, "#ffd050", "#ff8024", "#bc3214"), "#502325");
+  s.p("M13 34L25 39L36 33L30 49H22Z", "#192a3a");
+  s.p("M14 37L21 48L9 41ZM38 39L32 46L35 37Z", "#ffd363");
+  s.p("M14 18Q16 7 28 10L37 19L35 31L29 38L21 35L16 29Q10 28 12 23L14 22Z", s.g(12, 24, "#ffe4ae", "#ef9964"), "#512c21");
+  s.p("M14 24Q7 17 14 12L11 10L18 10L17 6L23 8Q34 3 39 15L36 19L33 14Q27 18 20 16L17 24Z", "#2f2023");
+  s.p("M13 16Q17 10 26 10L20 12L32 9Q29 14 19 14Z", "#734433");
+  s.p("M16 24Q21 32 25 31L29 29L34 31L36 27Q35 40 27 38Q17 35 16 24Z", "#57302a");
+  s.p("M25 32L32 32Q29 35 25 32Z", "#fff3dc");
+  s.p("M14 20L37 19L36 25Q30 28 29 22L27 22Q26 29 19 25L18 22Z", "#131b2b");
+  s.p("M19 21H26L20 24ZM30 21L36 20L31 24Z", "#64e1ff");
+  s.ctx.restore();
+}
+
+function monogram(s, name, y, top, bottom) {
+  const letters = name.split(" ").map(word => word[0]).join("");
+  s.b(7, y, 24, 24, "#161923", 5);
+  s.bevelBox(8.5, y + 1.5, 21, 21, top, bottom, "#ffffff88", 4);
+  s.b(9, y + 2, 20, 10, s.g(y + 2, 10, "#ffffff85", "#ffffff1a"), 3);
+  s.text(letters, 19, y + 18, "selected", "#0008", 19, "center");
+  s.text(letters, 19, y + 17, "selected", "#fff", 19, "center");
+}
+
+function list() {
+  const s = screen("Contacts");
+  const people = [
+    ["Ada Brooks", "#69b9d1", "#195675"],
+    ["Adrian Chen", "#99bb56", "#396423"],
+    ["Alan Bell", "#e7a14c", "#95441d"],
+    [contact, "#4eb2fb", "#12459e"],
+    ["Alina Petrova", "#ca90c5", "#73346c"]
+  ];
+  people.forEach(([name, top, bottom], i) => {
+    const y = 28 + i * 30;
+    const active = name === contact;
+    if (active) {
+      s.card(2, y, 308, 29, 4);
+      s.p("M294 128L300 134L294 140Z", "#211e25");
+    }
+    monogram(s, name, y + 3, top, bottom);
+    s.text(name, 37, y + 20, "row", active ? s.t.selected : s.t.ink, 218);
+  });
+  portrait(s, 262, 67);
+  s.scroll(21, 5, 0, 27, 179);
+  s.b(0, 189, 320, 29, s.g(189, 29, "#fff", "#f0edf1"));
+  s.inputBox(26, 191, 238, 25, "", "", false);
+  s.text("Search contacts...", 38, 209, "body", "#77747c", 219);
+  s.icon("search_glass", 7, 192, 24);
+  s.p("M274 199L282 208H290V203Q288 199 284 205L282 208", null, "#37343b", 1.4);
+  s.text("Abc", 295, 209, "selected", "#19171d", 23);
+  s.soft("Options", "Back", clock);
+  return s.canvas;
+}
+
+function detail(options = false) {
+  const s = screen("Contact card");
+  portrait(s, 257, 26);
+  s.text(contact, 10, 47, "row", s.t.ink, 238);
+  s.text("Gearbox · Radio engineer", 10, 67, "time", s.t.dots, 238);
+  fields.forEach(([label, value, icon], i) => {
+    const y = 80 + i * 27;
+    if (!i) s.card(2, y, 308, 27, 4);
+    if (i > 1) s.dots(36, y, 304, "#ffffff50");
+    if (icon === "phone") {
+      s.ctx.save();
+      s.ctx.translate(7, y + 2);
+      s.p("M2 4L7 1L11 7L8 10Q10 15 15 16L18 13L23 18L20 22Q17 25 8 17Q0 9 2 4Z",
+          s.g(1, 22, "#ceff7c", "#6db929", "#208328"), "#164625");
+      s.l(4, 5, 7, 3, "#fff9", 1.5);
+      s.ctx.restore();
+    } else {
+      s.icon(icon, 7, y + 2, 24);
+    }
+    s.text(label, 37, y + 19, "time", i ? s.t.dots : "#4d4951", 73);
+    s.text(value, 118, y + 19, "body", i ? s.t.ink : s.t.selected, 185);
+  });
+  s.scroll(7, 5, 0, 81, 214);
+  if (options) {
+    s.popupMenu(["Send Telegram", "Send LoRa Mesh", "Send Email", "Call",
+                 "Edit contact", "Share vCard", "Delete"], 0, 3, 216, 164);
+    s.soft("Select", "Cancel", clock);
+  } else {
+    s.soft("Options", "Back", clock);
+  }
+  return s.canvas;
+}
+
+function edit() {
+  const s = screen("Edit contact");
+  [["Name", contact], ...fields].forEach(([label, value], i) => {
+    const y = 27 + i * 32;
+    const focused = label === "Telegram";
+    s.text(label, 10, y + 18, "time", s.t.ink, 68);
+    if (focused) s.b(80, y - 2, 232, 30, "#a9daff", 4);
+    s.inputBox(82, y, 228, 26, value, "", focused);
+    if (focused) s.b(90 + Math.round(s.textWidth(value, "small")), y + 5, 1, 16, "#14213b");
+  });
+  s.soft("Options", "Back", clock);
+  return s.canvas;
+}
+
+E72Kit.mountAppCard({
+  appNumber: "09",
+  appName: "Contacts",
+  subtitle: "One address book for Telegram, LoRa Mesh, email and phone",
+  footer: "Gearbox6 OS · LilyGO T-Deck Plus",
+  screens: [
+    { title: "Contacts list", tag: "Search", canvas: list() },
+    { title: "Contact card", tag: "Field Ops", canvas: detail() },
+    { title: "Edit contact", tag: "Telegram", canvas: edit() },
+    { title: "Contact options", tag: "Send Telegram", canvas: detail(true) }
+  ]
+});
+</script>
+</body>
+</html>

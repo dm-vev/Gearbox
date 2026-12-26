@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>04 · AI Assist — Gearbox6 OS</title>
+  <link rel="stylesheet" href="_e72_card.css">
+</head>
+<body>
+<script src="_e72_kit.js"></script>
+<script>
+  "use strict";
+
+  function screen(tab) {
+    const s = E72Kit.createScreen("zodium_graphite");
+    s.status("AI Assist", { badge: "3G", wifi: true });
+    s.tabs(["Chat", "Presets", "Prompts"], tab);
+    return s;
+  }
+
+  function conversation(options = false) {
+    const s = screen(0);
+    s.b(0, 45, 320, 20, s.g(45, 20, "#484849", "#363638"));
+    s.o(12, 55, 3.5, 3.5, s.g(51, 8, "#d4ff93", "#69aa27"), "#242425");
+    s.text("Bridge Pro · Online", 22, 59, "small", "#ededee");
+
+    s.bevelBox(5.5, 69.5, 309, 44, "#626261", "#474746", s.t.rim, 4);
+    s.l(9, 70.5, 311, 70.5, "#ffffff40");
+    s.text("You", 15, 86, "soft");
+    s.text("10:11 am", 304, 85, "small", "#e4e3e5", 70, "right");
+    s.text("Can you summarize Alex’s email?", 15, 106, "body");
+
+    s.card(5, 117, 310, 64);
+    s.text("AI Assist", 15, 135, "soft", s.t.selected);
+    s.text("10:12 am", 304, 134, "small", "#615e65", 70, "right");
+    s.text("Meet at the north gate at 8:30 am.", 15, 155, "body", s.t.selected);
+    s.text("Bring a radio and spare batteries.", 15, 173, "body", s.t.selected);
+
+    s.inputBox(5.5, 186.5, 309, 26, "", "Ask AI...", false);
+    if (options) {
+      s.b(0, 45, 320, 173, "#10101466");
+      s.popupMenu([
+        "New chat", { label: "Switch model", right: "▸" }, "Go offline",
+        "Clear context", "Save as Note", "Copy reply", "Token stats"
+      ], 1, 4, 213, 170);
+      s.soft("Select", "Cancel", "10:12 am");
+    } else {
+      s.soft("Options", "Back", "10:12 am");
+    }
+    return s.canvas;
+  }
+
+  function presets() {
+    const s = screen(1);
+    const models = [
+      ["aichat", "Local Quick", "Offline"],
+      ["internet", "Bridge Pro", "Online"],
+      ["control_panel", "Code Review", "Online"],
+      ["messaging", "Translate RU↔EN", "Offline"]
+    ];
+    models.forEach(([icon, label, mode], i) => {
+      const y = 46 + i * 31;
+      const active = i === 1;
+      if (active) s.card(2, y, 316, 31);
+      s.icon(icon, 10, y + 4, 24);
+      s.text(label, 42, y + 21, "row", active ? s.t.selected : s.t.ink, 170);
+      s.bevelBox(217.5, y + 6.5, 94, 20, "#635e65", "#79737a", "#514e53", 2);
+      s.text(mode, 265, y + 22, "soft", s.t.ink, 86, "center");
+    });
+
+    s.bevelBox(3.5, 172.5, 313, 42, "#f5f2f7", "#c5c0ca", s.t.rim, 4);
+    s.l(7, 173.5, 313, 173.5, "#ffffff");
+    s.text("Context Window", 13, 190, "soft", s.t.selected);
+    s.text("Tokens: 412 / 2048", 307, 190, "time", "#333038", 140, "right");
+    s.bevelBox(12.5, 194.5, 295, 14, "#807b84", "#ffffff", "#a49fa8", 3);
+    s.progressBar(14.5, 196.5, 291, 10, 412 / 2048, "#fffaff", "#99949f");
+    for (let x = 30; x < 305; x += 14.5) {
+      s.b(Math.round(x), 197, 1, 9, "#17161b88");
+    }
+    s.soft("Options", "Back", "10:12 am");
+    return s.canvas;
+  }
+
+  function prompts() {
+    const s = screen(2);
+    const items = [
+      ["messaging", "Summarize email"],
+      ["notes", "Draft reply"],
+      ["mesh", "Explain LoRa log"],
+      ["internet", "Translate message"],
+      ["control_panel", "Check C++ diff"],
+      ["clock", "Morning brief"]
+    ];
+    items.forEach(([icon, label], i) => {
+      const y = 47 + i * 28;
+      if (i === 0) s.card(2, y, 307, 28);
+      if (i > 1) s.dots(5, y, 307, "#ffffff64");
+      s.icon(icon, 10, y + 2, 24);
+      s.text(label, 42, y + 20, "row", i === 0 ? s.t.selected : s.t.ink, 258);
+    });
+    s.scroll(items.length, 6, 0, 47, 215);
+    s.soft("Options", "Back", "10:12 am");
+    return s.canvas;
+  }
+
+  E72Kit.mountAppCard({
+    appNumber: "04",
+    appName: "AI Assist",
+    subtitle: "Offline assistance and online chat through Companion Bridge",
+    footer: "Gearbox6 OS · LilyGO T-Deck Plus",
+    screens: [
+      { title: "AI Conversation", tag: "Bridge Pro · Online", canvas: conversation() },
+      { title: "Model Presets & Context", tag: "412 / 2048 tokens", canvas: presets() },
+      { title: "Quick Prompts", tag: "6 prompts", canvas: prompts() },
+      { title: "AI Options Popup", tag: "Switch model", canvas: conversation(true) }
+    ]
+  });
+</script>
+</body>
+</html>

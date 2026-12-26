@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>11 · Calculator &amp; Converter · Gearbox6 OS</title>
+  <link rel="stylesheet" href="_e72_card.css">
+</head>
+<body>
+<script src="_e72_kit.js"></script>
+<script>
+"use strict";
+
+const clock = "10:36 am";
+const ink = "#211f26";
+const rule = "#ba2440";
+const expression = "124.5 × 3.2";
+
+function screen(title) {
+  const s = E72Kit.createScreen("zodium_graphite");
+  s.status(title, { badge: "3G", bars: 5, rightText: title === "Converter" ? "123" : "" });
+  return s;
+}
+
+function display(s, height) {
+  s.bevelBox(3.5, 27.5, 313, height, "#252429", "#827f82", "#222125", 2);
+  s.paper(5, 29, 310, height - 3);
+  s.b(5, 29, 310, 5, s.g(29, 5, "#31293544", "#31293500"));
+  s.b(5, 29, 4, height - 3, s.g(29, height, "#31293524", "#31293508"));
+}
+
+function key(s, label, x, y, w, h, dark = false) {
+  const focus = label === "=";
+  s.b(x, y + 1, w, h, "#211f23", 3);
+  if (focus) {
+    s.card(x - 1, y - 1, w + 2, h + 2, 4);
+    s.b(x + 3.5, y + 3.5, w - 7, h - 7, null, 2, "#5e5963");
+  } else {
+    const face = dark
+      ? ["#a6a4ab", "#77747d", "#55525b", "#68656d"]
+      : ["#fefcff", "#e7e4ea", "#c5c1c9", "#e4e0e6"];
+    s.b(x + .5, y + .5, w - 1, h - 1, s.g(y, h, ...face), 2, "#302d34");
+    s.b(x + 2, y + 1, w - 4, 1, "#ffffffaa");
+    s.b(x + 2, y + h - 2, w - 4, 1, "#30293955");
+  }
+  const baseline = y + Math.floor(h / 2) + 6;
+  s.text(label, x + w / 2, baseline + 1, "row", dark ? "#17151baa" : "#ffffffbb", w - 8, "center");
+  s.text(label, x + w / 2, baseline, "row", dark ? s.t.ink : ink, w - 8, "center");
+}
+
+function calculator() {
+  const s = screen("Calculator");
+  display(s, 64);
+  s.bevelBox(13.5, 35.5, 20, 15, "#fff", "#d4d0d7", "#97929c", 2);
+  s.text("M", 24, 48, "selected", "#4d4952", 16, "center");
+  s.text(expression, 304, 49, "row", ink, 240, "right");
+  s.b(13, 54, 293, 1, rule);
+  s.text("=", 16, 79, "row", ink);
+
+  // Segment order runs clockwise from the top, then across the middle.
+  const segments = [
+    [2, 0, 12, 2], [14, 2, 2, 10], [14, 14, 2, 10], [2, 24, 12, 2],
+    [0, 14, 2, 10], [0, 2, 2, 10], [2, 12, 12, 2]
+  ];
+  const digits = { "3": "01236", "9": "012356", "8": "0123456", "4": "1256" };
+  let dx = 222;
+  for (const digit of "398.4") {
+    if (digit === ".") {
+      s.b(dx - 1, 82, 3, 3, ink);
+      dx += 6;
+    } else {
+      for (const i of digits[digit]) {
+        const [x, y, w, h] = segments[i];
+        s.b(dx + x, 59 + y, w, h, ink);
+      }
+      dx += 20;
+    }
+  }
+
+  ["789÷", "456×", "123−", "0.±+"].forEach((row, i) => {
+    [...row].forEach((label, j) => key(s, label, 4 + j * 63, 97 + i * 30, 59, 26, j === 3));
+  });
+  key(s, "C", 256, 97, 59, 56, true);
+  key(s, "=", 256, 157, 59, 56);
+  s.soft("Options", "Back", clock);
+  return s.canvas;
+}
+
+function tape() {
+  const s = screen("Calculation history");
+  display(s, 118);
+  const entries = [
+    ["96.4 ÷ 2", "48.20"],
+    ["48.2 + 76.3", "124.5"],
+    ["16 ÷ 5", "3.2"],
+    [expression, "398.4"]
+  ];
+  entries.forEach(([formula, result], i) => {
+    const y = 50 + 28 * i;
+    if (i) s.dots(14, y - 20, 306, "#928d97");
+    s.text(formula, 16, y, "body", ink, 150);
+    s.text("=", 180, y, "row", "#605c65");
+    s.text(result, 304, y, "row", ink, 108, "right");
+  });
+  s.bevelBox(4.5, 151.5, 310, 27, "#504d54", "#726e76", "#2c2a30", 2);
+  s.b(6, 178, 307, 1, "#ffffff88");
+  s.text("M = 48.20", 15, 171, "row", s.t.ink);
+  ["MC", "MR", "M+", "M−"].forEach((label, i) => key(s, label, 4 + i * 79, 184, 74, 29));
+  s.soft("Options", "Back", clock);
+  return s.canvas;
+}
+
+function converter(options = false) {
+  const s = screen("Converter");
+  const rows = [
+    ["Type", "Length"],
+    ["Unit", "Kilometres"],
+    ["Amount", "12.50"],
+    ["Unit", "Miles"],
+    ["Amount", "7.77"]
+  ];
+  rows.forEach(([label, value], i) => {
+    const y = 28 + i * 30;
+    const active = i === 2;
+    const color = active ? ink : s.t.ink;
+    if (active) s.card(1, y, 309, 31, 3);
+    s.text(label, 77, y + 21, "body", color, 73, "right");
+    s.bevelBox(82.5, y + 3.5, 220, 24, active ? "#dfdbe2" : "#434245",
+               active ? "#fff" : "#646166", active ? "#928d97" : "#302e33", 2);
+    s.b(84, y + 27, 217, 1, "#ffffff66");
+    s.text(value, 89, y + 21, "row", color, 184);
+    if (label !== "Amount") {
+      s.p(`M289 ${y + 10}l6 5-6 5Z`, color);
+    } else if (active) {
+      s.b(91 + Math.round(s.textWidth(value, "row")), y + 7, 1, 17, ink);
+    }
+  });
+  s.scroll(5, 5, 0, 27, 208);
+  if (options) {
+    s.b(0, 22, 320, 196, "#17141b40");
+    s.popupMenu([{ label: "Length", checked: true }, "Mass", "Temperature", "Speed",
+                 "Data size", "Radio dBm ↔ mW", "Swap units"], 0, 178, 215, 131);
+    s.soft("Select", "Cancel", clock);
+  } else {
+    s.soft("Options", "Back", clock);
+  }
+  return s.canvas;
+}
+
+E72Kit.mountAppCard({
+  appNumber: "11",
+  appName: "Calculator & Converter",
+  subtitle: "Standard arithmetic, calculation history and unit conversion",
+  footer: "Gearbox6 OS · LilyGO T-Deck Plus",
+  screens: [
+    { title: "Standard Calculator", tag: "Memory in use", canvas: calculator() },
+    { title: "History Tape & Memory", tag: "4 calculations", canvas: tape() },
+    { title: "Unit Converter", tag: "Kilometres to miles", canvas: converter() },
+    { title: "Converter Options", tag: "Conversion type", canvas: converter(true) }
+  ]
+});
+</script>
+</body>
+</html>

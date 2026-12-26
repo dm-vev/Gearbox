@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>06 · Offline Maps — Gearbox6 OS</title>
+  <link rel="stylesheet" href="_e72_card.css">
+</head>
+<body>
+<script src="_e72_kit.js"></script>
+<script>
+"use strict";
+
+async function loadMap() {
+  const tiles = await Promise.all([
+    "14_9904_5124.png", "14_9905_5124.png",
+    "14_9904_5125.png", "14_9905_5125.png"
+  ].map(name => new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      if (img.naturalWidth === 256 && img.naturalHeight === 256) resolve(img);
+      else reject(new Error("Invalid tile size for " + name));
+    };
+    img.onerror = () => reject(new Error("Cannot load " + name));
+    img.src = "osm_tiles/" + name;
+  })));
+  const map = E72Kit.canvas(512, 512);
+  const ctx = map.getContext("2d");
+  tiles.forEach((img, i) => ctx.drawImage(img, (i % 2) * 256, (i >> 1) * 256));
+  return map;
+}
+
+function mapView(map, x, y) {
+  const s = E72Kit.createScreen("zodium_graphite");
+  s.ctx.imageSmoothingEnabled = false;
+  s.ctx.drawImage(map, x, y, 320, 240, 0, 0, 320, 240);
+  s.soft("Options", "Back", "");
+  s.text("© OSM", 160, 233, "small", "#dbdce0", 70, "center");
+
+  s.o(24, 55, 17, 17, "#121418c9", "#fafafa", 1.5);
+  s.text("N", 24, 51, "selected", "#fff", 14, "center");
+  s.p("M24 53L30 67L24 64L18 67Z", "#fff");
+  s.p("M24 53L24 64L30 67Z", "#d93323");
+
+  s.b(298.5, 65.5, 18, 87, s.g(65, 87, "#292930ed", "#151517bf", "#292930ed"), 9, "#fff");
+  s.p("M302 77H313 M307.5 71.5V82.5 M302 141H313", null, "#fff", 2);
+  s.l(307.5, 88, 307.5, 130, "#c8c8c9");
+  s.b(303, 103, 9, 4, "#fff", 2, "#29292d");
+  return s;
+}
+
+function pin(s, x, y, color, label) {
+  s.ctx.save();
+  s.ctx.translate(x, y);
+  s.o(0, 0, 6, 2, "#17171c59");
+  s.p("M0 0C-2 -6 -9 -11 -9 -17A9 9 0 1 1 9 -17C9 -11 2 -6 0 0Z",
+      s.g(-26, 22, "#fff", color, color, "#252636"), "#302a33", 1.2);
+  s.o(0, -17, 4, 4, "#fff", "#0005");
+  if (label) {
+    s.bevelBox(11.5, -26.5, 45, 19, "#fff", "#e7e5eb", "#423e45", 3);
+    s.text(label, 34, -12, "selected", "#19191c", 39, "center");
+  }
+  s.ctx.restore();
+}
+
+function position(s, x, y, bearing) {
+  s.ctx.save();
+  s.ctx.translate(x, y);
+  s.ctx.rotate(bearing * Math.PI / 180);
+  s.o(0, 0, 16, 16, "#4ea5ff42", "#1560b1aa");
+  s.p("M0 -21L7 -7H-7Z", "#e92713", "#fff", 1.5);
+  s.o(0, 0, 9, 9, "#fff", "#123a66");
+  s.o(0, 0, 6.5, 6.5, s.g(-7, 13, "#a9f4ff", "#138af5", "#003381"));
+  s.ctx.restore();
+}
+
+function overview(map) {
+  const s = mapView(map, 5, 104);
+  s.status("Maps · z14", { badge: "SD", rightText: "148 MB" });
+  pin(s, 211, 85, "#21823b", "K3PL");
+  pin(s, 56, 156, "#cf3720", "R4MX");
+  position(s, 151, 129, 34);
+
+  s.b(0, 193, 320, 25, s.g(193, 25, "#242427a6", "#16161acb"));
+  s.p("M9 202V211H46V202", null, "#fff", 2);
+  s.text("200 m", 53, 211, "small");
+  s.text("SD:/maps/osm z14", 310, 211, "time", "#fff", 185, "right");
+  return s.canvas;
+}
+
+function navigation(map) {
+  const s = mapView(map, 112, 218);
+  // Street coordinates are relative to this z14 crop.
+  const path = "M75 151L133 117H144L186 102L213 173Q252 155 254 128" +
+               "Q257 109 236 66";
+  s.ctx.lineJoin = s.ctx.lineCap = "round";
+  s.p(path, null, "#072e58", 10);
+  s.p(path, null, "#0080da", 7);
+  s.p(path, null, "#51e0ff", 4);
+  pin(s, 75, 151, "#29912d");
+  pin(s, 236, 66, "#d12613");
+  position(s, 144, 117, 70);
+
+  s.b(0, 0, 320, 34, s.g(0, 34, "#333338e8", "#0b0c0ed6"));
+  s.p("M10 28V15Q10 10 15 10H22V5L32 13L22 21V16H16V28Z", "#fff");
+  s.text("240 m", 42, 23, "row");
+  s.text("Turn right · Tverskaya", 108, 23, "row", "#fff", 204);
+  s.b(0, 192, 320, 26, s.g(192, 26, "#232428c4", "#121216da"));
+  s.text("1.8 km · 6 min · 10:19", 160, 211, "row", "#fff", 275, "center");
+  return s.canvas;
+}
+
+function waypoints() {
+  const s = E72Kit.createScreen("zodium_graphite");
+  s.status("Waypoints & mesh pins", { rightText: "8 pins" });
+  const pins = [
+    ["folder", "Home Base", "420 m SW", "55.7531° N   37.6126° E"],
+    ["mesh", "Node K3PL (LoRa)", "1.4 km NE", "55.7647° N   37.6331° E"],
+    ["mesh", "Ridge Relay", "3.2 km NW", "55.7761° N   37.5812° E"],
+    ["maps", "Water Point", "860 m SE", "55.7503° N   37.6270° E"]
+  ];
+  pins.forEach(([icon, name, distance, coords], i) => {
+    const y = 24 + i * 48;
+    const active = i === 1;
+    const ink = active ? s.t.selected : s.t.ink;
+    if (active) s.card(2, y, 307, 48);
+    if (i === 3) s.dots(8, y, 303, "#bdbcc0");
+    s.icon(icon, 11, y + 12, 24);
+    s.text(name, 44, y + 20, "row", ink, 164);
+    s.text(distance, 299, y + 20, "time", ink, 85, "right");
+    s.text(coords, 44, y + 38, "time", active ? "#46444b" : "#dfdfe5");
+  });
+  s.scroll(8, 4, 0, 26, 214);
+  s.soft("Options", "Back", "10:13 am");
+  return s.canvas;
+}
+
+function compass(s) {
+  const { ctx, o, l, p, g, text } = s;
+  ctx.save();
+  ctx.translate(76, 96);
+  o(0, 3, 68, 68, "#1111166b");
+  o(0, 0, 68, 68, g(-68, 136, "#fefefe", "#676973", "#232329", "#eaebed"), "#181a20");
+  o(0, 0, 64, 64, g(-64, 128, "#31343a", "#ebedf4", "#6f7076"), "#505158");
+  o(0, 0, 60, 60, g(-60, 120, "#40444b", "#14161b", "#272a31"), "#f4f4f4");
+  ctx.save();
+  for (let i = 0; i < 72; i++) {
+    l(0, -58, 0, i % 3 ? -55 : -51, i % 3 ? "#92959d" : "#fff", i % 3 ? 1 : 1.6);
+    ctx.rotate(Math.PI / 36);
+  }
+  ctx.restore();
+  for (const [label, x, y] of [["N", 0, -36], ["E", 42, 6], ["S", 0, 48], ["W", -42, 6]]) {
+    text(label, x, y, "row", "#fff", 18, "center");
+  }
+  o(0, 0, 32, 32, null, "#81859180");
+  for (let i = 0; i < 4; i++) {
+    p("M0 -31L5 -5L0 0L-5 -5Z", "#777d88");
+    p("M0 -31L5 -5L0 0Z", "#474e57");
+    ctx.rotate(Math.PI / 2);
+  }
+  ctx.rotate(34 * Math.PI / 180);
+  p("M0 -48L9 0L0 48L-9 0Z", "#ebedf2", "#090a0d", 1.5);
+  p("M0 48L9 0H0Z", "#8e97a4");
+  p("M0 -48L9 0H-9Z", "#ff4935");
+  p("M0 -48L9 0H0Z", "#ae160a");
+  o(0, 0, 6, 6, g(-6, 12, "#fff", "#777c84", "#eee"), "#16191c");
+  o(0, 0, 2.5, 2.5, "#37383c");
+  ctx.restore();
+  text("034° NE", 76, 185, "row", "#fff", 120, "center");
+}
+
+function telemetry() {
+  const s = E72Kit.createScreen("zodium_graphite");
+  s.status("GPS & compass", { badge: "", rightText: "Satellites" });
+  compass(s);
+  ["Fix: 3D · 9/12", "55.7558° N", "37.6173° E", "Alt: 156 m",
+   "Speed: 4.2 km/h", "SD cache: 148 MB"].forEach((value, i) => {
+    const y = 28 + i * 27;
+    s.bevelBox(151.5, y + 0.5, 162, 24, "#f9f8fb", "#c5c4cc", "#393941", 3);
+    s.text(value, 160, y + 18, "body", "#18181f", 145);
+  });
+  s.b(0, 194, 320, 24, s.g(194, 24, "#393a41", "#212126"));
+  s.l(0, 194.5, 320, 194.5, "#ffffff66");
+  s.o(14, 206, 7, 7, s.g(199, 14, "#a1dd48", "#377e19"), "#18310c");
+  s.p("M10 206L13 209L18 203", null, "#fff", 2);
+  s.text("Offline Ready", 27, 211, "time");
+  s.text("SD:/maps/osm z14", 311, 211, "small", "#e2e4e9", 150, "right");
+  s.soft("Options", "Back", "10:13 am");
+  return s.canvas;
+}
+
+loadMap().then(map => E72Kit.mountAppCard({
+  appNumber: "06",
+  appName: "Offline Maps",
+  subtitle: "OpenStreetMap on SD card · Moscow, Russia",
+  footer: "Gearbox6 OS · LilyGO T-Deck Plus · Map data © OpenStreetMap contributors",
+  screens: [
+    { title: "OpenStreetMap", tag: "SD card · Zoom 14", canvas: overview(map) },
+    { title: "Route & navigation", tag: "Turn-by-turn", canvas: navigation(map) },
+    { title: "Waypoints & mesh pins", tag: "LoRa", canvas: waypoints() },
+    { title: "GPS telemetry & compass", tag: "3D fix", canvas: telemetry() }
+  ]
+})).catch(error => {
+  document.body.textContent = "Offline Maps — " + error.message;
+  console.error(error);
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>02 · Telegram · Gearbox6 OS</title>
+  <link rel="stylesheet" href="_e72_card.css">
+</head>
+<body>
+<script src="_e72_kit.js"></script>
+<script>
+"use strict";
+
+const ink = "#16151a";
+const secondary = "#534e59";
+const alexey = ["A", "#72c8f7", "#175eaa"];
+const crew = ["RC", "#86cabd", "#166951"];
+const nina = ["N", "#e7a2c2", "#993665"];
+const telegram = ["", "#6dd7ff", "#0071ba"];
+
+function screen(title = "Telegram") {
+  const s = E72Kit.createScreen("zodium_graphite");
+  s.status(title, { badge: "3G", wifi: true });
+  return s;
+}
+
+function plane(s, x, y, color, fold) {
+  s.ctx.save();
+  s.ctx.translate(x, y);
+  s.p("M-10 -1L10 -9L6 9L-1 4L-5 7L-6 1Z", color);
+  s.p("M-6 1L7 -6L-2 3L-5 7Z", fold);
+  s.ctx.restore();
+}
+
+function avatar(s, peer, x, y, size = 28) {
+  const [letters, top, bottom] = peer;
+  const r = size / 2;
+  s.o(x, y + 1, r, r, "#0003");
+  s.o(x, y, r - 0.5, r - 0.5, s.g(y - r, size, top, bottom), bottom);
+  s.o(x, y, r - 1.5, r - 1.5, null, "#ffffff55");
+  s.o(x, y - r / 2, r * 0.77, r * 0.4, s.g(y - r, r, "#ffffff70", "#ffffff00"));
+  if (letters) {
+    const font = size < 24 || letters.length === 2 ? "selected" : "row";
+    s.text(letters, x, y + 6, font, "#0006", size - 5, "center");
+    s.text(letters, x, y + 5, font, "#fff", size - 5, "center");
+  } else {
+    plane(s, x, y, "#fff", "#a9daff");
+  }
+  if (peer === alexey && size === 28) {
+    s.o(x + 10, y + 9, 4.5, 4.5, s.g(y + 5, 8, "#bcff76", "#359306"), "#fff", 1.5);
+  }
+}
+
+function dialogs() {
+  const s = screen();
+  const top = s.tabs(["All", "Work", "Channels"], 0);
+  s.paper(0, top, 310, 218 - top);
+  const rows = [
+    [alexey, "Alexey", "Loud and clear!", "10:09", 2],
+    [crew, "Relay crew", "Mira: Meet at the north gate.", "10:02", 12],
+    [nina, "Nina", "I sent you the route.", "9:48", 0],
+    [telegram, "Telegram", "New sign-in on your laptop.", "9:31", 1]
+  ];
+  rows.forEach(([peer, name, preview, time, unread], i) => {
+    const y = top + 43 * i;
+    if (i === 0) s.card(2, y + 1, 306, 42, 4);
+    if (i > 1) s.dots(8, y, 302, "#b8b4bc");
+    avatar(s, peer, 23, y + 22);
+    s.text(name, 45, y + 18, "selected", ink, 200);
+    s.text(preview, 45, y + 35, "small", secondary, 225);
+    s.text(time, 300, y + 17, "small", secondary, 48, "right");
+    if (unread) s.unreadDot(300, y + 22, unread);
+  });
+  s.scroll(17, 4, 0, 48, 215);
+  s.soft("Options", "Back", "10:10 am");
+  return s.canvas;
+}
+
+function bubble(s, y, message, time, outgoing) {
+  const w = Math.ceil(s.textWidth(message, "body")) + (outgoing ? 79 : 61);
+  const x = outgoing ? 307 - w : 13;
+  const fill = outgoing ? s.g(y, 28, "#eff9ff", "#bad4ea") : s.g(y, 28, "#fff", "#ebe8ef");
+  const border = outgoing ? "#233f59" : "#29282b";
+  // Draw the tail and rim as one outline to avoid a seam at the join.
+  const right = outgoing ? "v8q1 5 7 9h-7" : "v17";
+  const left = outgoing ? "v-17" : "v-2h-7q6 -4 7 -9v-6";
+  s.b(x, y + 2, w, 28, "#0004", 5);
+  s.p(`M${x + 5.5} ${y + 0.5}h${w - 11}q5 0 5 5${right}q0 5 -5 5h-${w - 11}q-5 0 -5 -5${left}q0 -5 5 -5Z`,
+      fill, border);
+  s.l(x + 4, y + 1.5, x + w - 4, y + 1.5, "#ffffffcc");
+  s.text(message, x + 9, y + 19, "body", ink);
+  s.text(time, x + w - (outgoing ? 26 : 8), y + 20, "small", "#495564", 35, "right");
+  if (outgoing) {
+    s.p(`M${x + w - 22} ${y + 16}l3 3 6 -7m-4 5 2 2 6 -7`, null, "#146cac", 1.6);
+  }
+}
+
+function thread(options = false) {
+  const s = screen();
+  s.bevelBox(-0.5, 21.5, 321, 25, "#646467", "#373739", "#27262a", 0);
+  s.p("M11 29L6 34L11 39", null, "#eeeef2", 1.6);
+  avatar(s, alexey, 27, 34, 20);
+  s.text("Alexey · online", 44, 39, "body", "#fff");
+  bubble(s, 52, "Can you hear me?", "10:06", true);
+  bubble(s, 86, "No. Is the relay on?", "10:07", false);
+  bubble(s, 120, "It is now. Try channel 3.", "10:08", true);
+  bubble(s, 154, "Loud and clear!", "10:09", false);
+
+  s.bevelBox(-0.5, 187.5, 321, 31, "#faf9fc", "#d3d1d8", "#353438", 0);
+  s.inputBox(5, 191, 278, 24, "", "Write a message...", true);
+  plane(s, 301, 203, s.g(-9, 18, "#5a9ccd", "#225488"), "#ccdfed");
+  if (options) {
+    s.popupMenu(["Reply", "Forward", "Voice note", "Attach from SD", "Mute chat",
+                 "Contact info", "Delete chat"], 0, 4, 216, 163);
+    s.soft("Select", "Cancel", "10:10 am");
+  } else {
+    s.soft("Options", "Back", "10:10 am");
+  }
+  return s.canvas;
+}
+
+function search() {
+  const s = screen("Telegram · Search");
+  const query = "relay";
+  const top = s.tabs(["Global", "In chat"], 0);
+  s.paper(0, top, 310, 189 - top);
+
+  function group(label, y) {
+    s.bevelBox(-0.5, y + 0.5, 310, 17, "#f1f0f4", "#d4d5dc", "#a6a4ad", 1);
+    s.text(label, 8, y + 14, "selected", "#313039");
+  }
+
+  function match(str, baseline, font) {
+    const start = str.toLowerCase().indexOf(query);
+    const x = 45 + s.textWidth(str.slice(0, start), font);
+    const width = s.textWidth(str.slice(start, start + query.length), font);
+    const height = font === "body" ? 18 : 15;
+    s.b(x - 1, baseline + 4 - height, width + 2, height, "#ffe48a", 1);
+    s.text(str, 45, baseline, font, ink);
+  }
+
+  group("Chats", top);
+  s.card(2, 64, 306, 34, 4);
+  avatar(s, crew, 23, 81);
+  match("Relay crew", 86, "body");
+  s.p("M295 76l5 5 -5 5Z", ink);
+  group("Messages", 99);
+  [
+    [alexey, "Alexey", "No. Is the relay on?", "10:07"],
+    [nina, "Nina", "I left the relay at the cabin.", "9:26"]
+  ].forEach(([peer, name, snippet, time], i) => {
+    const y = 117 + 36 * i;
+    if (i) s.dots(8, y, 302, "#b8b4bc");
+    avatar(s, peer, 23, y + 18);
+    s.text(name, 45, y + 15, "selected", ink);
+    s.text(time, 300, y + 15, "small", secondary, 48, "right");
+    match(snippet, y + 30, "small");
+  });
+  s.scroll(9, 3, 0, 48, 186);
+  s.paper(0, 189, 320, 29);
+  s.l(0, 189.5, 320, 189.5, "#77747b");
+  s.inputBox(26.5, 191.5, 238, 24, query, "", false);
+  s.icon("search_glass", 6, 191, 24);
+  s.p("M273 200l6 8h9v-6l-3 -3 -5 5v4", null, "#333238", 1.2);
+  s.text("Abc", 316, 208, "selected", ink, 24, "right");
+  s.soft("Options", "Back", "10:10 am");
+  return s.canvas;
+}
+
+E72Kit.mountAppCard({
+  appNumber: "02",
+  appName: "Telegram",
+  subtitle: "Chats and messages via the Gearbox6 Companion Bridge",
+  footer: "Gearbox6 OS · LilyGO T-Deck Plus · Telegram",
+  screens: [
+    { title: "Dialogs & Folders", tag: "All chats", canvas: dialogs() },
+    { title: "Chat Thread", tag: "Alexey", canvas: thread() },
+    { title: "Global & In-Chat Search", tag: "relay", canvas: search() },
+    { title: "Chat Options Popup", tag: "Reply", canvas: thread(true) }
+  ]
+});
+</script>
+</body>
+</html>

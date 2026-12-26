@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>15 · Security Vault &amp; 2FA · Gearbox6 OS</title>
+  <link rel="stylesheet" href="_e72_card.css">
+</head>
+<body>
+<script src="_e72_kit.js"></script>
+<script>
+"use strict";
+
+const clock = "10:08 am";
+const services = [
+  ["GitHub", "482 917"],
+  ["Proton Mail", "063 245"],
+  ["Gearbox Bridge", "751 308"],
+  ["Cloudflare", "294 560"]
+];
+
+function vault(tab) {
+  const s = E72Kit.createScreen("zodium_graphite");
+  s.status("Security Vault", { badge: "3G", bars: 5 });
+  if (tab !== undefined) {
+    s.tabs(["2FA", "Logins", "Policy"], tab);
+    s.soft("Options", "Back", clock);
+  }
+  return s;
+}
+
+function unlock() {
+  const s = vault();
+  s.b(0, 22, 320, 196, "#09091066");
+  s.b(23, 64, 276, 120, "#0005", 5);
+  s.card(22, 60, 276, 120, 5);
+  s.icon("security", 36, 72, 32);
+  s.text("Unlock Vault", 78, 86, "row", s.t.selected);
+  s.text("AES-256-GCM · Encrypted", 78, 103, "time", "#59545d");
+  s.dots(36, 112, 284, "#a9a4ac");
+  s.text("Master PIN", 36, 131, "body", s.t.slot);
+  s.inputBox(36, 138, 248, 29, "", "", true);
+  const pin = "••••••";
+  s.text(pin, 45, 159, "row", s.t.selected);
+  s.b(47 + Math.round(s.textWidth(pin, "row")), 144, 1, 17, s.t.rim);
+  s.soft("Unlock", "Exit", clock);
+  return s.canvas;
+}
+
+function serviceIcon(s, name, x, y) {
+  s.ctx.save();
+  s.ctx.translate(x, y);
+  switch (name) {
+    case "GitHub":
+      s.o(12, 12, 11.5, 11.5, s.g(0, 23, "#55565f", "#19191e", "#08080a"), "#a6a6ab");
+      s.p("M6 9Q5 7 6 5L10 7Q12 6.5 14 7L18 5Q19 7 18 9C21 13 18 17 14 17Q15 18 15 19V23H9V20Q5 21 4 17L3 16Q5 15 6 17Q7 19 9 18L10 17C5 17 3 12 6 9Z", "#fff");
+      break;
+    case "Proton Mail":
+      s.bevelBox(0.5, 3.5, 23, 17, "#9867ff", "#4520a7", "#342661", 3);
+      s.p("M5 10H19V20H5Z", s.g(10, 10, "#aba0e1", "#ffffff"));
+      s.p("M1 6Q1 3 4 4L12 10L20 4Q23 3 23 6V9L12 16L1 9Z", s.g(4, 12, "#d5bcff", "#8835ed", "#5325db"));
+      s.p("M12 10L20 4Q23 3 23 6V9L12 16Z", s.g(4, 12, "#94e2ff", "#5864f9", "#4232cb"));
+      break;
+    case "Gearbox Bridge":
+      s.o(12, 12, 11.5, 11.5, s.g(1, 22, "#79ddff", "#0069a6", "#002557"), "#0c2e50");
+      s.p("M1 12Q5 11 7 6Q12 15 17 6Q19 11 23 12", null, "#e5ffff", 1.4);
+      s.p("M7 5V19M17 5V19M2 15H22", null, "#fff", 2);
+      s.l(6, 21, 18, 21, "#77c9f5");
+      break;
+    case "Cloudflare":
+      s.p("M1 18Q0 13 4 12Q3 9 7 9C9 1 19 3 19 11Q24 11 23 18Z", s.g(4, 14, "#ffda77", "#ff9216", "#ed5e06"), "#834417");
+      s.p("M14 18Q16 10 20 11Q24 12 23 18Z", "#ffc053");
+      s.p("M1 15H15L11 16H1ZM17 15H23V16Z", "#fff5dc");
+      s.l(3, 19.5, 21, 19.5, "#a94a07");
+      break;
+  }
+  s.ctx.restore();
+}
+
+function codes() {
+  const s = vault(0);
+  services.forEach(([name, code], i) => {
+    const y = 48 + i * 36;
+    const ink = i ? s.t.ink : s.t.selected;
+    if (!i) s.card(2, y, 307, 36, 4);
+    serviceIcon(s, name, 12, y + 6);
+    s.text(name, 46, y + 24, "row", ink, 158);
+    s.ctx.save();
+    s.ctx.translate(297, y + 25);
+    s.ctx.scale(1.05, 1.25);
+    s.text(code, 0, 0, "row", ink, 84, "right");
+    s.ctx.restore();
+  });
+  s.scroll(10, 4, 0, 48, 191);
+  s.progressBar(13, 200, 245, 9, 18 / 30);
+  s.text("18 s", 298, 209, "time", s.t.ink, 36, "right");
+  return s.canvas;
+}
+
+function inspector() {
+  const s = vault(1);
+  const [service, code] = services[0];
+  const fields = [
+    ["Service", service],
+    ["Username", "ops@gearbox.local"],
+    ["Password", "••••••••••••"],
+    ["TOTP", code],
+    ["Updated", "12 Dec 2026"],
+    ["Notes", "SSH key on SD"]
+  ];
+  fields.forEach(([label, value], i) => {
+    const y = 47 + i * 28;
+    if (!i) s.card(2, y, 316, 29, 4);
+    if (i > 1) s.dots(15, y, 305, "#ffffff55");
+    s.text(label, 15, y + 19, "time", i ? s.t.dots : s.t.slot, 88);
+    s.text(value, 113, y + 20, "row", i ? s.t.ink : s.t.selected, 190);
+  });
+  return s.canvas;
+}
+
+function policy() {
+  const s = vault(2);
+  const settings = [
+    ["Auto-lock", "2 minutes"],
+    ["Clipboard clear", "30 seconds"],
+    ["Wipe on fail", "10 tries"],
+    ["Device key", "ESP32 HMAC"]
+  ];
+  settings.forEach(([label, value], i) => {
+    const y = 47 + i * 42;
+    if (!i) s.card(2, y, 307, 42, 4);
+    s.text(label, 18, y + 17, "row", i ? s.t.ink : s.t.selected);
+    s.bevelBox(130.5, y + 19.5, 174, 19, "#5e595f", "#817b82", "#514d53", 2);
+    s.text(value, 218, y + 35, "body", s.t.ink, 164, "center");
+  });
+  s.scroll(8, 4, 0, 48, 214);
+  return s.canvas;
+}
+
+E72Kit.mountAppCard({
+  appNumber: "15",
+  appName: "Security Vault",
+  subtitle: "Encrypted logins and two-factor authentication",
+  footer: "Gearbox6 OS · LilyGO T-Deck Plus",
+  screens: [
+    { title: "Vault unlock dialog", tag: "Master PIN", canvas: unlock() },
+    { title: "2FA codes", tag: "TOTP · 30 seconds", canvas: codes() },
+    { title: "Credential inspector", tag: "GitHub", canvas: inspector() },
+    { title: "Vault policy & auto-lock", tag: "Settings", canvas: policy() }
+  ]
+});
+</script>
+</body>
+</html>

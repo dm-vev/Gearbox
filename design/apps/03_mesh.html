@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>03 · LoRa Mesh — Gearbox6 OS</title>
+  <link rel="stylesheet" href="_e72_card.css">
+</head>
+<body>
+<script src="_e72_kit.js"></script>
+<script>
+"use strict";
+
+function screen(title, rightText) {
+  const s = E72Kit.createScreen("zodium_graphite");
+  s.status(title, { rightText });
+  return s;
+}
+
+function finish(s, left = "Options", right = "Back") {
+  s.soft(left, right, "10:12 am");
+  return s.canvas;
+}
+
+function metal(s, x, y, w, h, value, font) {
+  s.b(x, y, w, h, s.g(y, h, "#443f46", "#a29ba3"), 2);
+  s.b(x + 1, y + 1, w - 2, h - 2, s.g(y, h, "#665f66", s.t.value, "#716970"), 1);
+  s.text(value, x + w / 2, y + h - 4, font, s.t.ink, w - 8, "center");
+}
+
+function chat(options = false) {
+  const s = screen("Mesh chat", "MeshCore");
+  s.tabs(["Public #0", "Ops #1", "Direct"], 0);
+  const messages = [
+    ["K3PL", "1 hop · +6.5 dB", "10:06", "Can you hear me from the ridge?"],
+    ["N7CW", "Direct · +9.0 dB", "10:08", "Loud and clear at base camp."],
+    ["K3PL", "1 hop · +6.5 dB", "10:10", "Relay is up. Switching to Ops."]
+  ];
+  messages.forEach(([sender, signal, time, body], i) => {
+    const y = 47 + i * 46;
+    const active = i === messages.length - 1;
+    const ink = active ? s.t.selected : s.t.ink;
+    if (active) s.card(2, y, 307, 46);
+    else if (i) s.dots(8, y, 304, "#bdbcc0");
+    s.text(sender, 11, y + 18, "row", ink);
+    metal(s, 67, y + 5, 107, 17, signal, "small");
+    s.text(time, 299, y + 18, "time", active ? s.t.slot : "#e0dfe3", 50, "right");
+    s.text(body, 11, y + 38, "body", ink, 289);
+  });
+  s.scroll(12, 3, 9, 49, 182);
+  s.inputBox(5, 188, 219, 26, "", "LoRa message...", false);
+  s.text("200 B", 249, 206, "small", s.t.ink, 42, "center");
+  s.card(273, 187, 43, 28);
+  s.text("RF", 279, 206, "selected", "#22344b");
+  s.p("M296 198q3 3 0 6 M299 195q6 6 0 12 M302 192q9 9 0 18", null, "#305f90", 1.6);
+
+  if (!options) return finish(s);
+  s.b(0, 45, 320, 173, "#100d1638");
+  s.popupMenu([
+    "Broadcast ping", "Traceroute node", { label: "Switch channel", right: "▶" },
+    "Node details", "Channel QR", "Duty stats", "Radio settings"
+  ], 2, 4, 216, 177);
+  return finish(s, "Select", "Cancel");
+}
+
+function nodeIcon(s, x, y, role) {
+  const { ctx, p, b, o, g, l } = s;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.lineJoin = ctx.lineCap = "round";
+  const edge = "#182331";
+  const steel = g(8, 14, "#ffffff", "#9eb0c1", "#ebf2fc", "#8592a4");
+  o(12, 22, 10, 1.5, "#10132055");
+  if (role === "Router") {
+    p("M6 22L12 6L18 22H15L12 13L9 22Z", steel, edge);
+    l(9, 18, 15, 18, "#42556a", 1.5);
+    for (const [d, color] of [
+      ["M5 1Q-2 8 5 15 M19 1Q26 8 19 15", "#459ded"],
+      ["M8 4Q4 8 8 12 M16 4Q20 8 16 12", "#a2e8ff"]
+    ]) {
+      p(d, null, edge, 3.2);
+      p(d, null, color, 1.8);
+    }
+    o(12, 8, 2.6, 2.6, g(5, 6, "#fcffff", "#258ceb", "#13497c"), edge);
+  } else if (role === "Relay") {
+    p("M7 21L11 12H14L17 21Z", steel, edge);
+    b(4, 19, 16, 4, steel, 1.5, edge);
+    p("M3 4L20 16Q12 21 6 15Q1 10 3 4", steel, edge);
+    p("M3 4Q14 5 20 16Q8 14 3 4", g(4, 12, "#d5ffbe", "#579933", "#254f2e"), edge);
+    l(11, 10, 16, 4, edge, 2);
+    o(16, 4, 2, 2, "#c8fa71", edge);
+    p("M19 3Q22 4 22 7", null, "#b9ed85", 1.8);
+  } else {
+    b(6, 1, 3, 10, steel, 1, edge);
+    b(14, 4, 4, 4, "#adb9ca", 1, edge);
+    b(4, 6, 16, 17, g(6, 17, "#ffde8d", "#efa034", "#a45415"), 3, edge);
+    b(6, 8, 12, 6, g(8, 6, "#acc6cb", "#e4ffff"), 1, edge);
+    for (let i = 0; i < 3; i++) b(8, 16 + 2 * i, 8, 1, edge);
+    b(6, 7, 12, 1, "#fff3c6");
+  }
+  ctx.restore();
+}
+
+function directory() {
+  const s = screen("Nearby nodes", "12 nodes");
+  const nodes = [
+    ["K3PL", "Router", "1.4 km", 4, "+6.5 dB", 86, "2m"],
+    ["N7CW", "Client", "620 m", 5, "+9.0 dB", 74, "4m"],
+    ["W6DX", "Relay", "3.2 km", 3, "+2.0 dB", 98, "7m"],
+    ["K7MT", "Client", "5.8 km", 2, "−4.5 dB", 42, "13m"]
+  ];
+  nodes.forEach(([call, role, distance, bars, snr, battery, seen], i) => {
+    const y = 24 + i * 48;
+    const ink = i ? s.t.ink : s.t.selected;
+    const sub = i ? "#e5e5e8" : "#43404a";
+    if (!i) s.card(2, y, 307, 48);
+    if (i > 1) s.dots(8, y, 304, "#bdbcc0");
+    nodeIcon(s, 10, y + 12, role);
+    s.text(call, 43, y + 19, "row", ink);
+    s.text(role, 108, y + 19, "body", ink);
+    s.text(distance, 299, y + 19, "body", ink, 78, "right");
+    for (let j = 0; j < 5; j++) {
+      const h = 3 + j * 2;
+      s.b(44 + j * 4, y + 38 - h, 3, h, j < bars ? (i ? "#a8dbff" : "#346ba1") : "#919095");
+    }
+    s.text(snr, 69, y + 38, "small", sub);
+    s.b(153.5, y + 28.5, 17, 9, "#35353a", 1, sub);
+    s.b(171, y + 31, 2, 4, sub);
+    s.b(155, y + 30, Math.round(14 * battery / 100), 6, s.g(y + 30, 6, "#c4ef82", "#639821"));
+    s.text(battery + "%", 178, y + 38, "small", sub);
+    s.text(seen, 299, y + 38, "small", sub, 60, "right");
+  });
+  s.scroll(12, 4, 0, 26, 214);
+  return finish(s);
+}
+
+function radio() {
+  const s = screen("Radio settings");
+  const settings = [
+    ["Protocol", "MeshCore"], ["Region", "EU868"],
+    ["Preset", "LongFast SF11"], ["TX Power", "22 dBm"]
+  ];
+  settings.forEach(([label, value], i) => {
+    const y = 25 + i * 40;
+    if (!i) s.card(2, y, 307, 41);
+    s.text(label, 17, y + 17, "row", i ? s.t.ink : s.t.selected);
+    metal(s, 130, y + 19, 175, 19, value, "body");
+  });
+  s.scroll(6, 4, 0, 27, 182);
+  s.dots(9, 187, 306, "#bdbcc0");
+  s.text("Duty cycle", 17, 202, "time");
+  s.text("0.4% / 1.0%", 304, 202, "time", s.t.ink, 130, "right");
+  s.progressBar(17, 206, 287, 7, 0.4);
+  return finish(s);
+}
+
+E72Kit.mountAppCard({
+  appNumber: "03",
+  appName: "LoRa Mesh",
+  subtitle: "Off-grid messaging with MeshCore and Meshtastic",
+  footer: "Gearbox6 OS · LilyGO T-Deck Plus",
+  screens: [
+    { title: "Mesh chat", tag: "Public #0", canvas: chat() },
+    { title: "Nearby nodes", tag: "Directory", canvas: directory() },
+    { title: "Radio & preset", tag: "EU868", canvas: radio() },
+    { title: "Mesh options", tag: "Switch channel", canvas: chat(true) }
+  ]
+});
+</script>
+</body>
+</html>

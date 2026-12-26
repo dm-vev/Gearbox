@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>14 · Profiles &amp; System · Gearbox6 OS</title>
+  <link rel="stylesheet" href="_e72_card.css">
+</head>
+<body>
+<script src="_e72_kit.js"></script>
+<script>
+"use strict";
+
+function screen(title) {
+  const s = E72Kit.createScreen("zodium_graphite");
+  s.status(title, { badge: "3G", bars: 5, battery: 3 });
+  s.soft("Options", "Back", "10:08 am");
+  return s;
+}
+
+function profileIcon(s, name, x, y) {
+  if (name === "General") {
+    s.icon("profiles", x, y, 24);
+    return;
+  }
+  s.ctx.save();
+  s.ctx.translate(x, y);
+  const steel = s.g(1, 21, "#fff", "#a4b4c6", "#f7fbff", "#66758b");
+  const blue = s.g(2, 20, "#b6faff", "#218fe0", "#123585");
+  if (name === "Offline") {
+    s.p("M1 7L4 5L13 7L18 2Q21 0 23 1Q24 3 22 6L17 11L19 20L17 23L12 15L7 19V22L5 23L1 19L2 17H5L9 12Z",
+        steel, "#233345");
+    s.p("M3 7L5 6L12 8L10 10ZM17 21L14 14L16 12ZM17 5L19 3L21 5L19 7Z", blue);
+  } else if (name === "Meeting") {
+    s.bevelBox(6.5, 1.5, 11, 21, "#fafafa", "#707684", "#17202a", 2);
+    s.b(8, 5, 8, 11, blue, 1, "#273346");
+    s.b(10, 18, 4, 2, "#343745", 1);
+    s.p("M4 5L1 9L4 13L1 18M20 5L23 9L20 13L23 18", null, "#ffe467", 1.8);
+  } else {
+    s.p("M1 8H6L13 2V22L6 16H1Z", steel, "#192637");
+    s.p("M2 9H6V15H2ZM7 9L12 5V19L7 15Z", blue);
+    if (name === "Outdoor") {
+      s.p("M15 7Q20 12 15 17M18 3Q27 12 18 21", null, "#bcf654", 2.2);
+    } else {
+      s.p("M15 8L23 16M23 8L15 16", null, "#661b1e", 4);
+      s.p("M15 8L23 16M23 8L15 16", null, "#ff5647", 2.5);
+    }
+  }
+  s.ctx.restore();
+}
+
+function profiles() {
+  const s = screen("Profiles");
+  s.card(3, 27, 306, 47, 4);
+  profileIcon(s, "General", 42, 38);
+  s.text("General", 102, 47, "row", s.t.selected);
+  s.text("Ring and vibrate", 102, 65, "time", "#59535f");
+  s.p("M274 49L279 54L290 41L293 44L279 60L271 52Z",
+      s.g(42, 17, "#9cd932", "#168127"), "#21611c");
+  ["Silent (until 18:00)", "Meeting", "Outdoor", "Offline"].forEach((name, i) => {
+    const y = 74 + i * 35;
+    profileIcon(s, name, 42, y + 6);
+    s.text(name, 102, y + 23, "row", s.t.ink, 200);
+  });
+  s.scroll(7, 5, 0, 28, 211);
+  return s.canvas;
+}
+
+function valueBadge(s, value, x, y, width) {
+  s.b(x, y + 1, width, 21, "#ffffff36", 2);
+  s.b(x, y, width, 21, s.g(y, 21, "#514d54", s.t.value, "#716970", "#796f78"), 2);
+  s.text(value, x + width / 2, y + 16, "soft", s.t.ink, width - 12, "center");
+}
+
+function controlPanel() {
+  const s = screen("Control Panel");
+  const settings = [
+    ["Active profile", "General"],
+    ["Theme", "Zodium Graphite"],
+    ["Effects", "On"],
+    ["Language", "English"]
+  ];
+  settings.forEach(([label, value], i) => {
+    const y = 26 + i * 47;
+    if (!i) s.card(2, y, 308, 46, 4);
+    s.text(label, 18, y + 19, "row", i ? s.t.ink : s.t.selected);
+    valueBadge(s, value, 130, y + 22, 175);
+  });
+  s.scroll(6, 4, 0, 27, 210);
+  return s.canvas;
+}
+
+function telemetry() {
+  const s = screen("System Telemetry");
+  const ink = "#22212a";
+  s.bevelBox(8.5, 29.5, 303, 112, "#fffaff", "#dcd9e0", s.t.rim, 5);
+  s.text("ESP32-S3 · 240 MHz", 17, 51, "row", ink);
+  s.dots(17, 58, 303, "#918d98");
+  s.text("World0 SRAM: 242 / 256 KB", 17, 77, "body", ink);
+  s.progressBar(17.5, 83.5, 285, 10, 242 / 256, "#ffce62", "#c46a10");
+  s.text("World1 PSRAM: 1.8 / 8.0 MB", 17, 116, "body", ink);
+  s.progressBar(17.5, 122.5, 285, 10, 1.8 / 8);
+
+  s.bevelBox(8.5, 149.5, 303, 60, "#fffaff", "#dcd9e0", s.t.rim, 5);
+  s.text("Battery: 3.98 V · 78%", 17, 171, "body", ink);
+  s.dots(17, 179, 303, "#918d98");
+  s.text("SX1262 Temp: 31 °C", 17, 200, "body", ink);
+  return s.canvas;
+}
+
+function firmware() {
+  const s = screen("Firmware & Boot Control");
+  const fields = [
+    ["Active slot", "Slot A (verified)"],
+    ["Rollback index", "14"],
+    ["Bootloader", "Unlocked (dev)"],
+    ["Kernel ABI", "v1.0 C2x"]
+  ];
+  fields.forEach(([label, value], i) => {
+    const y = 26 + i * 28;
+    s.text(label, 16, y + 19, "body", s.t.ink, 128);
+    valueBadge(s, value, 150, y + 3, 162);
+  });
+  s.card(7, 141, 306, 35, 4);
+  s.bevelBox(8.5, 179.5, 303, 32, "#79777f", "#454349", s.t.rim, 3);
+  s.l(11, 180.5, 309, 180.5, "#ffffff66");
+  s.p("M38 157A11 11 0 1 1 28 148V146L37 151L28 157V153A6 6 0 1 0 33 157Z",
+      s.g(146, 24, "#92daf9", "#175eac"), "#17477e");
+  s.p("M28 184H38L29 193H35L18 207L23 197H16Z",
+      s.g(184, 23, "#fff18c", "#ff9f00"), "#724819");
+  s.text("Reboot to Recovery", 51, 165, "row", s.t.selected);
+  s.text("Enter Fastboot", 51, 202, "row", s.t.ink);
+  return s.canvas;
+}
+
+E72Kit.mountAppCard({
+  appNumber: "14",
+  appName: "Profiles & System",
+  subtitle: "Sound profiles, device settings, hardware status and boot options",
+  footer: "Gearbox6 OS · LilyGO T-Deck Plus",
+  screens: [
+    { title: "Profiles", tag: "Timed Silent", canvas: profiles() },
+    { title: "Control Panel", tag: "Settings", canvas: controlPanel() },
+    { title: "System Telemetry", tag: "Memory, power & radio", canvas: telemetry() },
+    { title: "Firmware & Boot Control", tag: "Slot A", canvas: firmware() }
+  ]
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>08 · Book Reader — Gearbox6 OS</title>
+  <link rel="stylesheet" href="_e72_card.css">
+</head>
+<body>
+<script src="_e72_kit.js"></script>
+<script>
+  "use strict";
+
+  const book = "The Quiet Channel";
+  const clock = "10:35 am";
+
+  function screen(title, rightText, menu = false) {
+    const s = E72Kit.createScreen("zodium_graphite");
+    s.status(title, { badge: "3G", rightText });
+    if (menu) s.soft("Select", "Cancel", clock);
+    else s.soft("Options", "Back", clock);
+    return s;
+  }
+
+  function cover(s, x, y, light, dark, motif) {
+    s.ctx.save();
+    s.ctx.translate(x, y);
+    s.b(2, 2, 23, 24, "#11111688", 3);
+    s.b(1, 0, 23, 25, dark, 3, "#17161c");
+    s.b(3, 19, 20, 5, s.g(19, 5, "#958e7e", "#fffbe9"), 1);
+    s.b(1, 0, 23, 22, s.g(0, 22, light, dark), 2, "#15151b");
+    s.b(2, 1, 21, 1, "#ffffff80");
+    s.b(3, 2, 1, 19, "#ffffff66");
+    s.b(5, 1, 2, 20, "#00000050");
+    s.b(10, 4, 10, 1, "#ffebac");
+    s.p(motif, "#fff3c2");
+    s.b(10, 17, 10, 1, "#ffebac");
+    s.ctx.restore();
+  }
+
+  function library() {
+    const s = screen("Library", "SD:/books/");
+    const books = [
+      [book, "Ada Vale", "EPUB", 19, "#3588d0", "#123a76", "M15 6l1.5 4 4 1-4 1-1.5 4-1.5-4-4-1 4-1Z"],
+      ["The Lost World", "Arthur Conan Doyle", "TXT", 64, "#74b64a", "#205321", "M8 15l5-8 3 5 2-3 4 6Z"],
+      ["Coastal Atlas", "E. Marsh", "PDF", 38, "#e65f4c", "#84182b", "M9 12h12l-3 3h-6ZM14 6v5h-4ZM15 6l5 5h-5Z"],
+      ["The Time Machine", "H. G. Wells", "EPUB", 87, "#ab7adb", "#4c2b79", "M11 7h8l-8 8h8Z"]
+    ];
+    books.forEach(([title, author, format, percent, light, dark, motif], i) => {
+      const y = 24 + i * 48;
+      const ink = i ? s.t.ink : s.t.selected;
+      if (!i) s.card(3, y, 305, 48);
+      if (i > 1) s.dots(9, y, 301, "#ffffff52");
+      cover(s, 12, y + 11, light, dark, motif);
+      s.text(title, 47, y + 21, "row", ink, 187);
+      s.text(author + " · " + format, 47, y + 38, "small", i ? "#e1dfe4" : "#55515b", 187);
+      s.text(percent + "%", 297, y + 21, "time", ink, 54, "right");
+      s.progressBar(242.5, y + 29.5, 54, 7, percent / 100, "#a2d9ff", "#3478bc");
+    });
+    s.scroll(12, books.length, 0, 26, 214);
+    return s.canvas;
+  }
+
+  const paper = [
+    "At dusk the radio woke. Three short",
+    "notes, a pause, then three more.",
+    "Mara set her mug on the chart.",
+    "No ship had called the island in six",
+    "years. She turned the dial until the",
+    "voice came through the static."
+  ];
+  const marked = [
+    "“Leave the light off,” said the girl.",
+    "“I still know the way home.”",
+    "Mara pressed her face to the glass.",
+    "A boat slipped past the reef, just",
+    "where the old channel used to be.",
+    "She knew the sound of those oars."
+  ];
+
+  function reading(page, night = false, menu = false) {
+    const s = screen(book, "EPUB", menu);
+    const bookmarked = page === 43;
+    const [ground, ink, accent, rule, shade] = night
+      ? ["#202126", "#e7dfce", "#e3b478", "#545259", "#16171a"]
+      : bookmarked
+        ? ["#F3EAD6", "#2D241B", "#79512e", "#cdbb9c", "#dfcfaf"]
+        : ["#FCFBFD", "#201e26", "#513673", "#d0cbd7", "#e2dfe7"];
+    s.b(0, 22, 320, 196, ground);
+    s.text("Chapter 4 · Signal", 12, 41, "soft", accent);
+    s.b(12, 48, 296, 1, rule);
+    if (bookmarked) {
+      s.p("M293 22H307V46L300 41L293 46Z", "#281c1355");
+      s.p("M292 22H306V45L299 40L292 45Z", s.g(22, 23, "#811728", "#d8453c", "#a2182c"));
+      s.b(293, 22, 1, 20, "#ffffff59");
+      s.b(304, 22, 1, 20, "#580f2477");
+    }
+
+    const lines = bookmarked ? marked : paper;
+    s.ctx.font = '16px "DejaVu Serif", Georgia, serif';
+    s.ctx.fillStyle = ink;
+    lines.forEach((line, i) => {
+      const gap = i >= (bookmarked ? 2 : 3) ? 6 : 0;
+      s.ctx.fillText(line, 12, 69 + 22 * i + gap, 296);
+    });
+
+    s.b(0, 196, 320, 22, s.g(196, 22, ground, shade));
+    s.b(0, 196, 320, 1, rule);
+    s.b(12, 206, 177, 2, rule);
+    s.b(12, 206, Math.round(177 * page / 218), 2, accent);
+    s.text(page + " / 218 · " + Math.round(page / 218 * 100) + "%", 308, 212, "time", ink, 111, "right");
+    if (menu) s.popupMenu([{ label: "Night mode", checked: night }], 0);
+    return s.canvas;
+  }
+
+  function contents(tab = 0) {
+    const s = screen(book, "EPUB");
+    s.tabs(["Chapters", "Bookmarks"], tab);
+    const rows = tab
+      ? [["The harbour bell", 9], ["An old chart", 31], ["The girl at the oars", 43]]
+      : [["Landfall", 1], ["The Keeper", 14], ["Low Water", 28], ["Signal", 42], ["The Crossing", 55]];
+    const current = tab ? 2 : 3;
+    rows.forEach(([title, page], i) => {
+      const y = 46 + i * 34;
+      const active = i === current;
+      if (active) s.card(3, y, 305, 34);
+      if (i && !active && i !== current + 1) s.dots(12, y, 298, "#ffffff60");
+      const label = tab ? title : "Chapter " + (i + 1) + " · " + title;
+      s.text(label, 13, y + 23, "row", active ? s.t.selected : s.t.ink, 237);
+      s.text(String(page), 296, y + 22, "body", active ? s.t.selected : "#efedf0", 40, "right");
+    });
+    if (!tab) s.scroll(15, rows.length, 0, 48, 214);
+    return s.canvas;
+  }
+
+  E72Kit.mountAppCard({
+    appNumber: "08",
+    appName: "Book Reader",
+    subtitle: "Offline reading from SD card · EPUB, TXT and PDF",
+    footer: "Gearbox6 OS · LilyGO T-Deck Plus",
+    screens: [
+      { title: "Library", tag: "SD:/books/", canvas: library() },
+      { title: "Reading View — Paper", tag: "Page 42", canvas: reading(42) },
+      { title: "Reading View — Sepia & Night", tag: "Options · Night mode", canvas: reading(43) },
+      { title: "Chapters & Bookmarks", tag: "15 chapters · 3 bookmarks", canvas: contents() }
+    ]
+  });
+
+  // The kit mounts 2× copies. Update only the preview being used.
+  const previews = document.querySelectorAll(".e72-screen-frame canvas");
+  function interactive(canvas, label, action) {
+    canvas.tabIndex = 0;
+    canvas.setAttribute("aria-label", label);
+    canvas.onclick = e => action(e.offsetX / 2, e.offsetY / 2);
+    canvas.onkeydown = e => {
+      if (["Enter", " ", "Escape", "ArrowLeft", "ArrowRight"].includes(e.key)) {
+        e.preventDefault();
+        action(0, 0, e.key);
+      }
+    };
+  }
+
+  let night = false;
+  let menu = false;
+  interactive(previews[2], "Options. Enter opens the menu or toggles Night mode. Escape cancels.", (x, y, key) => {
+    const select = key === "Enter" || key === " " || (y >= 218 && x < 90);
+    if (menu) {
+      if (select || (x >= 4 && x < 172 && y >= 184 && y < 216)) night = !night;
+      menu = false;
+    } else if (select) {
+      menu = true;
+    } else return;
+    previews[2].getContext("2d").drawImage(reading(43, night, menu), 0, 0, 640, 480);
+  });
+
+  interactive(previews[3], "Chapters and bookmarks. Use left and right arrows to switch tabs.", (x, y, key) => {
+    if (key !== "ArrowLeft" && key !== "ArrowRight" && (y < 22 || y >= 45)) return;
+    const tab = key === "ArrowRight" || x >= 160 ? 1 : 0;
+    previews[3].getContext("2d").drawImage(contents(tab), 0, 0, 640, 480);
+  });
+</script>
+</body>
+</html>

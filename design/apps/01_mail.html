@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>01 · Mail · Gearbox6 OS</title>
+  <link rel="stylesheet" href="_e72_card.css">
+</head>
+<body>
+<script src="_e72_kit.js"></script>
+<script>
+(() => {
+  "use strict";
+
+  const ink = "#141318";
+  const muted = "#534f59";
+  const rule = "#d2cfd6";
+  const clock = "10:14 am";
+  const subject = "Ridge relay log";
+  const sender = "Mira Chen";
+  const received = "9:52 am";
+
+  function screen(title) {
+    const s = E72Kit.createScreen("zodium_graphite");
+    s.status(title, { badge: "3G", wifi: true });
+    s.paper();
+    return s;
+  }
+
+  function envelope(s, y, state) {
+    s.ctx.save();
+    s.ctx.translate(6, y + 5);
+    if (state === "unread") {
+      s.icon("messaging", 0, 0, 24);
+      s.unreadDot(20, 5);
+    } else {
+      s.ctx.lineJoin = "round";
+      s.p("M1.5 9L12 1.5L22.5 9V21H1.5Z", "#92959d", "#55555e");
+      s.b(4.5, 5.5, 15, 13, "#fff", 1, "#777984");
+      s.b(7, 8, 10, 1, "#a9b5c8");
+      s.b(7, 11, 7, 1, "#a9b5c8");
+      s.p("M1.5 9L12 16L22.5 9V21.5H1.5Z", s.g(9, 13, "#fff", "#b2b5bf"), "#60616b");
+      s.p("M2 21L10 15M14 15L22 21", null, "#8c8f99");
+      if (state === "star") {
+        s.p("M17 0.5L19 5L23.5 5.5L20 9L21 14L17 11.5L12.5 14L13.5 9L10 5.5L15 5Z",
+            s.g(1, 13, "#ffffae", "#ffcb16", "#ee8b00"), "#88510a");
+      }
+    }
+    s.ctx.restore();
+  }
+
+  function clip(s, x, y) {
+    s.ctx.save();
+    s.ctx.translate(x, y);
+    s.ctx.lineCap = "round";
+    s.p("M10 5L5 10Q2 12 2 9L8 3Q12 -1 13 3Q14 5 11 8L6 13Q1 17 0 12",
+        null, "#4e6178", 1.4);
+    s.ctx.restore();
+  }
+
+  function inbox(options = false) {
+    const s = screen("Mail");
+    let y = s.tabs(["Inbox", "Star", "Outbox", "Sent"], 0);
+
+    function group(day) {
+      s.b(0, y, 310, 18, s.g(y, 18, "#f1f0f3", "#dcdae1"));
+      s.b(0, y + 17, 310, 1, "#adaab2");
+      s.bevelBox(6.5, y + 3.5, 10, 10, "#fff", "#e1dee6", "#77747c", 1);
+      s.b(8, y + 8, 7, 1, "#305b92");
+      s.text(day, 22, y + 14, "time", ink);
+      y += 18;
+    }
+
+    function message(name, topic, time, state, selected = false) {
+      if (selected) s.card(1, y, 309, 34, 3);
+      else s.b(1, y + 33, 309, 1, rule);
+      envelope(s, y, state);
+      const unread = state === "unread";
+      const detail = unread ? "selected" : "time";
+      s.text(name, 35, y + 14, unread ? "selected" : "title", ink, 202);
+      s.text(time, 303, y + 14, detail, unread ? ink : muted, 62, "right");
+      s.text(topic, 35, y + 29, detail, unread ? ink : muted, 247);
+      if (selected) clip(s, 289, y + 16);
+      y += 34;
+    }
+
+    group("Today");
+    message(sender, subject, received, "read", true);
+    message("Jon Bell", "Spare battery for Saturday?", "8:31 am", "unread");
+    group("Yesterday");
+    message("North Loop Club", "Winter trail map", "7:26 pm", "star");
+    message("Lena Ortiz", "Photos from the lookout", "4:08 pm", "unread");
+    s.scroll(13, 4, 0, 47, 216);
+    if (options) {
+      s.popupMenu(["Reply", "Reply all", "Forward", "New email", "Mark unread", "Delete", "Sync now"],
+                  0, 4, 216, 164);
+      s.soft("Select", "Cancel", clock);
+    } else {
+      s.soft("Options", "Back", clock);
+    }
+    return s.canvas;
+  }
+
+  function field(s, label, value, baseline) {
+    s.text(label, 8, baseline, "small", muted, 40);
+    s.text(value, 52, baseline, "body", ink, 251);
+  }
+
+  function reader() {
+    const s = screen("Mail");
+    s.b(0, 22, 310, 99, s.g(22, 99, "#f9f8fa", "#ece9ef"));
+    field(s, "From:", sender + " <mira@example.org>", 38);
+    field(s, "To:", "Alex Morgan", 56);
+    field(s, "Date:", "Fri, 25 Dec 2026, " + received, 74);
+    field(s, "Subject:", subject, 92);
+    s.bevelBox(9.5, 97.5, 144, 19, "#fff", "#e4e2e8", "#a9a6af", 3);
+    clip(s, 15, 99);
+    s.text("relay_log.txt (4 KB)", 34, 111, "small", ink);
+    s.b(0, 121, 310, 1, "#bdb9c2");
+    const lines = [
+      "Hi Alex,",
+      "The ridge relay is back online. I’ve",
+      "attached the log from this morning.",
+      "Can you check the signal at the",
+      "lookout before we pack up?"
+    ];
+    lines.forEach((line, i) => s.text(line, 10, 140 + i * 18, "body", ink, 290));
+    s.scroll(9, 5, 0, 25, 215);
+    s.soft("Options", "Back", clock);
+    return s.canvas;
+  }
+
+  function compose() {
+    const s = screen("Reply");
+    const address = "mira@example.org";
+    s.b(0, 22, 320, 84, s.g(22, 84, "#f9f7fa", "#eeebf1"));
+    s.bevelBox(45.5, 24.5, 266, 23, "#e7e6ea", "#fff", s.t.rim, 3);
+    field(s, "To:", address, 41);
+    s.b(53 + Math.ceil(s.textWidth(address, "body")), 28, 1, 16, ink);
+    field(s, "Cc:", "", 69);
+    field(s, "Subject:", "Re: " + subject, 97);
+    for (const y of [49, 77, 105]) {
+      s.b(8, y, 304, 1, rule);
+      s.b(8, y + 1, 304, 1, "#fff");
+    }
+    s.b(0, 107, 320, 111, "#fff");
+    s.text("Write email...", 8, 127, "body", "#77747c");
+    s.soft("Options", "Back", clock);
+    return s.canvas;
+  }
+
+  E72Kit.mountAppCard({
+    appNumber: "01",
+    appName: "Mail",
+    subtitle: "Inbox, message details and reply",
+    footer: "Gearbox6 OS · LilyGO T-Deck Plus",
+    screens: [
+      { title: "Mail Inbox", tag: "2 unread", canvas: inbox() },
+      { title: "Message Reader", tag: "1 attachment", canvas: reader() },
+      { title: "Compose / Reply", tag: "Recipient", canvas: compose() },
+      { title: "Mail Options Popup", tag: "Inbox", canvas: inbox(true) }
+    ]
+  });
+})();
+</script>
+</body>
+</html>

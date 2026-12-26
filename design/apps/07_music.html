@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>07 · Music &amp; Voice Recorder · Gearbox6 OS</title>
+  <link rel="stylesheet" href="_e72_card.css">
+</head>
+<body>
+<script src="_e72_kit.js"></script>
+<script>
+(() => {
+  "use strict";
+
+  const ink = "#191821";
+  const silver = ["#ffffff", "#e7e7ed", "#b2b2bd", "#f7f7fb"];
+
+  function screen(title) {
+    const s = E72Kit.createScreen("zodium_graphite");
+    s.status(title, { badge: "" });
+    s.soft("Options", "Back", "10:19 am");
+    return s;
+  }
+
+  // Artwork fits a 24×24 cell, including the outline.
+  function icon(s, id, x, y) {
+    const { ctx, b, g, o, p } = s;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    const pink = g(4, 17, "#ff6cac", "#f5227c", "#b40054");
+    const metal = g(1, 21, ...silver);
+    if (id === "Albums") {
+      o(12, 12, 10.5, 10.5, g(2, 20, "#fff", "#eceafa", "#b4aec7"), ink);
+      p("M4 8L10 11L7 5ZM20 16L14 13L17 19Z", "#ffffffa8");
+      o(12, 12, 3.5, 3.5, "#a29db0");
+      o(12, 12, 2.5, 2.5, ink);
+    } else if (id === "Podcasts") {
+      for (const width of [4, 2]) {
+        p("M5 18A10 10 0 1 1 19 18M8 14A6 6 0 1 1 16 14", null,
+          width === 4 ? ink : g(0, 18, "#efccff", "#ab77f4"), width);
+      }
+      p("M9 15Q12 12 15 15L14 22H10Z", metal, ink);
+      o(12, 10, 3, 3, pink, ink);
+    } else if (id === "Voice memos") {
+      p("M5 10V12A7 7 0 0 0 19 12V10M12 19V22M8 22H16", null, ink, 3);
+      p("M5 10V12A7 7 0 0 0 19 12V10M12 19V22M8 22H16", null, "#dbdce3", 1.5);
+      b(7.5, 1.5, 9, 14, g(2, 14, "#d5ffff", "#49bad8", "#176087"), 4.5, ink);
+      for (let i = 5; i <= 11; i += 3) b(10, i, 4, 1, "#124360");
+    } else if (id === "All songs") {
+      p("M6 14V2L21 6V19C21 24 11 24 13 19Q14 16 18 17V10L9 7V17C8 22 0 21 1 17Q2 14 6 14Z", pink, ink);
+      p("M7 3L20 6.5", null, "#ff9acc");
+    } else {
+      if (id === "Artists") {
+        p("M2 19Q1 10 9 10Q16 10 16 21L3 20Z", g(11, 9, "#d6f57e", "#589524"), ink);
+        o(9, 7, 4.5, 5.5, g(1, 12, "#fff5ab", "#cc8832"), ink);
+      } else {
+        p("M3 2H15L19 6V19H3Z", metal, ink);
+        for (let i = 5; i <= 14; i += 3) b(5, i, 7, 1, "#777886");
+      }
+      p("M14 16V7L22 9V14L17 12V19C17 24 8 24 9 19Q10 16 14 16Z", pink, ink);
+    }
+    ctx.restore();
+  }
+
+  function library() {
+    const s = screen("Music library");
+    const rows = [
+      ["Artists", 38], ["Albums", 62], ["Playlists", 7],
+      ["All songs", 714], ["Podcasts", 12], ["Voice memos", 2]
+    ];
+    rows.forEach(([label, count], i) => {
+      const y = 28 + 30 * i;
+      if (!i) s.card(2, y, 308, 29, 4);
+      icon(s, label, 4, y + 3);
+      s.text(label, 36, y + 21, "row", i ? s.t.ink : ink);
+      s.text(count, 299, y + 20, "time", i ? s.t.dots : s.t.slot, 54, "right");
+    });
+    s.scroll(rows.length, 6, 0, 28, 208);
+    return s.canvas;
+  }
+
+  function cover(s) {
+    const { ctx, b, g, o, p } = s;
+    s.bevelBox(9.5, 30.5, 95, 95, "#faf9ff", "#9998a3", ink, 3);
+    b(12, 33, 90, 90, ink);
+    ctx.save();
+    ctx.translate(13, 34);
+    b(0, 0, 88, 88, g(0, 56, "#145478", "#70b5bf", "#ffcb81", "#ff704c"));
+    o(56, 32, 14, 14, "#fff1bd");
+    p("M0 37L15 27L34 44L42 39L54 46L75 30L88 39V57H0Z", "#a05b63");
+    p("M0 25L16 38L24 36L46 51L66 43L68 44L88 28V58H0Z", "#423f62");
+    b(0, 55, 88, 33, g(55, 33, "#ffbd79", "#ba7180", "#354064"));
+    for (let i = 0; i < 13; i++) {
+      const w = 3 + (i * 13) % 17;
+      b(55 - (w >> 1), 56 + i * 2, w, 1, "#ffe09c");
+    }
+    p("M0 39L43 57L0 63ZM88 43L60 57L88 60ZM0 88V71L32 79L48 88ZM88 88V64L50 88Z", "#142e43");
+    for (const [x, y, h] of [[5, 23, 37], [14, 32, 25], [22, 40, 16], [75, 35, 22], [83, 24, 34]]) {
+      for (let j = 0; j < 4; j++) {
+        const top = y + j * h / 5;
+        const w = 2 + j;
+        p(`M${x} ${top}l-${w} ${h * .34}h${2 * w}Z`, "#142e43");
+      }
+    }
+    p("M18 15Q22 14 24 18Q25 14 30 13M32 10L35 12L39 9", null, "#21364d", 1.2);
+    ctx.restore();
+  }
+
+  function transport(s, x, direction) {
+    const r = direction ? 18 : 23;
+    const y = 186;
+    s.o(x, y + 1, r + 2, r + 2, "#ffffff66");
+    s.o(x, y, r + 2, r + 2, s.g(y - r, 2 * r, "#141318", "#45434a"), ink);
+    s.o(x, y, r, r, s.g(y - r, 2 * r, ...silver), "#898893");
+    s.o(x, y, r - 2, r - 2, null, "#ffffffbb");
+    if (direction) {
+      s.ctx.save();
+      s.ctx.translate(x, y);
+      s.ctx.scale(direction, 1);
+      s.p("M-9 -7L2 0L-9 7ZM3 -7H7V7H3Z", ink);
+      s.ctx.restore();
+    } else {
+      s.b(x - 8, y - 9, 6, 18, ink, 1);
+      s.b(x + 2, y - 9, 6, 18, ink, 1);
+    }
+  }
+
+  function playing() {
+    const s = screen("Now playing");
+    cover(s);
+    s.text("Last Light", 116, 52, "row");
+    s.text("Mira Vale", 116, 75, "body");
+    s.text("Echo Lake", 116, 95, "body", s.t.dots);
+    s.text("FLAC · 44.1 kHz · Stereo", 116, 119, "time", s.t.dots);
+    s.text("01:42", 10, 150, "time");
+    s.text("04:18", 310, 150, "time", s.t.ink, 45, "right");
+    const pos = 56 + Math.round(208 * 102 / 258);
+    s.bevelBox(53.5, 138.5, 213, 13, "#222126", "#bbb9bf", ink, 6);
+    s.b(55, 140, 210, 9, "#35353b", 5);
+    s.b(56, 141, pos - 56, 7, s.g(141, 7, "#e1f6ff", "#75b5ed", "#3064a4"), 4);
+    s.o(pos, 145, 7, 8, s.g(137, 16, ...silver), ink);
+    s.b(pos - 2, 141, 1, 7, "#fff");
+    [-1, 0, 1].forEach(d => transport(s, 160 + d * 51, d));
+    s.p("M10 183H15L21 177V195L15 189H10Z", "#fff", ink);
+    s.p("M24 181Q29 186 24 191", null, "#fff", 1.5);
+    for (let i = 0; i < 8; i++) {
+      s.b(32 + 5 * i, 190 - i, 4, 5 + i, i < 6 ? s.g(183, 12, "#fff", "#bbd7ee") : "#828184", 1, ink);
+    }
+    s.p("M257 181H261C267 181 267 191 273 191H276M257 191H261C267 191 267 181 273 181H276M290 188V181H307M307 184V191H290", null, "#f5f4fa", 2);
+    s.p("M273 177L279 181L273 185ZM273 187L279 191L273 195ZM304 177L310 181L304 185ZM293 187L287 191L293 195Z", "#f5f4fa");
+    return s.canvas;
+  }
+
+  function equalizer() {
+    const s = screen("Equaliser");
+    s.card(3, 27, 314, 30, 4);
+    s.p("M8 42L12 38L17 43L26 33L30 37L17 51Z", s.g(33, 18, "#a8dd4c", "#569118"), "#3f4736");
+    s.text("Preset: Bass booster", 36, 48, "row", ink);
+    s.p("M292 39H306L299 46Z", ink);
+    s.text("dB", 32, 75, "time", s.t.dots, 30, "right");
+    for (const gain of [12, 6, 0, -6, -12]) {
+      const y = 136 - gain * 4;
+      if (gain % 12 === 0) {
+        s.text(gain > 0 ? "+" + gain : gain, 32, y + 5, "time", s.t.ink, 30, "right");
+        s.b(40, y, 269, 1, gain ? "#ffffff66" : "#ffffffad");
+      } else {
+        s.dots(40, y, 309, "#ffffff55");
+      }
+    }
+    const bands = [["60 Hz", 6], ["230 Hz", 3], ["910 Hz", 0], ["3.6 kHz", 2], ["14 kHz", 4]];
+    bands.forEach(([freq, gain], i) => {
+      const x = 62 + i * 55;
+      const y = 136 - gain * 4;
+      s.text(gain ? "+" + gain : "0", x, 75, "body", s.t.ink, 46, "center");
+      s.bevelBox(x - 5.5, 83.5, 11, 106, "#73747b", "#d9d8db", s.t.rim, 5);
+      s.b(x - 4, 85, 8, 102, "#222226", 4);
+      s.b(x + 1, 87, 2, 98, "#525258", 1);
+      s.b(x - 14, y - 6, 28, 16, "#0006", 4);
+      s.b(x - 13.5, y - 7.5, 27, 15, s.g(y - 7, 14, ...silver), 3, ink);
+      s.b(x - 11, y - 6, 22, 1, "#fff");
+      s.b(x - 10, y, 20, 1, "#616069");
+      s.b(x - 10, y + 1, 20, 1, "#fff");
+      s.text(freq, x, 209, "time", s.t.ink, 49, "center");
+    });
+    return s.canvas;
+  }
+
+  function recorder() {
+    const s = screen("Voice recorder");
+    s.bevelBox(8.5, 30.5, 303, 89, "#f9f8fb", "#b9b8c0", ink, 5);
+    s.text("REC", 37, 61, "body", "#9d0d1b");
+    s.ctx.fillStyle = ink;
+    s.ctx.font = 'bold 26px "DejaVu Sans Mono", monospace';
+    s.ctx.fillText("00:14", 74, 64);
+    ["-24", "-12", "-6", "0"].forEach((label, i) =>
+      s.text(label, [175, 219, 255, 297][i], 49, "small", s.t.slot, 28, "center"));
+    s.bevelBox(163.5, 52.5, 139, 18, "#35363c", "#faf9ff", "#888690", 3);
+
+    ["Rec", "Stop", "Play"].forEach((label, i) => {
+      const x = 19 + 97 * i;
+      s.bevelBox(x + .5, 79.5, 87, 32, "#37363b", "#faf9ff", "#98979d", 5);
+      s.b(x + 2.5, 81.5, 83, 28, s.g(82, 28, ...silver), 4, "#53525c");
+      if (!i) s.o(x + 23, 96, 7, 7, s.g(89, 14, "#ff8176", "#eb0b16", "#a0000f"), "#77111b");
+      if (i === 1) s.b(x + 16, 89, 13, 13, ink, 1);
+      if (i === 2) s.p("M230 88L244 96L230 104Z", ink);
+      s.text(label, x + 37, 101, "body", ink);
+    });
+
+    s.paper(8, 128, 304, 82, 5);
+    s.b(10, 130, 300, 22, s.g(130, 22, "#fff", "#dad9df"), 3);
+    s.text("Recordings", 16, 147, "soft", ink);
+    s.dots(16, 152, 304, "#95939c");
+    s.dots(16, 177, 304, "#95939c");
+    [["Memo_012.wav", "00:48"], ["Field_note.wav", "02:11"]].forEach(([name, duration], i) => {
+      const y = 153 + i * 25;
+      icon(s, "Voice memos", 16, y);
+      s.text(name, 48, y + 17, "body", ink);
+      s.text(duration, 303, y + 17, "time", s.t.slot, 60, "right");
+    });
+
+    const lamp = s.ctx.getImageData(16, 46, 18, 18);
+    function level(t) {
+      const lit = Math.round(14 + 4 * Math.sin(t / 230) + 2 * Math.cos(t / 73));
+      const red = `rgb(${Math.round(203 + 52 * Math.cos(t / 185))}, 15, 27)`;
+      s.ctx.putImageData(lamp, 16, 46);
+      s.o(25, 55, 8, 8, s.g(47, 16, "#ff9588", red, "#97000b"), "#7a0a13");
+      s.b(165, 54, 136, 15, "#232427");
+      for (let i = 0; i < 22; i++) {
+        const color = i >= lit ? "#47484a" : i < 15 ? "#87cf36" : i < 19 ? "#ffbf1e" : "#ff4228";
+        s.b(168 + i * 6, 56, 4, 11, s.g(56, 11, "#ffffff88", color, color));
+      }
+    }
+    level(0);
+    return { canvas: s.canvas, level };
+  }
+
+  const voice = recorder();
+  E72Kit.mountAppCard({
+    appNumber: "07",
+    appName: "Music & Voice Recorder",
+    subtitle: "Library, playback, equaliser and voice memos",
+    footer: "Gearbox6 OS · LilyGO T-Deck Plus",
+    screens: [
+      { title: "Music Library", tag: "714 songs", canvas: library() },
+      { title: "Now Playing", tag: "FLAC · Stereo", canvas: playing() },
+      { title: "5-Band Equalizer", tag: "Bass booster", canvas: equalizer() },
+      { title: "Voice Recorder", tag: "2 recordings", canvas: voice.canvas }
+    ]
+  });
+
+  // The kit takes a 2× snapshot. Refresh only the lamp and meter on that copy.
+  if (window.requestAnimationFrame && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    const out = document.querySelector(".e72-screen-cell:last-child canvas").getContext("2d");
+    let last = 0;
+    function pulse(t) {
+      if (t - last >= 80) {
+        voice.level(t);
+        out.drawImage(voice.canvas, 16, 46, 18, 18, 32, 92, 36, 36);
+        out.drawImage(voice.canvas, 165, 54, 136, 15, 330, 108, 272, 30);
+        last = t;
+      }
+      requestAnimationFrame(pulse);
+    }
+    requestAnimationFrame(pulse);
+  }
+})();
+</script>
+</body>
+</html>
