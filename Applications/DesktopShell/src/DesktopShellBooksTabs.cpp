@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellBooksTabs.cpp
+ * BookReader library, Paper/Sepia/Night reading tabs, and TOC/bookmarks views.
+ */
 #include "DesktopShellBooksState.hpp"
 
 #include <algorithm>

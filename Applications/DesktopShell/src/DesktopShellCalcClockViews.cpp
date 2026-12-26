@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellCalcClockViews.cpp
+ * Calculator, unit converter, clock, alarms, world clock, and stopwatch views.
+ */
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
 #include <algorithm>
@@ -6,7 +14,6 @@
 
 #include "DesktopShellSeeds.hpp"
 #include "gbx/Foundation/Format.hpp"
-
 namespace gbx::apps::desktop_shell::views
 {
 using sv = std::string_view;
@@ -72,7 +79,6 @@ sv FmtT(u64 v, i32 off, bool sw, bool plus, std::span<char, 20U> out) noexcept
     w.write(b < 10U ? ":0" : ":").write_u64(b);
     return sw ? w.write(c < 10U ? ".0" : ".").write_u64(c).view() : w.view();
 }
-
 void ApplyKey(CalcState& st, char k) noexcept
 {
     std::array<char, 28U> ab{}, bb{}, rb{}, eb{};
@@ -123,7 +129,6 @@ i64 ConvertAmt(u8 type, bool swap, i64 v) noexcept
 {
     return seeds::ConvertUnitFixed(type, swap, v);
 }
-
 void HandleCalcIn(DesktopShell& sh, const ShellInputEvent& ev) noexcept
 {
     auto* st = sh.ActiveStateAs<CalcState>();
@@ -132,9 +137,11 @@ void HandleCalcIn(DesktopShell& sh, const ShellInputEvent& ev) noexcept
     const char ch = k == K::Char ? ev.ascii : '\0';
     const bool ud = k == K::Up || k == K::Down, lr = k == K::Left || k == K::Right;
     if (!st || k == K::Back || k == K::Tab)
+    {
         return !st ? void()
                    : (k == K::Tab ? (st->optO = false, sh.SetActiveSubTab(u8((tab + 1U) % 3U)))
                                   : (st->optO ? (st->optO = false, void()) : sh.ReturnHome()));
+    }
     if (tab == 2U)
     {
         if (st->optO)
@@ -180,7 +187,6 @@ void HandleCalcIn(DesktopShell& sh, const ShellInputEvent& ev) noexcept
                : (k == K::Backspace ? (st->res = st->ent = (st->ent / kFix / 10) * kFix, void())
                                     : void()));
 }
-
 void HandleClockIn(DesktopShell& sh, const ShellInputEvent& ev, u64 nowMs) noexcept
 {
     auto* st = sh.ActiveStateAs<ClockState>();
@@ -223,7 +229,6 @@ void HandleClockIn(DesktopShell& sh, const ShellInputEvent& ev, u64 nowMs) noexc
               : void();
     }
 }
-
 void BuildCalc(const CalcState& st, u8 t, UiBuilder& b, NodeId body) noexcept
 {
     auto& sc = SharedScratch();
@@ -257,7 +262,6 @@ void BuildCalc(const CalcState& st, u8 t, UiBuilder& b, NodeId body) noexcept
     }
     st.optO ? AddPopupOverlay(b, body, kConvO, st.oCur, 148, 168) : void();
 }
-
 void BuildClock(const DesktopShell& sh, const ClockState& st, u8 t, UiBuilder& b,
                 NodeId body) noexcept
 {
@@ -319,18 +323,15 @@ void InitCalcClockView(DesktopShell& sh, A app, u64 nowMs) noexcept
     app == A::Calculator ? (void)sh.EmplaceActiveState<CalcState>()
                          : (sh.EmplaceActiveState<ClockState>()->now = nowMs, void());
 }
-
 void HandleCalcClockInput(DesktopShell& sh, const ShellInputEvent& ev, u64 nowMs) noexcept
 {
     sh.CurrentApp() == A::Calculator ? HandleCalcIn(sh, ev) : HandleClockIn(sh, ev, nowMs);
 }
-
 void TickCalcClockView(DesktopShell& sh, u64 nowMs) noexcept
 {
     auto* st = sh.CurrentApp() == A::Clock ? sh.ActiveStateAs<ClockState>() : nullptr;
     st ? (st->now = nowMs, void()) : void();
 }
-
 void BuildCalcClockNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 {
     const bool c = sh.CurrentApp() == A::Calculator;

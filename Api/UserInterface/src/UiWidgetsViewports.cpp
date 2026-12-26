@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiUserInterface
+ * File:   UiWidgetsViewports.cpp
+ * Calendar grid/week, multi-line chat cards, terminal bezel, and pixel viewports.
+ */
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 
 #include <algorithm>

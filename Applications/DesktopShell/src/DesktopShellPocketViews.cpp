@@ -1,3 +1,12 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellPocketViews.cpp
+ * Shared PIM, Calc tape, Clock main, Arcade, Roguelike, and pocket dispatch.
+ */
+#include "DesktopShellAppSeeds.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
 #include <algorithm>
@@ -28,16 +37,6 @@ using native_games::ArcadeMode;
 using native_games::Direction;
 using roguelike::DungeonEngine;
 using roguelike::MoveAction;
-
-constexpr sv kPlaySt[5]{"READY", "RUN", "PAUSED", "OVER", "WIN"};
-constexpr sv kCardL[5]{"Telegram", "LoRa Mesh", "Email", "Mobile", "Group"};
-constexpr E72IconId kCardIc[5]{E72IconId::Telegram, E72IconId::Mesh, E72IconId::Email,
-                               E72IconId::Log, E72IconId::Contacts};
-constexpr sv kEditL[6]{"Name", "Telegram", "LoRa Mesh", "Email", "Mobile", "Group"};
-constexpr sv kEvL[7]{"Subject", "Start", "End", "Location", "Alarm", "Repeat", "Notes"};
-constexpr sv kMemB[4]{"MC", "MR", "M+", "M-"};
-constexpr std::array<sv, 7U> kContactOpts{"Send Telegram", "Send LoRa Mesh", "Send Email", "Call",
-                                          "Edit contact",  "Share vCard",    "Delete"};
 
 void AddCRow(UiBuilder& b, NodeId p, std::int16_t h, E72IconId ic, E72IconSize isz, E72FontFace f,
              i32 div, bool sel, sv t0, sv t1 = {}, sv t2 = {}) noexcept
@@ -83,7 +82,7 @@ void BuildGamesNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexc
         w.write(" T:")
             .write_u64(g->Ticks())
             .write(" ")
-            .write(kPlaySt[std::min<sz>(sz(g->State()), 4U)]);
+            .write(app_seeds::kPlayStates[std::min<sz>(sz(g->State()), 4U)]);
     }
     b.SetTexts(hdr, g ? (brk ? "Breakout" : "Snake") : "Arcade", g ? w.view() : "READY");
     auto& vn = b.Tree().Node(b.AddNode(body, UiNodeKind::PixelViewport, 0, UiSizeMode::Fill));
@@ -203,17 +202,18 @@ void BuildContactCardNodes(UiBuilder& b, NodeId body, sv name, sv role, std::spa
             "", role);
     for (sz i = 0U; i < std::min<sz>(vals.size(), 5U); ++i)
     {
-        AddCRow(b, body, 29, kCardIc[i], E72IconSize::S24, E72FontFace::Title16, 1, i == cur,
-                vals[i], kCardL[i]);
+        AddCRow(b, body, 29, app_seeds::kCardIcons[i], E72IconSize::S24, E72FontFace::Title16, 1,
+                i == cur, vals[i], app_seeds::kCardLabels[i]);
     }
-    optOpen ? AddPopupOverlay(b, body, kContactOpts, optCur, 3, 164) : void();
+    optOpen ? AddPopupOverlay(b, body, app_seeds::kContactOpts, optCur, 3, 164) : void();
 }
 
 void BuildContactEditNodes(UiBuilder& b, NodeId body, std::span<const sv> vals, sz foc) noexcept
 {
     for (sz i = 0U; i < std::min<sz>(vals.size(), 6U); ++i)
     {
-        AddFormRow(b, body, kEditL[i], vals[i], kEditL[i], i == foc, 72, false, 30);
+        AddFormRow(b, body, app_seeds::kEditLabels[i], vals[i], app_seeds::kEditLabels[i], i == foc,
+                   72, false, 30);
     }
 }
 
@@ -222,7 +222,7 @@ void BuildEventDetailNodes(UiBuilder& b, NodeId body, std::span<const sv> vals, 
     const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
     for (sz i = 0U; i < std::min<sz>(vals.size(), 7U); ++i)
     {
-        AddFormRow(b, paper, kEvL[i], vals[i], "", i == cur, 74, true, 27);
+        AddFormRow(b, paper, app_seeds::kEventLabels[i], vals[i], "", i == cur, 74, true, 27);
     }
 }
 
@@ -247,7 +247,7 @@ void BuildCalcTapeNodes(UiBuilder& b, NodeId body, std::span<const sv> exprs,
         const NodeId l = b.AddNode(btn, UiNodeKind::Label, 0, UiSizeMode::Fill);
         auto& ln = tr.Node(l);
         ln.font = E72FontFace::Bold14, ln.align = E72TextAlign::Center;
-        ln.customColor = sel ? 0x1082U : 0xFFFFU, b.SetTexts(l, kMemB[i]);
+        ln.customColor = sel ? 0x1082U : 0xFFFFU, b.SetTexts(l, app_seeds::kMemButtons[i]);
     }
 }
 

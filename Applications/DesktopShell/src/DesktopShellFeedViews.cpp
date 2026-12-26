@@ -1,3 +1,12 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellFeedViews.cpp
+ * AI Assist conversation scroll, presets, quick prompts, and feed dispatch.
+ */
+#include "DesktopShellAppSeeds.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
 #include <algorithm>
@@ -34,14 +43,7 @@ constexpr std::array<AiPreset, 4U> kAiPresets{{
     {E72IconId::ControlPanel, "Code Review", true, AiModelPreset::ReasoningCloud},
     {E72IconId::Messaging, "Translate RU–EN", false, AiModelPreset::FastLocal},
 }};
-constexpr std::array<std::pair<E72IconId, SV>, 6U> kAiPrompts{{
-    {E72IconId::Messaging, "Summarize email"},
-    {E72IconId::Notes, "Draft reply"},
-    {E72IconId::Mesh, "Explain LoRa log"},
-    {E72IconId::Internet, "Translate message"},
-    {E72IconId::ControlPanel, "Check C++ diff"},
-    {E72IconId::Clock, "Morning brief"},
-}};
+constexpr auto& kAiPrompts = app_seeds::kAiPrompts;
 
 struct AiViewState
 {

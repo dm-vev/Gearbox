@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellMapsTabs.cpp
+ * Offline Maps viewport, route overlay, pins list with scrollbar, and GPS tab.
+ */
 #include "DesktopShellMapsState.hpp"
 
 #include <algorithm>

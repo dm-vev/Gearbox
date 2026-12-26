@@ -1,3 +1,12 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellVaultView.cpp
+ * Security Vault unlock dialog, TOTP 2FA codes, logins, and policy tabs.
+ */
+#include "DesktopShellAppSeeds.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
 #include <algorithm>
@@ -15,26 +24,7 @@ using namespace api::user_interface::tree;
 using security_vault::TotpVaultModel;
 using security_vault::VaultState;
 
-struct VaultEntryMeta
-{
-    std::string_view service, username, notes, secretB32;
-    E72IconId icon;
-};
-
-constexpr std::array<VaultEntryMeta, 4U> kVaultMeta{{
-    {"GitHub", "ops@gearbox.local", "SSH key on SD", "JBSWY3DPEHPK3PXP", E72IconId::Terminal},
-    {"Proton Mail", "ops@proton.me", "PGP hardware key", "KRSXG5CTMVRXEZLU", E72IconId::Email},
-    {"Gearbox Bridge", "bridge@local", "TLS client cert", "MFRGGZDFMZTWQ2LK", E72IconId::Internet},
-    {"Cloudflare", "dns@gearbox.local", "Zero Trust API", "NB2W45DFOIZA443U", E72IconId::Security},
-}};
-
-constexpr std::array<std::uint8_t, 16U> kVaultDemoSalt{0x11U, 0x22U, 0x33U, 0x44U, 0x55U, 0x66U,
-                                                       0x77U, 0x88U, 0x99U, 0xAAU, 0xBBU, 0xCCU,
-                                                       0xDDU, 0xEEU, 0xFFU, 0x01U};
-constexpr std::string_view kDefaultPass{"gearbox"};
-constexpr std::array<std::string_view, 3U> kAutoLockOpts{"1 minute", "2 minutes", "5 minutes"};
-constexpr std::array<std::string_view, 3U> kClipOpts{"15 seconds", "30 seconds", "60 seconds"};
-constexpr std::array<std::string_view, 3U> kWipeOpts{"5 tries", "10 tries", "Off"};
+using namespace app_seeds;
 
 struct VaultUiState
 {
@@ -267,7 +257,9 @@ void HandleVaultInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
         return;
     }
     if (ev.key == ShellKey::Back)
+    {
         return shell.ReturnHome();
+    }
     if (v->State() != VaultState::Unlocked)
     {
         std::size_t len = g_vaultUi.passLen;

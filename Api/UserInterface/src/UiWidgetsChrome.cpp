@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiUserInterface
+ * File:   UiWidgetsChrome.cpp
+ * Status header, softkey bar, analog clock, bevel box, and scrollbar painters.
+ */
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 
 #include <algorithm>
@@ -201,6 +209,29 @@ void PaintAnalogClock(const UiNode& node, Rgb565Canvas& canvas) noexcept
 }
 
 } // namespace
+
+void DrawPaperclipGlyph(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y) noexcept
+{
+    static constexpr std::int8_t kSeg[6][4]{{2, 8, 9, 1},   {9, 1, 12, 4}, {12, 4, 5, 11},
+                                            {5, 11, 1, 11}, {1, 11, 1, 8}, {4, 9, 9, 4}};
+    for (const auto& s : kSeg)
+    {
+        R::DrawLine(canvas, x + s[0], y + s[1], x + s[2], y + s[3], R::C565(0x4B0FU), 1);
+    }
+}
+
+void DrawRssBadgeGlyph(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y,
+                       std::uint16_t idx) noexcept
+{
+    static constexpr std::uint16_t kTop[5]{0xFDA6U, 0xA6A8U, 0xB47CU, 0x5E3FU, 0xFC0EU};
+    static constexpr std::uint16_t kBot[5]{0xAB20U, 0x3301U, 0x490EU, 0x122FU, 0x88C3U};
+    const auto i = static_cast<std::size_t>((idx - 1U) % 5U);
+    DrawBevelBox(canvas, x, y, 24, 24, 5, R::C565(kTop[i]), R::C565(kBot[i]), R::C565(kBot[i]));
+    R::FillRoundRect(canvas, x + 2, y + 2, 20, 9, 3, R::C565(0xFFFFU), 72U);
+    R::FillRoundRect(canvas, x + 5, y + 16, 4, 4, 2, R::C565(0xFFFFU));
+    R::DrawLine(canvas, x + 5, y + 11, x + 12, y + 18, R::C565(0xFFFFU), 2);
+    R::DrawLine(canvas, x + 5, y + 6, x + 17, y + 18, R::C565(0xFFFFU), 2);
+}
 
 void DrawBevelBox(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y, std::int32_t w,
                   std::int32_t h, std::int32_t radius, ColorRgb565 top, ColorRgb565 bottom,

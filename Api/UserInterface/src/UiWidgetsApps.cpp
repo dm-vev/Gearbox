@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiUserInterface
+ * File:   UiWidgetsApps.cpp
+ * Mail rows, chat bubbles, input widgets, progress bars, and setting rows.
+ */
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 
 #include <algorithm>
@@ -15,14 +23,9 @@ using A = graphics::e72::E72TextAlign;
 using graphics::e72::E72IconId;
 using graphics::e72::E72IconSize;
 
-void DrawPaperclip(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y) noexcept
+inline void DrawPaperclip(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y) noexcept
 {
-    static constexpr std::int8_t kSeg[6][4]{{2, 8, 9, 1},   {9, 1, 12, 4}, {12, 4, 5, 11},
-                                            {5, 11, 1, 11}, {1, 11, 1, 8}, {4, 9, 9, 4}};
-    for (const auto& s : kSeg)
-    {
-        R::DrawLine(canvas, x + s[0], y + s[1], x + s[2], y + s[3], R::C565(0x4B0FU), 1);
-    }
+    DrawPaperclipGlyph(canvas, x, y);
 }
 
 void DrawSendPlane(Rgb565Canvas& canvas, std::int32_t cx, std::int32_t cy) noexcept

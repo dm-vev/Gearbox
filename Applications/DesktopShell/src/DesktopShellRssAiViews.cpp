@@ -1,3 +1,12 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellRssAiViews.cpp
+ * RSS reader feed badges, unread dots, article scroll, and offline options.
+ */
+#include "DesktopShellAppSeeds.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
 #include <algorithm>
@@ -22,30 +31,10 @@ using I32 = std::int32_t;
 using BW = foundation::BufferWriter;
 using K = ShellKey;
 
-struct ArtSeed
-{
-    U8 feedIdx, flags;
-    SV title, age, body;
-};
-
-constexpr std::array<SV, 5U> kFeedNames{"Gearbox6 OS", "Hackaday", "Embedded FM", "ESP32 News",
-                                        "Linux Weekly"};
-constexpr std::array<U8, 5U> kFeedExtra{2U, 7U, 1U, 3U, 1U};
-constexpr std::array<ArtSeed, 8U> kArts{{
-    {0U, 0U, "Offline maps for the T-Deck", "2h ago",
-     "The last cell tower is two miles\nbehind us. At the fork in the trail,\nthe T-Deck still "
-     "shows both paths.\n\nBefore we left, we copied the map\ntiles to a microSD card. Now a "
-     "turn\nof the trackball brings the next\nstretch of trail into view."},
-    {1U, 0U, "A pocket radio from scrap", "3h ago", "SX1262 + 18650 relay:\n4.2 km LOS at 1.8 mA."},
-    {2U, 0U, "Inside a tiny flight recorder", "4h ago", "SRAM ring logs 1 kHz\nIMU frames to SD."},
-    {3U, 0U, "Deep sleep on the ESP32-S3", "6h ago", "PSRAM gating trims draw\nto 1.8 mA standby."},
-    {1U, 3U, "Building a solar weather station", "25 Dec", "5W solar + LiFePO4\nLoRa node."},
-    {0U, 3U, "Getting started with packet radio", "23 Dec", "EU868 presets for\nurban relays."},
-    {4U, 3U, "A closer look at the Linux kernel", "20 Dec", "Capability IPC &\nstatic pools."},
-    {3U, 3U, "Measuring current in sleep mode", "18 Dec", "Shunt probes catch\nSPI spikes."},
-}};
-constexpr std::array<SV, 7U> kRssOpts{"Read article", "Save offline",  "Open link", "Mark all read",
-                                      "Add feed",     "Refresh feeds", "Remove"};
+constexpr auto& kFeedNames = app_seeds::kRssFeedNames;
+constexpr auto& kFeedExtra = app_seeds::kRssFeedExtra;
+constexpr auto& kArts = app_seeds::kRssArts;
+constexpr auto& kRssOpts = app_seeds::kRssOpts;
 
 struct RssViewState
 {
@@ -329,7 +318,9 @@ void BuildRssNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 {
     const auto* st = sh.ActiveStateAs<RssViewState>();
     if (st == nullptr)
+    {
         return;
+    }
     std::array<std::uint32_t, RssFeedStore::kMaxArticles> ids{};
     const RssFilter f{(st->tabIdx == 0U) ? st->filterFeedId : 0U, st->tabIdx == 0U,
                       st->tabIdx == 2U};

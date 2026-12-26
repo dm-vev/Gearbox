@@ -34,7 +34,6 @@ namespace
 using gbx::api::graphics::Point;
 using gbx::api::graphics::Rgb565Canvas;
 using gbx::api::input::TouchEvent;
-using gbx::api::input::TouchGestureEvent;
 using gbx::api::input::TouchGestureKind;
 using gbx::api::input::TouchPhase;
 using gbx::apps::desktop_shell::ActiveAppId;

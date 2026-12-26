@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiUserInterface
+ * File:   UiWidgetsMenus.cpp
+ * Standby rows, grid menu items, list rows, avatars, RSS badges, and popups.
+ */
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 
 #include <algorithm>
@@ -171,18 +179,6 @@ void PaintTaskCarousel(const UiNode& node, Rgb565Canvas& canvas) noexcept
     }
 }
 
-void DrawRssBadge(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y, std::uint16_t idx) noexcept
-{
-    static constexpr std::uint16_t kTop[5]{0xFDA6U, 0xA6A8U, 0xB47CU, 0x5E3FU, 0xFC0EU};
-    static constexpr std::uint16_t kBot[5]{0xAB20U, 0x3301U, 0x490EU, 0x122FU, 0x88C3U};
-    const auto i = static_cast<std::size_t>((idx - 1U) % 5U);
-    DrawBevelBox(canvas, x, y, 24, 24, 5, R::C565(kTop[i]), R::C565(kBot[i]), R::C565(kBot[i]));
-    R::FillRoundRect(canvas, x + 2, y + 2, 20, 9, 3, R::C565(0xFFFFU), 72U);
-    R::FillRoundRect(canvas, x + 5, y + 16, 4, 4, 2, R::C565(0xFFFFU));
-    R::DrawLine(canvas, x + 5, y + 11, x + 12, y + 18, R::C565(0xFFFFU), 2);
-    R::DrawLine(canvas, x + 5, y + 6, x + 17, y + 18, R::C565(0xFFFFU), 2);
-}
-
 void PaintListRowTrailing(const UiNode& node, Rgb565Canvas& canvas, std::string_view badge,
                           ColorRgb565 fg, ColorRgb565 subFg, bool tgAvatar, bool hasPill) noexcept
 {
@@ -268,9 +264,13 @@ void PaintListRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
                                     ? 16
                                     : ((node.iconSize == E72IconSize::S24) ? 24 : 32);
         if (node.icon == E72IconId::Rss && node.customColor >= 1U && node.customColor <= 5U)
-            DrawRssBadge(canvas, node.x + 8, node.y + (node.h - 24) / 2, node.customColor);
+        {
+            DrawRssBadgeGlyph(canvas, node.x + 8, node.y + (node.h - 24) / 2, node.customColor);
+        }
         else
+        {
             R::DrawIcon(canvas, node.icon, node.iconSize, node.x + 8, node.y + (node.h - sz) / 2);
+        }
         if ((node.flags & kFlagActive) != 0U)
         {
             R::DrawIconRotated(canvas, E72IconId::SwirlBadge, E72IconSize::S16,
