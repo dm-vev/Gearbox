@@ -1,3 +1,8 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer: Verification | Module: TestStage2GbxLoaderMmu | File: TestStage2GbxLoaderMmu.cpp
+ */
 #include <array>
 #include <cassert>
 #include <cstdint>
@@ -25,27 +30,20 @@
 
 extern "C"
 {
+    // Verifies MMU/PMS, WCL, PSRAM LRU, loader, call gate, and live daemons.
     struct GbxCallGateDispatchHandlers
     {
         void* handlerContext;
-        GbxCallGateInvokeFn coreClockHandler;
-        GbxCallGateInvokeFn entropyCryptoHandler;
-        GbxCallGateInvokeFn syncHandler;
-        GbxCallGateInvokeFn memoryHandler;
-        GbxCallGateInvokeFn processHandler;
-        GbxCallGateInvokeFn ipcHandler;
-        GbxCallGateInvokeFn vfsHandler;
-        GbxCallGateInvokeFn audioHandler;
-        GbxCallGateInvokeFn displayHandler;
-        GbxCallGateInvokeFn inputHandler;
+        GbxCallGateInvokeFn coreClockHandler, entropyCryptoHandler, syncHandler, memoryHandler,
+            processHandler, ipcHandler, vfsHandler, audioHandler, displayHandler, inputHandler;
     };
-    void GbxWorldCallGateConfigure(GbxProcessId processId, GbxThreadId threadId,
-                                   std::uint8_t isWorld0, GbxCapabilityMask capabilities,
-                                   const GbxCallGateDispatchHandlers* handlers) noexcept;
+    void GbxWorldCallGateConfigure(GbxProcessId pid, GbxThreadId tid, std::uint8_t isW0,
+                                   GbxCapabilityMask caps,
+                                   const GbxCallGateDispatchHandlers* h) noexcept;
     GbxSystemCallTableV1 GbxWorldCallGateMakeTableV1(void) noexcept;
     std::uint64_t GbxWorldCallGateDeniedCount(void) noexcept;
-    std::int32_t gbx_world1_entry(const GbxSystemCallTableV1* syscallTable, std::uint32_t processId,
-                                  std::uint32_t bootstrapChannel) noexcept;
+    std::int32_t gbx_world1_entry(const GbxSystemCallTableV1* tbl, std::uint32_t pid,
+                                  std::uint32_t ch) noexcept;
 }
 
 namespace
@@ -65,23 +63,22 @@ using namespace gbx::kernel::memory;
 struct FakeMmuHw
 {
     std::array<std::uint32_t, GBX_ESP32S3_MMU_TABLE_ENTRY_COUNT> entries{};
-    std::uint32_t iFlushes{0U};
-    std::uint32_t dFlushes{0U};
-    std::uint32_t pmsWrites{0U};
-    std::uint32_t worldTransitions{0U};
+    std::uint32_t iFlushes{0U}, dFlushes{0U}, pmsWrites{0U}, worldTransitions{0U};
 };
 
 void TestMmuLayoutPms()
 {
     static_assert(Esp32S3MmuLayout::kWorld1IromBase == 0x42400000U &&
                   Esp32S3MmuLayout::kWorld1DromBase == 0x3C480000U &&
-                  Esp32S3MmuLayout::kPsramWindowBase == 0x3C800000U);
+                  Esp32S3MmuLayout::kPsramWindowBase == 0x3C800000U &&
+                  Esp32S3MmuLayout::kWclTriggerAddrOffset == 0x140U &&
+                  Esp32S3MmuLayout::kWclWorldPrepareOffset == 0x144U &&
+                  Esp32S3MmuLayout::kWclWorldUpdateOffset == 0x148U);
     static_assert(Esp32S3MmuLayout::IsKernelReservedEntry(0U) &&
                   Esp32S3MmuLayout::IsKernelReservedEntry(27U) &&
                   Esp32S3MmuLayout::IsWorld1CodeEntry(64U) &&
                   Esp32S3MmuLayout::IsWorld1DataEntry(72U) &&
                   Esp32S3MmuLayout::IsPsramEntry(128U) && Esp32S3MmuLayout::IsPsramEntry(255U));
-
     FakeMmuHw hw{};
     Esp32S3MmuRegisterOps ops{&hw,
                               [](void* c, std::uint16_t idx, std::uint32_t w) noexcept
@@ -94,7 +91,6 @@ void TestMmuLayoutPms()
                               { ++static_cast<FakeMmuHw*>(c)->pmsWrites; },
                               [](void* c, std::uint8_t, std::uintptr_t, std::uint32_t) noexcept
                               { ++static_cast<FakeMmuHw*>(c)->worldTransitions; }};
-
     Esp32S3MmuPmsController pms{};
     pms.AttachRegisterOps(ops);
     assert(pms.ProgramEntry(24U, GBX_ESP32S3_MMU_ENTRY_VALID_BIT | 10U).code() ==
@@ -107,8 +103,8 @@ void TestMmuLayoutPms()
                        GBX_MEM_PROT_READ | GBX_MEM_PROT_EXECUTE)
                .has_value());
     const std::uint32_t hwWord = pms.ReadHardwareEntry(64U);
-    assert((hwWord & Esp32S3MmuLayout::kHwMmuInvalidBit) == 0U);
-    assert((hwWord & Esp32S3MmuLayout::kHwMmuTargetPsramBit) != 0U);
+    assert((hwWord & Esp32S3MmuLayout::kHwMmuInvalidBit) == 0U &&
+           (hwWord & Esp32S3MmuLayout::kHwMmuTargetPsramBit) != 0U);
     assert(hw.iFlushes == 1U && hw.dFlushes == 1U);
 
     pms.SetActiveWorld1Owner(7U);
@@ -122,13 +118,13 @@ void TestMmuLayoutPms()
     assert(pms.ConfigureWorld1PmsRegion(0U, {Esp32S3MmuLayout::kPsramWindowBase, 65536U,
                                              GBX_MEM_PROT_READ | GBX_MEM_PROT_WRITE, 0x02U, false})
                .is_ok());
-    assert(
-        pms.CheckWorld1Access(Esp32S3MmuLayout::kPsramWindowBase, 64U, GBX_MEM_PROT_WRITE).is_ok());
-    assert(pms.CheckWorld1Access(Esp32S3MmuLayout::kPsramWindowBase, 64U, GBX_MEM_PROT_EXECUTE)
-               .code() == StatusCode::AccessDenied);
+    assert(pms.CheckWorld1Access(Esp32S3MmuLayout::kPsramWindowBase, 64U, GBX_MEM_PROT_WRITE)
+               .is_ok() &&
+           pms.CheckWorld1Access(Esp32S3MmuLayout::kPsramWindowBase, 64U, GBX_MEM_PROT_EXECUTE)
+                   .code() == StatusCode::AccessDenied);
     assert(pms.PrepareWorld1CallGate(1U, Esp32S3MmuLayout::kWorld1IromBase).is_ok());
-    assert(hw.worldTransitions == 1U && mmu.EvictOwner(7U) == 1U);
-    assert((pms.ReadHardwareEntry(64U) & Esp32S3MmuLayout::kHwMmuInvalidBit) != 0U);
+    assert(hw.worldTransitions == 1U && mmu.EvictOwner(7U) == 1U &&
+           (pms.ReadHardwareEntry(64U) & Esp32S3MmuLayout::kHwMmuInvalidBit) != 0U);
 }
 
 struct FakeSdSnapshot
@@ -147,13 +143,17 @@ void TestPsramPoolLru()
     ArenaManager arenas{};
     PsramPoolManager pool{arenas};
     assert(pool.Initialize(psramBacking.data(), psramBacking.size()).is_ok());
-    const auto a1 = pool.AllocateProcessArena(11U, 65536U, 100ULL, false);
-    const auto a2 = pool.AllocateProcessArena(12U, 65536U, 200ULL, false);
-    const auto a3 = pool.AllocateProcessArena(13U, 131072U, 300ULL, true);
-    assert(a1.has_value() && a2.has_value() && a3.has_value());
-    assert(pool.AllocateProcessArena(14U, 65536U, 400ULL, false).error().code() ==
-           StatusCode::OutOfMemory);
-    assert(a1.value()->Allocate(64U) != nullptr);
+    const auto a1 = pool.AllocateProcessArena(11U, 65536U, 100ULL, false),
+               a2 = pool.AllocateProcessArena(12U, 65536U, 200ULL, false),
+               a3 = pool.AllocateProcessArena(13U, 131072U, 300ULL, true);
+    assert(a1 && a2 && a3 &&
+           pool.AllocateProcessArena(14U, 65536U, 400ULL, false).error().code() ==
+               StatusCode::OutOfMemory);
+    auto* p1 = static_cast<std::uint8_t*>(a1.value()->Allocate(64U));
+    assert(p1 != nullptr);
+    p1[0] = 0x5AU;
+    p1[63] = 0xA5U;
+    const auto p1Offset = static_cast<std::size_t>(p1 - pool.FindLease(11U)->basePointer);
 
     FakeSdSnapshot sd{};
     StateSnapshotCallbacks cb{
@@ -173,13 +173,14 @@ void TestPsramPoolLru()
             std::memcpy(out.data(), s->data.data(), s->size);
             return s->size;
         }};
-
     const auto reclaimed = pool.ReclaimLruForBytes(65536U, 12U, cb, scratch);
     assert(reclaimed.has_value() && reclaimed.value() == 1U &&
            std::strcmp(sd.lastPath.data(), "/sd/sys/state/11.bin") == 0 &&
            pool.FindLease(11U)->suspended);
     const auto resumed = pool.ResumeProcessFromSd(11U, 500ULL, cb, scratch);
     assert(resumed.has_value() && resumed.value()->VerifyIntegrity().is_ok());
+    const std::uint8_t* restoredBase = pool.FindLease(11U)->basePointer;
+    assert(restoredBase[p1Offset] == 0x5AU && restoredBase[p1Offset + 63U] == 0xA5U);
     assert(pool.SuspendProcessToSd(11U, cb, scratch).is_ok());
     sd.data[sd.size - 1U] ^= 0xFFU;
     assert(!pool.ResumeProcessFromSd(11U, 600ULL, cb, scratch).has_value());
@@ -189,22 +190,18 @@ std::size_t BuildValidGbxPackage(std::span<std::uint8_t> outBuf)
 {
     constexpr std::size_t kElfSize = 0x2200U;
     std::array<std::uint8_t, kElfSize> elf{};
-    const GbxElf32Header eh{{GBX_ELF_MAGIC0, GBX_ELF_MAGIC1, GBX_ELF_MAGIC2, GBX_ELF_MAGIC3,
-                             GBX_ELF_CLASS_32, GBX_ELF_DATA_LSB, 1U},
-                            GBX_ELF_TYPE_DYN,
-                            GBX_ELF_MACHINE_XTENSA,
-                            1U,
-                            0x1000U,
-                            sizeof(GbxElf32Header),
-                            0U,
-                            0U,
-                            sizeof(GbxElf32Header),
-                            sizeof(GbxElf32ProgramHeader),
-                            2U,
-                            0U,
-                            0U,
-                            0U};
-
+    GbxElf32Header eh{};
+    std::memcpy(eh.ident,
+                "\x7f"
+                "ELF\x01\x01\x01",
+                7U);
+    eh.type = GBX_ELF_TYPE_DYN;
+    eh.machine = GBX_ELF_MACHINE_XTENSA;
+    eh.version = 1U;
+    eh.entry = 0x1020U;
+    eh.phoff = eh.ehsize = sizeof(eh);
+    eh.phentsize = sizeof(GbxElf32ProgramHeader);
+    eh.phnum = 2U;
     const GbxElf32ProgramHeader phText{
         GBX_ELF_PT_LOAD, 0x1000U, 0x1000U, 0x1000U, 0x100U, 0x100U, GBX_ELF_PF_R | GBX_ELF_PF_X,
         0x1000U};
@@ -214,7 +211,6 @@ std::size_t BuildValidGbxPackage(std::span<std::uint8_t> outBuf)
     std::memcpy(elf.data(), &eh, sizeof(eh));
     std::memcpy(elf.data() + eh.phoff, &phText, sizeof(phText));
     std::memcpy(elf.data() + eh.phoff + sizeof(phText), &phData, sizeof(phData));
-
     GbxPackageHeader pkg{};
     pkg.magic = GBX_PACKAGE_MAGIC;
     pkg.format_version = GBX_PACKAGE_FORMAT_VERSION;
@@ -250,8 +246,7 @@ GbxStatus CountSyscall(void* c, const GbxSystemCallFrame*, std::uintptr_t* o0,
 
 void VerifyCallGateRoutes(const GbxSystemCallTableV1& table, std::uint32_t& count)
 {
-    std::uintptr_t out0 = 0U;
-    std::uintptr_t out1 = 0U;
+    std::uintptr_t out0 = 0U, out1 = 0U;
     GbxSystemCallFrame frame{};
     frame.syscall_number = GBX_SYSCALL_SYSTEM_REBOOT;
     assert(table.invoke(table.gate_context, &frame, &out0, &out1) != 0);
@@ -271,30 +266,38 @@ void VerifyCallGateRoutes(const GbxSystemCallTableV1& table, std::uint32_t& coun
     assert(count == 7U);
 }
 
-void TestGbxLoaderCallGate()
+void TestRealManifestCallGate(std::uint32_t& count, GbxSystemCallTableV1& outTable)
 {
-    std::uint32_t count = 0U;
-    const GbxCallGateDispatchHandlers handlers{
+    const std::string_view kRealManifest =
+        R"({"app_id":"gbx.telegram","psram_quota_bytes":524288,"main_thread_stack_bytes":16384,"capabilities":["display.access","input.consume","net.client","ui.notification_post"]})";
+    const auto rp = GbxImageLoader::ParseManifestJson(kRealManifest);
+    assert(rp && rp->stackBytes == 16384U && rp->capabilityTokenCount == 4U);
+    static const GbxCallGateDispatchHandlers handlers{
         &count,        &CountSyscall, &CountSyscall, &CountSyscall, &CountSyscall, &CountSyscall,
         &CountSyscall, &CountSyscall, &CountSyscall, &CountSyscall, &CountSyscall};
     GbxWorldCallGateConfigure(21U, 1U, 0U, GBX_CAP_VFS_READ | GBX_CAP_IPC_ENDPOINT_CONNECT,
                               &handlers);
-    const GbxSystemCallTableV1 table = GbxWorldCallGateMakeTableV1();
-    VerifyCallGateRoutes(table, count);
+    outTable = GbxWorldCallGateMakeTableV1();
+    VerifyCallGateRoutes(outTable, count);
+}
 
-    static std::array<std::uint8_t, 2U * 65536U> psramBuf{};
+void TestGbxLoaderCallGate()
+{
+    std::uint32_t count = 0U;
+    GbxSystemCallTableV1 table{};
+    TestRealManifestCallGate(count, table);
+
+    static std::array<std::uint8_t, 4U * 65536U> psramBuf{};
     static std::array<std::uint8_t, 16384U> pkgBuf{};
     static std::array<char, 256U> manBuf{};
-    const std::size_t pkgSize = BuildValidGbxPackage(pkgBuf);
-    constexpr std::string_view kManifest =
-        R"({"id":"notes","psram_quota_bytes":65536,"stack_bytes":8192,"capabilities":0xffffffff})";
-
+    const auto pkgSize = BuildValidGbxPackage(pkgBuf);
+    const std::string_view kManifest =
+        R"({"id":"notes","psram_quota_bytes":131072,"stack_bytes":8192,"capabilities":0xffffffff})";
     ArenaManager arenas{};
     PsramPoolManager pool{arenas};
-    assert(pool.Initialize(psramBuf.data(), psramBuf.size()).is_ok());
     HybridXipMmu mmu{};
-    assert(mmu.Initialize(8U).is_ok());
     XtensaRelocator reloc{};
+    assert(pool.Initialize(psramBuf.data(), psramBuf.size()).is_ok() && mmu.Initialize(8U).is_ok());
     XipMmuBridge bridge{&mmu,
                         [](void* c, GbxProcessId owner, std::uint64_t hash, std::uint16_t pageIdx,
                            std::uint16_t backing, std::uintptr_t, std::size_t, GbxXipPlacement pl,
@@ -309,7 +312,6 @@ void TestGbxLoaderCallGate()
                         },
                         [](void* c, GbxProcessId owner) noexcept
                         { (void)static_cast<HybridXipMmu*>(c)->EvictOwner(owner); }, nullptr};
-
     struct FakeFs
     {
         std::span<const std::uint8_t> pkg;
@@ -333,7 +335,6 @@ void TestGbxLoaderCallGate()
                                   }
                                   return unexpected(Status{StatusCode::NotFound});
                               }};
-
     GbxImageLoader loader{bridge, reloc, pool};
     const std::array<RelocationEntry, 1> rels{{{0U, GBX_XTENSA_RELOC_RELATIVE, 0U, 0x40}}};
     std::int32_t exitCode = -99;
@@ -343,11 +344,13 @@ void TestGbxLoaderCallGate()
         [](std::uintptr_t, const GbxSystemCallTableV1* tbl, GbxProcessId pid,
            GbxHandle ch) noexcept -> std::int32_t { return gbx_world1_entry(tbl, pid, ch); },
         exitCode, 100ULL);
-    assert(loaded.has_value() && exitCode == 0 && loader.ActiveCount() == 1U && count == 10U &&
-           mmu.Stats().usedSlotCount == 2U);
+    assert(loaded && exitCode == 0 && loader.ActiveCount() == 1U && count == 10U &&
+           mmu.Stats().usedSlotCount == 2U &&
+           loaded->entryVirtualAddress == (loaded->codeVirtualBase + 0x20U) &&
+           loaded->dataVirtualBase ==
+               reinterpret_cast<std::uintptr_t>(pool.FindLease(21U)->basePointer) + 65536U);
     loader.TeardownProcess(21U);
-    assert(loader.ActiveCount() == 0U && mmu.Stats().usedSlotCount == 0U &&
-           pool.Stats().usedPages == 0U);
+    assert(loader.ActiveCount() == 0U && !mmu.Stats().usedSlotCount && !pool.Stats().usedPages);
 }
 
 void TestLiveEnvironmentServices()
@@ -365,7 +368,6 @@ void TestLiveEnvironmentServices()
                            },
                            nullptr, [](void* c, std::string_view) noexcept
                            { return static_cast<SupCtx*>(c)->healthy; }};
-
     LiveDaemonSupervisor sup{ipc, BackoffScheduleConfig{10ULL, 100ULL, 5000ULL, 3U}};
     ServiceUnitDescriptor u1{}, u2{};
     (void)u1.name.assign("pkgd");
@@ -373,13 +375,12 @@ void TestLiveEnvironmentServices()
     u1.criticality = u2.criticality = UnitCriticality::Restartable;
     assert(sup.RegisterDaemon(u1, "/flash/apps/pkgd.gbx").is_ok() &&
            sup.RegisterDaemon(u2, "/flash/apps/notifd.gbx").is_ok() &&
-           sup.AddDependency("notifd", "pkgd").is_ok());
-    assert(sup.BootAll(0ULL).value() == 2U && supCtx.starts == 2U);
+           sup.AddDependency("notifd", "pkgd").is_ok() && sup.BootAll(0ULL).value() == 2U &&
+           supCtx.starts == 2U);
     supCtx.healthy = false;
     assert(sup.Tick(10ULL).unhealthyCount == 2U);
     supCtx.healthy = true;
     assert(sup.Tick(25ULL).runningCount == 2U && supCtx.starts == 4U);
-
     PackageRegistryIndex idx{};
     LivePackageScanner scanner{idx};
     PackageScanFsCallbacks fs{
@@ -401,10 +402,10 @@ void TestLiveEnvironmentServices()
     std::array<std::uint8_t, 64> fileScratch{};
     const auto scan = scanner.ScanAll(fs, fileScratch);
     assert(scan.flashPackagesFound == 1U && scan.sdPackagesFound == 1U &&
-           scan.registeredCount == 2U);
-    assert(idx.FindPackage("shell") && idx.FindPackage("shell")->pinnedFlashXip);
-    assert(idx.FindPackage("notes") && !idx.FindPackage("notes")->pinnedFlashXip);
+           scan.registeredCount == 2U && idx.FindPackage("shell")->pinnedFlashXip &&
+           !idx.FindPackage("notes")->pinnedFlashXip);
 }
+
 void TestLiveNotificationsCompositor()
 {
     struct UiCtx
@@ -427,12 +428,11 @@ void TestLiveNotificationsCompositor()
     msg.priority = AlertPriority::PriorityDirect;
     msg.requestAudibleCue = true;
     msg.createdAtMs = 100ULL;
-    assert(hub.Publish(msg).has_value() && ui.sounds == 1U &&
-           ui.compositor.Snapshot().unreadBadgeCount == 1U);
+    assert(hub.Publish(msg) && ui.sounds == 1U && ui.compositor.Snapshot().unreadBadgeCount == 1U);
     static std::array<std::uint16_t, 320U * 240U> fb{};
     gbx::api::graphics::Rgb565Canvas canvas{fb, 320U, 240U};
-    assert(ui.compositor.RenderFrame(canvas, 200ULL).m_dirtySpanCount > 0U);
-    assert(ui.compositor.RenderFrame(canvas, 4000ULL).m_dirtySpanCount == 1U &&
+    assert(ui.compositor.RenderFrame(canvas, 200ULL).m_dirtySpanCount > 0U &&
+           ui.compositor.RenderFrame(canvas, 4000ULL).m_dirtySpanCount == 1U &&
            !ui.compositor.ActiveBanner().visible);
 }
 

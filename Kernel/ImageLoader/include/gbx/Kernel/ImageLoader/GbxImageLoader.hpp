@@ -50,6 +50,7 @@ struct ParsedAppManifest
     foundation::StaticString<31U> appId{};
     std::uint32_t psramQuotaBytes{65536U};
     std::uint32_t stackBytes{8192U};
+    std::uint8_t capabilityTokenCount{0U};
     GbxCapabilityMask capabilities{GBX_CAP_NONE};
     GbxXipPlacement preferredXip{GBX_XIP_RAM};
 };

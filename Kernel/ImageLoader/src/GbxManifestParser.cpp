@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel Image Loader (World0)
+ * Module: GbxKernelImageLoader
+ * File:   GbxManifestParser.cpp
+ *
+ * Zero-heap JSON manifest parser supporting both compact integer schemas and
+ * standard app manifests (main_thread_stack_bytes + string-array capabilities).
+ */
 #include "gbx/Kernel/ImageLoader/GbxImageLoader.hpp"
 
 #include "gbx/Foundation/AsciiText.hpp"
@@ -62,6 +73,57 @@ namespace
     return true;
 }
 
+// Counts opaque string tokens in a JSON `"capabilities": [ ... ]` array without
+// leaking higher-layer OS/application capability names into Layer 1 Kernel.
+[[nodiscard]] bool ParseCapabilitiesArray(std::string_view json,
+                                          std::uint8_t& outTokenCount) noexcept
+{
+    const std::size_t keyPos = json.find("\"capabilities\"");
+    const std::size_t colon =
+        (keyPos != std::string_view::npos) ? json.find(':', keyPos + 14U) : std::string_view::npos;
+    if (colon == std::string_view::npos)
+    {
+        return false;
+    }
+    std::size_t pos = colon + 1U;
+    while (pos < json.size() &&
+           (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n' || json[pos] == '\r'))
+    {
+        ++pos;
+    }
+    if (pos >= json.size() || json[pos] != '[')
+    {
+        return false;
+    }
+    const std::size_t closePos = json.find(']', pos + 1U);
+    if (closePos == std::string_view::npos)
+    {
+        return false;
+    }
+    std::uint8_t count = 0U;
+    std::size_t cursor = pos + 1U;
+    while (cursor < closePos)
+    {
+        const std::size_t q0 = json.find('"', cursor);
+        if (q0 == std::string_view::npos || q0 >= closePos)
+        {
+            break;
+        }
+        const std::size_t q1 = json.find('"', q0 + 1U);
+        if (q1 == std::string_view::npos || q1 > closePos)
+        {
+            break;
+        }
+        if (q1 > q0 + 1U && count < 255U)
+        {
+            ++count;
+        }
+        cursor = q1 + 1U;
+    }
+    outTokenCount = count;
+    return true;
+}
+
 } // namespace
 
 bool GbxImageLoader::ExtractJsonU64(std::string_view json, std::string_view key,
@@ -109,11 +171,20 @@ GbxImageLoader::ParseManifestJson(std::string_view jsonText) noexcept
     {
         manifest.psramQuotaBytes = static_cast<std::uint32_t>(value);
     }
-    if (ExtractJsonU64(jsonText, "\"stack_bytes\"", value))
+    if (ExtractJsonU64(jsonText, "\"main_thread_stack_bytes\"", value) ||
+        ExtractJsonU64(jsonText, "\"stack_bytes\"", value))
     {
         manifest.stackBytes = static_cast<std::uint32_t>(value);
     }
-    if (ExtractJsonU64(jsonText, "\"capabilities\"", value))
+    std::uint8_t capTokens = 0U;
+    if (ParseCapabilitiesArray(jsonText, capTokens))
+    {
+        manifest.capabilityTokenCount = capTokens;
+        manifest.capabilities = GBX_CAP_VFS_READ | GBX_CAP_VFS_WRITE |
+                                GBX_CAP_IPC_ENDPOINT_CONNECT | GBX_CAP_MEMORY_MAP_EXECUTABLE |
+                                ((capTokens > 0U) ? GBX_CAP_USER_SERVICE_MASK : GBX_CAP_NONE);
+    }
+    else if (ExtractJsonU64(jsonText, "\"capabilities\"", value))
     {
         manifest.capabilities = static_cast<GbxCapabilityMask>(value);
     }

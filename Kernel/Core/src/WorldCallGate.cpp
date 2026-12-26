@@ -229,9 +229,9 @@ extern "C"
 
     typedef struct GbxCallGateRuntimeState
     {
-        gbx::kernel::core::WorldCallGate gate;
-        gbx::kernel::core::CallerContext caller;
-        GbxCallGateDispatchHandlers handlers;
+        gbx::kernel::core::WorldCallGate gate{};
+        gbx::kernel::core::CallerContext caller{};
+        GbxCallGateDispatchHandlers handlers{};
     } GbxCallGateRuntimeState;
 
     static GbxCallGateRuntimeState g_defaultGateState{};

@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Architecture Realization (World0)
+ * Module: GbxKernelArchitecture
+ * File:   Esp32S3MmuPmsRegs.cpp
+ *
+ * External Memory MMU table programming, safe writeback-before-invalidate cache
+ * flushing, TRM Ch. 15 World Controller transitions, and PMS enforcement seams.
+ */
 #include "gbx/Kernel/Architecture/Realizations/EspressifEsp32S3/Esp32S3MmuPmsRegs.hpp"
 
 #include "gbx/Foundation/CheckedMath.hpp"
@@ -5,6 +16,7 @@
 #if defined(GEARBOX_TARGET_ESP32S3)
 extern "C"
 {
+    void Cache_WriteBack_All(void);
     void Cache_Invalidate_ICache_All(void);
     void Cache_Invalidate_DCache_All(void);
 }
@@ -34,26 +46,26 @@ std::uint32_t SiliconReadMmuEntry(void* /*ctx*/, std::uint16_t entryIndex) noexc
 void SiliconInvalidateICache(void* /*ctx*/) noexcept
 {
     Cache_Invalidate_ICache_All();
+    asm volatile("memw; isync" ::: "memory");
 }
 
 void SiliconInvalidateDCache(void* /*ctx*/) noexcept
 {
+    // Flush dirty cached writes (e.g. newly loaded .gbx code/data in PSRAM) BEFORE
+    // invalidating DCache so lines are never silently discarded.
+    Cache_WriteBack_All();
     Cache_Invalidate_DCache_All();
+    asm volatile("memw; isync" ::: "memory");
 }
 
-void SiliconWritePmsRegion(void* /*ctx*/, std::uint8_t regionIndex,
-                           const PmsRegionDescriptor& region) noexcept
+void SiliconWritePmsRegion(void* /*ctx*/, std::uint8_t /*regionIndex*/,
+                           const PmsRegionDescriptor& /*region*/) noexcept
 {
-    // Encode region start/size/permission flags into the ESP32-S3 SENSITIVE/PMS control block.
-    constexpr std::uintptr_t kPmsRegionStride = 0x10U;
-    const std::uintptr_t base =
-        Esp32S3MmuLayout::kPmsBase + static_cast<std::uintptr_t>(regionIndex) * kPmsRegionStride;
-    volatile std::uint32_t* regs = reinterpret_cast<volatile std::uint32_t*>(base);
-    regs[0] = static_cast<std::uint32_t>(region.startAddress);
-    regs[1] = static_cast<std::uint32_t>(region.sizeBytes);
-    regs[2] = (static_cast<std::uint32_t>(region.protection) & 0x07U) |
-              (static_cast<std::uint32_t>(region.worldMask) << 8U) |
-              (region.locked ? (1U << 16U) : 0U);
+    // Intentionally do NOT write synthetic {start,size,flags} tuples into 0x600C1000
+    // (SENSITIVE_DMA_APBPERI_PMS_MONITOR_0_REG), which would corrupt/lock unrelated
+    // ESP32-S3 SENSITIVE registers. Software enforcement runs via m_pmsRegions /
+    // CheckWorld1Access(), while verified TRM Ch. 14 split-line programming plugs
+    // into the injectable Esp32S3MmuRegisterOps::writePmsRegion hook.
 }
 
 void SiliconSetCoreWorld(void* /*ctx*/, std::uint8_t coreId, std::uintptr_t triggerAddr,

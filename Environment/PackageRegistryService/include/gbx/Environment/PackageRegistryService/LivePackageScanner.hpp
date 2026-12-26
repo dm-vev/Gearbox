@@ -1,3 +1,13 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Services (World1)
+ * Module: GbxEnvironment
+ * File:   LivePackageScanner.hpp
+ *
+ * Dynamic .gbx package discovery over /flash/apps and /sd/apps directories.
+ */
 #pragma once
 
 #include <cstddef>

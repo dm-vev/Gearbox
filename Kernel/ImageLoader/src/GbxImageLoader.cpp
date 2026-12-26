@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel Image Loader (World0)
+ * Module: GbxKernelImageLoader
+ * File:   GbxImageLoader.cpp
+ *
+ * Hardware-independent .gbx ELF32 loader with 64 KiB page-aligned multi-page
+ * segment mapping, RX/RW relocation application, entry rebasing, and O(1) teardown.
+ */
 #include "gbx/Kernel/ImageLoader/GbxImageLoader.hpp"
 
 #include <cstring>
@@ -21,6 +32,11 @@ GbxImageLoader::GbxImageLoader(const XipMmuBridge& mmuBridge,
 namespace
 {
 
+[[nodiscard]] std::size_t PagesForSegment(std::size_t sizeBytes, std::size_t pageBytes) noexcept
+{
+    return (sizeBytes == 0U) ? 0U : ((sizeBytes + (pageBytes - 1U)) / pageBytes);
+}
+
 [[nodiscard]] foundation::Status
 CopyRelocateSegment(std::uint8_t* dst, std::span<const std::uint8_t> elfPayload,
                     const ValidatedSegmentInfo& seg,
@@ -32,14 +48,46 @@ CopyRelocateSegment(std::uint8_t* dst, std::span<const std::uint8_t> elfPayload,
     {
         std::memset(dst + seg.fileSize, 0, seg.memorySize - seg.fileSize);
     }
-    const bool isExec = (seg.protection & GBX_MEM_PROT_EXECUTE) != 0U;
-    if (!isExec || relocations.empty())
+    for (const architecture::RelocationEntry& entry : relocations)
     {
-        return foundation::Status::ok();
+        if (entry.target_offset >= seg.memorySize)
+        {
+            continue;
+        }
+        const std::span<const architecture::RelocationEntry> one{&entry, 1U};
+        if (const auto st =
+                relocator.apply_relocation_batch(dst, seg.memorySize, loadBias, one, {});
+            !st.is_ok())
+        {
+            return st;
+        }
     }
-    const std::uintptr_t bias =
-        (loadBias != 0U) ? loadBias : static_cast<std::uintptr_t>(seg.virtualAddress);
-    return relocator.apply_relocation_batch(dst, seg.memorySize, bias, relocations, {});
+    return foundation::Status::ok();
+}
+
+[[nodiscard]] foundation::Status
+MapSegmentPages(const XipMmuBridge& bridge, GbxProcessId processId, std::uint64_t contentHash64,
+                std::uint16_t pageCursor, std::uint16_t firstPage, std::uintptr_t segVaddr,
+                std::size_t segPages, std::size_t pageBytes, GbxXipPlacement place,
+                GbxMemoryProtection prot, std::size_t& outSlotsMapped) noexcept
+{
+    for (std::size_t p = 0U; p < segPages; ++p)
+    {
+        const auto logicalPage = static_cast<std::uint16_t>(pageCursor + p);
+        const auto backingPage = static_cast<std::uint16_t>(firstPage + logicalPage);
+        if (bridge.mapSegment != nullptr)
+        {
+            const foundation::Status st =
+                bridge.mapSegment(bridge.context, processId, contentHash64, logicalPage,
+                                  backingPage, segVaddr + (p * pageBytes), pageBytes, place, prot);
+            if (!st.is_ok())
+            {
+                return st;
+            }
+        }
+        ++outSlotsMapped;
+    }
+    return foundation::Status::ok();
 }
 
 } // namespace
@@ -62,18 +110,27 @@ foundation::Status GbxImageLoader::MapSegments(
         (void)m_psramPool.ReleaseProcessArena(processId, true);
         return foundation::StatusCode::InternalError;
     }
+
+    const std::uintptr_t rawEntry = outInstance.entryVirtualAddress;
     std::uint8_t* segmentCursor = lease->basePointer;
     std::size_t remaining = lease->byteSize;
     std::uint16_t pageCursor = 0U;
-    std::uintptr_t loadBias = 0U;
 
     for (const ValidatedSegmentInfo& seg : segments)
     {
-        if (seg.memorySize > remaining)
+        const std::size_t segPages = PagesForSegment(seg.memorySize, kDefaultMmuPageBytes);
+        const std::size_t alignedSpan = segPages * kDefaultMmuPageBytes;
+        if (alignedSpan == 0U || alignedSpan > remaining)
         {
             TeardownProcess(processId);
             return foundation::StatusCode::OutOfMemory;
         }
+        const bool isExec = (seg.protection & GBX_MEM_PROT_EXECUTE) != 0U;
+        const std::uintptr_t segVaddr =
+            isExec ? (m_codeWindowBase +
+                      static_cast<std::uintptr_t>(pageCursor) * kDefaultMmuPageBytes)
+                   : reinterpret_cast<std::uintptr_t>(segmentCursor);
+        const std::uintptr_t loadBias = static_cast<std::uintptr_t>(seg.virtualAddress);
         if (const foundation::Status st = CopyRelocateSegment(segmentCursor, elfPayload, seg,
                                                               m_relocator, loadBias, relocations);
             !st.is_ok())
@@ -81,39 +138,35 @@ foundation::Status GbxImageLoader::MapSegments(
             TeardownProcess(processId);
             return st;
         }
-        const bool isExec = (seg.protection & GBX_MEM_PROT_EXECUTE) != 0U;
-        const std::uintptr_t segVaddr =
-            isExec ? (m_codeWindowBase +
-                      static_cast<std::uintptr_t>(pageCursor) * kDefaultMmuPageBytes)
-                   : reinterpret_cast<std::uintptr_t>(segmentCursor);
-        if (m_mmuBridge.mapSegment != nullptr)
+        const GbxXipPlacement place = isExec ? manifest.preferredXip : GBX_XIP_RAM;
+        if (const foundation::Status mapSt = MapSegmentPages(
+                m_mmuBridge, processId, contentHash64, pageCursor, lease->firstPage, segVaddr,
+                segPages, kDefaultMmuPageBytes, place, seg.protection, outInstance.mmuSlotsMapped);
+            !mapSt.is_ok())
         {
-            const GbxXipPlacement place = isExec ? manifest.preferredXip : GBX_XIP_RAM;
-            const foundation::Status mapSt =
-                m_mmuBridge.mapSegment(m_mmuBridge.context, processId, contentHash64, pageCursor,
-                                       static_cast<std::uint16_t>(lease->firstPage + pageCursor),
-                                       segVaddr, seg.memorySize, place, seg.protection);
-            if (!mapSt.is_ok())
-            {
-                TeardownProcess(processId);
-                return mapSt;
-            }
+            TeardownProcess(processId);
+            return mapSt;
         }
         if (isExec)
         {
             outInstance.codeVirtualBase = segVaddr;
             outInstance.codeBytes += seg.memorySize;
-            loadBias = seg.virtualAddress;
+            const std::uintptr_t segEnd =
+                static_cast<std::uintptr_t>(seg.virtualAddress) + seg.memorySize;
+            if (rawEntry >= seg.virtualAddress && rawEntry < segEnd)
+            {
+                outInstance.entryVirtualAddress =
+                    segVaddr + (rawEntry - static_cast<std::uintptr_t>(seg.virtualAddress));
+            }
         }
         else
         {
             outInstance.dataVirtualBase = segVaddr;
             outInstance.dataBytes += seg.memorySize;
         }
-        ++pageCursor;
-        ++outInstance.mmuSlotsMapped;
-        segmentCursor += seg.memorySize;
-        remaining -= seg.memorySize;
+        pageCursor = static_cast<std::uint16_t>(pageCursor + segPages);
+        segmentCursor += alignedSpan;
+        remaining -= alignedSpan;
     }
     if (m_mmuBridge.flushCaches != nullptr)
     {

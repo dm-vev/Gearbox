@@ -1,3 +1,13 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Services (World1)
+ * Module: GbxEnvironment
+ * File:   LivePackageScanner.cpp
+ *
+ * Dynamic .gbx scanner registering CRC-32 verified records into PackageRegistryIndex.
+ */
 #include "gbx/Environment/PackageRegistryService/LivePackageScanner.hpp"
 
 #include <array>
@@ -83,7 +93,7 @@ foundation::Expected<std::size_t> LivePackageScanner::ScanDirectory(
         return foundation::unexpected(foundation::Status{foundation::StatusCode::InvalidArgument});
     }
     std::array<ScannedFileEntry, kMaxEntriesPerDir> entries{};
-    const auto listed = fs.listDirectory(fs.context, rootDir, entries);
+    auto listed = fs.listDirectory(fs.context, rootDir, entries);
     if (!listed.has_value())
     {
         return listed;

@@ -1,3 +1,13 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Services (World1)
+ * Module: GbxEnvironment
+ * File:   LiveDaemonSupervisor.cpp
+ *
+ * Dependency-wave daemon startup, IPC heartbeat monitoring, and backoff restarts.
+ */
 #include "gbx/Environment/InitSupervisor/LiveDaemonSupervisor.hpp"
 
 namespace gbx::environment::init_supervisor

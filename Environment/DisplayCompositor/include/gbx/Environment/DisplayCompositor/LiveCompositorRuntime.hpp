@@ -1,3 +1,13 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Services (World1)
+ * Module: GbxEnvironment
+ * File:   LiveCompositorRuntime.hpp
+ *
+ * Live display compositor coordinator for timed notification banners and unread badges.
+ */
 #pragma once
 
 #include <cstdint>

@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel Memory Management (World0)
+ * Module: GbxKernelMemory
+ * File:   PsramPoolManager.cpp
+ *
+ * Contiguous 64 KiB page allocator over the 8 MiB external PSRAM window binding
+ * isolated per-process AppPsramArena instances with LRU victim selection.
+ */
 #include "gbx/Kernel/MemoryManagement/PsramPoolManager.hpp"
 
 namespace gbx::kernel::memory

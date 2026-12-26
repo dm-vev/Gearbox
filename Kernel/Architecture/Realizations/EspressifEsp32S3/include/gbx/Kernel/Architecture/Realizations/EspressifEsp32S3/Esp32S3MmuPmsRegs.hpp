@@ -54,11 +54,11 @@ struct Esp32S3MmuLayout
     static constexpr std::uint32_t kHwMmuTargetPsramBit = (1U << 15U);
     static constexpr std::uint32_t kHwMmuSensitiveBit = (1U << 16U);
 
-    // World Controller offsets per core (Core 0 at +0x000, Core 1 at +0x400).
+    // Verified ESP32-S3 TRM Ch. 15 World Controller register offsets (Core 1 at +0x400).
     static constexpr std::uintptr_t kWclCoreStride = 0x400U;
-    static constexpr std::uintptr_t kWclTriggerAddrOffset = 0x004U;
-    static constexpr std::uintptr_t kWclWorldPrepareOffset = 0x008U;
-    static constexpr std::uintptr_t kWclWorldUpdateOffset = 0x00CU;
+    static constexpr std::uintptr_t kWclTriggerAddrOffset = 0x140U;
+    static constexpr std::uintptr_t kWclWorldPrepareOffset = 0x144U;
+    static constexpr std::uintptr_t kWclWorldUpdateOffset = 0x148U;
     static constexpr std::uint32_t kWorld0Mask = 0x01U;
     static constexpr std::uint32_t kWorld1Mask = 0x02U;
 

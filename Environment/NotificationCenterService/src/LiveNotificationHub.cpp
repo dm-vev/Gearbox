@@ -1,3 +1,13 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Services (World1)
+ * Module: GbxEnvironment
+ * File:   LiveNotificationHub.cpp
+ *
+ * Connects NotificationRouter verdicts to compositor banners, unread counters, and audio.
+ */
 #include "gbx/Environment/NotificationCenterService/LiveNotificationHub.hpp"
 
 namespace gbx::environment::notification_center_service

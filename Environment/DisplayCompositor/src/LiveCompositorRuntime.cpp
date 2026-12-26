@@ -1,3 +1,13 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Services (World1)
+ * Module: GbxEnvironment
+ * File:   LiveCompositorRuntime.cpp
+ *
+ * Marks minimal dirty spans for notification banners and unread counter updates.
+ */
 #include "gbx/Environment/DisplayCompositor/LiveCompositorRuntime.hpp"
 
 namespace gbx::environment::display_compositor

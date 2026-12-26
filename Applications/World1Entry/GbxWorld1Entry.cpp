@@ -1,3 +1,13 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — World1 Applications
+ * Module: World1Entry
+ * File:   GbxWorld1Entry.cpp
+ *
+ * Standalone World1 .gbx entrypoint invoking frozen V1 syscall ABI without Kernel includes.
+ */
 #include <cstddef>
 #include <cstdint>
 
