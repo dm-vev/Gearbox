@@ -96,12 +96,35 @@ enum class ActiveAppId : std::uint8_t
 using SystemActionFn = void (*)(void* ctx, SystemAction action) noexcept;
 using ActiveDestroyFn = void (*)(void* storage) noexcept;
 
+struct ShellPowerTelemetry
+{
+    std::uint16_t batteryMv{3980U};
+    std::uint16_t cpuFreqMhz{240U};
+    std::uint16_t estimatedDrawMa{42U};
+    std::uint16_t remainingHoursTenths{360U};
+    std::uint8_t powerTier{0U};
+    std::uint8_t backlightPercent{65U};
+    std::uint8_t loraMode{2U};
+    bool gpsSleeping{true};
+    [[nodiscard]] bool operator==(const ShellPowerTelemetry&) const noexcept = default;
+};
+
 // Portable zero-heap 320x240 RGB565 desktop shell for Gearbox6 OS.
 // Uses a single static aligned storage buffer for the active application view model
 // so total footprint remains within 84 KiB on both Host and ESP32-S3 targets.
 class DesktopShell
 {
 public:
+    using UiThemeMode = api::user_interface::UiThemeMode;
+    using ThemePalette = api::user_interface::ThemePalette;
+    using StatusBarState = api::user_interface::StatusBarState;
+    using UiBuilder = api::user_interface::tree::UiBuilder;
+    using NodeId = api::user_interface::tree::NodeId;
+    using E72ThemeId = api::graphics::e72::E72ThemeId;
+    using Locale = launcher::Locale;
+    using ProfileId = profiles::ProfileId;
+    using ProfileModel = profiles::ProfileSwitcherModel;
+
     static constexpr std::uint16_t kDisplayWidth = 320U;
     static constexpr std::uint16_t kDisplayHeight = 240U;
     static constexpr std::size_t kFramebufferPixels =
@@ -112,7 +135,6 @@ public:
 
     DesktopShell() noexcept;
     ~DesktopShell() noexcept;
-
     DesktopShell(const DesktopShell&) = delete;
     DesktopShell& operator=(const DesktopShell&) = delete;
     DesktopShell(DesktopShell&&) = delete;
@@ -134,61 +156,70 @@ public:
     void HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
     void Tick(std::uint64_t nowMs) noexcept;
     void Render(std::span<std::uint16_t> framebuffer320x240) noexcept;
-
     void OpenApp(ActiveAppId appId, std::uint64_t nowMs = 0ULL) noexcept;
     void OpenCatalogApp(std::string_view appId, std::uint64_t nowMs) noexcept;
     void ReturnHome() noexcept;
 
-    void SetThemeMode(api::user_interface::UiThemeMode mode) noexcept
+    void MarkDirty() noexcept { m_dirty = true; }
+    [[nodiscard]] bool NeedsContinuousTick() const noexcept;
+    [[nodiscard]] bool NeedsRender(std::uint64_t nowMs) const noexcept;
+    [[nodiscard]] bool NeedsGpsFix() const noexcept;
+    void SetPowerTelemetry(const ShellPowerTelemetry& telemetry) noexcept;
+    [[nodiscard]] const ShellPowerTelemetry& PowerTelemetry() const noexcept
     {
-        m_theme = api::user_interface::ThemePalette::ForMode(mode);
-        m_e72Theme = (mode == api::user_interface::UiThemeMode::DaylightHighContrast)
-                         ? api::graphics::e72::E72ThemeId::SilverWhite
-                         : api::graphics::e72::E72ThemeId::ZodiumGraphite;
+        return m_powerTelemetry;
+    }
+    [[nodiscard]] std::uint8_t BatteryPercent() const noexcept { return m_batteryPercent; }
+    [[nodiscard]] bool IsCharging() const noexcept { return m_charging; }
+
+    void SetThemeMode(UiThemeMode mode) noexcept
+    {
+        m_theme = ThemePalette::ForMode(mode);
+        m_e72Theme = (mode == UiThemeMode::DaylightHighContrast) ? E72ThemeId::SilverWhite
+                                                                 : E72ThemeId::ZodiumGraphite;
+        m_dirty = true;
     }
     void ToggleTheme() noexcept
     {
-        SetThemeMode(m_theme.m_mode == api::user_interface::UiThemeMode::ObsidianNight
-                         ? api::user_interface::UiThemeMode::DaylightHighContrast
-                         : api::user_interface::UiThemeMode::ObsidianNight);
+        SetThemeMode(m_theme.m_mode == UiThemeMode::ObsidianNight
+                         ? UiThemeMode::DaylightHighContrast
+                         : UiThemeMode::ObsidianNight);
     }
-    void SetLocale(launcher::Locale locale) noexcept
+    void SetLocale(Locale locale) noexcept
     {
         m_launcher.SetLocale(locale);
+        m_dirty = true;
         SyncStatusBar(m_lastNowMs);
     }
-    void ToggleLocale() noexcept
-    {
-        SetLocale(IsRussian() ? launcher::Locale::English : launcher::Locale::Russian);
-    }
+    void ToggleLocale() noexcept { SetLocale(IsRussian() ? Locale::English : Locale::Russian); }
     void SetBatteryState(std::uint8_t percent, bool charging) noexcept
     {
         m_batteryPercent = (percent <= 100U) ? percent : 100U;
         m_charging = charging;
+        m_dirty = true;
         SyncStatusBar(m_lastNowMs);
     }
-
-    void SetE72Theme(api::graphics::e72::E72ThemeId id) noexcept
+    void SetE72Theme(E72ThemeId id) noexcept
     {
         m_e72Theme = id;
-        m_theme = api::user_interface::ThemePalette::ForMode(
-            id == api::graphics::e72::E72ThemeId::SilverWhite
-                ? api::user_interface::UiThemeMode::DaylightHighContrast
-                : api::user_interface::UiThemeMode::ObsidianNight);
+        m_theme =
+            ThemePalette::ForMode(id == E72ThemeId::SilverWhite ? UiThemeMode::DaylightHighContrast
+                                                                : UiThemeMode::ObsidianNight);
+        m_dirty = true;
     }
     void CycleE72Theme() noexcept
     {
-        const auto next = static_cast<std::uint8_t>(m_e72Theme) + 1U;
-        SetE72Theme(static_cast<api::graphics::e72::E72ThemeId>(next % 3U));
+        SetE72Theme(static_cast<E72ThemeId>((static_cast<std::uint8_t>(m_e72Theme) + 1U) % 3U));
     }
-    [[nodiscard]] api::graphics::e72::E72ThemeId E72Theme() const noexcept { return m_e72Theme; }
+    [[nodiscard]] E72ThemeId E72Theme() const noexcept { return m_e72Theme; }
     [[nodiscard]] e72_ui::E72HomeMode HomeMode() const noexcept { return m_homeMode; }
     void SetHomeMode(e72_ui::E72HomeMode mode, std::uint64_t nowMs = 0ULL) noexcept;
     [[nodiscard]] e72_ui::E72MenuStyle MenuStyle() const noexcept { return m_menuStyle; }
     void ToggleMenuStyle() noexcept
     {
-        m_menuStyle = (m_menuStyle == e72_ui::E72MenuStyle::Grid) ? e72_ui::E72MenuStyle::List
-                                                                  : e72_ui::E72MenuStyle::Grid;
+        using S = e72_ui::E72MenuStyle;
+        m_menuStyle = (m_menuStyle == S::Grid) ? S::List : S::Grid;
+        m_dirty = true;
     }
     [[nodiscard]] e72_ui::E72FolderId ActiveFolder() const noexcept { return m_activeFolder; }
     void OpenMainMenu(std::uint64_t nowMs = 0ULL) noexcept;
@@ -199,33 +230,15 @@ public:
     [[nodiscard]] MenuModalKind ActiveModal() const noexcept { return m_modalKind; }
     [[nodiscard]] std::size_t HomeSelection() const noexcept { return m_homeCursor; }
     [[nodiscard]] ActiveAppId CurrentApp() const noexcept { return m_activeApp; }
-    [[nodiscard]] api::user_interface::UiThemeMode ThemeMode() const noexcept
-    {
-        return m_theme.m_mode;
-    }
-    [[nodiscard]] launcher::Locale CurrentLocale() const noexcept
-    {
-        return m_launcher.CurrentLocale();
-    }
-    [[nodiscard]] profiles::ProfileId ActiveProfile() const noexcept
-    {
-        return m_profiles.ActiveProfile();
-    }
+    [[nodiscard]] UiThemeMode ThemeMode() const noexcept { return m_theme.m_mode; }
+    [[nodiscard]] Locale CurrentLocale() const noexcept { return m_launcher.CurrentLocale(); }
+    [[nodiscard]] ProfileId ActiveProfile() const noexcept { return m_profiles.ActiveProfile(); }
     [[nodiscard]] const launcher::LauncherModel& Launcher() const noexcept { return m_launcher; }
     [[nodiscard]] launcher::LauncherModel& MutableLauncher() noexcept { return m_launcher; }
-    [[nodiscard]] const profiles::ProfileSwitcherModel& Profiles() const noexcept
-    {
-        return m_profiles;
-    }
-    [[nodiscard]] profiles::ProfileSwitcherModel& MutableProfiles() noexcept { return m_profiles; }
-    [[nodiscard]] const api::user_interface::ThemePalette& Theme() const noexcept
-    {
-        return m_theme;
-    }
-    [[nodiscard]] const api::user_interface::StatusBarState& StatusBar() const noexcept
-    {
-        return m_statusBar;
-    }
+    [[nodiscard]] const ProfileModel& Profiles() const noexcept { return m_profiles; }
+    [[nodiscard]] ProfileModel& MutableProfiles() noexcept { return m_profiles; }
+    [[nodiscard]] const ThemePalette& Theme() const noexcept { return m_theme; }
+    [[nodiscard]] const StatusBarState& StatusBar() const noexcept { return m_statusBar; }
     [[nodiscard]] std::uint64_t LastNowMs() const noexcept { return m_lastNowMs; }
     [[nodiscard]] std::uint32_t FrameCounter() const noexcept { return m_frameCounter; }
     [[nodiscard]] std::size_t ActiveCursor() const noexcept { return m_activeCursor; }
@@ -241,14 +254,12 @@ public:
 
     template <typename StateT> [[nodiscard]] StateT* ActiveStateAs() noexcept
     {
-        return (m_activeStorageUsed != nullptr) ? reinterpret_cast<StateT*>(m_activeStorage.data())
-                                                : nullptr;
+        return m_activeStorageUsed ? reinterpret_cast<StateT*>(m_activeStorage.data()) : nullptr;
     }
     template <typename StateT> [[nodiscard]] const StateT* ActiveStateAs() const noexcept
     {
-        return (m_activeStorageUsed != nullptr)
-                   ? reinterpret_cast<const StateT*>(m_activeStorage.data())
-                   : nullptr;
+        return m_activeStorageUsed ? reinterpret_cast<const StateT*>(m_activeStorage.data())
+                                   : nullptr;
     }
     template <typename StateT> StateT* EmplaceActiveState() noexcept
     {
@@ -268,26 +279,18 @@ public:
         }
     }
 
-    [[nodiscard]] bool IsRussian() const noexcept
-    {
-        return m_launcher.CurrentLocale() == launcher::Locale::Russian;
-    }
+    [[nodiscard]] bool IsRussian() const noexcept { return CurrentLocale() == Locale::Russian; }
     [[nodiscard]] std::string_view Tr(std::string_view en, std::string_view ru) const noexcept
     {
         return IsRussian() ? ru : en;
     }
     [[nodiscard]] std::string_view ActiveTitle() const noexcept;
     void SyncStatusBar(std::uint64_t nowMs) noexcept;
-    void BuildHomeNodes(api::user_interface::tree::UiBuilder& b,
-                        api::user_interface::tree::NodeId body) const noexcept;
-    void BuildMainMenuNodes(api::user_interface::tree::UiBuilder& b,
-                            api::user_interface::tree::NodeId body) const noexcept;
-    void BuildTaskSwitcherNodes(api::user_interface::tree::UiBuilder& b,
-                                api::user_interface::tree::NodeId screen) const noexcept;
-    void BuildModalNodes(api::user_interface::tree::UiBuilder& b,
-                         api::user_interface::tree::NodeId screen) const noexcept;
-    void BuildSearchNodes(api::user_interface::tree::UiBuilder& b,
-                          api::user_interface::tree::NodeId body) const noexcept;
+    void BuildHomeNodes(UiBuilder& b, NodeId body) const noexcept;
+    void BuildMainMenuNodes(UiBuilder& b, NodeId body) const noexcept;
+    void BuildTaskSwitcherNodes(UiBuilder& b, NodeId screen) const noexcept;
+    void BuildModalNodes(UiBuilder& b, NodeId screen) const noexcept;
+    void BuildSearchNodes(UiBuilder& b, NodeId body) const noexcept;
 
 private:
     void HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
@@ -297,14 +300,13 @@ private:
     void HandleSearchInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
     void RecordRecentApp(ActiveAppId appId) noexcept;
     void ActivateMenuSlot(std::size_t index, std::uint64_t nowMs) noexcept;
-    void BuildStandbyNodes(api::user_interface::tree::UiBuilder& b,
-                           api::user_interface::tree::NodeId body, e72_ui::E72HomeMode mode,
+    void BuildStandbyNodes(UiBuilder& b, NodeId body, e72_ui::E72HomeMode mode,
                            std::int32_t offsetX) const noexcept;
 
     launcher::LauncherModel m_launcher{};
-    profiles::ProfileSwitcherModel m_profiles{};
-    api::user_interface::ThemePalette m_theme{};
-    api::user_interface::StatusBarState m_statusBar{};
+    ProfileModel m_profiles{};
+    ThemePalette m_theme{};
+    StatusBarState m_statusBar{};
     foundation::StaticString<kMaxSearchQueryBytes> m_searchQuery{};
     std::size_t m_searchCursor{0U};
     std::size_t m_homeCursor{4U};
@@ -312,7 +314,7 @@ private:
     std::size_t m_taskCursor{0U};
     std::size_t m_modalCursor{0U};
     e72_ui::E72Animator m_animator{};
-    api::graphics::e72::E72ThemeId m_e72Theme{api::graphics::e72::E72ThemeId::ZodiumGraphite};
+    E72ThemeId m_e72Theme{E72ThemeId::ZodiumGraphite};
     e72_ui::E72HomeMode m_homeMode{e72_ui::E72HomeMode::Business};
     e72_ui::E72MenuStyle m_menuStyle{e72_ui::E72MenuStyle::Grid};
     e72_ui::E72FolderId m_activeFolder{e72_ui::E72FolderId::Root};
@@ -326,10 +328,14 @@ private:
     bool m_activeDetailOpen{false};
     std::uint8_t m_batteryPercent{82U};
     bool m_charging{false};
+    bool m_dirty{true};
     ShellViewMode m_viewMode{ShellViewMode::HomeGrid};
     ActiveAppId m_activeApp{ActiveAppId::None};
+    ShellPowerTelemetry m_powerTelemetry{};
     std::uint64_t m_lastNowMs{0ULL};
     std::uint64_t m_lastTickMs{0ULL};
+    std::uint64_t m_lastRenderedMinute{UINT64_MAX};
+    std::uint64_t m_lastRealtimeRenderMs{0ULL};
     std::uint32_t m_frameCounter{0U};
     SystemActionFn m_systemActionFn{nullptr};
     void* m_systemActionCtx{nullptr};

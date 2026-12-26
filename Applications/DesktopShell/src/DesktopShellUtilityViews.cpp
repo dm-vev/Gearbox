@@ -105,7 +105,7 @@ void BuildControlPanelTab(const DesktopShell& shell, UiBuilder& b, NodeId body) 
     }
 }
 
-void BuildTelemetryTab(UiBuilder& b, NodeId body) noexcept
+void BuildTelemetryTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const NodeId panel = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
     auto& pn = b.Tree().Node(panel);
@@ -130,9 +130,38 @@ void BuildTelemetryTab(UiBuilder& b, NodeId body) noexcept
         prn.i1 = 80;
         b.SetTexts(psram, "World1 PSRAM", "1.8 / 8.0 MB");
     }
-    AddInfoRow(b, panel, "CPU", "ESP32-S3 · 240 MHz");
-    AddInfoRow(b, panel, "Battery", "3.98 V · 78%");
-    AddInfoRow(b, panel, "SX1262 Temp", "31 °C");
+    const auto& t = shell.PowerTelemetry();
+    auto& sc = SharedScratch();
+    std::array<char, 40U> buf{};
+    static constexpr std::array<std::string_view, 5U> kTiers{"Act", "Idle", "Dim", "Slp", "Deep"};
+    foundation::BufferWriter w0{buf};
+    w0.write("ESP32-S3 · ")
+        .write_u64(t.cpuFreqMhz)
+        .write(" MHz (")
+        .write(kTiers[std::min<std::size_t>(t.powerTier, 4U)])
+        .write(")");
+    static_cast<void>(sc.labels[0].assign(w0.view()));
+    foundation::BufferWriter w1{buf};
+    const std::uint32_t centi = (t.batteryMv % 1000U) / 10U;
+    w1.write_u64(t.batteryMv / 1000U)
+        .write(centi < 10U ? ".0" : ".")
+        .write_u64(centi)
+        .write(" V · ")
+        .write_u64(shell.BatteryPercent())
+        .write("% (~")
+        .write_u64(t.remainingHoursTenths / 10U)
+        .write("h)");
+    static_cast<void>(sc.labels[1].assign(w1.view()));
+    foundation::BufferWriter w2{buf};
+    w2.write_u64(t.estimatedDrawMa)
+        .write(" mA · BL ")
+        .write_u64(t.backlightPercent)
+        .write("% · GPS ")
+        .write(t.gpsSleeping ? "Off" : "On");
+    static_cast<void>(sc.labels[2].assign(w2.view()));
+    AddInfoRow(b, panel, "CPU", sc.labels[0].view());
+    AddInfoRow(b, panel, "Battery", sc.labels[1].view());
+    AddInfoRow(b, panel, "Power", sc.labels[2].view());
 }
 
 void BuildBootControlTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
@@ -225,116 +254,91 @@ void BuildProfilesNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) no
     const std::uint8_t tab = static_cast<std::uint8_t>(shell.ActiveSubTab() % 4U);
     AddTabStrip(b, body, {"Profiles", "Control", "System", "Boot"}, tab);
     (tab == 1U)   ? BuildControlPanelTab(shell, b, body)
-    : (tab == 2U) ? BuildTelemetryTab(b, body)
+    : (tab == 2U) ? BuildTelemetryTab(shell, b, body)
     : (tab == 3U) ? BuildBootControlTab(shell, b, body)
                   : BuildProfilesListTab(shell, b, body);
 }
 
 void InitUtilityView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) noexcept
 {
-    if (appId == ActiveAppId::PocketPim)
+    switch (appId)
     {
-        InitPimView(shell, nowMs);
-    }
-    else if (appId == ActiveAppId::BookReader)
-    {
-        InitBooksView(shell, nowMs);
-    }
-    else if (appId == ActiveAppId::SecurityVault)
-    {
-        InitVaultView(shell, nowMs);
-    }
-    else if (appId == ActiveAppId::OfflineMaps)
-    {
-        InitMapsView(shell, nowMs);
-    }
-    else if (appId == ActiveAppId::MediaPlayer)
-    {
-        InitMediaView(shell, nowMs);
-    }
-    else if (appId == ActiveAppId::Calculator || appId == ActiveAppId::Clock)
-    {
-        InitCalcClockView(shell, appId, nowMs);
+    case ActiveAppId::PocketPim:
+        return InitPimView(shell, nowMs);
+    case ActiveAppId::BookReader:
+        return InitBooksView(shell, nowMs);
+    case ActiveAppId::SecurityVault:
+        return InitVaultView(shell, nowMs);
+    case ActiveAppId::OfflineMaps:
+        return InitMapsView(shell, nowMs);
+    case ActiveAppId::MediaPlayer:
+        return InitMediaView(shell, nowMs);
+    case ActiveAppId::Calculator:
+    case ActiveAppId::Clock:
+        return InitCalcClockView(shell, appId, nowMs);
+    default:
+        return;
     }
 }
 
 void HandleUtilityInput(DesktopShell& shell, const ShellInputEvent& ev,
                         std::uint64_t nowMs) noexcept
 {
-    const ActiveAppId app = shell.CurrentApp();
-    if (app == ActiveAppId::PocketPim)
+    switch (shell.CurrentApp())
     {
-        HandlePimInput(shell, ev, nowMs);
-    }
-    else if (app == ActiveAppId::BookReader)
-    {
-        HandleBooksInput(shell, ev, nowMs);
-    }
-    else if (app == ActiveAppId::SecurityVault)
-    {
-        HandleVaultInput(shell, ev, nowMs);
-    }
-    else if (app == ActiveAppId::OfflineMaps)
-    {
-        HandleMapsInput(shell, ev, nowMs);
-    }
-    else if (app == ActiveAppId::MediaPlayer)
-    {
-        HandleMediaInput(shell, ev, nowMs);
-    }
-    else if (app == ActiveAppId::Calculator || app == ActiveAppId::Clock)
-    {
-        HandleCalcClockInput(shell, ev, nowMs);
-    }
-    else
-    {
-        StepCursor(shell, ev.key, 4U);
+    case ActiveAppId::PocketPim:
+        return HandlePimInput(shell, ev, nowMs);
+    case ActiveAppId::BookReader:
+        return HandleBooksInput(shell, ev, nowMs);
+    case ActiveAppId::SecurityVault:
+        return HandleVaultInput(shell, ev, nowMs);
+    case ActiveAppId::OfflineMaps:
+        return HandleMapsInput(shell, ev, nowMs);
+    case ActiveAppId::MediaPlayer:
+        return HandleMediaInput(shell, ev, nowMs);
+    case ActiveAppId::Calculator:
+    case ActiveAppId::Clock:
+        return HandleCalcClockInput(shell, ev, nowMs);
+    default:
+        return StepCursor(shell, ev.key, 4U);
     }
 }
 
 void TickUtilityView(DesktopShell& shell, std::uint64_t nowMs) noexcept
 {
-    const ActiveAppId app = shell.CurrentApp();
-    if (app == ActiveAppId::MediaPlayer)
+    switch (shell.CurrentApp())
     {
-        TickMediaView(shell, nowMs);
-    }
-    else if (app == ActiveAppId::SecurityVault)
-    {
-        TickVaultView(shell, nowMs);
-    }
-    else if (app == ActiveAppId::Calculator || app == ActiveAppId::Clock)
-    {
-        TickCalcClockView(shell, nowMs);
+    case ActiveAppId::MediaPlayer:
+        return TickMediaView(shell, nowMs);
+    case ActiveAppId::SecurityVault:
+        return TickVaultView(shell, nowMs);
+    case ActiveAppId::Calculator:
+    case ActiveAppId::Clock:
+        return TickCalcClockView(shell, nowMs);
+    default:
+        return;
     }
 }
 
 void BuildUtilityViewNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
-    const ActiveAppId app = shell.CurrentApp();
-    if (app == ActiveAppId::PocketPim)
+    switch (shell.CurrentApp())
     {
-        BuildPimNodes(shell, b, body);
-    }
-    else if (app == ActiveAppId::BookReader)
-    {
-        BuildBooksNodes(shell, b, body);
-    }
-    else if (app == ActiveAppId::SecurityVault)
-    {
-        BuildVaultNodes(shell, b, body);
-    }
-    else if (app == ActiveAppId::OfflineMaps)
-    {
-        BuildMapsNodes(shell, b, body);
-    }
-    else if (app == ActiveAppId::MediaPlayer)
-    {
-        BuildMediaNodes(shell, b, body);
-    }
-    else if (app == ActiveAppId::Calculator || app == ActiveAppId::Clock)
-    {
-        BuildCalcClockNodes(shell, b, body);
+    case ActiveAppId::PocketPim:
+        return BuildPimNodes(shell, b, body);
+    case ActiveAppId::BookReader:
+        return BuildBooksNodes(shell, b, body);
+    case ActiveAppId::SecurityVault:
+        return BuildVaultNodes(shell, b, body);
+    case ActiveAppId::OfflineMaps:
+        return BuildMapsNodes(shell, b, body);
+    case ActiveAppId::MediaPlayer:
+        return BuildMediaNodes(shell, b, body);
+    case ActiveAppId::Calculator:
+    case ActiveAppId::Clock:
+        return BuildCalcClockNodes(shell, b, body);
+    default:
+        return;
     }
 }
 

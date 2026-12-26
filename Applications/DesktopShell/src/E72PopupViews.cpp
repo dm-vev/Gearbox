@@ -8,7 +8,6 @@ namespace gbx::apps::desktop_shell
 namespace
 {
 
-using api::graphics::e72::E72ThemeId;
 using api::user_interface::tree::NodeId;
 using api::user_interface::tree::UiBuilder;
 using api::user_interface::tree::UiNodeKind;

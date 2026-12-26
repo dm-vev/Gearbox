@@ -14,6 +14,7 @@ enum class Sx1262Opcode : std::uint8_t
 {
     ClearIrqStatus = 0x02U,
     SetDioIrqParams = 0x08U,
+    WriteRegister = 0x0DU,
     WriteBuffer = 0x0EU,
     GetIrqStatus = 0x12U,
     GetRxBufferStatus = 0x13U,
@@ -24,12 +25,17 @@ enum class Sx1262Opcode : std::uint8_t
     SetTx = 0x83U,
     SetSleep = 0x84U,
     SetRfFrequency = 0x86U,
+    SetCadParams = 0x88U,
     SetPacketType = 0x8AU,
     SetModulationParams = 0x8BU,
     SetPacketParams = 0x8CU,
     SetTxParams = 0x8EU,
     SetBufferBaseAddress = 0x8FU,
+    SetFallbackMode = 0x93U,
+    SetRxDutyCycle = 0x94U,
     SetPaConfig = 0x95U,
+    SetRegulatorMode = 0x96U,
+    SetCad = 0xC5U,
 };
 
 enum class Sx1262RadioState : std::uint8_t
@@ -204,6 +210,18 @@ public:
     [[nodiscard]] foundation::Expected<Sx1262PacketStatus> GetPacketStatus() noexcept;
     [[nodiscard]] foundation::Status SetTx(std::uint32_t timeoutSteps) noexcept;
     [[nodiscard]] foundation::Status SetRx(std::uint32_t timeoutSteps) noexcept;
+    [[nodiscard]] foundation::Status SetRegulatorMode(bool useDcDc) noexcept;
+    [[nodiscard]] foundation::Status SetRxDutyCycle(std::uint32_t rxSteps,
+                                                    std::uint32_t sleepSteps) noexcept;
+    [[nodiscard]] foundation::Status SetCadParams(std::uint8_t symbolNum, std::uint8_t detPeak,
+                                                  std::uint8_t detMin, std::uint8_t exitMode,
+                                                  std::uint32_t timeoutSteps) noexcept;
+    [[nodiscard]] foundation::Status SetCad() noexcept;
+    [[nodiscard]] foundation::Status SetRxGain(bool boosted) noexcept;
+    [[nodiscard]] foundation::Status SetFallbackMode(std::uint8_t mode) noexcept;
+    [[nodiscard]] foundation::Status SetTxPowerAdaptive(std::int8_t lastPeerSnrQdb,
+                                                        std::int8_t maxAllowedDbm,
+                                                        Sx1262RampTime rampTime) noexcept;
 
 private:
     [[nodiscard]] foundation::Status WaitWhileBusy() noexcept;

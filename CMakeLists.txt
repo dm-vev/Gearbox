@@ -163,6 +163,7 @@ target_link_libraries(GbxHardwareControllers PUBLIC GbxHardwareAbstract)
 add_library(GbxHardwareRealizations STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3CryptoAccel.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Sx1262Driver.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Sx1262Power.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiAdapter.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiTable.cpp"
 )
@@ -573,6 +574,7 @@ add_library(GbxEnvironment STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/InitSupervisor/src/InitSupervisorLoop.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/NotificationCenterService/src/NotificationRouter.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/PackageRegistryService/src/PackageRegistryIndex.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/PowerProfileService/src/PowerGovernor.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/PowerProfileService/src/PowerProfileManager.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/SettingsBrokerService/src/SettingsStore.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/StorageMountService/src/StorageMountBroker.cpp"
@@ -882,6 +884,27 @@ if(GEARBOX_TARGET STREQUAL "host")
   target_link_libraries(TestDesktopShell PRIVATE GbxApplications GbxHostSystemRuntime)
   add_test(NAME TestDesktopShell COMMAND TestDesktopShell)
 
+  add_executable(TestPowerAutonomy
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestPowerAutonomy.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PowerControlEsp32S3.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/BatteryAdcEsp32S3.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PeripheralPowerEsp32S3.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/InputTDeck.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/HardwareBringup.cpp"
+  )
+  target_include_directories(TestPowerAutonomy PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/include"
+  )
+  target_link_libraries(TestPowerAutonomy PRIVATE
+    GbxBootloader
+    GbxHardwareRealizations
+    GbxEnvironment
+    GbxApplications
+    GbxHostSystemRuntime
+  )
+  add_test(NAME TestPowerAutonomy COMMAND TestPowerAutonomy)
+
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_FOUND)
     add_test(NAME TestCompanionBridgeE2E
@@ -893,6 +916,9 @@ if(GEARBOX_TARGET STREQUAL "host")
 elseif(GEARBOX_TARGET STREQUAL "esp32s3")
   add_library(GbxBootloaderEsp32S3Drivers STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/HardwareBringup.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PowerControlEsp32S3.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/BatteryAdcEsp32S3.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PeripheralPowerEsp32S3.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringup.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/FlashStorage.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789.cpp"
@@ -957,6 +983,7 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckPlusMain.cpp"
     "esp32s3_kernel.ld"
     GbxApplications
+    GbxEnvironment
     GbxHardwareRealizations)
 
   add_executable(gbx_sample_app.gbx

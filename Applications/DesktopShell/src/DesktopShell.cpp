@@ -15,14 +15,9 @@ namespace
 {
 
 using api::graphics::Rgb565Canvas;
-using api::user_interface::ThemePalette;
-using api::user_interface::tree::NodeId;
-using api::user_interface::tree::UiBuilder;
-using api::user_interface::tree::UiLayoutEngine;
-using api::user_interface::tree::UiNodeKind;
-using api::user_interface::tree::UiRenderPipeline;
-using api::user_interface::tree::UiSizeMode;
-using api::user_interface::tree::UiTree;
+using namespace api::user_interface::tree;
+
+static_assert(sizeof(ShellPowerTelemetry) == 12U, "ShellPowerTelemetry must be exact 12 bytes");
 
 // Static .bss scene graph buffer (zero MCU stack bloat, zero heap).
 UiTree g_uiTree{};
@@ -100,29 +95,19 @@ std::string_view DesktopShell::ActiveTitle() const noexcept
     {
         return Tr("LoRa Mesh", "LoRa Mesh");
     }
-    if (m_activeApp == ActiveAppId::Calculator)
-    {
-        return Tr("Calculator", "Калькулятор");
-    }
-    if (m_activeApp == ActiveAppId::Clock)
-    {
-        return Tr("Clock", "Часы");
-    }
-    for (const auto& entry : views::kApps)
-    {
-        if (entry.app == m_activeApp && entry.subTab == m_activeSubTab)
-        {
-            return IsRussian() ? entry.ru : entry.en;
-        }
-    }
+    std::string_view fallback = Tr("App", "Прилож.");
     for (const auto& entry : views::kApps)
     {
         if (entry.app == m_activeApp)
         {
-            return IsRussian() ? entry.ru : entry.en;
+            if (entry.subTab == m_activeSubTab)
+            {
+                return IsRussian() ? entry.ru : entry.en;
+            }
+            fallback = IsRussian() ? entry.ru : entry.en;
         }
     }
-    return Tr("App", "Прилож.");
+    return fallback;
 }
 
 void DesktopShell::RecordRecentApp(ActiveAppId appId) noexcept
@@ -154,9 +139,11 @@ void DesktopShell::OpenApp(ActiveAppId appId, std::uint64_t nowMs) noexcept
     m_activeEmulatorCore = 0U;
     m_activeDetailOpen = false;
     m_lastTickMs = nowMs;
+    m_lastNowMs = (nowMs >= m_lastNowMs) ? nowMs : m_lastNowMs;
     m_viewMode = ShellViewMode::ActiveApp;
     views::IsCoreApp(appId) ? views::InitCoreView(*this, appId, nowMs)
                             : views::InitPocketView(*this, appId, nowMs);
+    m_dirty = true;
     SyncStatusBar(nowMs);
 }
 
@@ -181,7 +168,39 @@ void DesktopShell::ReturnHome() noexcept
     m_activeFolder = e72_ui::E72FolderId::Root;
     m_viewMode = ShellViewMode::HomeGrid;
     m_activeDetailOpen = false;
+    m_dirty = true;
     SyncStatusBar(m_lastNowMs);
+}
+
+bool DesktopShell::NeedsContinuousTick() const noexcept
+{
+    return m_viewMode == ShellViewMode::ActiveApp &&
+           (m_activeApp == ActiveAppId::Emulators || m_activeApp == ActiveAppId::MediaPlayer ||
+            m_activeApp == ActiveAppId::Clock || m_activeApp == ActiveAppId::SecurityVault);
+}
+
+bool DesktopShell::NeedsRender(std::uint64_t nowMs) const noexcept
+{
+    if (m_dirty || m_animator.IsAnimating() || (nowMs / 60000ULL) != m_lastRenderedMinute)
+    {
+        return true;
+    }
+    const std::uint64_t intervalMs = (m_activeApp == ActiveAppId::SecurityVault) ? 1000ULL : 33ULL;
+    return NeedsContinuousTick() && (nowMs - m_lastRealtimeRenderMs) >= intervalMs;
+}
+
+bool DesktopShell::NeedsGpsFix() const noexcept
+{
+    return m_viewMode == ShellViewMode::ActiveApp && m_activeApp == ActiveAppId::OfflineMaps;
+}
+
+void DesktopShell::SetPowerTelemetry(const ShellPowerTelemetry& telemetry) noexcept
+{
+    if (telemetry != m_powerTelemetry)
+    {
+        m_powerTelemetry = telemetry;
+        m_dirty = true;
+    }
 }
 
 void DesktopShell::SyncStatusBar(std::uint64_t nowMs) noexcept
@@ -242,6 +261,7 @@ void DesktopShell::HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) n
         views::IsCoreApp(m_activeApp) ? views::HandleCoreInput(*this, ev, nowMs)
                                       : views::HandlePocketInput(*this, ev, nowMs);
     }
+    m_dirty = true;
     SyncStatusBar(nowMs);
 }
 
@@ -317,6 +337,9 @@ void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
     UiLayoutEngine::ComputeLayout(g_uiTree, {0, 0, kDisplayWidth, kDisplayHeight});
     Rgb565Canvas canvas{framebuffer320x240, kDisplayWidth, kDisplayHeight};
     UiRenderPipeline::Render(g_uiTree, canvas);
+    m_dirty = false;
+    m_lastRenderedMinute = m_lastNowMs / 60000ULL;
+    m_lastRealtimeRenderMs = m_lastNowMs;
     ++m_frameCounter;
 }
 

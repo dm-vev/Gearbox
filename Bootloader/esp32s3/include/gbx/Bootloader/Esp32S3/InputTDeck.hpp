@@ -20,14 +20,31 @@ public:
     [[nodiscard]] bool PollRawAscii(u8& outChar) noexcept;
     [[nodiscard]] BootTrackballState ReadBootTrackball() noexcept override;
 
+    void SetI2cPollIntervalMs(u32 intervalMs) noexcept
+    {
+        m_i2cPollIntervalMs = (intervalMs < 15u) ? 15u : ((intervalMs > 500u) ? 500u : intervalMs);
+    }
+    void SetKeyboardBacklight(u8 level) noexcept;
+    void SetI2cSuspended(bool suspended) noexcept;
+
+    [[nodiscard]] bool HasAnyTrackballActivity() const noexcept;
+    [[nodiscard]] u32 I2cPollIntervalMs() const noexcept { return m_i2cPollIntervalMs; }
+    [[nodiscard]] bool IsI2cSuspended() const noexcept { return m_i2cSuspended; }
+    [[nodiscard]] u8 KeyboardBacklightLevel() const noexcept { return m_keyboardBacklightLevel; }
+
 private:
     void InitI2c0() noexcept;
     void ConfigureOpenDrainPin(u8 gpio, u32 signalIdx) noexcept;
     void ResetI2cFifos() noexcept;
+    [[nodiscard]] bool PrepareI2cTransfer() noexcept;
+    [[nodiscard]] bool RunI2cTransaction() noexcept;
     [[nodiscard]] bool ReadKeyboardByte(u8& outChar) noexcept;
     [[nodiscard]] static BootInputKey MapAsciiToKey(u8 ch) noexcept;
 
     bool m_i2cEnabled{false};
+    bool m_i2cSuspended{false};
+    u8 m_keyboardBacklightLevel{0};
+    u32 m_i2cPollIntervalMs{15};
     u32 m_lastI2cPollMs{0};
     std::array<bool, 4> m_prevHallLevels{};
     std::array<u32, 4> m_lastAxisPulseMs{};
