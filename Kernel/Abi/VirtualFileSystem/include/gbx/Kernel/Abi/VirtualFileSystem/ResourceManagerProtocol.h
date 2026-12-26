@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   ResourceManagerProtocol.h
+ *
+ * QNX-style Resource Manager + Plan 9 9P2000 hybrid wire protocol enabling
+ * unprivileged World1 servers to attach IPC channels into a VFS mount tree
+ * with kernel-stamped client identity headers.
+ */
+
 #pragma once
 
 #include <stdint.h>

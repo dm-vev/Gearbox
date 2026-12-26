@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiMeshRadio
+ * File:   MeshNodeDirectory.hpp
+ *
+ * Fixed 64-slot dual-protocol mesh node directory with TOFU key-conflict
+ * preservation, favorite-preserving stale eviction, and checkpoint persistence.
+ */
+
 #pragma once
 
 #include <array>
@@ -20,8 +32,8 @@ class BinaryWriter;
 namespace gbx::api::mesh_radio
 {
 
-// Fixed 64-slot dual-protocol node table with TOFU key-conflict preservation,
-// favorite-preserving stale purge, and CheckpointEnvelope persistence.
+/// @brief Fixed 64-slot dual-protocol node table with TOFU key-conflict preservation,
+/// favorite-preserving stale purge, and CheckpointEnvelope persistence.
 class MeshNodeDirectory
 {
 public:
@@ -61,7 +73,7 @@ public:
     [[nodiscard]] foundation::Status SetTrustState(const NodeIdentity& identity,
                                                    KeyTrustState trustState) noexcept;
 
-    // Purges non-favorite nodes unheard longer than maxAgeSec; returns purged count.
+    /// @brief Purges non-favorite nodes unheard longer than @p maxAgeSec; returns purged count.
     [[nodiscard]] std::uint32_t PurgeStale(std::int64_t nowSec, std::int64_t maxAgeSec) noexcept;
 
     [[nodiscard]] std::size_t Snapshot(std::span<NodeRecord> outNodes,

@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Virtual File System)
+ * Module: GbxKernelVfs
+ * File:   MountNamespace.hpp
+ *
+ * Per-domain VFS mount namespace supporting union directory bindings, mount
+ * point prefix resolution, and path redirection/deny rules. Uses fixed-size
+ * static tables with zero dynamic kernel allocation.
+ */
+
 #pragma once
 
 #include <array>
@@ -24,7 +37,7 @@
 
 namespace gbx::kernel::virtual_file_system {
 
-// Single branch inside a Plan 9 union directory binding.
+/// Single branch inside a Plan 9 union directory binding.
 struct UnionMountBranch {
   GbxMountId mount_id{GBX_MOUNT_ID_INVALID};
   GbxMountBindMode bind_mode{GBX_MOUNT_BIND_REPLACE};

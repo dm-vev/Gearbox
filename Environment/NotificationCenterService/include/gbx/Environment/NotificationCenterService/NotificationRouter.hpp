@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   NotificationRouter.hpp
+ *
+ * Bounded priority notification queue with collapse-key coalescing,
+ * mute/profile gating, lock-screen redaction, and per-app unread counters.
+ */
 #pragma once
 
 #include <array>
@@ -12,6 +23,7 @@
 namespace gbx::environment::notification_center_service
 {
 
+/// Urgency tier governing eviction, banner display, and audio cue policy.
 enum class AlertPriority : std::uint8_t
 {
     SilentBadge = 0U,
@@ -20,6 +32,7 @@ enum class AlertPriority : std::uint8_t
     CriticalSystem = 3U,
 };
 
+/// Inbound notification descriptor submitted to NotificationRouter.
 struct NotificationItem
 {
     static constexpr std::size_t kMaxAppIdBytes = 31U;
@@ -37,6 +50,7 @@ struct NotificationItem
     std::uint64_t createdAtMs{0ULL};
 };
 
+/// Routing decision emitted after applying coalescing, mute, and lock policy.
 struct NotificationDecision
 {
     std::uint64_t id{0ULL};
@@ -49,6 +63,7 @@ struct NotificationDecision
     std::uint16_t totalUnread{0U};
 };
 
+/// Per-application unread counter slot tracked inside NotificationRouter.
 struct AppUnreadSlot
 {
     bool occupied{false};
@@ -57,8 +72,8 @@ struct AppUnreadSlot
     foundation::StaticString<NotificationItem::kMaxAppIdBytes> appId{};
 };
 
-// Bounded priority notification queue with mute/profile gating, lock-screen redaction,
-// and per-application unread counter aggregation.
+/// Bounded priority notification queue with mute/profile gating, lock-screen redaction,
+/// and per-application unread counter aggregation.
 class NotificationRouter
 {
 public:

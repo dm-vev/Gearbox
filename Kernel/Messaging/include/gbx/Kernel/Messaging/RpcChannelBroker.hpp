@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Messaging)
+ * Module: GbxKernelMessaging
+ * File:   RpcChannelBroker.hpp
+ *
+ * Declares RpcChannelBroker, a bounded World0 RPC broker with endpoint
+ * registration, generation-tagged token correlation, and deadline expiry.
+ * Static SRAM arrays guarded by SpinLock; zero heap allocation.
+ */
+
 #pragma once
 
 #include <array>
@@ -22,25 +35,27 @@ using RpcCallToken = std::uint64_t;
 inline constexpr RpcEndpointId kInvalidRpcEndpointId = 0U;
 inline constexpr RpcCallToken kInvalidRpcCallToken = 0U;
 
+/// Lifecycle state of a single pending or completed RPC call slot.
 enum class RpcCallState : std::uint8_t
 {
-    Empty = 0U,
-    Pending = 1U,
-    Delivered = 2U,
-    Replied = 3U,
-    TimedOut = 4U,
-    PeerClosed = 5U,
+    Empty = 0U,      ///< Slot is free for reuse.
+    Pending = 1U,    ///< Submitted by client, awaiting ReceiveRequest.
+    Delivered = 2U,  ///< Handed to server, awaiting SendReply.
+    Replied = 3U,    ///< Reply stored, awaiting client PollReply.
+    TimedOut = 4U,   ///< Deadline elapsed before completion.
+    PeerClosed = 5U, ///< Server endpoint unregistered while call was active.
 };
 
+/// Access-control configuration for a registered RPC endpoint.
 struct RpcEndpointConfig
 {
-    GbxSecurityDomainId ownerDomain{GBX_SECURITY_DOMAIN_SYSTEM};
-    GbxCapabilityMask bindCap{GBX_CAP_IPC_ENDPOINT_BIND};
-    GbxCapabilityMask connectCap{GBX_CAP_IPC_ENDPOINT_CONNECT};
-    bool isolateDomains{true};
+    GbxSecurityDomainId ownerDomain{GBX_SECURITY_DOMAIN_SYSTEM}; ///< Owning security domain.
+    GbxCapabilityMask bindCap{GBX_CAP_IPC_ENDPOINT_BIND};        ///< Cap required to bind.
+    GbxCapabilityMask connectCap{GBX_CAP_IPC_ENDPOINT_CONNECT};  ///< Cap required to call.
+    bool isolateDomains{true};                                   ///< Enforce domain isolation.
 };
 
-// Bounded World0 RPC broker with endpoint registration, token correlation, and timeout expiry.
+/// Bounded World0 RPC broker with endpoint registration, token correlation, and timeout expiry.
 class RpcChannelBroker
 {
 public:

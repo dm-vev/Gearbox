@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Architecture Interfaces)
+ * Module: GbxKernelArchitecture
+ * File:   ThreadContext.hpp
+ *
+ * Opaque hardware thread context handle and ISA-neutral context-switching
+ * interface. Portable process management never inspects CPU register layouts
+ * directly; backends manage frame setup, unwinding, and TLS base updates.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -9,8 +22,8 @@
 
 namespace gbx::kernel::architecture {
 
-// Opaque handle/slot pointing to architecture-owned hardware thread context storage.
-// Portable ProcessManagement/Thread NEVER inspects or owns CPU registers directly.
+/// Opaque handle/slot pointing to architecture-owned hardware thread context storage.
+/// Portable ProcessManagement/Thread never inspects or owns CPU registers directly.
 struct ThreadContextHandle {
   void* opaque_context{nullptr};
   std::uintptr_t stack_base{0};
@@ -19,6 +32,7 @@ struct ThreadContextHandle {
   [[nodiscard]] constexpr bool is_valid() const noexcept { return opaque_context != nullptr; }
 };
 
+/// Initial execution parameters programmed into a newly created thread context.
 struct ThreadEntryConfiguration {
   std::uintptr_t entry_address{0};
   std::uintptr_t argument0{0};
@@ -30,8 +44,8 @@ struct ThreadEntryConfiguration {
   PrivilegeLevel privilege_level{PrivilegeLevel::User};
 };
 
-// Hardware-dependent context switching, windowed-stack unwinding, and TLS pointer management
-// implemented per architecture (Isa::Xtensa and Isa::HostCpu).
+/// Hardware-dependent context switching, windowed-stack unwinding, and TLS pointer management
+/// implemented per architecture (Isa::Xtensa and Isa::HostCpu).
 class IThreadContextBackend {
  public:
   virtual ~IThreadContextBackend() = default;
@@ -39,7 +53,7 @@ class IThreadContextBackend {
   [[nodiscard]] virtual foundation::Status initialize_context(
       ThreadContextHandle& context, const ThreadEntryConfiguration& config) noexcept = 0;
 
-  // Switches execution from `outgoing` to `incoming` on the current CPU core.
+  /// Switches execution from `outgoing` to `incoming` on the current CPU core.
   virtual void switch_context(ThreadContextHandle& outgoing,
                               const ThreadContextHandle& incoming) noexcept = 0;
 

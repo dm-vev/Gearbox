@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   InputMethodService.hpp
+ *
+ * World1 input method daemon normalizing hardware keys, trackball/touch
+ * gestures, modifier latches, and IME composition into input events.
+ *
+ * Invariants:
+ *   - Uses Layer 2 Api/ and Libraries/{Foundation,Coroutines} only.
+ *   - Fixed event buffers; bounded per-tick dispatch latency.
+ */
+
 #pragma once
 
 #include <array>

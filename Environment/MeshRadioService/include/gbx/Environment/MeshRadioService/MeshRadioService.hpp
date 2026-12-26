@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   MeshRadioService.hpp
+ *
+ * World1 mesh radio daemon coordinating Meshtastic/MeshCore protocol stacks,
+ * node discovery, packet routing, ACKs, and radio power-profile policies.
+ *
+ * Invariants:
+ *   - Uses Layer 2 Api/ and Libraries/{Foundation,Coroutines} only.
+ *   - Fixed packet/node tables; zero unbounded heap allocation.
+ */
+
 #pragma once
 
 #include <array>

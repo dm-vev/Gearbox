@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   Elf32.h
+ *
+ * Architecture-neutral ELF32 binary structures, program/section header
+ * constants, dynamic table tags (DT_*), and inline relocation helpers
+ * (target-specific relocation codes live under Kernel/Abi/Architecture/).
+ */
+
 #pragma once
 
 #include <stdint.h>

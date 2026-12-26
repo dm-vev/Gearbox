@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Virtual File System)
+ * Module: GbxKernelVfs
+ * File:   PathResolver.hpp
+ *
+ * Canonical UTF-8 VFS path resolver combining MountNamespace lookup,
+ * DirectoryEntryCache probing, bounded symlink traversal, and caller access
+ * checks using fixed stack buffers with zero heap allocation.
+ */
+
 #pragma once
 
 #include <array>
@@ -25,6 +38,7 @@
 
 namespace gbx::kernel::virtual_file_system {
 
+/// Bit flags controlling symlink traversal and intent checks during path resolution.
 enum class PathResolutionOption : std::uint32_t {
   None = 0U,
   NoFollowFinalSymlink = (1U << 0),

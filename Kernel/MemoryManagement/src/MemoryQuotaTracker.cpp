@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (MemoryManagement)
+ * Module: GbxKernelMemory
+ * File:   MemoryQuotaTracker.cpp
+ *
+ * Implements MemoryQuotaTracker limit configuration, overflow-safe charging,
+ * saturating release, and pressure threshold evaluation. Zero heap allocation.
+ */
+
 #include "gbx/Kernel/MemoryManagement/MemoryQuotaTracker.hpp"
 
 namespace gbx::kernel::memory

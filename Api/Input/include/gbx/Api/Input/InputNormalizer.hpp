@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiInput
+ * File:   InputNormalizer.hpp
+ *
+ * Stateless-heap normalizer for physical keyboard and optical trackball events.
+ * Applies debounce, sleep-wake event suppression, auto-repeat timing, deadzone
+ * filtering, detent accumulation, and post-motion false-click guarding.
+ */
+
 #pragma once
 
 #include <cstdint>
@@ -9,17 +22,19 @@
 namespace gbx::api::input
 {
 
+/// @brief Classification of a normalized keyboard or trackball input event.
 enum class NormalizedInputKind : std::uint8_t
 {
-    None = 0U,
-    KeyPress = 1U,
-    KeyRepeat = 2U,
-    KeyRelease = 3U,
-    TrackballStep = 4U,
-    TrackballClick = 5U,
-    WakeConsumed = 6U,
+    None = 0U,           ///< No actionable event produced (debounced or filtered).
+    KeyPress = 1U,       ///< Debounced physical key press.
+    KeyRepeat = 2U,      ///< Synthesized auto-repeat for an eligible held key.
+    KeyRelease = 3U,     ///< Debounced physical key release.
+    TrackballStep = 4U,  ///< Quantized optical trackball detent step.
+    TrackballClick = 5U, ///< Validated trackball center click.
+    WakeConsumed = 6U,   ///< Event swallowed because it woke the device from sleep.
 };
 
+/// @brief Tuning parameters for InputNormalizer debounce, repeat, and trackball filtering.
 struct InputNormalizerConfig
 {
     std::uint32_t debounceMs{20U};
@@ -31,6 +46,7 @@ struct InputNormalizerConfig
     std::int16_t trackballMaxStep{4};
 };
 
+/// @brief Normalized input event emitted after filtering and detent quantization.
 struct NormalizedInputEvent
 {
     NormalizedInputKind kind{NormalizedInputKind::None};
@@ -42,9 +58,9 @@ struct NormalizedInputEvent
     std::uint64_t timestampMs{0ULL};
 };
 
-// Normalizes raw keyboard and optical trackball events: debounce, wake guard,
-// DESIGN_SYSTEM.md §5 auto-repeat (350ms/85ms, movement/text/deletion only),
-// and trackball deadzone/detent scaling with false-click suppression.
+/// @brief Normalizes raw keyboard and optical trackball events: debounce, wake guard,
+/// auto-repeat (350ms/85ms, movement/text/deletion only), and trackball deadzone/detent
+/// scaling with false-click suppression.
 class InputNormalizer
 {
 public:

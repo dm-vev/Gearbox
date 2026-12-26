@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   MeshDaemon.cpp
+ *
+ * Implementation of MeshDaemon initialization, atomic protocol hot-switching
+ * with rollback, outbound TX queueing, CAD backoff, and duty-cycle pacing.
+ */
 #include "gbx/Environment/MeshRadioService/MeshDaemon.hpp"
 
 #include "gbx/Api/MeshRadio/MeshCoreCodec.hpp"
@@ -144,6 +155,7 @@ MeshDaemon::HotSwitch(mr::MeshProtocolKind targetProtocol, mr::RadioRegionCode t
     {
         m_airtimeTracker.reconfigure_region(targetRegion, true);
     }
+    // Roll back RF and airtime state atomically if pipe reconfiguration fails.
     if (m_pipe != nullptr && !m_pipe->UpdateEndpointRf(m_pipeEndpointId, CurrentRfParams()).is_ok())
     {
         m_modulation = prevMod;
@@ -283,6 +295,7 @@ fnd::Status MeshDaemon::ProcessNextTx(std::uint64_t nowMs) noexcept
         {
             continue;
         }
+        // Exponential CAD backoff capped at kMaxCadBackoffs shifts.
         if (m_pipe != nullptr && m_pipe->IsChannelBusy(m_pipeEndpointId))
         {
             tx.cadBackoffs = (tx.cadBackoffs < kMaxCadBackoffs)

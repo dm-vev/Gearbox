@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiSecurity
+ * File:   CryptoBackendHook.cpp
+ *
+ * Lock-free atomic storage for the optional process-wide hardware crypto
+ * backend hook pointer using acquire/release ordering.
+ */
+
 #include "gbx/Api/Security/CryptoBackendHook.hpp"
 
 #include <atomic>

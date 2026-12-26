@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiMeshRadio
+ * File:   MeshChannelConfig.hpp
+ *
+ * Layer 2 mesh radio protocol, routing, node directory, and packet API header for mesh channel config.
+ * Primary types: KeyProtectionKind, ChannelPolicyFlag, PositionPrecisionPolicy, MeshChannelConfig.
+ *
+ * Invariants:
+ *   - Pure Layer 2 C++20 (-fno-exceptions -fno-rtti); zero Kernel/Hardware includes.
+ *   - Fixed-capacity freestanding contracts; zero unbounded heap allocation.
+ */
+
 #pragma once
 
 #include <cstddef>

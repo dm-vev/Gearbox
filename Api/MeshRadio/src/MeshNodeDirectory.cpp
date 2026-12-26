@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiMeshRadio
+ * File:   MeshNodeDirectory.cpp
+ *
+ * Dual-protocol node directory with TOFU key-conflict preservation and staged
+ * checkpoint restore via Foundation CheckpointEnvelope.
+ */
+
 #include "gbx/Api/MeshRadio/MeshNodeDirectory.hpp"
 
 #include "gbx/Foundation/BinaryReader.hpp"
@@ -50,6 +62,7 @@ void MeshNodeDirectory::MergeRecord(NodeRecord& dst, const NodeRecord& src,
     }
     dst.last_rssi_dbm = src.last_rssi_dbm;
     dst.last_snr_quarter_db = src.last_snr_quarter_db;
+    // Preserve existing metadata when a key conflict is flagged (TOFU defense).
     if (trust == KeyTrustState::KeyConflictAlert)
     {
         return;

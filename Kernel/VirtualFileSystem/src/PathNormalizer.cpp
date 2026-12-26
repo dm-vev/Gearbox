@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (VirtualFileSystem)
+ * Module: GbxKernelVfs
+ * File:   PathNormalizer.cpp
+ *
+ * Implements UTF-8 validation, '.'/'..' path collapsing with root-traversal
+ * rejection, boundary-safe prefix checks, and mount-prefix stripping.
+ */
+
 #include "gbx/Kernel/VirtualFileSystem/PathNormalizer.hpp"
 
 #include <array>

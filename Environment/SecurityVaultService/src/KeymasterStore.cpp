@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   KeymasterStore.cpp
+ *
+ * Constant-time PIN evaluation, HKDF session key derivation, key slot AEAD/HMAC
+ * operations, and verifier checkpoint persistence for KeymasterStore.
+ */
 #include "gbx/Environment/SecurityVaultService/KeymasterStore.hpp"
 
 #include <cstring>

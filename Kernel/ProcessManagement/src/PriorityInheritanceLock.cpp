@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (ProcessManagement)
+ * Module: GbxKernelProcess
+ * File:   PriorityInheritanceLock.cpp
+ *
+ * Implements PriorityInheritanceLock ownership tracking, cycle detection,
+ * bounded transitive priority boosting, and priority restoration on release.
+ */
+
 #include "gbx/Kernel/ProcessManagement/PriorityInheritanceLock.hpp"
 
 namespace gbx::kernel::process

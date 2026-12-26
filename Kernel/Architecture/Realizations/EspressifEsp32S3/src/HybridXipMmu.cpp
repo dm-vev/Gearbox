@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Architecture / Realizations / EspressifEsp32S3)
+ * Module: GbxKernelArchitecture
+ * File:   HybridXipMmu.cpp
+ *
+ * Implements HybridXipMmu slot allocation, W^X checks, pin-aware LRU eviction,
+ * and optional write-through sync to Esp32S3MmuPmsController. Zero heap.
+ */
 #include "gbx/Kernel/Architecture/Realizations/EspressifEsp32S3/HybridXipMmu.hpp"
 
 namespace gbx::kernel::architecture::realizations::esp32s3
@@ -111,7 +122,6 @@ std::uint16_t HybridXipMmu::FindFreeOrVictimSlot(bool& outEvicted) const noexcep
             return static_cast<std::uint16_t>(i);
         }
     }
-
     std::uint16_t victim = kInvalidSlot;
     std::uint64_t oldestTick = 0ULL;
     for (std::size_t i = 0U; i < m_activeSlotCount; ++i)
@@ -204,7 +214,6 @@ HybridXipMmu::MapPage(GbxProcessId ownerId, std::uint64_t packageHash64, std::ui
     slot.pinCount = 0U;
     slot.lastUsedTick = m_tickCounter;
     slot.valid = true;
-
     const std::uint32_t entryWord = BuildEntryWord(slot);
     SyncSlotToHardware(target, entryWord, true);
     return XipMmuMappingResult{target, entryWord, false, evicted, evictedPage};

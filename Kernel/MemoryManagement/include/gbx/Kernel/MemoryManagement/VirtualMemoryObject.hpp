@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Memory Management)
+ * Module: GbxKernelMemory
+ * File:   VirtualMemoryObject.hpp
+ *
+ * Reference-counted VirtualMemoryObject representing physical frame collections,
+ * zero-copy shared slices, or Copy-on-Write clones. Enforces monotonic sealing
+ * and bounded DMA scatter-gather pinning under SpinLock synchronization.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -21,9 +34,8 @@
 
 namespace gbx::kernel::memory {
 
-// Zircon-inspired VirtualMemoryObject representing physical frames (64 KB PSRAM / Flash XIP on
-// ESP32-S3 or 4 KB on HostSimulator), a zero-copy shared slice, or a Copy-on-Write clone.
-// Enforces monotonic shared-memory sealing and bounded DMA scatter-gather pinning.
+/// Reference-counted VirtualMemoryObject representing physical frames, zero-copy shared slices,
+/// or Copy-on-Write clones. Enforces monotonic shared-memory sealing and bounded DMA pinning.
 class VirtualMemoryObject : public foundation::ReferenceCounted<VirtualMemoryObject> {
  public:
   static constexpr std::size_t kMaxFramesPerObject = 64;  // Up to 4 MB single object at 64 KB pages
@@ -50,9 +62,9 @@ class VirtualMemoryObject : public foundation::ReferenceCounted<VirtualMemoryObj
   [[nodiscard]] GbxCachePolicy cache_policy() const noexcept { return cache_policy_; }
   [[nodiscard]] std::uint16_t creation_flags() const noexcept { return creation_flags_; }
 
-  // Shared memory sealing: monotonically adds `requested_seals`.
-  // Rejects GBX_MEM_SEAL_WRITE with StatusCode::Busy if any writable mapping is currently active,
-  // and rejects new seals with StatusCode::MemoryObjectSealed once GBX_MEM_SEAL_FUTURE_SEAL is set.
+  /// Shared memory sealing: monotonically adds `requested_seals`.
+  /// Rejects GBX_MEM_SEAL_WRITE with StatusCode::Busy if any writable mapping is currently active,
+  /// and rejects new seals with StatusCode::MemoryObjectSealed once GBX_MEM_SEAL_FUTURE_SEAL is set.
   [[nodiscard]] foundation::Status seal(
       GbxMemorySealFlags requested_seals = GBX_MEM_SEAL_ALL_IMMUTABLE) noexcept;
 
@@ -106,8 +118,8 @@ class VirtualMemoryObject : public foundation::ReferenceCounted<VirtualMemoryObj
     cow_shared_pages_.set(page_index);
   }
 
-  // Replaces a shared CoW frame at `page_index` with a newly copied private frame (or promotes
-  // in-place if physical frame refcount is already 1).
+  /// Replaces a shared CoW frame at `page_index` with a newly copied private frame (or promotes
+  /// in-place if physical frame refcount is already 1).
   [[nodiscard]] foundation::Status resolve_copy_on_write_page(
       std::size_t page_index, gbx::memory::PhysicalFrame private_frame,
       gbx::memory::PhysicalFrameAllocator<128>& frame_allocator) noexcept;

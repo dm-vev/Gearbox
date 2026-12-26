@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   OfflineOutboxStore.hpp
+ *
+ * Bounded FIFO offline outbox queue interface with exponential retry backoff,
+ * drop-on-ack semantics, and atomic CRC-32 CheckpointEnvelope persistence.
+ * Zero-heap fixed ring buffer storing up to kCapacity entries.
+ */
 #pragma once
 
 #include <array>
@@ -18,6 +30,7 @@ class BinaryWriter;
 namespace gbx::environment::companion_sync_service
 {
 
+/// Payload category for queued companion-bridge outbound items.
 enum class OutboxEntryKind : std::uint8_t
 {
     TelegramReply = 1U,
@@ -25,6 +38,7 @@ enum class OutboxEntryKind : std::uint8_t
     AiPrompt = 3U,
 };
 
+/// Single fixed-capacity record stored in OfflineOutboxStore.
 struct OutboxEntry
 {
     static constexpr std::size_t kMaxPayloadBytes = 128U;
@@ -38,14 +52,15 @@ struct OutboxEntry
     std::uint16_t payloadLen{0U};
     std::array<std::uint8_t, kMaxPayloadBytes> payload{};
 
+    /// Returns a read-only view over the populated bytes of payload.
     [[nodiscard]] std::span<const std::uint8_t> PayloadSpan() const noexcept
     {
         return std::span<const std::uint8_t>{payload.data(), payloadLen};
     }
 };
 
-// Bounded FIFO offline outbox queue with exponential retry backoff, drop-on-ack,
-// and atomic CRC-32 CheckpointEnvelope persistence.
+/// Bounded FIFO offline outbox queue with exponential retry backoff,
+/// drop-on-ack, and atomic CRC-32 CheckpointEnvelope persistence.
 class OfflineOutboxStore
 {
 public:
@@ -92,15 +107,16 @@ public:
     [[nodiscard]] const OutboxEntry* FindById(std::uint64_t entryId) const noexcept;
     [[nodiscard]] foundation::Status Acknowledge(std::uint64_t entryId) noexcept;
 
-    // Returns true if entry remains queued with backoff, false if permanently dropped.
+    /// Returns true if entry remains queued with backoff, false if permanently dropped.
     [[nodiscard]] foundation::Expected<bool> RecordFailure(std::uint64_t entryId,
                                                            std::uint64_t nowMs) noexcept;
 
+    /// Serializes queue state into a CRC-32 sealed CheckpointEnvelope.
     [[nodiscard]] foundation::Expected<std::size_t>
     SaveCheckpoint(std::span<std::uint8_t> destination,
                    std::span<std::uint8_t> scratch) const noexcept;
 
-    // Atomically validates the full envelope and every entry before replacing queue state.
+    /// Atomically validates the full envelope and every entry before replacing queue state.
     [[nodiscard]] foundation::Status
     RestoreCheckpoint(std::span<const std::uint8_t> envelopeBytes) noexcept;
 

@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   SettingsStore.hpp
+ *
+ * Bounded key/value settings store with namespace scopes, observer dirty
+ * flags, and atomic CRC-32 CheckpointEnvelope serialization. Zero heap.
+ */
 #pragma once
 
 #include <array>
@@ -20,6 +31,7 @@ class BinaryWriter;
 namespace gbx::environment::settings_broker_service
 {
 
+/// Isolation namespace scope for settings keys and observer subscriptions.
 enum class SettingsScope : std::uint8_t
 {
     System = 1U,
@@ -27,6 +39,7 @@ enum class SettingsScope : std::uint8_t
     App = 3U,
 };
 
+/// Fixed-capacity key/value record stored in SettingsStore.
 struct SettingEntry
 {
     static constexpr std::size_t kMaxKeyBytes = 48U;
@@ -50,6 +63,7 @@ struct SettingEntry
     }
 };
 
+/// Registered scope/prefix watcher notified via a dirty flag on mutation.
 struct SettingsObserverSlot
 {
     bool registered{false};
@@ -64,8 +78,8 @@ struct SettingsObserverSlot
     }
 };
 
-// Bounded key/value settings store with namespace scopes, observer dirty flags,
-// and atomic CRC-32 CheckpointEnvelope serialization.
+/// Bounded key/value settings store with namespace scopes, observer dirty flags,
+/// and atomic CRC-32 CheckpointEnvelope serialization.
 class SettingsStore
 {
 public:

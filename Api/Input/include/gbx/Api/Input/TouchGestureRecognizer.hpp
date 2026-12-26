@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiInput
+ * File:   TouchGestureRecognizer.hpp
+ *
+ * Deterministic touch state machine converting raw contact samples into taps,
+ * double-taps, long-presses, directional/edge swipes, and incremental drags
+ * with zero heap allocation.
+ */
+
 #pragma once
 
 #include <cstdint>
@@ -5,6 +18,7 @@
 namespace gbx::api::input
 {
 
+/// @brief Raw capacitive touch sample fed into TouchGestureRecognizer.
 struct TouchPointSample
 {
     bool touched{false};
@@ -13,6 +27,7 @@ struct TouchPointSample
     std::uint64_t timestampMs{0ULL};
 };
 
+/// @brief High-level gesture classification emitted by TouchGestureRecognizer.
 enum class TouchGestureKind : std::uint8_t
 {
     None = 0U,
@@ -28,6 +43,7 @@ enum class TouchGestureKind : std::uint8_t
     DragStep = 10U,
 };
 
+/// @brief Recognized gesture payload with current, start, and delta coordinates.
 struct TouchGestureEvent
 {
     TouchGestureKind kind{TouchGestureKind::None};
@@ -39,6 +55,7 @@ struct TouchGestureEvent
     std::int16_t deltaY{0};
 };
 
+/// @brief Zero-heap single-point touch gesture recognizer.
 class TouchGestureRecognizer
 {
 public:

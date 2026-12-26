@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Architecture Interfaces)
+ * Module: GbxKernelArchitecture
+ * File:   CpuArchitecture.hpp
+ *
+ * Shared CPU architecture descriptors, privilege-level identifiers, hardware
+ * capability flags, and reset-cause enumerations consumed across the kernel.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -7,6 +19,7 @@
 
 namespace gbx::kernel::architecture {
 
+/// Identifies the active CPU instruction-set and SoC architecture target.
 enum class ArchitectureId : std::uint16_t {
   Unknown = 0,
   XtensaEsp32S3 = 1,
@@ -14,11 +27,13 @@ enum class ArchitectureId : std::uint16_t {
   HostArm64 = 3,
 };
 
+/// Execution privilege ring mapped to hardware world-isolation modes.
 enum class PrivilegeLevel : std::uint8_t {
   Kernel = 0,  // Privileged World0 on ESP32-S3
   User = 1,    // Unprivileged World1 on ESP32-S3
 };
 
+/// Hardware feature bits advertised by an architecture realization.
 enum class CpuFeatureBit : std::uint32_t {
   None = 0U,
   SinglePrecisionFpu = 1U << 0,
@@ -35,6 +50,7 @@ enum class CpuFeatureBit : std::uint32_t {
 };
 using CpuFeatureFlags = foundation::Flags<CpuFeatureBit>;
 
+/// Normalized cause of the most recent MCU or simulator reset.
 enum class SystemResetCause : std::uint8_t {
   Unknown = 0,
   PowerOnReset = 1,
@@ -48,6 +64,7 @@ enum class SystemResetCause : std::uint8_t {
   UsbOrJtagReset = 9,
 };
 
+/// Static architectural geometry and capability summary reported at early boot.
 struct ArchitectureDescriptor {
   ArchitectureId architecture_id{ArchitectureId::Unknown};
   std::uint16_t elf_machine_id{0};

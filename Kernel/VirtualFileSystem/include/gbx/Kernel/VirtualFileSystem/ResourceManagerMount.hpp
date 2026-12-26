@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Virtual File System)
+ * Module: GbxKernelVfs
+ * File:   ResourceManagerMount.hpp
+ *
+ * Bridges VFS filesystem mounts to World1 ResourceManager server processes over
+ * an abstract Send-Receive-Reply IPC transport, keeping Kernel/VirtualFileSystem
+ * decoupled from Kernel/Messaging at compile time.
+ */
+
 #pragma once
 
 #include <atomic>
@@ -29,9 +42,8 @@
 
 namespace gbx::kernel::virtual_file_system {
 
-// Decoupled QNX Send-Receive-Reply IPC transport interface used by ResourceManagerMount.
-// Bound in `Kernel/Core` to `Kernel/Messaging` synchronous priority-inheriting Channels so
-// `Kernel/VirtualFileSystem` compiles independently with zero circular subsystem dependencies.
+/// Decoupled synchronous Send-Receive-Reply IPC transport interface used by ResourceManagerMount.
+/// Bound in Kernel/Core to Kernel/Messaging priority-inheriting channels to avoid circular deps.
 class IResourceManagerTransport {
  public:
   virtual ~IResourceManagerTransport() = default;

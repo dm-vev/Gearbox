@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Process Management)
+ * Module: GbxKernelProcess
+ * File:   FutexTable.hpp
+ *
+ * Fixed-bucket kernel futex wait-queue hash table with zero dynamic memory
+ * allocation. Uses per-bucket interrupt-safe SpinLocks and intrusive thread
+ * nodes to back low-overhead World1 synchronization primitives.
+ */
+
 #pragma once
 
 #include <array>
@@ -15,8 +28,7 @@
 
 namespace gbx::kernel::process {
 
-// Kernel Futex & Priority-Inheriting Futex wait queue hash table (zero dynamic allocation).
-// Enables zero-syscall uncontended locks, condvars, and C++20 synchronization in World1 Sdk.
+/// Kernel Futex wait queue hash table (zero dynamic allocation) backing fast World1 locks.
 class FutexTable {
  public:
   static constexpr std::size_t kBucketCount = 32;
@@ -35,10 +47,10 @@ class FutexTable {
   [[nodiscard]] foundation::Status requeue(GbxProcessId process_id,
                                            const GbxFutexRequeueParams& params) noexcept;
 
-  // Cancels a specific blocked Thread's futex wait (waking it with StatusCode::Canceled).
+  /// Cancels a specific blocked Thread's futex wait (waking it with StatusCode::Canceled).
   [[nodiscard]] foundation::Status cancel_waiter(Thread& target_thread) noexcept;
 
-  // Purges and unblocks all futex waiters belonging to an exiting, suspended, or faulted Process.
+  /// Purges and unblocks all futex waiters belonging to an exiting, suspended, or faulted Process.
   [[nodiscard]] std::size_t purge_process(GbxProcessId process_id) noexcept;
 
   [[nodiscard]] std::size_t active_waiter_count() const noexcept;

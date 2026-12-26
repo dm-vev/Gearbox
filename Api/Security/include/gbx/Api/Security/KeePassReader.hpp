@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiSecurity
+ * File:   KeePassReader.hpp
+ *
+ * Layer 2 cryptographic primitives, vault, TOTP, and keystore API header for kee pass reader.
+ * Primary types: KdbxOuterCipher, KdbxInnerStreamCipher, KdbxKdfAlgorithm, KdbxHeaderInspection.
+ *
+ * Invariants:
+ *   - Pure Layer 2 C++20 (-fno-exceptions -fno-rtti); zero Kernel/Hardware includes.
+ *   - Fixed-capacity freestanding contracts; zero unbounded heap allocation.
+ */
+
 #pragma once
 
 #include <array>

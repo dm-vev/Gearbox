@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Messaging)
+ * Module: GbxKernelMessaging
+ * File:   BootstrapEndpointTable.hpp
+ *
+ * World0 bootstrap endpoint directory mapping opaque UTF-8 names to IPC
+ * KernelObject references. Enforces security-domain isolation and caller
+ * capability masks over a fixed static array protected by SpinLock.
+ */
+
 #pragma once
 
 #include <array>
@@ -17,10 +30,10 @@
 
 namespace gbx::kernel::messaging {
 
-// Pure World0 Kernel bootstrap endpoint directory.
-// Maps opaque UTF-8 endpoint identifiers to SynchronousEndpoint or AsyncChannelObject references
-// gated on GBX_CAP_IPC_ENDPOINT_BIND / GBX_CAP_IPC_ENDPOINT_CONNECT.
-// Knows zero OS service schemas, protocols, or lifecycles.
+/// Pure World0 Kernel bootstrap endpoint directory.
+/// Maps opaque UTF-8 endpoint identifiers to SynchronousEndpoint or AsyncChannelObject references
+/// gated on GBX_CAP_IPC_ENDPOINT_BIND / GBX_CAP_IPC_ENDPOINT_CONNECT.
+/// Knows zero OS service schemas, protocols, or lifecycles.
 class BootstrapEndpointTable {
  public:
   static constexpr std::size_t kMaxEndpoints = 48;

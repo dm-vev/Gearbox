@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Messaging)
+ * Module: GbxKernelMessaging
+ * File:   CapabilityScopeMatcher.cpp
+ *
+ * Implements capability bitmask checks, separator-boundary prefix matching,
+ * and numeric security-domain isolation using Foundation AsciiText helpers.
+ */
+
 #include "gbx/Kernel/Messaging/CapabilityScopeMatcher.hpp"
 
 #include "gbx/Foundation/AsciiText.hpp"

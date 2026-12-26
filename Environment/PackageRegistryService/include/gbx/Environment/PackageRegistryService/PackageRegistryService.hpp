@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   PackageRegistryService.hpp
+ *
+ * World1 package registry daemon managing installed package manifests,
+ * capability grants, intent filters, and application launch records.
+ *
+ * Invariants:
+ *   - Uses Layer 2 Api/ and Libraries/{Foundation,Coroutines} only.
+ *   - Bounded package catalog with atomic metadata persistence.
+ */
+
 #pragma once
 
 #include <array>

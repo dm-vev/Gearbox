@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   PackageRegistryIndex.hpp
+ *
+ * In-memory package manifest registry with duplicate rejection, capability
+ * lookup, and atomic CRC-32 CheckpointEnvelope save/restore. Zero heap.
+ */
 #pragma once
 
 #include <array>
@@ -19,6 +30,7 @@ class BinaryWriter;
 namespace gbx::environment::package_registry_service
 {
 
+/// Validated manifest index entry for an installed World1 package.
 struct PackageIndexRecord
 {
     static constexpr std::size_t kMaxAppIdBytes = 31U;
@@ -42,8 +54,8 @@ struct PackageIndexRecord
     [[nodiscard]] foundation::Status Validate() const noexcept;
 };
 
-// In-memory package manifest registry with duplicate rejection, capability lookup,
-// and atomic CRC-32 sealed CheckpointEnvelope save/restore.
+/// In-memory package manifest registry with duplicate rejection, capability lookup,
+/// and atomic CRC-32 sealed CheckpointEnvelope save/restore.
 class PackageRegistryIndex
 {
 public:
@@ -73,8 +85,8 @@ public:
     SaveCheckpoint(std::span<std::uint8_t> destination,
                    std::span<std::uint8_t> scratch) const noexcept;
 
-    // Verifies the entire CheckpointEnvelope and deserializes into staging storage before
-    // committing, leaving live registry state untouched on any corruption or version mismatch.
+    /// Verifies the entire CheckpointEnvelope and deserializes into staging storage before
+    /// committing, leaving live registry state untouched on any corruption or version mismatch.
     [[nodiscard]] foundation::Status
     RestoreCheckpoint(std::span<const std::uint8_t> envelopeBytes) noexcept;
 

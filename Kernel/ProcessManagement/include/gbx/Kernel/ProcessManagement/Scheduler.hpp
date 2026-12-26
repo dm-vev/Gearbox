@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Process Management)
+ * Module: GbxKernelProcess
+ * File:   Scheduler.hpp
+ *
+ * Hardware-independent asymmetric preemptive tickless scheduler with O(1)
+ * priority bitmaps, priority inheritance, and EDF support. Delegates context
+ * switches, IPIs, and idle sleep strictly to Architecture interfaces.
+ */
+
 #pragma once
 
 #include <array>
@@ -17,7 +30,7 @@
 
 namespace gbx::kernel::process {
 
-// O(1) priority run queue (32 priority levels) per CPU core.
+/// O(1) priority run queue (32 priority levels) per CPU core.
 class CoreRunQueue {
  public:
   static constexpr std::size_t kPriorityLevels = GBX_PRIORITY_MAX + 1;
@@ -33,10 +46,9 @@ class CoreRunQueue {
   std::array<foundation::IntrusiveList<Thread, SchedulerRunQueueTag>, kPriorityLevels> queues_{};
 };
 
-// Hardware-independent asymmetric preemptive tickless scheduler with Priority Inheritance and EDF.
-// Core 0: Realtime domain (ISRs, SPI/I2S DMA, SX1262 LoRa, Wi-Fi OSI).
-// Core 1: Application & UI domain (World1 .gbx processes, coroutines, render, emulators).
-// Delegates context switches, cross-core IPIs, and sleep entry strictly to Architecture interfaces.
+/// Hardware-independent asymmetric preemptive tickless scheduler with Priority Inheritance and EDF.
+/// Core 0 services realtime ISRs/DMA; Core 1 services general World1 processes and UI work.
+/// Delegates context switches, cross-core IPIs, and sleep entry strictly to Architecture interfaces.
 class Scheduler {
  public:
   static constexpr std::size_t kMaxCores = 2;
@@ -78,7 +90,7 @@ class Scheduler {
                                            foundation::MonotonicTime now) noexcept;
   void reschedule_current_core(foundation::MonotonicTime now) noexcept;
 
-  // Wakes expired sleeping/timed-wait threads and detects expired per-thread watchdogs.
+  /// Wakes expired sleeping/timed-wait threads and detects expired per-thread watchdogs.
   [[nodiscard]] foundation::Deadline advance_timers(foundation::MonotonicTime now) noexcept;
   [[nodiscard]] foundation::Deadline next_tickless_wakeup_deadline() const noexcept;
   [[nodiscard]] bool can_enter_low_power_sleep() const noexcept;

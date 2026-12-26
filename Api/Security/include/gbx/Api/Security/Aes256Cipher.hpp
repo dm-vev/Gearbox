@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiSecurity
+ * File:   Aes256Cipher.hpp
+ *
+ * Software FIPS 197 AES-256 cipher with NIST SP 800-38A CTR and SP 800-38D GCM
+ * modes, optional hardware block offload, constant-time tag verification, and
+ * key scrubbing on Wipe/destroy.
+ */
+
 #pragma once
 
 #include <array>
@@ -10,9 +23,9 @@
 namespace gbx::api::security
 {
 
-// Software FIPS 197 AES-256 with NIST SP 800-38A CTR and SP 800-38D GCM modes.
-// On Host this runs in portable freestanding C++20; ESP32-S3 World0 offloads to hardware AES.
-// GCM decryption verifies tags in constant time before decrypting and zeroes output on failure.
+/// @brief Software FIPS 197 AES-256 with NIST SP 800-38A CTR and SP 800-38D GCM modes.
+/// Delegates single-block encryption to an optional hardware backend when registered.
+/// GCM decryption verifies tags in constant time before decrypting and zeroes output on failure.
 class Aes256Cipher
 {
 public:

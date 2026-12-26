@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiSecurity
+ * File:   HmacEngine.cpp
+ *
+ * RFC 2104 HMAC-SHA-256, RFC 5869 HKDF, and RFC 8018 PBKDF2 implementation
+ * with scoped zeroization of intermediate key buffers and zero heap allocation.
+ */
+
 #include "gbx/Api/Security/HmacEngine.hpp"
 
 #include <array>
@@ -81,6 +93,7 @@ foundation::Status HmacEngine::Init(std::span<const std::uint8_t> key) noexcept
     ScopedMemoryZeroizer ipadGuard{std::span<std::uint8_t>{ipad}};
     ScopedMemoryZeroizer opadGuard{std::span<std::uint8_t>{opad}};
 
+    // Per RFC 2104, keys longer than one block are hashed down before XORing ipad/opad.
     if (key.size() > kBlockBytes)
     {
         auto hashed = Sha256Engine::Compute(key);

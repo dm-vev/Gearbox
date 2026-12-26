@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Architecture Interfaces)
+ * Module: GbxKernelArchitecture
+ * File:   InterruptController.hpp
+ *
+ * Portable interrupt masking, peripheral IRQ routing, core identification,
+ * reschedule IPI, and idle/Light Sleep entry interface. ISR handlers must
+ * remain allocation-free and honor placement constraints.
+ */
+
 #pragma once
 
 #include <cstdint>
@@ -11,6 +24,7 @@ namespace gbx::kernel::architecture {
 using SavedInterruptState = std::uint32_t;
 using InterruptServiceRoutine = void (*)(void* handler_context) noexcept;
 
+/// Logical interrupt priority levels mapped to target CPU interrupt levels.
 enum class InterruptPriority : std::uint8_t {
   Level1Standard = 1,
   Level2Elevated = 2,
@@ -18,6 +32,7 @@ enum class InterruptPriority : std::uint8_t {
   NonMaskableCritical = 7,
 };
 
+/// Routing configuration binding a peripheral IRQ source to a target core and priority.
 struct HardwareInterruptRoute {
   std::uint32_t peripheral_irq_source{0};
   std::uint8_t target_core_id{0};
@@ -27,8 +42,8 @@ struct HardwareInterruptRoute {
   bool handler_in_internal_ram{true};
 };
 
-// Hardware-dependent CPU interrupt masking, peripheral interrupt matrix routing, core
-// identification, cross-core IPIs, and tickless idle / Light Sleep entry.
+/// Hardware-dependent CPU interrupt masking, peripheral interrupt matrix routing, core
+/// identification, cross-core IPIs, and tickless idle / Light Sleep entry.
 class IInterruptController {
  public:
   virtual ~IInterruptController() = default;

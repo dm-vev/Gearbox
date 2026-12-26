@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiNetworking
+ * File:   TlsPinValidator.cpp
+ *
+ * Constant-time SPKI SHA-256 pin validator implementation with clock-synced
+ * expiry enforcement, backup rotation pins, and CheckpointEnvelope storage.
+ */
+
 #include "gbx/Api/Networking/TlsPinValidator.hpp"
 
 #include <atomic>
@@ -244,6 +256,7 @@ bool TlsPinValidator::ConstantTimeEquals(std::span<const std::uint8_t> lhs,
             static_cast<std::uint8_t>(rhsPtr[i & mask] & static_cast<std::uint8_t>(mask));
         byteDiff = static_cast<std::uint8_t>(byteDiff | (lhs[i] ^ rhsByte));
     }
+    // Memory fence prevents compiler from short-circuiting constant-time XOR accumulation.
     std::atomic_signal_fence(std::memory_order_seq_cst);
     diffAcc = diffAcc | static_cast<std::size_t>(byteDiff);
     return diffAcc == 0U;

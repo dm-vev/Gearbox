@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   VirtualLoraPipe.cpp
+ *
+ * In-memory LoRa RF delivery simulation with RF parameter matching, fault
+ * injection, and CRC-32 framed "GBLP" UDP datagram codec. Zero heap.
+ */
 #include "gbx/Environment/MeshRadioService/VirtualLoraPipe.hpp"
 
 #include <cstring>
@@ -104,6 +115,7 @@ foundation::Status VirtualLoraPipe::Transmit(std::uint8_t senderEndpointId, cons
     frame.frameLen = static_cast<std::uint16_t>(bytes.size());
     std::memcpy(frame.data.data(), bytes.data(), bytes.size());
 
+    // Flip one bit in the final payload byte to simulate an RF CRC mismatch.
     if (ShouldInjectCrcError())
     {
         frame.crcError = true;
@@ -213,6 +225,7 @@ VirtualLoraPipe::DecodeUdpDatagram(std::span<const std::uint8_t> datagram) noexc
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::MalformedPayload});
     }
+    // Verify CRC-32 over header + payload before trusting any wire length fields.
     const std::size_t bodyLen = datagram.size() - kUdpTrailerBytes;
     const std::uint32_t computedCrc = foundation::Crc32::Compute(datagram.subspan(0U, bodyLen));
     foundation::BinaryReader crcReader{datagram.subspan(bodyLen, kUdpTrailerBytes)};

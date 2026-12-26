@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Virtual File System)
+ * Module: GbxKernelVfs
+ * File:   Superblock.hpp
+ *
+ * Mounted filesystem instance owning its root VirtualNode, intrusive live-node
+ * registry, open-file refcount, and graceful vs surprise-removal unmount state
+ * machine. Zero dynamic allocation on state transitions.
+ */
+
 #pragma once
 
 #include <atomic>
@@ -21,7 +34,7 @@
 
 namespace gbx::kernel::virtual_file_system {
 
-// Canonical built-in & user-space filesystem families supported by the VFS core.
+/// Canonical built-in & user-space filesystem families supported by the VFS core.
 enum class FileSystemKind : std::uint8_t {
   FatExfat = 0,
   LittleFs = 1,
@@ -87,8 +100,8 @@ class ISuperblockOperations {
   virtual void reclaim_superblock(Superblock& /*superblock*/) noexcept {}
 };
 
-// Mounted filesystem instance owning its root VirtualNode, live VirtualNode registry, open-file
-// reference counter, and graceful vs surprise-removal lifecycle state machine.
+/// Mounted filesystem instance owning its root VirtualNode, live VirtualNode registry, open-file
+/// reference counter, and graceful vs surprise-removal lifecycle state machine.
 class Superblock : public foundation::ReferenceCounted<Superblock> {
  public:
   using ReclaimCallback = void (*)(void* pool_context, Superblock* instance) noexcept;

@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiMeshRadio
+ * File:   DuplicateFilter.cpp
+ *
+ * TTL ring-buffer duplicate packet filter with atomic staged checkpoint
+ * restore through Foundation CheckpointEnvelope.
+ */
+
 #include "gbx/Api/MeshRadio/DuplicateFilter.hpp"
 
 #include "gbx/Foundation/BinaryReader.hpp"
@@ -17,6 +29,7 @@ bool DuplicateFilter::IsExpired(const DuplicateEntry& entry, std::uint64_t nowMs
     {
         return true;
     }
+    // Treat backward clock skew as non-expired so reboot/NTP jitter does not replay floods.
     if (nowMs < entry.seenAtMs)
     {
         return false;
@@ -211,6 +224,7 @@ DuplicateFilter::RestoreCheckpoint(std::span<const std::uint8_t> envelopeBytes) 
         return foundation::Status{foundation::StatusCode::MalformedPayload};
     }
 
+    // Decode into a staging array so corrupt checkpoints leave live state untouched.
     std::array<DuplicateEntry, kCapacity> staged{};
     std::size_t stagedCount = 0U;
     for (DuplicateEntry& entry : staged)

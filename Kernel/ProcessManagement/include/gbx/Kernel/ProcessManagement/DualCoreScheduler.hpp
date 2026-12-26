@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (ProcessManagement)
+ * Module: GbxKernelProcess
+ * File:   DualCoreScheduler.hpp
+ *
+ * Declares DualCoreScheduler, an asymmetric preemptive tickless dual-core
+ * scheduler dedicating Core 0 to realtime tasks and Core 1 to general/app
+ * workloads. Fixed static task/timer pools; zero heap allocation.
+ */
+
 #pragma once
 
 #include <array>
@@ -14,9 +27,9 @@
 namespace gbx::kernel::process
 {
 
-// Asymmetric preemptive tickless dual-core scheduler for deterministic host simulation and kernel
-// dispatch. Core 0 is dedicated to GBX_CORE_0_REALTIME; Core 1 hosts GBX_CORE_1_GENERAL and
-// GBX_CORE_ANY workloads to protect realtime determinism on Core 0.
+/// Asymmetric preemptive tickless dual-core scheduler for deterministic host simulation and kernel
+/// dispatch. Core 0 is dedicated to GBX_CORE_0_REALTIME; Core 1 hosts GBX_CORE_1_GENERAL and
+/// GBX_CORE_ANY workloads to protect realtime determinism on Core 0.
 class DualCoreScheduler
 {
 public:

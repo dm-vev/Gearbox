@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   AudioMixerEngine.cpp
+ *
+ * Implementation of the 4-stream saturating PCM mixer, integer gain scaling,
+ * and automatic alert-triggered ducking. Zero heap allocation.
+ */
 #include "gbx/Environment/AudioMixerService/AudioMixerEngine.hpp"
 
 namespace gbx::environment::audio_mixer_service
@@ -104,9 +115,11 @@ std::uint16_t AudioMixerEngine::EffectiveStreamGainPermille(std::size_t index) c
     {
         return 0U;
     }
+    // Compute in uint64_t to avoid overflow before clamping back to kMaxGainPermille.
     std::uint64_t gain = (static_cast<std::uint64_t>(stream.gainPermille) *
                           static_cast<std::uint64_t>(m_masterGainPermille)) /
                          1000ULL;
+    // Alert streams bypass ducking so critical audio remains intelligible.
     if (stream.role != StreamRole::Alert && IsDuckingActive())
     {
         gain = (gain * static_cast<std::uint64_t>(m_alertDuckPermille)) / 1000ULL;

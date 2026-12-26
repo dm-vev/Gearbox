@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiSecurity
+ * File:   HmacEngine.hpp
+ *
+ * RFC 2104 HMAC-SHA-256 authenticator with RFC 5869 HKDF and RFC 8018 PBKDF2
+ * derivation helpers. Constant-time comparison, zero heap, key scrubbing.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -11,8 +23,8 @@
 namespace gbx::api::security
 {
 
-// RFC 2104 HMAC-SHA-256 authenticator with RFC 5869 HKDF and RFC 8018 PBKDF2 helpers.
-// Constant-time tag comparison; zero dynamic allocation; scrubs key material on Finalize/Wipe.
+/// @brief RFC 2104 HMAC-SHA-256 authenticator with RFC 5869 HKDF and RFC 8018 PBKDF2 helpers.
+/// Constant-time tag comparison; zero dynamic allocation; scrubs key material on Finalize/Wipe.
 class HmacEngine
 {
 public:

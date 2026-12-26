@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   SystemControl.h
+ *
+ * System reboot modes (normal, recovery, OTA slot switch, power off), A/B
+ * boot slot identifiers, and bootloader confirmation/rollback telemetry.
+ */
+
 #pragma once
 
 #include <stdint.h>

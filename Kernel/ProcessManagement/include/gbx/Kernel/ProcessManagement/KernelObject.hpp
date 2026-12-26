@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Process Management)
+ * Module: GbxKernelProcess
+ * File:   KernelObject.hpp
+ *
+ * Reference-counted base class for every kernel object exposed to World1 via
+ * GbxHandle. Provides atomic signal state and ISR-safe intrusive SignalObserver
+ * notification without dynamic allocation on signal transitions.
+ */
+
 #pragma once
 
 #include <atomic>
@@ -13,7 +26,7 @@ namespace gbx::kernel::process {
 
 struct ObjectObserverTag {};
 
-// Intrusive observer registered by WaitSet on any KernelObject to receive signal edges.
+/// Intrusive observer registered by WaitSet on any KernelObject to receive signal edges.
 class SignalObserver : public foundation::IntrusiveListNode<ObjectObserverTag> {
  public:
   virtual ~SignalObserver() = default;
@@ -21,7 +34,7 @@ class SignalObserver : public foundation::IntrusiveListNode<ObjectObserverTag> {
                                   GbxSignalMask newly_asserted) noexcept = 0;
 };
 
-// Base class for every kernel-managed object referenced via GbxHandle across World0 <-> World1.
+/// Base class for every kernel-managed object referenced via GbxHandle across World0 <-> World1.
 class KernelObject : public foundation::ReferenceCounted<KernelObject> {
  public:
   KernelObject(GbxKernelObjectId object_id, GbxObjectType object_type) noexcept

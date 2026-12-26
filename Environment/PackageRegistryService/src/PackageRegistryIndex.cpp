@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   PackageRegistryIndex.cpp
+ *
+ * Implementation of manifest validation, capability lookup, and two-pass
+ * atomic CheckpointEnvelope persistence for PackageRegistryIndex.
+ */
 #include "gbx/Environment/PackageRegistryService/PackageRegistryIndex.hpp"
 
 #include "gbx/Foundation/AsciiText.hpp"

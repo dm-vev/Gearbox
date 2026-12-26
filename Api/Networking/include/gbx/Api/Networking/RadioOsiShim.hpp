@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiNetworking
+ * File:   RadioOsiShim.hpp
+ *
+ * RTOS-free radio OSI shim vtable, typed C++20 wrapper enforcing Core-0
+ * affinity, and static-pool fake host backend with leak accounting.
+ */
+
 #pragma once
 
 #include <array>
@@ -18,7 +30,7 @@ inline constexpr OsiMutexHandle kInvalidOsiHandle = 0U;
 inline constexpr std::uint32_t kRadioOsiCoreZero = 0U;
 using OsiTimerCallback = void (*)(void* arg) noexcept;
 using OsiTaskEntry = void (*)(void* arg) noexcept;
-// FreeRTOS-free Core-0 radio OSI function-pointer vtable.
+/// @brief RTOS-free Core-0 radio OSI function-pointer vtable.
 struct RadioOsiFuncs
 {
     void* ctx{nullptr};
@@ -49,6 +61,7 @@ struct RadioOsiFuncs
     void (*taskDelete)(void*, OsiTaskHandle) noexcept {nullptr};
 };
 
+/// @brief Allocation, handle, and timer counters exposed by HostRadioOsiBackend.
 struct RadioOsiStats
 {
     std::uint32_t liveAllocations{0U};
@@ -70,7 +83,7 @@ struct RadioOsiStats
                liveSemaphores != 0U || liveQueues != 0U || liveTimers != 0U || liveTasks != 0U;
     }
 };
-// Typed C++20 wrapper enforcing complete vtable validation and Core-0 affinity.
+/// @brief Typed C++20 wrapper enforcing complete vtable validation and Core-0 affinity.
 class RadioOsiShim
 {
 public:
@@ -216,7 +229,7 @@ private:
     RadioOsiFuncs m_f{};
     bool m_bound{false};
 };
-// Deterministic static-pool fake host backend with leak accounting and clock-driven timers.
+/// @brief Deterministic static-pool fake host backend with leak accounting and clock-driven timers.
 class HostRadioOsiBackend
 {
 public:

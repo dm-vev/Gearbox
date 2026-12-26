@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   HostCpuIsa.h
+ *
+ * Host CPU ISA (x86_64 and AArch64) tags, normalized ELF relocation codes,
+ * and compact 128-byte register minidump contract for the Linux Host Simulator.
+ */
+
 #pragma once
 
 #include <stddef.h>

@@ -1,9 +1,18 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Core)
+ * Module: GbxKernelCore
+ * File:   WorldCallGate.cpp
+ *
+ * Implements WorldCallGate privilege/capability enforcement, World1 fault
+ * containment, and the frozen C2x GbxSystemCallTableV1 dispatch bridge.
+ */
 #include "gbx/Kernel/Core/WorldCallGate.hpp"
-
+#include "gbx/Kernel/Core/MinidumpCodec.hpp"
 #include <algorithm>
 #include <cstring>
-
-#include "gbx/Kernel/Core/MinidumpCodec.hpp"
 
 namespace gbx::kernel::core
 {
@@ -201,12 +210,10 @@ WorldCallGate::HandleWorld1Fault(const FaultRecord& fault, std::string_view proc
     }
     return written;
 }
-
 CallGateStats WorldCallGate::Stats() const noexcept
 {
     return m_stats;
 }
-
 } // namespace gbx::kernel::core
 
 // Frozen C2x GbxSystemCallTableV1 dispatch (SystemCallGate.h unchanged).

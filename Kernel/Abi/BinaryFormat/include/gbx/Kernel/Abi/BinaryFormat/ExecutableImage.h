@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   ExecutableImage.h
+ *
+ * Gearbox6 Executable Image (.gbx) portable binary container v1: kernel-level
+ * execution, memory quota, XIP placement, and capability policy manifest
+ * plus the World1 entrypoint function signature.
+ */
+
 #pragma once
 
 #include <stdint.h>

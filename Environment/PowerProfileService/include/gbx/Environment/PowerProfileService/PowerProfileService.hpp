@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   PowerProfileService.hpp
+ *
+ * World1 power profile daemon enforcing communication profiles, wake locks,
+ * battery/charger monitoring, dock transitions, and sleep policies.
+ *
+ * Invariants:
+ *   - Uses Layer 2 Api/ and Libraries/{Foundation,Coroutines} only.
+ *   - Fixed wake-lock and subscriber tables; deterministic transitions.
+ */
+
 #pragma once
 
 #include <array>

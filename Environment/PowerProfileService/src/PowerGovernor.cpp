@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   PowerGovernor.cpp
+ *
+ * Implementation of tiered power target evaluation, current draw estimation,
+ * and remaining runtime calculation for PowerGovernor. Zero heap.
+ */
 #include "gbx/Environment/PowerProfileService/PowerGovernor.hpp"
 
 #include <array>
@@ -41,6 +52,7 @@ constexpr std::array<ProfileTimings, PowerProfileManager::kProfileCount> kProfil
 
 [[nodiscard]] PowerProfileKind ResolveEffectiveProfile(const PowerGovernorInputs& inputs) noexcept
 {
+    // Low battery forces BatterySaver unless Airplane mode already enforces silence.
     if (!inputs.usbCharging && inputs.batteryPercent <= kLowBatterySaverPercent &&
         inputs.profile != PowerProfileKind::Airplane)
     {
@@ -241,6 +253,7 @@ std::uint32_t PowerGovernor::EstimateRemainingMinutes(std::uint8_t batteryPercen
 {
     const std::uint64_t pct =
         (batteryPercent > 100U) ? 100ULL : static_cast<std::uint64_t>(batteryPercent);
+    // Clamp denominator to 1 mA so remaining-time math can never divide by zero.
     const std::uint64_t denomMa = (currentMa == 0U) ? 1ULL : static_cast<std::uint64_t>(currentMa);
     return static_cast<std::uint32_t>((kBatteryCapacityMah * pct * 60ULL) / (100ULL * denomMa));
 }

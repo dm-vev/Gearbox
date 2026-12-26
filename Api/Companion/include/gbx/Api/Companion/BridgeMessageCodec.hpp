@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiCompanion
+ * File:   BridgeMessageCodec.hpp
+ *
+ * Bounds-checked little-endian payload codecs for companion bridge digests,
+ * streaming AI chunks, and encrypted backup chunks. All structs use fixed
+ * StaticString storage or borrowed spans with zero heap allocation.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -11,6 +24,7 @@
 namespace gbx::api::companion
 {
 
+/// @brief Compact Telegram message summary pushed by the companion bridge.
 struct TelegramDigestMessage
 {
     static constexpr std::size_t kMaxSenderBytes = 63U;
@@ -26,6 +40,7 @@ struct TelegramDigestMessage
     foundation::StaticString<kMaxPreviewBytes> preview{};
 };
 
+/// @brief Compact email header and snippet pushed by the companion bridge.
 struct MailDigestMessage
 {
     static constexpr std::size_t kMaxSenderBytes = 95U;
@@ -44,6 +59,7 @@ struct MailDigestMessage
     foundation::StaticString<kMaxSnippetBytes> snippet{};
 };
 
+/// @brief Syndicated RSS/Atom article entry pushed by the companion bridge.
 struct RssItemMessage
 {
     static constexpr std::size_t kMaxTitleBytes = 127U;
@@ -59,6 +75,7 @@ struct RssItemMessage
     foundation::StaticString<kMaxSummaryBytes> summary{};
 };
 
+/// @brief Incremental token fragment for a streaming assistant response.
 struct AiChunkMessage
 {
     static constexpr std::size_t kMaxTokenBytes = 511U;
@@ -69,6 +86,7 @@ struct AiChunkMessage
     foundation::StaticString<kMaxTokenBytes> tokenText{};
 };
 
+/// @brief Single chunk of an encrypted device backup snapshot.
 struct BackupChunkMessage
 {
     static constexpr std::size_t kMaxCiphertextBytes = 2048U;
@@ -80,7 +98,7 @@ struct BackupChunkMessage
     std::span<const std::uint8_t> ciphertext{};
 };
 
-// Bounds-checked little-endian payload codecs for companion bridge messages.
+/// @brief Bounds-checked little-endian payload codecs for companion bridge messages.
 class BridgeMessageCodec
 {
 public:

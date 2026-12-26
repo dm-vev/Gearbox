@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (MemoryManagement)
+ * Module: GbxKernelMemory
+ * File:   AppPsramArena.cpp
+ *
+ * Implements AppPsramArena lifecycle, SpinLock-protected TLSF allocation/free,
+ * quota charging, pointer ownership validation, and volatile zeroization.
+ */
+
 #include "gbx/Kernel/MemoryManagement/AppPsramArena.hpp"
 
 #include "gbx/MemoryManagement/TlsfBitMath.hpp"
@@ -10,6 +22,7 @@ namespace
 
 void VolatileZeroMemory(std::uint8_t* dst, std::size_t bytes) noexcept
 {
+    // Volatile writes prevent dead-store elimination during security zeroization.
     volatile std::uint8_t* vptr = dst;
     for (std::size_t i = 0U; i < bytes; ++i)
     {

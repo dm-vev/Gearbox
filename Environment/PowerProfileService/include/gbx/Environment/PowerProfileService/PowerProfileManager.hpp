@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   PowerProfileManager.hpp
+ *
+ * Manages the 6 system power profiles (Normal, Silent, Meeting, FieldMesh,
+ * Airplane, BatterySaver), RF silence enforcement, and timed overrides.
+ */
 #pragma once
 
 #include <cstddef>
@@ -11,6 +22,7 @@
 namespace gbx::environment::power_profile_service
 {
 
+/// Named system-wide communication and power policy profile.
 enum class PowerProfileKind : std::uint8_t
 {
     Normal = 0U,
@@ -21,6 +33,7 @@ enum class PowerProfileKind : std::uint8_t
     BatterySaver = 5U,
 };
 
+/// Static RF, alert, display, and CPU ceiling parameters for a power profile.
 struct PowerProfilePolicy
 {
     PowerProfileKind kind{PowerProfileKind::Normal};
@@ -34,6 +47,7 @@ struct PowerProfilePolicy
     std::uint16_t cpuMaxMhz{240U};
 };
 
+/// Audit record emitted whenever the active power profile changes.
 struct ProfileChangeEvent
 {
     PowerProfileKind previous{PowerProfileKind::Normal};
@@ -43,8 +57,8 @@ struct ProfileChangeEvent
     bool revertedFromOverride{false};
 };
 
-// Manages the 6 system power profiles (Normal, Silent, Meeting, FieldMesh, Airplane,
-// BatterySaver), enforces Airplane RF silence, and reverts timed overrides automatically.
+/// Manages the 6 system power profiles (Normal, Silent, Meeting, FieldMesh, Airplane,
+/// BatterySaver), enforces Airplane RF silence, and reverts timed overrides automatically.
 class PowerProfileManager
 {
 public:

@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiSecurity
+ * File:   EntropyMonitor.hpp
+ *
+ * NIST SP 800-90B continuous health monitor (Startup, RCT, APT) gating a
+ * SHA-256 counter DRBG. Fails closed on fault by wiping key state.
+ */
+
 #pragma once
 
 #include <array>
@@ -11,6 +23,7 @@
 namespace gbx::api::security
 {
 
+/// @brief Operational health state of the continuous entropy source monitor.
 enum class EntropyHealthStatus : std::uint8_t
 {
     Uninitialized = 0U,
@@ -19,6 +32,7 @@ enum class EntropyHealthStatus : std::uint8_t
     Faulted = 3U,
 };
 
+/// @brief Startup sample count and RCT/APT cutoff thresholds for EntropyMonitor.
 struct EntropyMonitorConfig
 {
     std::size_t startupSamples{64U};
@@ -27,8 +41,8 @@ struct EntropyMonitorConfig
     std::uint32_t aptCutoff{13U};
 };
 
-// NIST SP 800-90B continuous health monitor (Startup, RCT, APT) gating a SHA-256 counter DRBG.
-// Fails closed on any health fault: wipes DRBG key and rejects output until Reset + re-seed.
+/// @brief NIST SP 800-90B continuous health monitor (Startup, RCT, APT) gating a SHA-256 counter
+/// DRBG. Fails closed on any health fault: wipes DRBG key and rejects output until Reset + re-seed.
 class EntropyMonitor
 {
 public:

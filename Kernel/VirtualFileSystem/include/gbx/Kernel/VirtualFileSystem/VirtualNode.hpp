@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Virtual File System)
+ * Module: GbxKernelVfs
+ * File:   VirtualNode.hpp
+ *
+ * Core VFS node abstraction, caller credential context, and filesystem
+ * operations interface. Supports surprise-removal invalidation, VMO-backed
+ * paging, and scatter-gather I/O without hidden kernel heap allocation.
+ */
+
 #pragma once
 
 #include <array>
@@ -35,8 +48,8 @@ class VirtualNode;
 
 struct SuperblockNodeListTag {};
 
-// Authenticated execution context stamped by the World1 -> World0 Call Gate (or World0 kernel
-// worker) on every VFS operation.
+/// Authenticated execution context stamped by the World1 -> World0 Call Gate (or World0 kernel
+/// worker) on every VFS operation.
 struct OperationCallerContext {
   GbxProcessId process_id{0};
   GbxThreadId thread_id{0};

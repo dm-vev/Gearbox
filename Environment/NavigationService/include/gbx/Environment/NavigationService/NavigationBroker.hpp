@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   NavigationBroker.hpp
+ *
+ * GNSS fix freshness tracker, Haversine distance/bearing calculator, and
+ * privacy precision rounder for mesh position broadcasts. Zero heap.
+ */
 #pragma once
 
 #include <cstdint>
@@ -8,6 +19,7 @@
 namespace gbx::environment::navigation_service
 {
 
+/// Age classification of the most recently accepted GNSS fix.
 enum class FixFreshness : std::uint8_t
 {
     NoFix = 0U,
@@ -16,6 +28,7 @@ enum class FixFreshness : std::uint8_t
     Expired = 3U,
 };
 
+/// Grid rounding level applied before broadcasting coordinates over mesh.
 enum class PrivacyPrecision : std::uint8_t
 {
     Exact = 0U,
@@ -24,6 +37,7 @@ enum class PrivacyPrecision : std::uint8_t
     Regional10km = 3U,
 };
 
+/// Fixed-point geographic coordinate encoded in 1e-7 degree units.
 struct GeoPointE7
 {
     static constexpr std::int32_t kMinLatE7 = -900000000;
@@ -42,6 +56,7 @@ struct GeoPointE7
     }
 };
 
+/// Single timestamped GNSS fix sample accepted by NavigationBroker.
 struct GnssFixSample
 {
     GeoPointE7 position{};
@@ -51,14 +66,15 @@ struct GnssFixSample
     bool valid{false};
 };
 
+/// Freshness timeout thresholds for GNSS fix evaluation.
 struct NavigationConfig
 {
     std::uint64_t staleThresholdMs{5000ULL};
     std::uint64_t expiredThresholdMs{30000ULL};
 };
 
-// GNSS fix freshness tracker, Haversine distance/bearing calculator, and privacy
-// precision rounder for mesh position broadcasts.
+/// GNSS fix freshness tracker, Haversine distance/bearing calculator, and privacy
+/// precision rounder for mesh position broadcasts.
 class NavigationBroker
 {
 public:

@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiPower
+ * File:   WakeLock.hpp
+ *
+ * Layer 2 battery, charger, communication profile, and wake-lock API header for wake lock.
+ * Primary types: WakeLockIdTag, WakeLockDomain, WakeLockConfig, WakeLockLeaseInfo.
+ *
+ * Invariants:
+ *   - Pure Layer 2 C++20 (-fno-exceptions -fno-rtti); zero Kernel/Hardware includes.
+ *   - Fixed-capacity freestanding contracts; zero unbounded heap allocation.
+ */
+
 #pragma once
 
 #include <compare>

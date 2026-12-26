@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiMeshRadio
+ * File:   AckTracker.cpp
+ *
+ * Fixed-slot pending ACK tracking implementation with exponential retry
+ * backoff, relay observation, RTT calculation, and exhaustion eviction.
+ */
+
 #include "gbx/Api/MeshRadio/AckTracker.hpp"
 
 #include "gbx/Api/MeshRadio/RadioRegion.hpp"
@@ -85,6 +97,7 @@ AckTracker::Acknowledge(PacketId packetId, const NodeIdentity& reporter, std::in
     const PendingAckEntry entry = m_entries[idx];
     m_entries[idx] = PendingAckEntry{};
 
+    // Saturate RTT to uint32_t max and clamp backward clock steps to 0.
     const std::uint64_t rtt = (nowMs >= entry.firstSentAtMs) ? (nowMs - entry.firstSentAtMs) : 0ULL;
     DeliveryReceipt receipt{};
     receipt.packet_id = entry.packetId;

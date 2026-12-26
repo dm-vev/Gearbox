@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Virtual File System)
+ * Module: GbxKernelVfs
+ * File:   FileDescriptorTable.hpp
+ *
+ * Per-process file descriptor table mapping compact integer indices to shared
+ * OpenFileDescription kernel objects with CloseOnSpawn inheritance control and
+ * automatic lock release on descriptor teardown.
+ */
+
 #pragma once
 
 #include <array>
@@ -14,8 +27,8 @@
 
 namespace gbx::kernel::virtual_file_system {
 
-// Per-Process file descriptor table mapping compact integers [0 .. kMaxDescriptors - 1] to
-// shared OpenFileDescription objects with per-descriptor CloseOnSpawn inheritance control.
+/// Per-Process file descriptor table mapping compact integers [0 .. kMaxDescriptors - 1] to
+/// shared OpenFileDescription objects with per-descriptor CloseOnSpawn inheritance control.
 class FileDescriptorTable {
  public:
   static constexpr std::size_t kMaxDescriptors = 64;

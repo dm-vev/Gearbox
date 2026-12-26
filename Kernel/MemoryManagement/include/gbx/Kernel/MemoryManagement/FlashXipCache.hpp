@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Memory Management)
+ * Module: GbxKernelMemory
+ * File:   FlashXipCache.hpp
+ *
+ * Content-addressed, wear-aware LRU cache over the internal Flash XIP cache
+ * partition. Uses fixed static slot storage with an intrusive RB-tree index
+ * and LRU list to minimize flash erases under SpinLock synchronization.
+ */
+
 #pragma once
 
 #include <compare>
@@ -12,6 +25,7 @@
 
 namespace gbx::kernel::memory {
 
+/// Content-addressed lookup key uniquely identifying one cached Flash XIP page.
 struct FlashXipCacheKey {
   std::uint64_t package_content_hash64{0};
   std::uint16_t segment_index{0};
@@ -23,6 +37,7 @@ struct FlashXipCacheKey {
 struct FlashXipLruTag {};
 struct FlashXipTreeTag {};
 
+/// Static cache slot metadata tracking pin count, wear cycles, and validity.
 struct FlashXipSlot : public foundation::IntrusiveListNode<FlashXipLruTag>,
                       public foundation::IntrusiveRedBlackNode<FlashXipTreeTag> {
   FlashXipCacheKey key{};
@@ -36,8 +51,8 @@ struct FlashXipSlotKeyExtractor {
   static const FlashXipCacheKey& key(const FlashXipSlot& slot) noexcept { return slot.key; }
 };
 
-// Content-addressed wear-aware LRU cache over the ~8.8 MB Internal Flash XIP cache partition.
-// Avoids unnecessary Flash erases when reloading frequently executed images and dynamic libraries.
+/// Content-addressed wear-aware LRU cache over the internal Flash XIP cache partition.
+/// Avoids unnecessary Flash erases when reloading frequently executed images and dynamic libraries.
 class FlashXipCache {
  public:
   static constexpr std::size_t kMaxSlots = 140;  // 140 * 64 KB = ~8.75 MB
@@ -50,7 +65,7 @@ class FlashXipCache {
       const FlashXipCacheKey& new_key) noexcept;
   [[nodiscard]] foundation::Status release_pin(std::uint16_t slot_index) noexcept;
 
-  // Invalidates cached slots belonging to an updated or uninstalled package when unpinned.
+  /// Invalidates cached slots belonging to an updated or uninstalled package when unpinned.
   [[nodiscard]] std::size_t invalidate_package(std::uint64_t package_content_hash64) noexcept;
 
   [[nodiscard]] std::uint32_t partition_offset() const noexcept { return partition_offset_; }

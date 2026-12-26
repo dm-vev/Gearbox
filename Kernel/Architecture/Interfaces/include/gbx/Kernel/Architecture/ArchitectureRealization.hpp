@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Architecture Interfaces)
+ * Module: GbxKernelArchitecture
+ * File:   ArchitectureRealization.hpp
+ *
+ * Aggregate interface binding all concrete SoC/ISA architecture subsystems
+ * (context switching, MMU/PMS, interrupts, clocks, DMA, SMP, syscall gate,
+ * and relocator) for consumption by device assemblies and Kernel::Core.
+ */
+
 #pragma once
 
 #include <string_view>
@@ -17,9 +30,8 @@
 
 namespace gbx::kernel::architecture {
 
-// Aggregate interface representing a concrete SoC Architecture Realization
-// (e.g. EspressifEsp32S3Realization or HostPosixRealization).
-// Consumed by IDeviceVariant and Kernel::Core.
+/// Aggregate interface representing a concrete SoC architecture realization.
+/// Consumed by device assemblies and Kernel::Core to isolate portable kernel code.
 class IArchitectureRealization {
  public:
   virtual ~IArchitectureRealization() = default;
@@ -28,7 +40,7 @@ class IArchitectureRealization {
   [[nodiscard]] virtual ArchitectureDescriptor descriptor() const noexcept = 0;
   [[nodiscard]] virtual SystemResetCause last_reset_cause() const noexcept = 0;
 
-  // Initializes PLL clocks, instruction/data caches, Octal PSRAM MMU state, and World0 traps.
+  /// Initializes PLL clocks, instruction/data caches, external RAM MMU state, and World0 traps.
   [[nodiscard]] virtual foundation::Status initialize_early_silicon() noexcept = 0;
 
   [[nodiscard]] virtual IThreadContextBackend& thread_context() noexcept = 0;

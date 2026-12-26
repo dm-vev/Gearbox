@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (ProcessManagement)
+ * Module: GbxKernelProcess
+ * File:   TicklessTimerQueue.cpp
+ *
+ * Implements sorted-array insertion, cancellation, monotonic deadline advance,
+ * and overflow-safe periodic overrun computation. Zero heap allocation.
+ */
+
 #include "gbx/Kernel/ProcessManagement/TicklessTimerQueue.hpp"
 
 #include <limits>

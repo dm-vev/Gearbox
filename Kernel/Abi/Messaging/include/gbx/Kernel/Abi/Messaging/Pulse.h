@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   Pulse.h
+ *
+ * Fixed 16-byte non-blocking priority Pulse notification ABI, kernel-reserved
+ * pulse code partitioning, queue telemetry, and inline builder helpers.
+ */
+
 #pragma once
 
 #include <stddef.h>

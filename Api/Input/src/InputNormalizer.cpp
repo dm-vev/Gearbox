@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiInput
+ * File:   InputNormalizer.cpp
+ *
+ * Implementation of keyboard debounce, auto-repeat scheduling, and optical
+ * trackball detent accumulation with post-motion false-click suppression.
+ */
+
 #include "gbx/Api/Input/InputNormalizer.hpp"
 
 namespace gbx::api::input
@@ -149,6 +161,7 @@ NormalizedInputEvent InputNormalizer::FeedTrackball(std::int16_t rawDx, std::int
 
     if (clicked)
     {
+        // Suppress accidental dome clicks triggered while the user's thumb is rolling the ball.
         const bool recentMotion =
             m_hasMotion && (nowMs >= m_lastMotionMs) &&
             ((nowMs - m_lastMotionMs) < static_cast<std::uint64_t>(m_config.falseClickGuardMs));
@@ -171,6 +184,7 @@ std::int16_t InputNormalizer::ConsumeAxisDetents(std::int16_t rawDelta,
     }
     const std::int16_t threshold =
         (m_config.trackballDetentThreshold > 0) ? m_config.trackballDetentThreshold : 1;
+    // Subtract deadzone before accumulating so small hand jitter never drifts across detents.
     const std::int32_t eff =
         (rawDelta > 0) ? (static_cast<std::int32_t>(rawDelta) - m_config.trackballDeadzone)
                        : (static_cast<std::int32_t>(rawDelta) + m_config.trackballDeadzone);

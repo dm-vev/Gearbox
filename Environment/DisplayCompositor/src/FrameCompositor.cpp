@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   FrameCompositor.cpp
+ *
+ * Damage-span coalescing, z-order sorting, and lock-screen redaction
+ * implementation for FrameCompositor. Zero heap allocation.
+ */
 #include "gbx/Environment/DisplayCompositor/FrameCompositor.hpp"
 
 namespace gbx::environment::display_compositor
@@ -58,6 +69,7 @@ bool FrameCompositor::UpsertLayer(const CompositorLayerDesc& desc) noexcept
     {
         return false;
     }
+    // Mark both old and new bounds dirty so moved/shrunk layers erase cleanly.
     LayerSlot* slot = FindLayer(desc.m_layerId);
     if (slot != nullptr)
     {
@@ -181,6 +193,7 @@ std::size_t FrameCompositor::CollectSortedLayers(
             outSorted[count++] = &slot;
         }
     }
+    // Insertion sort is optimal for kMaxLayers (8) and preserves determinism.
     for (std::size_t i = 1U; i < count; ++i)
     {
         const LayerSlot* key = outSorted[i];

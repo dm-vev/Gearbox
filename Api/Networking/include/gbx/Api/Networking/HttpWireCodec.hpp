@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiNetworking
+ * File:   HttpWireCodec.hpp
+ *
+ * Bounded RFC 9110/9112 HTTP/1.1 wire codec with strict token, header value,
+ * target, and CRLF-injection validation. Zero heap allocation.
+ */
+
 #pragma once
 
 #include <array>
@@ -12,12 +24,14 @@
 namespace gbx::api::networking
 {
 
+/// @brief Borrowed view of a single HTTP header name/value pair.
 struct HttpWireHeader
 {
     std::string_view name{};
     std::string_view value{};
 };
 
+/// @brief Zero-copy decoded HTTP/1.x request view borrowing the caller's wire buffer.
 struct HttpWireRequest
 {
     static constexpr std::size_t kMaxHeaders = 16U;
@@ -32,6 +46,7 @@ struct HttpWireRequest
     [[nodiscard]] std::string_view FindHeader(std::string_view name) const noexcept;
 };
 
+/// @brief Zero-copy decoded HTTP/1.x response view borrowing the caller's wire buffer.
 struct HttpWireResponse
 {
     static constexpr std::size_t kMaxHeaders = 16U;
@@ -46,7 +61,7 @@ struct HttpWireResponse
     [[nodiscard]] std::string_view FindHeader(std::string_view name) const noexcept;
 };
 
-// Bounded RFC 9110 / RFC 9112 HTTP/1.1 wire codec with strict CRLF-injection rejection.
+/// @brief Bounded RFC 9110 / RFC 9112 HTTP/1.1 wire codec with strict CRLF-injection rejection.
 class HttpWireCodec
 {
 public:

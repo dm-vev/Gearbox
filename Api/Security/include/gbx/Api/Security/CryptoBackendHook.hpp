@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiSecurity
+ * File:   CryptoBackendHook.hpp
+ *
+ * Optional hardware crypto acceleration hook table registered by the board
+ * realization. Null or failing callbacks transparently fall back to software.
+ */
+
 #pragma once
 
 #include <cstdint>
@@ -5,8 +17,8 @@
 namespace gbx::api::security
 {
 
-// Optional World0 hardware acceleration hooks registered by the board realization.
-// Any null callback or callback returning false transparently falls back to software FIPS code.
+/// @brief Optional World0 hardware acceleration hooks registered by the board realization.
+/// Any null callback or callback returning false transparently falls back to software FIPS code.
 struct CryptoHardwareBackend
 {
     bool (*sha256BlockFn)(void* context, std::uint32_t stateWords[8],
@@ -18,10 +30,10 @@ struct CryptoHardwareBackend
     void* context{nullptr};
 };
 
-// Registers (or clears when nullptr) the process-wide hardware crypto backend hook.
+/// @brief Registers (or clears when nullptr) the process-wide hardware crypto backend hook.
 void RegisterCryptoBackend(const CryptoHardwareBackend* backend) noexcept;
 
-// Returns the currently registered hardware crypto backend, or nullptr when software-only.
+/// @brief Returns the currently registered hardware crypto backend, or nullptr when software-only.
 [[nodiscard]] const CryptoHardwareBackend* ActiveCryptoBackend() noexcept;
 
 } // namespace gbx::api::security

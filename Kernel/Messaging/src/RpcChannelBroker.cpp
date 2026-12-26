@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Messaging)
+ * Module: GbxKernelMessaging
+ * File:   RpcChannelBroker.cpp
+ *
+ * Implements RpcChannelBroker endpoint management, generation-tagged call
+ * tokens, CRC-32 payload sealing, deadline expiration, and process cleanup.
+ */
 #include "gbx/Kernel/Messaging/RpcChannelBroker.hpp"
 
 #include <cstring>

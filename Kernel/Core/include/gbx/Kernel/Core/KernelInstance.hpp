@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Core)
+ * Module: GbxKernelCore
+ * File:   KernelInstance.hpp
+ *
+ * Hardware-independent World0 microkernel coordinator. Binds a device variant
+ * to memory management, scheduling, image loading, bootstrap IPC, and VFS,
+ * using static member storage with zero dynamic kernel heap allocation.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -26,6 +39,7 @@
 
 namespace gbx::kernel::core {
 
+/// Static boot-time sizing parameters passed into KernelInstance construction.
 struct KernelBootConfiguration {
   std::uint32_t flash_xip_partition_offset{0};
   std::size_t flash_xip_slot_count{140};
@@ -33,10 +47,10 @@ struct KernelBootConfiguration {
   std::size_t active_cpu_cores{2};
 };
 
-// Pure hardware-independent World0 Microkernel coordinator.
-// Binds an IDeviceVariant (IArchitectureRealization + HardwareInventory) to MemoryManagement,
-// ProcessManagement, ImageLoader, Messaging, and VirtualFileSystem, then spawns the initial
-// PID 1 bootstrap executable image (.gbx). Knows nothing about OS services or user applications.
+/// Pure hardware-independent World0 Microkernel coordinator.
+/// Binds an IDeviceVariant (IArchitectureRealization + HardwareInventory) to MemoryManagement,
+/// ProcessManagement, ImageLoader, Messaging, and VirtualFileSystem, then spawns the initial
+/// PID 1 bootstrap executable image (.gbx). Knows nothing about OS services or user applications.
 class KernelInstance {
  public:
   explicit KernelInstance(devices::IDeviceVariant& device,
@@ -68,12 +82,12 @@ class KernelInstance {
   KernelInstance(const KernelInstance&) = delete;
   KernelInstance& operator=(const KernelInstance&) = delete;
 
-  // Initializes silicon, board hardware inventory, physical frame pools, Flash XIP cache,
-  // built-in VFS drivers, and World1 -> World0 Call Gate trampoline.
+  /// Initializes silicon, board hardware inventory, physical frame pools, Flash XIP cache,
+  /// built-in VFS drivers, and World1 -> World0 Call Gate trampoline.
   [[nodiscard]] foundation::Status initialize() noexcept;
 
-  // Loads and launches the initial PID 1 bootstrap executable (.gbx) into World1, passing it the
-  // root bootstrap endpoint channel.
+  /// Loads and launches the initial PID 1 bootstrap executable (.gbx) into World1, passing it the
+  /// root bootstrap endpoint channel.
   [[nodiscard]] foundation::Expected<GbxProcessId> launch_bootstrap_image(
       std::span<const std::uint8_t> bootstrap_gbx_bytes) noexcept;
 

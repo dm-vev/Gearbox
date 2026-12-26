@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiMeshRadio
+ * File:   MeshtasticCodec.cpp
+ *
+ * Meshtastic LoRa packet encoder/decoder and port payload helpers with
+ * FIFO-size bounds checks, CRC-32 validation, and optional UTF-8 checking.
+ */
+
 #include "gbx/Api/MeshRadio/MeshtasticCodec.hpp"
 
 #include <cstring>
@@ -122,6 +134,7 @@ MeshtasticCodec::Decode(std::span<const std::uint8_t> wireBytes) noexcept
         return foundation::unexpected(make_mesh_radio_status(MeshRadioError::PayloadTooLarge));
     }
 
+    // Verify trailing CRC-32 before reading packet header fields.
     const std::uint32_t computedCrc = foundation::Crc32::Compute(wireBytes.subspan(0U, bodyLen));
     foundation::BinaryReader crcReader{wireBytes.subspan(bodyLen, kTrailerCrcBytes)};
     const auto wireCrc = crcReader.ReadU32();

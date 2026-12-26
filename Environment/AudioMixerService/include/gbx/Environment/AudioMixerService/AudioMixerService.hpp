@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   AudioMixerService.hpp
+ *
+ * World1 audio mixing daemon coordinating playback streams, alert tones,
+ * voice recording, playlist queues, and shared-memory PCM ring buffers.
+ *
+ * Invariants:
+ *   - Uses Layer 2 Api/ and Libraries/{Foundation,Coroutines} only.
+ *   - Fixed-capacity stream slots; zero unbounded heap allocation.
+ */
+
 #pragma once
 
 #include <array>

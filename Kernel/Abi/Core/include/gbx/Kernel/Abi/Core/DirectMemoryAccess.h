@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   DirectMemoryAccess.h
+ *
+ * Physical scatter-gather DMA segment and pinning summary structures
+ * returned by GBX_SYSCALL_MEMORY_OBJECT_PIN_DMA.
+ */
+
 #pragma once
 
 #include <stddef.h>

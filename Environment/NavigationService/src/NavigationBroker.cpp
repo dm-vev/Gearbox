@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   NavigationBroker.cpp
+ *
+ * Implementation of GNSS freshness gating, spherical Haversine distance and
+ * initial bearing math, and privacy-preserving coordinate rounding.
+ */
 #include "gbx/Environment/NavigationService/NavigationBroker.hpp"
 
 #include <cmath>
@@ -113,6 +124,7 @@ NavigationBroker::HaversineDistanceMeters(const GeoPointE7& from, const GeoPoint
     const double sinHalfLon = std::sin(dLon * 0.5);
     const double a =
         sinHalfLat * sinHalfLat + std::cos(lat1) * std::cos(lat2) * sinHalfLon * sinHalfLon;
+    // Clamp against floating-point overshoot so std::asin never yields NaN.
     const double clampedA = (a < 0.0) ? 0.0 : ((a > 1.0) ? 1.0 : a);
     const double centralAngle = 2.0 * std::asin(std::sqrt(clampedA));
     return kEarthRadiusMeters * centralAngle;
@@ -163,6 +175,7 @@ NavigationBroker::RoundForPrivacy(const GeoPointE7& point, PrivacyPrecision prec
     GeoPointE7 out{};
     out.latE7 = RoundToStep(point.latE7, step, GeoPointE7::kMinLatE7, GeoPointE7::kMaxLatE7);
     out.lonE7 = RoundToStep(point.lonE7, step, GeoPointE7::kMinLonE7, GeoPointE7::kMaxLonE7);
+    // Strip altitude when privacy rounding is enabled to avoid leaking elevation.
     if (precision == PrivacyPrecision::Exact)
     {
         out.altMm = point.altMm;

@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Process Management)
+ * Module: GbxKernelProcess
+ * File:   SystemCallDispatcher.hpp
+ *
+ * Central World1 -> World0 syscall call-gate dispatcher. Validates capabilities,
+ * handle rights, and overflow-checked user buffers, routes calls across kernel
+ * domains via pluggable handlers, and records denials in a lock-free audit ring.
+ */
+
 #pragma once
 
 #include <array>
@@ -25,8 +38,8 @@
 
 namespace gbx::kernel::process {
 
-// Pluggable domain call handler interface allowing kernel subsystems (Messaging, VirtualFileSystem)
-// to register into SystemCallDispatcher without upward compile-time coupling.
+/// Pluggable domain call handler interface allowing kernel subsystems (Messaging, VirtualFileSystem)
+/// to register into SystemCallDispatcher without upward compile-time coupling.
 class ISubsystemCallHandler {
  public:
   virtual ~ISubsystemCallHandler() = default;
@@ -37,10 +50,9 @@ class ISubsystemCallHandler {
                                                  std::uintptr_t& out_value1) noexcept = 0;
 };
 
-// Central hardware-independent World1 -> World0 Call Gate dispatcher.
-// Validates capabilities, handle rights, overflow-checked user pointer bounds via IUserMemoryAccess,
-// routes across all 6 pure kernel GbxSystemCallDomain pages, and records denied capability attempts
-// into the lock-free SecurityAudit ring buffer.
+/// Central hardware-independent World1 -> World0 Call Gate dispatcher.
+/// Validates capabilities, handle rights, overflow-checked user pointer bounds via IUserMemoryAccess,
+/// routes across kernel syscall domains, and records denied capability attempts to the audit ring.
 class SystemCallDispatcher {
  public:
   static constexpr std::size_t kAuditRingCapacity = 64;
@@ -79,8 +91,8 @@ class SystemCallDispatcher {
 
   void attach_timer_queue(TimerQueue* timers) noexcept { timer_queue_ = timers; }
 
-  // Overflow-checked validation that `[user_ptr, user_ptr + byte_length)` lies within
-  // `caller_process.address_space()` with `required_protection`.
+  /// Overflow-checked validation that `[user_ptr, user_ptr + byte_length)` lies within
+  /// `caller_process.address_space()` with `required_protection`.
   [[nodiscard]] foundation::Status validate_user_buffer(
       const Process& caller_process, std::uintptr_t user_ptr, std::size_t byte_length,
       GbxMemoryProtection required_protection) const noexcept {

@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Architecture Interfaces)
+ * Module: GbxKernelArchitecture
+ * File:   DirectMemoryAccessHardware.hpp
+ *
+ * Portable DMA channel allocation, physical scatter-list translation, and
+ * data-cache coherency interface decoupling SoC DMA constraints from core
+ * kernel and peripheral controller logic.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -12,12 +25,14 @@ namespace gbx::kernel::architecture {
 using HardwareDmaChannelId = std::uint8_t;
 inline constexpr HardwareDmaChannelId kInvalidDmaChannelId = 0xFFU;
 
+/// Transfer direction for a DMA channel allocation or cache maintenance call.
 enum class DmaDirection : std::uint8_t {
   MemoryToPeripheral = 0,
   PeripheralToMemory = 1,
   Bidirectional = 2,
 };
 
+/// Logical peripheral endpoint requestable through the SoC DMA matrix.
 enum class DmaPeripheralSelect : std::uint8_t {
   GenericMemoryCopy = 0,
   Spi2GpMaster = 1,
@@ -29,11 +44,13 @@ enum class DmaPeripheralSelect : std::uint8_t {
   AdcContinuous = 7,
 };
 
+/// Contiguous physical memory span produced by scatter-list translation.
 struct PhysicalScatterSegment {
   std::uintptr_t physical_address{0};
   std::size_t length_bytes{0};
 };
 
+/// Hardware alignment, descriptor placement, and channel-count limits for DMA.
 struct DmaConstraints {
   std::size_t buffer_alignment_bytes{16};
   std::size_t max_segment_bytes{4092};
@@ -42,8 +59,8 @@ struct DmaConstraints {
   bool supports_external_ram_payload{true};
 };
 
-// Hardware DMA & data-cache coherency abstraction (abstracts SoC DMA channels, descriptor
-// alignment constraints, and DCACHE writeback/invalidation from portable kernel subsystems).
+/// Hardware DMA and data-cache coherency abstraction (abstracts SoC DMA channels, descriptor
+/// alignment constraints, and DCACHE writeback/invalidation from portable kernel subsystems).
 class IDmaHardware {
  public:
   virtual ~IDmaHardware() = default;

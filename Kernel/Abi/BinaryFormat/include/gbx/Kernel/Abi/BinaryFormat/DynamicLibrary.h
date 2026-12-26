@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   DynamicLibrary.h
+ *
+ * Gearbox6 Dynamic Library (.gbdl) portable binary container v1: semantic
+ * versioning, dependency descriptors, exported/imported symbol tables,
+ * file header layout, and loaded library runtime metadata.
+ */
+
 #pragma once
 
 #include <stdint.h>

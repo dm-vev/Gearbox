@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (ImageLoader)
+ * Module: GbxKernelImageLoader
+ * File:   ElfSegmentValidator.cpp
+ *
+ * Implements ELF32 header and program-header validation using memcpy for
+ * alignment safety and checked arithmetic for overflow protection. Zero heap.
+ */
+
 #include "gbx/Kernel/ImageLoader/ElfSegmentValidator.hpp"
 
 #include <cstring>
@@ -122,6 +134,7 @@ ElfSegmentValidator::ValidateSingleLoadSegment(const GbxElf32ProgramHeader& ph, 
         }
         if (ph.align > 1U && (ph.offset % ph.align) != (ph.vaddr % ph.align))
         {
+            // ELF requires file offset and vaddr to be congruent modulo p_align.
             return foundation::StatusCode::InvalidAlignment;
         }
     }

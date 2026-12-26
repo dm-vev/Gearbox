@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiSystem
+ * File:   SystemRuntime.cpp
+ *
+ * Unattached World1 system runtime stubs for Event, EventPair, Semaphore,
+ * Timer, DynamicLibrary, WaitSet coroutine helpers, and user sync primitives.
+ * Validates handles and arguments before returning NotSupported.
+ */
+
 #include "gbx/Api/System/DynamicLibrary.hpp"
 #include "gbx/Api/System/Event.hpp"
 #include "gbx/Api/System/EventPair.hpp"
@@ -25,7 +38,7 @@ namespace
 
 } // namespace
 
-// --- Event unattached kernel call gates ---
+// Event unattached kernel call gates
 
 foundation::Expected<Event> Event::create(EventResetMode, bool) noexcept
 {
@@ -66,7 +79,7 @@ foundation::Status Event::wait(foundation::Deadline) const noexcept
     return GateHandle(is_valid());
 }
 
-// --- EventPair / EventPairEndpoint unattached kernel call gates ---
+// EventPair / EventPairEndpoint unattached kernel call gates
 
 foundation::Expected<EventPair> EventPair::create() noexcept
 {
@@ -113,7 +126,7 @@ foundation::Expected<SignalMask> EventPairEndpoint::wait(SignalMask,
     return foundation::unexpected(GateHandle(is_valid()));
 }
 
-// --- Semaphore unattached kernel call gates ---
+// Semaphore unattached kernel call gates
 
 foundation::Expected<Semaphore> Semaphore::create(std::uint32_t initialCount,
                                                   std::uint32_t maximumCount) noexcept
@@ -148,7 +161,7 @@ foundation::Expected<bool> Semaphore::try_wait() const noexcept
     return foundation::unexpected(GateHandle(is_valid()));
 }
 
-// --- Timer unattached kernel call gates ---
+// Timer unattached kernel call gates
 
 foundation::Expected<Timer> Timer::create(ClockKind, TimerSlackPolicy, TimerOptions) noexcept
 {
@@ -194,7 +207,7 @@ foundation::Expected<std::uint64_t> Timer::wait_expiration(foundation::Deadline)
     return foundation::unexpected(GateHandle(is_valid()));
 }
 
-// --- DynamicLibrary unattached kernel call gates ---
+// DynamicLibrary unattached kernel call gates
 
 foundation::Expected<DynamicLibrary>
 DynamicLibrary::load(std::string_view nameOrPath, LibraryVersion, LibraryCodePlacement) noexcept
@@ -257,7 +270,7 @@ foundation::Status DynamicLibrary::unload_raw_library(RawHandleValue rawHandle) 
     return GateHandle(rawHandle != kInvalidRawHandle);
 }
 
-// --- WaitSet coroutine helpers (unattached kernel call gates) ---
+// WaitSet coroutine helpers (unattached kernel call gates)
 
 coroutines::Task<foundation::Expected<ReadyEvent>>
 async_wait_handle_once(EventLoop&, BorrowedHandle target, SignalMask, foundation::Deadline) noexcept
@@ -278,7 +291,7 @@ async_wait_handle_once(BorrowedHandle target, SignalMask, foundation::Deadline,
     co_return foundation::unexpected(GateHandle(target.is_valid()));
 }
 
-// --- UserMutex / UserConditionVariable unattached kernel call gates ---
+// UserMutex / UserConditionVariable unattached kernel call gates
 
 foundation::Status UserMutex::lock_contended_slow(std::uint32_t, foundation::Deadline) noexcept
 {

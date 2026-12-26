@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   SystemCallGate.h
+ *
+ * Domain-grouped World1 -> World0 Call Gate syscall opcodes across the 6 pure
+ * kernel mechanisms, scatter-gather buffers, register-sized call frame, and
+ * versioned GbxSystemCallTableV1 entry table.
+ */
+
 #pragma once
 
 #include <stddef.h>

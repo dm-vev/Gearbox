@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (ProcessManagement)
+ * Module: GbxKernelProcess
+ * File:   PriorityInheritanceLock.hpp
+ *
+ * Declares PriorityInheritanceLock, a deterministic multi-lock priority
+ * inheritance manager with cycle/deadlock detection and bounded transitive
+ * boost propagation. Fixed static arrays; zero heap allocation.
+ */
+
 #pragma once
 
 #include <array>
@@ -11,9 +24,9 @@
 namespace gbx::kernel::process
 {
 
-// Deterministic multi-lock priority inheritance manager preventing priority inversion.
-// Tracks base vs effective priorities, propagates transitive boosts up to a bounded depth,
-// detects cycles/deadlocks, and restores exact priorities across multi-lock releases.
+/// Deterministic multi-lock priority inheritance manager preventing priority inversion.
+/// Tracks base vs effective priorities, propagates transitive boosts up to a bounded depth,
+/// detects cycles/deadlocks, and restores exact priorities across multi-lock releases.
 class PriorityInheritanceLock
 {
 public:
@@ -33,12 +46,12 @@ public:
 
     [[nodiscard]] foundation::Expected<std::uint16_t> CreateLock() noexcept;
 
-    // Acquires an uncontended lock (Ok), detects cycles/depth overflows, or records the waiter
-    // edge, propagates priority boost transitively, and returns WouldBlock.
+    /// Acquires an uncontended lock (Ok), detects cycles/depth overflows, or records the waiter
+    /// edge, propagates priority boost transitively, and returns WouldBlock.
     [[nodiscard]] foundation::Status Acquire(std::uint16_t lockId, std::uint16_t taskId) noexcept;
 
-    // Releases ownership, recomputes priority, and transfers ownership to the highest-priority
-    // waiter (returning its taskId, or kInvalidId if no task was waiting).
+    /// Releases ownership, recomputes priority, and transfers ownership to the highest-priority
+    /// waiter (returning its taskId, or kInvalidId if no task was waiting).
     [[nodiscard]] foundation::Expected<std::uint16_t> Release(std::uint16_t lockId,
                                                               std::uint16_t taskId) noexcept;
 

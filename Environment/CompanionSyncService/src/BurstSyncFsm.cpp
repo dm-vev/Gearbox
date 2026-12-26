@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   BurstSyncFsm.cpp
+ *
+ * State transition implementation for the clock-injected burst Wi-Fi sync
+ * state machine enforcing lease deadlines and cooldown backoff. Zero heap.
+ */
 #include "gbx/Environment/CompanionSyncService/BurstSyncFsm.hpp"
 
 namespace gbx::environment::companion_sync_service
@@ -23,6 +34,7 @@ BurstSyncFsm::QueueOffline(OutboxEntryKind kind, std::span<const std::uint8_t> p
 
 foundation::Status BurstSyncFsm::RequestBurst(std::uint64_t nowMs, bool networkAvailable) noexcept
 {
+    // Allow immediate transition out of Cooldown once the quiet window elapses.
     if (m_state == BurstSyncState::Cooldown)
     {
         if (nowMs < m_cooldownUntilMs)
@@ -177,6 +189,7 @@ void BurstSyncFsm::Reset(std::uint64_t nowMs) noexcept
 
 bool BurstSyncFsm::IsLeaseExpired(std::uint64_t nowMs) const noexcept
 {
+    // Guard against clock skew moving nowMs before burst start.
     return nowMs >= m_burstStartMs && (nowMs - m_burstStartMs) >= m_config.burstLeaseMs;
 }
 

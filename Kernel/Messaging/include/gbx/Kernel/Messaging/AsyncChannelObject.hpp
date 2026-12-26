@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Messaging)
+ * Module: GbxKernelMessaging
+ * File:   AsyncChannelObject.hpp
+ *
+ * Asynchronous buffered IPC channel backed by fixed slab pools and intrusive
+ * packet queues. Inline payloads avoid extra allocation; larger messages up
+ * to GBX_CHANNEL_MAX_ASYNC_MESSAGE_BYTES draw from KernelSlabAllocator.
+ */
+
 #pragma once
 
 #include <array>
@@ -30,9 +43,9 @@ namespace gbx::kernel::messaging {
 
 struct AsyncPacketQueueTag {};
 
-// Slab-backed queued message node inside an AsyncChannelObject directional queue.
-// Small payloads (<= 64 bytes) reside inline with zero extra slab allocation; larger payloads
-// up to GBX_CHANNEL_MAX_ASYNC_MESSAGE_BYTES (2048 bytes) use a KernelSlabAllocator block.
+/// Slab-backed queued message node inside an AsyncChannelObject directional queue.
+/// Small payloads (<= 64 bytes) reside inline with zero extra slab allocation; larger payloads
+/// up to GBX_CHANNEL_MAX_ASYNC_MESSAGE_BYTES (2048 bytes) use a KernelSlabAllocator block.
 struct AsyncMessagePacket : public foundation::IntrusiveListNode<AsyncPacketQueueTag> {
   static constexpr std::size_t kInlinePayloadBytes = 64;
 

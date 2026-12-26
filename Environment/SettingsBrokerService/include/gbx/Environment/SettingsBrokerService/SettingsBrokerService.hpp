@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   SettingsBrokerService.hpp
+ *
+ * World1 settings broker daemon mediating journaled system-flash and
+ * per-profile SD key-value configuration stores with capability checks.
+ *
+ * Invariants:
+ *   - Uses Layer 2 Api/ and Libraries/{Foundation,Coroutines} only.
+ *   - Writes commit atomically through JournaledKeyValueStore.
+ */
+
 #pragma once
 
 #include <array>

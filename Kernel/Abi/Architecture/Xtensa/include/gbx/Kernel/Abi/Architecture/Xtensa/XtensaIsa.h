@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   XtensaIsa.h
+ *
+ * Pure Xtensa ISA binary contract definitions: ELF32 relocations, PS bits,
+ * EXCCAUSE/DEBUGCAUSE codes, register snapshots, FPU/PIE SIMD state, and
+ * hardware debug unit layout (independent of any specific SoC).
+ */
+
 #pragma once
 
 #include <stddef.h>

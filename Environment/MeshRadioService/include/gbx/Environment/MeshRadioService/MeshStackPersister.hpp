@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   MeshStackPersister.hpp
+ *
+ * CheckpointEnvelope-sealed persister for active mesh protocol stack state
+ * plus opaque MeshCore and Meshtastic state blobs. Zero heap allocation.
+ */
 #pragma once
 
 #include <array>
@@ -21,6 +32,7 @@ class BinaryWriter;
 namespace gbx::environment::mesh_radio_service
 {
 
+/// Serializable snapshot of active radio config and per-protocol state blobs.
 struct MeshStackSnapshot
 {
     static constexpr std::size_t kMaxStackBlobBytes = 256U;
@@ -49,8 +61,8 @@ struct MeshStackSnapshot
     }
 };
 
-// CheckpointEnvelope-sealed persister for active protocol stack state plus MeshCore
-// and Meshtastic opaque state blobs.
+/// CheckpointEnvelope-sealed persister for active protocol stack state plus
+/// MeshCore and Meshtastic opaque state blobs.
 class MeshStackPersister
 {
 public:

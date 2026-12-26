@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 3 — Environment Daemon (World1) | Module: GbxEnvironment
+ * File:   KeymasterStore.hpp
+ * Domain-isolated Keymaster store: zero raw key export, constant-time PINs,
+ * exponential cooldown, volatile wipe callbacks, and verifier checkpoints.
+ */
 #pragma once
 
 #include <array>
@@ -91,8 +99,8 @@ struct KeySlotMetadata
     std::array<char, kMaxLabelBytes> label{};
 };
 
-// Domain-isolated Keymaster store with zero raw key export, constant-time Primary/Decoy/Panic PIN
-// evaluation, exponential brute-force cooldown, volatile wipe callbacks, and verifier checkpoints.
+/// @brief Domain-isolated Keymaster store with zero raw key export, constant-time PINs, and wipe
+/// hooks.
 class KeymasterStore
 {
 public:
@@ -198,24 +206,18 @@ public:
 
     /// @brief Binds an eFuse-backed hardware HMAC callback used to pepper PINs before KDF.
     void BindHardwareHmac(DeviceHmacBindFn callback, void* userContext) noexcept;
-
     /// @brief Returns true when an external hardware HMAC device-binding callback is attached.
     [[nodiscard]] bool HasHardwareHmacBinding() const noexcept { return m_hwHmacFn != nullptr; }
-
     /// @brief Installs custom VFS/storage hooks for persistence and panic wipe (defaults to VFS).
     void SetStorageHooks(const KeymasterStorageHooks& hooks) noexcept { m_storageHooks = hooks; }
-
     /// @brief Persists the sealed Keymaster verifier checkpoint to `/flash/sys/keymaster.bin`.
     [[nodiscard]] foundation::Status
     PersistToFlash(std::string_view path = kDefaultPersistPath) const noexcept;
-
     /// @brief Loads and verifies the Keymaster verifier checkpoint from `/flash/sys/keymaster.bin`.
     [[nodiscard]] foundation::Status
     LoadFromFlash(std::string_view path = kDefaultPersistPath) noexcept;
-
     /// @brief Scrubs Flash secrets, `/sd/sys/vault.enc`, and `/sd/sys/cache/` on panic wipe.
     [[nodiscard]] foundation::Status ExecutePanicStorageWipe() noexcept;
-
     /// @brief Returns true if the last `EmergencyPanicWipe()` attempted persistent storage scrub.
     [[nodiscard]] bool PanicStorageWipeExecuted() const noexcept { return m_panicWipeDone; }
 

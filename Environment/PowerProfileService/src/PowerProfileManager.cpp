@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   PowerProfileManager.cpp
+ *
+ * Implementation of profile policy tables, RF enable gating, critical battery
+ * fallback, and timed override expiration for PowerProfileManager.
+ */
 #include "gbx/Environment/PowerProfileService/PowerProfileManager.hpp"
 
 namespace gbx::environment::power_profile_service
@@ -136,6 +147,7 @@ PowerProfileManager::ActivateTimedOverride(PowerProfileKind target, std::uint64_
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::InvalidArgument});
     }
+    // Preserve the original baseline when stacking consecutive timed overrides.
     if (!m_overrideActive)
     {
         m_baselineBeforeOverride = m_active;
@@ -153,6 +165,7 @@ foundation::Expected<ProfileChangeEvent>
 PowerProfileManager::ApplyCriticalBatteryPolicy(bool dischargingCriticalLow,
                                                 std::uint64_t nowMs) noexcept
 {
+    // Never downgrade out of Airplane mode since it is strictly quieter than BatterySaver.
     if (!dischargingCriticalLow || m_active == PowerProfileKind::Airplane ||
         m_active == PowerProfileKind::BatterySaver)
     {

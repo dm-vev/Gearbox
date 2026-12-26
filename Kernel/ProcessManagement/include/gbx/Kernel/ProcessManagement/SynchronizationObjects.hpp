@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Process Management)
+ * Module: GbxKernelProcess
+ * File:   SynchronizationObjects.hpp
+ *
+ * WaitSet-compatible kernel synchronization primitives: EventObject, linked
+ * EventPairObject, counting SemaphoreObject, and ISR-safe InterruptObject.
+ * All signaling paths are allocation-free and safe under InterruptSafeSpinLock.
+ */
+
 #pragma once
 
 #include <cstdint>
@@ -14,7 +27,7 @@
 
 namespace gbx::kernel::process {
 
-// WaitSet-compatible Event object (manual-reset or auto-reset).
+/// WaitSet-compatible Event object (manual-reset or auto-reset).
 class EventObject final : public KernelObject {
  public:
   EventObject(GbxKernelObjectId object_id, GbxEventFlags flags) noexcept
@@ -51,8 +64,8 @@ class EventObject final : public KernelObject {
   GbxEventFlags flags_{GBX_EVENT_MANUAL_RESET};
 };
 
-// Mutually linked peer token (Zircon EventPair model). When either endpoint closes or its owner
-// Process faults, the surviving peer immediately observes GBX_SIGNAL_PEER_CLOSED in its WaitSet.
+/// Mutually linked peer token. When either endpoint closes or faults, the surviving peer
+/// immediately observes GBX_SIGNAL_PEER_CLOSED in its WaitSet.
 class EventPairObject final : public KernelObject {
  public:
   explicit EventPairObject(GbxKernelObjectId object_id) noexcept
@@ -74,7 +87,7 @@ class EventPairObject final : public KernelObject {
   EventPairObject* peer_{nullptr};
 };
 
-// Counting semaphore usable both directly and via WaitSet (asserts GBX_SIGNAL_READABLE while count > 0).
+/// Counting semaphore usable both directly and via WaitSet (asserts GBX_SIGNAL_READABLE while count > 0).
 class SemaphoreObject final : public KernelObject {
  public:
   SemaphoreObject(GbxKernelObjectId object_id, std::uint32_t initial_count,
@@ -108,14 +121,14 @@ class SemaphoreObject final : public KernelObject {
   foundation::IntrusiveList<Thread, WaitQueueListTag> waiters_{};
 };
 
-// Kernel InterruptObject allowing authorized World1 device servers holding interrupt-bind rights
-// to receive hardware IRQ notifications via WaitSet (asserts GBX_SIGNAL_READABLE on IRQ edge).
+/// Kernel InterruptObject allowing authorized World1 device servers holding interrupt-bind rights
+/// to receive hardware IRQ notifications via WaitSet (asserts GBX_SIGNAL_READABLE on IRQ edge).
 class InterruptObject final : public KernelObject {
  public:
   InterruptObject(GbxKernelObjectId object_id, const GbxInterruptCreateOptions& options) noexcept
       : KernelObject(object_id, GBX_OBJ_INTERRUPT), options_(options) {}
 
-  // Invoked from World0 top-half ISR in O(1) with zero allocation.
+  /// Invoked from World0 top-half ISR in O(1) with zero allocation.
   void notify_from_isr(foundation::MonotonicTime timestamp) noexcept;
   [[nodiscard]] foundation::Status trigger_virtual(foundation::MonotonicTime timestamp) noexcept;
   [[nodiscard]] foundation::Status acknowledge() noexcept;

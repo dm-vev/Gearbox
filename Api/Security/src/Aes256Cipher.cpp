@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiSecurity
+ * File:   Aes256Cipher.cpp
+ *
+ * FIPS 197 AES-256, CTR, and constant-time GCM implementation (zero heap).
+ */
+
 #include "gbx/Api/Security/Aes256Cipher.hpp"
 
 #include <cstring>
