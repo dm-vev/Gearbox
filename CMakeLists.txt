@@ -175,7 +175,10 @@ target_link_libraries(GbxHardwareRealizations PUBLIC GbxHardwareControllers)
 add_library(GbxKernelArchitecture STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/HostCpu/src/HostRelocator.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/Xtensa/src/XtensaRelocator.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/Xtensa/src/XtensaExceptionHandler.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/Xtensa/src/XtensaInterruptRouter.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Realizations/EspressifEsp32S3/src/HybridXipMmu.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Realizations/EspressifEsp32S3/src/Esp32S3InterruptTimerRuntime.cpp"
 )
 target_include_directories(GbxKernelArchitecture PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Interfaces/include"
@@ -255,6 +258,7 @@ add_library(GbxKernelProcess STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/src/TicklessTimerQueue.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/src/PriorityInheritanceLock.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/src/DualCoreScheduler.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/src/DualCoreRuntime.cpp"
 )
 target_include_directories(GbxKernelProcess PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/include"
@@ -286,6 +290,7 @@ add_library(GbxKernelMessaging STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Messaging/src/CapabilityScopeMatcher.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Messaging/src/PubSubBroker.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Messaging/src/RpcChannelBroker.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Messaging/src/IpcDispatcher.cpp"
 )
 target_include_directories(GbxKernelMessaging PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Messaging/include"
@@ -316,6 +321,8 @@ target_link_libraries(GbxKernelVfs PUBLIC
 
 add_library(GbxKernelCore STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Core/src/MinidumpCodec.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Core/src/MinidumpWriter.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Core/src/DualCoreWatchdog.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Core/src/WorldCallGate.cpp"
 )
 target_include_directories(GbxKernelCore PUBLIC
@@ -913,6 +920,12 @@ if(GEARBOX_TARGET STREQUAL "host")
   )
   add_test(NAME TestPowerAutonomy COMMAND TestPowerAutonomy)
 
+  add_executable(TestStage2XtensaDualCore
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestStage2XtensaDualCore.cpp"
+  )
+  target_link_libraries(TestStage2XtensaDualCore PRIVATE GbxKernelCore)
+  add_test(NAME TestStage2XtensaDualCore COMMAND TestStage2XtensaDualCore)
+
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_FOUND)
     add_test(NAME TestCompanionBridgeE2E
@@ -922,6 +935,11 @@ if(GEARBOX_TARGET STREQUAL "host")
 
   add_test(NAME SimulatorHeadlessSmoke COMMAND gbx_sim --headless --smoke-test)
 elseif(GEARBOX_TARGET STREQUAL "esp32s3")
+  enable_language(ASM)
+  target_sources(GbxKernelArchitecture PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/Xtensa/src/XtensaVectors.S"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/Xtensa/src/XtensaContextSwitch.S"
+  )
   add_library(GbxBootloaderEsp32S3Drivers STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/HardwareBringup.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PowerControlEsp32S3.cpp"
