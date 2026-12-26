@@ -227,11 +227,11 @@ foundation::Status GpxTrackLogger::WritePointTag(std::string_view tag, std::int3
                                                  std::uint8_t fracDigits) noexcept
 {
     foundation::Status st = WriteText("        <");
-    if (st.is_ok()) { st = WriteText(tag); }
-    if (st.is_ok()) { st = WriteText(">"); }
-    if (st.is_ok()) { st = WriteScaledInt(scaled, fracDigits); }
-    if (st.is_ok()) { st = WriteText("</"); }
-    if (st.is_ok()) { st = WriteText(tag); }
+    st = st.is_ok() ? WriteText(tag) : st;
+    st = st.is_ok() ? WriteText(">") : st;
+    st = st.is_ok() ? WriteScaledInt(scaled, fracDigits) : st;
+    st = st.is_ok() ? WriteText("</") : st;
+    st = st.is_ok() ? WriteText(tag) : st;
     return st.is_ok() ? WriteText(">\n") : st;
 }
 
@@ -247,22 +247,22 @@ foundation::Status GpxTrackLogger::AppendPoint(const GeoPointE7& point, std::int
         return foundation::StatusCode::InvalidArgument;
     }
     foundation::Status st = WriteText("      <trkpt lat=\"");
-    if (st.is_ok()) { st = WriteScaledInt(point.latE7, 7U); }
-    if (st.is_ok()) { st = WriteText("\" lon=\""); }
-    if (st.is_ok()) { st = WriteScaledInt(point.lonE7, 7U); }
-    if (st.is_ok()) { st = WriteText("\">\n"); }
-    if (st.is_ok() && point.hasAltitude) { st = WritePointTag("ele", point.altMm, 3U); }
+    st = st.is_ok() ? WriteScaledInt(point.latE7, 7U) : st;
+    st = st.is_ok() ? WriteText("\" lon=\"") : st;
+    st = st.is_ok() ? WriteScaledInt(point.lonE7, 7U) : st;
+    st = st.is_ok() ? WriteText("\">\n") : st;
+    st = (st.is_ok() && point.hasAltitude) ? WritePointTag("ele", point.altMm, 3U) : st;
     if (st.is_ok() && utcUnixSeconds > 0LL)
     {
         st = WriteText("        <time>");
-        if (st.is_ok()) { st = WriteIso8601Utc(utcUnixSeconds); }
-        if (st.is_ok()) { st = WriteText("</time>\n"); }
+        st = st.is_ok() ? WriteIso8601Utc(utcUnixSeconds) : st;
+        st = st.is_ok() ? WriteText("</time>\n") : st;
     }
     if (st.is_ok() && hdopHundredths > 0U && hdopHundredths < 9999U)
     {
         st = WritePointTag("hdop", static_cast<std::int32_t>(hdopHundredths), 2U);
     }
-    if (st.is_ok()) { st = WriteText("      </trkpt>\n"); }
+    st = st.is_ok() ? WriteText("      </trkpt>\n") : st;
     return st.is_ok() ? RecordPointStats(point) : st;
 }
 

@@ -53,14 +53,14 @@ struct Esp32S3I2sConfig
     static constexpr std::uint32_t kGdmaPeriI2s0 = 3U;
     static constexpr std::uint32_t kGdmaPeriI2s1 = 4U;
 
-    static constexpr std::uint32_t kSigI2s0MclkOut = 22U;
-    static constexpr std::uint32_t kSigI2s0BckOut = 23U;
-    static constexpr std::uint32_t kSigI2s0WsOut = 25U;
-    static constexpr std::uint32_t kSigI2s0SdOut = 27U;
-    static constexpr std::uint32_t kSigI2s1MclkOut = 29U;
-    static constexpr std::uint32_t kSigI2s1BckOut = 30U;
+    static constexpr std::uint32_t kSigI2s0MclkOut = 23U;
+    static constexpr std::uint32_t kSigI2s0BckOut = 22U;
+    static constexpr std::uint32_t kSigI2s0WsOut = 24U;
+    static constexpr std::uint32_t kSigI2s0SdOut = 25U;
+    static constexpr std::uint32_t kSigI2s1MclkOut = 21U;
+    static constexpr std::uint32_t kSigI2s1BckOut = 31U;
     static constexpr std::uint32_t kSigI2s1WsOut = 32U;
-    static constexpr std::uint32_t kSigI2s1SdIn = 33U;
+    static constexpr std::uint32_t kSigI2s1SdIn = 30U;
 
     static constexpr std::size_t kPingPongCount = 2U;
     static constexpr std::size_t kPingPongBufferBytes = 2048U;

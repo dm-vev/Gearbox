@@ -40,10 +40,10 @@ constexpr std::uint32_t kI2sConfUpdate = 1U << 8U;
 constexpr std::uint32_t kGdmaChStride = 0xC0U;
 constexpr std::uint32_t kGdmaInConf0Offset = 0x00U;
 constexpr std::uint32_t kGdmaInLinkOffset = 0x20U;
-constexpr std::uint32_t kGdmaInPeriSelOffset = 0x54U;
+constexpr std::uint32_t kGdmaInPeriSelOffset = 0x48U;
 constexpr std::uint32_t kGdmaOutConf0Offset = 0x60U;
 constexpr std::uint32_t kGdmaOutLinkOffset = 0x80U;
-constexpr std::uint32_t kGdmaOutPeriSelOffset = 0xB4U;
+constexpr std::uint32_t kGdmaOutPeriSelOffset = 0xA8U;
 constexpr std::uint32_t kGdmaMiscConfReg = 0x6003F3C8U;
 constexpr std::uint32_t kGdmaMiscClkEn = 1U << 4U;
 
@@ -136,7 +136,8 @@ void Esp32S3I2sAudioOutput::ConfigureI2s0Hardware() noexcept
     MmioWrite(chBase + kGdmaOutPeriSelOffset, Esp32S3I2sConfig::kGdmaPeriI2s0);
     const auto descAddr =
         static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&m_txDesc[0]));
-    MmioWrite(chBase + kGdmaOutLinkOffset, (descAddr & 0x000FFFFFU) | (1U << 22U));
+    MmioWrite(chBase + kGdmaOutLinkOffset, descAddr & 0x000FFFFFU);
+    MmioWrite(chBase + kGdmaOutLinkOffset, (descAddr & 0x000FFFFFU) | (1U << 21U));
     MmioWrite(Esp32S3I2sConfig::kI2s0Base + kI2sTxConfOffset, baseConf | kI2sConfStart);
 #endif
 }
@@ -156,7 +157,7 @@ void Esp32S3I2sAudioInput::ConfigureI2s1Hardware() noexcept
     MmioWrite(Esp32S3I2sConfig::kGpioFuncOutSelBase + (m_config.rxWsGpio * 4U),
               Esp32S3I2sConfig::kSigI2s1WsOut);
     MmioWrite(Esp32S3I2sConfig::kGpioFuncInSelBase + (Esp32S3I2sConfig::kSigI2s1SdIn * 4U),
-              (1U << 6U) | m_config.rxDinGpio);
+              (1U << 7U) | m_config.rxDinGpio);
 
     MmioWrite(Esp32S3I2sConfig::kI2s1Base + kI2sRxClkmConfOffset, (1U << 29U) | (2U << 27U) | 10U);
     MmioWrite(Esp32S3I2sConfig::kI2s1Base + kI2sRxClkmDivOffset, 0U);
@@ -174,7 +175,8 @@ void Esp32S3I2sAudioInput::ConfigureI2s1Hardware() noexcept
     MmioWrite(chBase + kGdmaInPeriSelOffset, Esp32S3I2sConfig::kGdmaPeriI2s1);
     const auto descAddr =
         static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&m_rxDesc[0]));
-    MmioWrite(chBase + kGdmaInLinkOffset, (descAddr & 0x000FFFFFU) | (1U << 22U));
+    MmioWrite(chBase + kGdmaInLinkOffset, descAddr & 0x000FFFFFU);
+    MmioWrite(chBase + kGdmaInLinkOffset, (descAddr & 0x000FFFFFU) | (1U << 21U));
     MmioWrite(Esp32S3I2sConfig::kI2s1Base + kI2sRxConfOffset, baseConf | kI2sConfStart);
 #endif
 }

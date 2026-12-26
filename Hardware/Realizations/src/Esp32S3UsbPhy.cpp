@@ -25,7 +25,7 @@ constexpr std::uint32_t kSystemUsbClkRstBit = 1U << 23U;
 constexpr std::uint32_t kSystemUsbDeviceClkBit = 1U << 10U;
 
 constexpr std::uint32_t kGpioFuncInSelBase = 0x60004154U;
-constexpr std::uint32_t kGpioInSelMatrixEn = 1U << 6U;
+constexpr std::uint32_t kGpioInSelMatrixEn = 1U << 7U;
 constexpr std::uint32_t kGpioMatrixConstOne = 0x38U;
 constexpr std::uint32_t kGpioMatrixConstZero = 0x3CU;
 constexpr std::uint32_t kSigUsbOtgIddigIn = 58U;

@@ -40,8 +40,7 @@ namespace
 using namespace gbx::hardware;
 using namespace gbx::environment::audio_mixer_service;
 using namespace gbx::environment::navigation_service;
-using gbx::foundation::Status;
-using gbx::foundation::StatusCode;
+using namespace gbx::foundation;
 
 class MemoryBlockDevice final : public abstract::IBlockStorageDevice
 {
@@ -51,23 +50,40 @@ public:
     std::string_view component_name() const noexcept override { return "test.ramdisk"; }
     Status initialize() noexcept override { return Status::ok(); }
     Status set_power_state(abstract::HardwarePowerState) noexcept override { return Status::ok(); }
-    abstract::HardwarePowerState power_state() const noexcept override { return abstract::HardwarePowerState::Active; }
+    abstract::HardwarePowerState power_state() const noexcept override
+    {
+        return abstract::HardwarePowerState::Active;
+    }
     abstract::HardwareHealthReport health_report() const noexcept override { return {}; }
     bool is_media_present() const noexcept override { return true; }
     bool is_write_protected() const noexcept override { return false; }
     std::uint32_t media_generation() const noexcept override { return 1U; }
-    gbx::foundation::Expected<std::uint32_t> probe_media() noexcept override { return 1U; }
-    abstract::BlockStorageGeometry geometry() const noexcept override { return {kSectorBytes, kSectorCount, true, false, 4U, 8U}; }
-    Status read_card_identification(abstract::BlockCardIdentification&) const noexcept override { return StatusCode::NotSupported; }
-    Status read_blocks(std::uint64_t lba, std::size_t cnt, std::span<std::uint8_t> dst) noexcept override
+    Expected<std::uint32_t> probe_media() noexcept override { return 1U; }
+    abstract::BlockStorageGeometry geometry() const noexcept override
     {
-        if (lba + cnt > kSectorCount || dst.size() < cnt * kSectorBytes) { return StatusCode::OutOfRange; }
+        return {kSectorBytes, kSectorCount, true, false, 4U, 8U};
+    }
+    Status read_card_identification(abstract::BlockCardIdentification&) const noexcept override
+    {
+        return StatusCode::NotSupported;
+    }
+    Status read_blocks(std::uint64_t lba, std::size_t cnt,
+                       std::span<std::uint8_t> dst) noexcept override
+    {
+        if (lba + cnt > kSectorCount || dst.size() < cnt * kSectorBytes)
+        {
+            return StatusCode::OutOfRange;
+        }
         std::memcpy(dst.data(), m_data.data() + (lba * kSectorBytes), cnt * kSectorBytes);
         return Status::ok();
     }
-    Status write_blocks(std::uint64_t lba, std::size_t cnt, std::span<const std::uint8_t> src) noexcept override
+    Status write_blocks(std::uint64_t lba, std::size_t cnt,
+                        std::span<const std::uint8_t> src) noexcept override
     {
-        if (lba + cnt > kSectorCount || src.size() < cnt * kSectorBytes) { return StatusCode::OutOfRange; }
+        if (lba + cnt > kSectorCount || src.size() < cnt * kSectorBytes)
+        {
+            return StatusCode::OutOfRange;
+        }
         std::memcpy(m_data.data() + (lba * kSectorBytes), src.data(), cnt * kSectorBytes);
         return Status::ok();
     }
@@ -86,13 +102,23 @@ struct BitWriter
     {
         for (std::uint32_t i = 0U; i < count; ++i)
         {
-            m_out[m_byte] = static_cast<std::uint8_t>((m_out[m_byte] << 1U) | ((val >> (count - 1U - i)) & 1U));
-            if (++m_bit == 8U) { m_bit = 0U; ++m_byte; }
+            m_out[m_byte] =
+                static_cast<std::uint8_t>((m_out[m_byte] << 1U) | ((val >> (count - 1U - i)) & 1U));
+            if (++m_bit == 8U)
+            {
+                m_bit = 0U;
+                ++m_byte;
+            }
         }
     }
     void Align() noexcept
     {
-        if (m_bit != 0U) { m_out[m_byte] <<= (8U - m_bit); m_bit = 0U; ++m_byte; }
+        if (m_bit != 0U)
+        {
+            m_out[m_byte] <<= (8U - m_bit);
+            m_bit = 0U;
+            ++m_byte;
+        }
     }
 };
 
@@ -104,23 +130,35 @@ struct MemSink
     static Status WriteAt(void* c, std::uint64_t off, std::span<const std::uint8_t> d) noexcept
     {
         auto* s = static_cast<MemSink*>(c);
-        if (off + d.size() > s->buf.size()) { return StatusCode::BufferTooSmall; }
+        if (off + d.size() > s->buf.size())
+        {
+            return StatusCode::BufferTooSmall;
+        }
         std::memcpy(s->buf.data() + off, d.data(), d.size());
-        if (off + d.size() > s->len) { s->len = static_cast<std::size_t>(off + d.size()); }
+        if (off + d.size() > s->len)
+        {
+            s->len = static_cast<std::size_t>(off + d.size());
+        }
         return Status::ok();
     }
-    static Status Append(void* c, std::span<const std::uint8_t> d) noexcept { return WriteAt(c, static_cast<MemSink*>(c)->len, d); }
-    static Status Sync(void* c) noexcept { static_cast<MemSink*>(c)->syncs += 1U; return Status::ok(); }
+    static Status Append(void* c, std::span<const std::uint8_t> d) noexcept
+    {
+        return WriteAt(c, static_cast<MemSink*>(c)->len, d);
+    }
+    static Status Sync(void* c) noexcept
+    {
+        static_cast<MemSink*>(c)->syncs += 1U;
+        return Status::ok();
+    }
 };
 
 void MakeCbw(std::uint32_t tag, std::uint32_t len, std::uint8_t flags,
              std::span<const std::uint8_t> cdb, std::span<std::uint8_t, 31U> out) noexcept
 {
     std::memset(out.data(), 0, out.size());
-    gbx::foundation::write_little_endian_u32(out.data(),
-                                             realizations::UsbBotConstants::kCbwSignature);
-    gbx::foundation::write_little_endian_u32(out.data() + 4U, tag);
-    gbx::foundation::write_little_endian_u32(out.data() + 8U, len);
+    write_little_endian_u32(out.data(), realizations::UsbBotConstants::kCbwSignature);
+    write_little_endian_u32(out.data() + 4U, tag);
+    write_little_endian_u32(out.data() + 8U, len);
     out[12] = flags;
     out[14] = static_cast<std::uint8_t>(cdb.size());
     std::memcpy(out.data() + 15U, cdb.data(), cdb.size());
@@ -199,15 +237,15 @@ void TestGnssUartDriver() noexcept
 
     std::array<std::uint8_t, 100U> ubx{0xB5U, 0x62U, 0x01U, 0x07U, 92U};
     std::uint8_t* p = ubx.data() + 6U;
-    gbx::foundation::write_little_endian_u16(p + 4U, 2026U);
+    write_little_endian_u16(p + 4U, 2026U);
     const std::uint8_t navFields[][2] = {{6, 12}, {7, 26}, {8, 12}, {20, 3}, {21, 1}, {23, 11}};
     for (const auto& f : navFields)
     {
         p[f[0]] = f[1];
     }
-    gbx::foundation::write_little_endian_u32(p + 24U, 376173000U);
-    gbx::foundation::write_little_endian_u32(p + 28U, 557558000U);
-    gbx::foundation::write_little_endian_u32(p + 36U, 156000U);
+    write_little_endian_u32(p + 24U, 376173000U);
+    write_little_endian_u32(p + 28U, 557558000U);
+    write_little_endian_u32(p + 36U, 156000U);
     std::uint8_t ckA = 0U, ckB = 0U;
     realizations::GnssProtocolParser::ComputeUbxChecksum({ubx.data() + 2U, 96U}, ckA, ckB);
     ubx[98] = ckA;
@@ -227,7 +265,7 @@ void TestUsbSubsystems() noexcept
     realizations::Esp32S3UsbModeController usb{};
     assert(usb.BindMscBounceBuffer(bounce).is_ok() && usb.initialize().is_ok());
     assert(usb.configure_mode(abstract::UsbDeviceMode::MassStorageBlockBridge, nullptr).code() ==
-           gbx::foundation::StatusCode::InvalidArgument);
+           StatusCode::InvalidArgument);
 
     abstract::UsbMassStorageLunBinding lun{&disk, false, 1U};
     assert(usb.configure_mode(abstract::UsbDeviceMode::MassStorageBlockBridge, &lun).is_ok());
@@ -248,7 +286,7 @@ void TestUsbSubsystems() noexcept
     const std::array<std::uint8_t, 10U> cap = {0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     std::array<std::uint8_t, 8U> capOut{};
     runIn(2U, cap, capOut);
-    assert(gbx::foundation::read_big_endian_u32(capOut.data()) == 15U);
+    assert(read_big_endian_u32(capOut.data()) == 15U);
 
     const std::array<std::uint8_t, 10U> wr10 = {0x2A, 0, 0, 0, 0, 2, 0, 0, 1, 0};
     sector.fill(0xA5U);
@@ -280,10 +318,10 @@ void TestUsbSubsystems() noexcept
 
     bool latched = false;
     usb.RegisterFastbootLatchCallback(
-        [](void* ctx, std::uint32_t) noexcept -> gbx::foundation::Status
+        [](void* ctx, std::uint32_t) noexcept -> Status
         {
             *static_cast<bool*>(ctx) = true;
-            return gbx::foundation::Status::ok();
+            return Status::ok();
         },
         &latched);
     assert(usb.RequestFastbootHandoff(1U).is_ok() && latched && usb.IsFastbootHandoffPending());
@@ -372,7 +410,7 @@ void TestNavigationTiles() noexcept
     std::array<std::uint8_t, 128U> scratch{};
     GbtTileReader reader{};
     auto loader = [](void* ctx, std::uint8_t z, std::uint32_t x, std::uint32_t,
-                     std::span<std::uint8_t> dst) noexcept -> gbx::foundation::Expected<std::size_t>
+                     std::span<std::uint8_t> dst) noexcept -> Expected<std::size_t>
     {
         const std::uint16_t seed = *static_cast<std::uint16_t*>(ctx);
         gbx::api::navigation::GbtTileHeader h{
@@ -380,11 +418,10 @@ void TestNavigationTiles() noexcept
         GbtTileReader::EncodeHeader(h, std::span<std::uint8_t, 24U>{dst.data(), 24U});
         for (std::size_t i = 0U; i < 16U; ++i)
         {
-            gbx::foundation::write_little_endian_u16(dst.data() + 24U + (i * 2U),
-                                                     static_cast<std::uint16_t>(seed + x));
+            write_little_endian_u16(dst.data() + 24U + (i * 2U),
+                                    static_cast<std::uint16_t>(seed + x));
         }
-        gbx::foundation::write_little_endian_u32(
-            dst.data() + 56U, gbx::foundation::Crc32::Compute(dst.subspan(24U, 32U)));
+        write_little_endian_u32(dst.data() + 56U, Crc32::Compute(dst.subspan(24U, 32U)));
         return 60U;
     };
     assert(reader.Initialize(cacheArena, scratch, 4U, 2U, {&colorSeed, loader}).is_ok());

@@ -38,7 +38,7 @@ struct Esp32S3GnssUartConfig
     static constexpr std::uint32_t kSystemUart1ClkRstBit = 1U << 5U;
     static constexpr std::uint32_t kGpioFuncInSelBase = 0x60004154U;
     static constexpr std::uint32_t kGpioFuncOutSelBase = 0x60004554U;
-    static constexpr std::uint32_t kGpioInSelMatrixEnable = 1U << 6U;
+    static constexpr std::uint32_t kGpioInSelMatrixEnable = 1U << 7U;
     static constexpr std::uint32_t kSigUart1RxdIn = 15U;
     static constexpr std::uint32_t kSigUart1TxdOut = 15U;
 
