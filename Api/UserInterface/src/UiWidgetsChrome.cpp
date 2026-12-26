@@ -264,15 +264,19 @@ void DrawScrollbar(Rgb565Canvas& canvas, const E72ThemePalette& theme, std::int3
     {
         return;
     }
-    R::FillRoundRect(canvas, x, y, 6, h, 3, R::C565(0xAD55U), 153U);
+    R::FillRoundRect(canvas, x, y, 6, h, 3, R::C565(0x8C51U), 200U);
+    R::StrokeRoundRect(canvas, x, y, 6, h, 3, R::C565(0x3186U), 140U);
     const std::size_t vis = std::min(visible, total);
     const std::int32_t th = std::max<std::int32_t>(
-        12, static_cast<std::int32_t>((static_cast<std::size_t>(h) * vis) / total));
+        16, static_cast<std::int32_t>((static_cast<std::size_t>(h - 2) * vis) / total));
     const std::size_t maxF = (total > vis) ? (total - vis) : 1U;
     const std::int32_t ty =
-        y + static_cast<std::int32_t>((static_cast<std::size_t>(h - th) * std::min(first, maxF)) /
-                                      maxF);
-    R::FillRoundRect(canvas, x, ty, 6, th, 3, theme.isLight ? R::C565(0x630DU) : R::C565(0xFFFFU));
+        y + 1 +
+        static_cast<std::int32_t>((static_cast<std::size_t>(std::max<std::int32_t>(h - 2 - th, 0)) *
+                                   std::min(first, maxF)) /
+                                  maxF);
+    DrawBevelBox(canvas, x, ty, 6, th, 3, theme.isLight ? R::C565(0x6B6DU) : R::C565(0xFFFFU),
+                 theme.isLight ? R::C565(0x4208U) : R::C565(0xCE59U), R::C565(0x2104U));
 }
 
 void PaintChromeNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept

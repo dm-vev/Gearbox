@@ -302,12 +302,13 @@ void DesktopShell::BuildMainMenuNodes(UiBuilder& b, NodeId body) const noexcept
         return;
     }
 
-    const std::uint16_t progQ8 = m_animator.MenuIsOpenAnim() ? m_animator.MenuProgressQ8() : 256U;
+    const std::uint16_t rawQ8 = m_animator.MenuIsOpenAnim() ? m_animator.MenuProgressQ8() : 256U;
+    const std::uint16_t progQ8 = std::max<std::uint16_t>(rawQ8, 200U);
     const std::uint16_t scaleQ8 =
-        static_cast<std::uint16_t>(82U + ((174U * static_cast<std::uint32_t>(progQ8)) >> 8));
+        static_cast<std::uint16_t>(180U + ((76U * static_cast<std::uint32_t>(progQ8)) >> 8));
     const std::uint8_t alpha = static_cast<std::uint8_t>(std::min<std::uint32_t>(progQ8, 255U));
     const std::uint16_t spreadQ8 =
-        static_cast<std::uint16_t>(46U + ((210U * static_cast<std::uint32_t>(progQ8)) >> 8));
+        static_cast<std::uint16_t>(180U + ((76U * static_cast<std::uint32_t>(progQ8)) >> 8));
 
     if (progQ8 >= 200U)
     {

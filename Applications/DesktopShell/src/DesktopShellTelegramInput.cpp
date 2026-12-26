@@ -49,9 +49,19 @@ void ExecTelegramOption(DesktopShell& sh, TelegramViewState& st) noexcept
                                  ? st.ctrl.ActiveDialogId()
                                  : (n ? dlgs[std::min(sh.ActiveCursor(), n - 1U)]->dialogId : 101);
     const auto* d = st.ctrl.FindDialog(tid);
-    if (p == 0U && !st.inThread)
+    if (p == 0U)
     {
-        OpenThread(sh, st, tid);
+        if (!st.inThread)
+        {
+            OpenThread(sh, st, tid);
+        }
+        else if (st.inputLen == 0U)
+        {
+            static constexpr SV kPrefix{"@reply "};
+            std::copy_n(kPrefix.data(), kPrefix.size(), st.input.data());
+            st.inputLen = kPrefix.size();
+            st.input[st.inputLen] = '\0';
+        }
         return;
     }
     if (p == 1U)

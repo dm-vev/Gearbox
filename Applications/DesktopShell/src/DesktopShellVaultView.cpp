@@ -180,11 +180,8 @@ void BuildTotpCodesTab(const DesktopShell& shell, std::size_t count, UiBuilder& 
         (void)sc.labels[i].assign(cb.data());
         const NodeId row = b.AddNode(body, UiNodeKind::ListRow, 34, UiSizeMode::Fixed);
         auto& rn = b.Tree().Node(row);
-        rn.icon = kVaultMeta[i].icon;
-        rn.iconSize = E72IconSize::S24;
-        rn.font = E72FontFace::Row17;
-        rn.i0 = 1;
-        rn.i1 = 1;
+        rn.icon = kVaultMeta[i].icon, rn.iconSize = E72IconSize::S24, rn.font = E72FontFace::Row17;
+        rn.i0 = 1, rn.i1 = 1,
         rn.flags |= (i == sel) ? static_cast<std::uint8_t>(kFlagSelected) : 0U;
         b.SetTexts(row, kVaultMeta[i].service, sc.labels[i].view());
     }
@@ -198,6 +195,8 @@ void BuildTotpCodesTab(const DesktopShell& shell, std::size_t count, UiBuilder& 
     foundation::BufferWriter rw{remBuf};
     rw.write_u64(remSec).write(" s");
     AddStyledLabel(b, foot, 24, rw.view(), E72FontFace::Time14, 0U, 0U, E72TextAlign::End, 42);
+    auto& sn = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 48, 6, 138));
+    sn.i0 = 4, sn.i1 = 10, sn.i2 = 0;
 }
 
 void BuildLoginsTab(const DesktopShell& shell, std::size_t count, UiBuilder& b,
@@ -235,6 +234,8 @@ void BuildPolicyTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noexce
         b.Tree().Node(r).flags |= (i == cur) ? static_cast<std::uint8_t>(kFlagSelected) : 0U;
         b.SetTexts(r, rows[i].first, rows[i].second);
     }
+    auto& sn = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 48, 6, 166));
+    sn.i0 = 4, sn.i1 = 8, sn.i2 = 0;
 }
 
 } // namespace
@@ -265,6 +266,8 @@ void HandleVaultInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
     {
         return;
     }
+    if (ev.key == ShellKey::Back)
+        return shell.ReturnHome();
     if (v->State() != VaultState::Unlocked)
     {
         std::size_t len = g_vaultUi.passLen;

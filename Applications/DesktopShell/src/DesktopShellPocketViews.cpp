@@ -296,8 +296,7 @@ void InitPocketView(DesktopShell& sh, A app, std::uint64_t nowMs) noexcept
 void HandlePocketInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
     const A app = sh.CurrentApp();
-    if (ev.key == K::Back && app != A::TelegramCommunicator && app != A::PocketPim &&
-        app != A::Calculator)
+    if (ev.key == K::Back && (app == A::NativeGames || app == A::Roguelike || app == A::Terminal))
     {
         return sh.ReturnHome();
     }

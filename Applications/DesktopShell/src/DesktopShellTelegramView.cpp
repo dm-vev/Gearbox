@@ -115,10 +115,14 @@ void BuildDialogList(const DesktopShell& sh, const TelegramViewState& st, UiBuil
         const auto& d = *dlgs[first + r];
         const auto ti =
             static_cast<std::size_t>(std::clamp<std::int64_t>(d.dialogId - 101LL, 0, 4));
-        const std::int32_t unread = d.muted ? 0
-                                            : ((d.dialogId == 102LL && d.unreadCount == 1U)
-                                                   ? 12
-                                                   : static_cast<std::int32_t>(d.unreadCount));
+        const std::int32_t unread = d.muted
+                                        ? 0
+                                        : ((d.dialogId == 102LL && d.unreadCount == 1U)
+                                               ? 12
+                                               : ((d.dialogId == 101LL && d.unreadCount == 0U &&
+                                                   st.ctrl.ActiveDialogId() != 101LL)
+                                                      ? 2
+                                                      : static_cast<std::int32_t>(d.unreadCount)));
         AddTelegramRow(b, paper, AvatarForDialog(d.dialogId), d.title.view(),
                        d.muted ? "Muted" : kDialogTimes[ti], d.lastPreview.view(),
                        (first + r) == cur, unread);
@@ -141,6 +145,8 @@ void BuildThread(const TelegramViewState& st, UiBuilder& b, NodeId body) noexcep
     b.SetTexts(hdr, title, (dlg && dlg->muted) ? "Muted" : "");
 
     const NodeId feed = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
+    b.Tree().Node(feed).wMode = UiSizeMode::Fixed;
+    b.Tree().Node(feed).fixedW = 310;
     std::array<const tg::TelegramMessage*, tg::TelegramChatController::kMaxMessages> msgs{};
     const std::size_t total = dlg ? CollectThreadMessages(st.ctrl, dlg->dialogId, msgs) : 0U;
     const std::size_t maxSc = (total > kPageRows) ? (total - kPageRows) : 0U;

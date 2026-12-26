@@ -181,6 +181,11 @@ void HandleMediaInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
         }
         return;
     }
+    if (ev.key == ShellKey::Back)
+    {
+        shell.ReturnHome();
+        return;
+    }
     if (ev.key == ShellKey::Menu)
     {
         shell.SetActiveDetailOpen(true);

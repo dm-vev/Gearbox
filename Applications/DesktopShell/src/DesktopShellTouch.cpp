@@ -191,19 +191,15 @@ struct TouchDispatch
         {
             return false;
         }
-        if ((sh.m_activeSubTab % 3U) == 0U)
+        if ((sh.m_activeSubTab % 3U) == 0U && InRect(g.x, g.y, 4, 96, 319, 215))
         {
-            if (InRect(g.x, g.y, 4, 98, 319, 215))
-            {
-                const sz k = ClampSz((g.y - 98) / 29, 3) * 4U + ClampSz((g.x - 4) / 63, 3);
-                SendKey(sh, SK::Char, (g.x >= 256) ? ((g.y < 154) ? 'C' : '=') : kCalcPadKeys[k],
-                        nowMs);
-            }
-            return true;
+            const sz k = ClampSz((g.y - 96) / 29, 3) * 4U + ClampSz((g.x - 4) / 63, 3);
+            SendKey(sh, SK::Char, (g.x >= 256) ? ((g.y < 152) ? 'C' : '=') : kCalcPadKeys[k],
+                    nowMs);
         }
-        return InRect(g.x, g.y, 0, 22, 319, 45)
-                   ? (sh.SetActiveSubTab(static_cast<u8>(ClampSz((g.x * 3) / 320, 2))), true)
-                   : false;
+        return (sh.m_activeSubTab % 3U) == 0U ||
+               (InRect(g.x, g.y, 0, 22, 319, 45) &&
+                (sh.SetActiveSubTab(static_cast<u8>(ClampSz((g.x * 3) / 320, 2))), true));
     }
 
     static bool Media(DesktopShell& sh, const Ev& g, u64 nowMs) noexcept
@@ -215,13 +211,13 @@ struct TouchDispatch
         {
             return false;
         }
-        if (tap && InRect(g.x, g.y, 0, 22, 319, 45))
+        if (tap && st->tab != md::kTabLibrary && InRect(g.x, g.y, 0, 22, 319, 45))
         {
             return (st->tab = static_cast<u8>(ClampSz(g.x / 80, 3)), sh.SetActiveCursor(0U), true);
         }
-        if (st->tab == md::kTabLibrary && tap && InRect(g.x, g.y, 0, 46, 319, 213))
+        if (st->tab == md::kTabLibrary && tap && InRect(g.x, g.y, 0, 26, 319, 213))
         {
-            return ActivateRow(sh, ClampSz((g.y - 46) / 28, 5), nowMs), true;
+            return ActivateRow(sh, ClampSz((g.y - 26) / 30, 5), nowMs), true;
         }
         if (st->tab == md::kTabPlaying && InRect(g.x, g.y, 44, 135, 276, 165))
         {

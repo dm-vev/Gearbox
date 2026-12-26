@@ -217,6 +217,42 @@ void PaintE72EqMeter(const UiNode& node, Rgb565Canvas& canvas) noexcept
     }
 }
 
+void PaintStopwatchReadout(const UiNode& node, const KeypadData* data, Rgb565Canvas& canvas,
+                           const graphics::e72::E72ThemePalette& th) noexcept
+{
+    DrawBevelBox(canvas, node.x + 7, node.y + 4, node.w - 14, 52, 5, R::C565(0x630CU),
+                 R::C565(0x2945U), R::C565(0xFFFFU));
+    R::FillRoundGradV(canvas, node.x + 10, node.y + 7, node.w - 20, 46, 3, R::C565(0x4208U),
+                      R::C565(0x2104U));
+    const std::string_view ts = data->result;
+    std::int32_t totalW = 0;
+    for (const char ch : ts)
+    {
+        totalW += (ch == '.' || ch == ':') ? 8 : 20;
+    }
+    std::int32_t cx = node.x + (node.w - totalW) / 2;
+    for (const char ch : ts)
+    {
+        if (ch == ':')
+        {
+            R::FillRect(canvas, cx + 2, node.y + 22, 3, 4, R::C565(0xFFFFU));
+            R::FillRect(canvas, cx + 2, node.y + 34, 3, 4, R::C565(0xFFFFU));
+        }
+        else
+        {
+            DrawSevenSegDigit(canvas, (ch == '.') ? (cx + 2) : cx, node.y + 17, ch,
+                              R::C565(0xFFFFU));
+        }
+        cx += (ch == '.' || ch == ':') ? 8 : 20;
+    }
+    static constexpr std::array<std::string_view, 3U> kBtns{"Start", "Lap", "Reset"};
+    for (std::int32_t i = 0; i < 3; ++i)
+    {
+        DrawCalcKey(canvas, node.x + 7 + i * 104, node.y + 62, 98, 26, kBtns[i], i != 0,
+                    i == static_cast<std::int32_t>(data->focus), th);
+    }
+}
+
 void PaintE72Keypad(const UiNode& node, Rgb565Canvas& canvas) noexcept
 {
     const auto& th = PaletteFor(node.theme);
@@ -227,17 +263,7 @@ void PaintE72Keypad(const UiNode& node, Rgb565Canvas& canvas) noexcept
     }
     if (data->mode == 1U)
     {
-        DrawBevelBox(canvas, node.x + 7, node.y + 4, node.w - 14, 52, 5, R::C565(0x630CU),
-                     R::C565(0x2945U), R::C565(0xFFFFU));
-        R::DrawTextVertCentered(canvas, node.x + node.w / 2, node.y + 8, 44, data->result,
-                                R::C565(0xFFFFU), F::Row17, node.w - 30, A::Center);
-        static constexpr std::array<std::string_view, 3U> kBtns{"Start", "Lap", "Reset"};
-        for (std::int32_t i = 0; i < 3; ++i)
-        {
-            DrawCalcKey(canvas, node.x + 7 + i * 104, node.y + 62, 98, 26, kBtns[i], i != 0,
-                        i == static_cast<std::int32_t>(data->focus), th);
-        }
-        return;
+        return PaintStopwatchReadout(node, data, canvas, th);
     }
     DrawBevelBox(canvas, node.x + 4, node.y + 4, node.w - 8, 66, 3, R::C565(0xFFFFU),
                  R::C565(0xEF7DU), R::C565(0x52AAU));

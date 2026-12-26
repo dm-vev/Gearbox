@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 
+#include "DesktopShellSeeds.hpp"
 #include "gbx/Applications/Shell/ShellCommandRunner.hpp"
 #include "gbx/Foundation/Format.hpp"
 
@@ -13,29 +14,9 @@ namespace
 
 using api::user_interface::UiThemeMode;
 using api::user_interface::tree::kInvalidNode;
+using namespace seeds;
 
 ViewScratch g_sharedScratch{};
-
-constexpr std::array<std::string_view, 7U> kShellOptions{
-    "New tab",      "Send Ctrl+C",  "Send Esc",       "Font size",
-    "Color scheme", "Clear buffer", "Save log to SD",
-};
-
-constexpr std::array<std::string_view, 7U> kSshSeedLines{
-    "ops@bridge:~$ systemctl status relay",
-    "* relay.service - Gearbox6 relay",
-    "Loaded: loaded (enabled)",
-    "Active: active (running) 2h 14min",
-    "Main PID: 418 (relay)",
-    "15:52:01 bridge relay[418]: started",
-    "18:06:01 bridge relay[418]: link up",
-};
-
-constexpr std::array<std::string_view, 8U> kUartSeedLines{
-    "ESP-ROM:esp32s3-20210327", "[INF] Gearbox6 r0.4 boot",  "[INF] PSRAM 8MB ok",
-    "[INF] SD mounted 32GB",    "[INF] SX1262 EU868 ok",     "[INF] RX 868.1 MHz  SF7  BW125",
-    "[WRN] RSSI -114 dBm",      "[INF] Packet 418 received",
-};
 
 struct ShellViewState
 {
@@ -44,7 +25,7 @@ struct ShellViewState
     std::size_t logCount{0U};
     std::array<char, 65U> input{};
     std::size_t inputLen{0U};
-    std::uint8_t tab{0U}, popupCursor{0U};
+    std::uint8_t tab{0U}, popupCursor{0U}, scrollOffset{0U};
     bool popupOpen{false};
 
     void PushLine(std::string_view text) noexcept
@@ -223,8 +204,14 @@ void HandleShellKey(DesktopShell& shell, ShellViewState& st, const ShellInputEve
         }
         else if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
         {
-            st.SetInput((ev.key == ShellKey::Up) ? st.runner.HistoryPrev()
-                                                 : st.runner.HistoryNext());
+            const std::size_t maxSc = (st.logCount > 7U) ? (st.logCount - 7U) : 0U;
+            const bool sc = (maxSc > 0U && st.inputLen == 0U && st.tab == 0U);
+            sc ? static_cast<void>(st.scrollOffset = static_cast<std::uint8_t>(
+                                       (ev.key == ShellKey::Up)
+                                           ? std::min<std::size_t>(st.scrollOffset + 1U, maxSc)
+                                           : (st.scrollOffset ? (st.scrollOffset - 1U) : 0U)))
+               : st.SetInput((ev.key == ShellKey::Up) ? st.runner.HistoryPrev()
+                                                      : st.runner.HistoryNext());
         }
     }
 }
@@ -260,9 +247,12 @@ void BuildShellNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexc
         else
         {
             const std::size_t count = std::min<std::size_t>(st->logCount, 7U);
+            const std::size_t maxSc = (st->logCount > 7U) ? (st->logCount - 7U) : 0U;
+            const std::size_t off = std::min<std::size_t>(st->scrollOffset, maxSc);
+            const std::size_t start = st->logCount - count - off;
             for (std::size_t i = 0U; i < count; ++i)
             {
-                sc.lineViews[outCount++] = st->log[st->logCount - count + i].view();
+                sc.lineViews[outCount++] = st->log[start + i].view();
             }
         }
         const std::size_t shown = std::min<std::size_t>(st->inputLen, 30U);

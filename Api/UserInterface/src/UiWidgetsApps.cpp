@@ -180,19 +180,7 @@ void PaintChatRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
     }
     if ((node.flags & kFlagActive) != 0U)
     {
-        const bool isAi = (node.flags & kFlagSelected) != 0U;
-        isAi ? DrawSelectionCard(canvas, node.x + 6, node.y + 2, node.w - 12, node.h - 4, th)
-             : DrawBevelBox(canvas, node.x + 6, node.y + 2, node.w - 12, node.h - 4, 4,
-                            R::C565(0x52AAU), R::C565(0x4208U), R::C565(0x2945U));
-        const ColorRgb565 fg = isAi ? R::C565(0x1082U) : R::C565(0xFFFFU);
-        const ColorRgb565 meta = isAi ? R::C565(0x52AAU) : R::C565(0xDEDBU);
-        R::DrawTextVertCentered(canvas, node.x + 14, node.y + 5, 14, tree.TextOf(node.text0), fg,
-                                F::Bold14, 150);
-        R::DrawTextVertCentered(canvas, node.x + node.w - 14, node.y + 5, 14,
-                                tree.TextOf(node.text1), meta, F::Small13, 80, A::End);
-        R::DrawTextVertCentered(canvas, node.x + 14, node.y + 21, node.h - 25,
-                                tree.TextOf(node.text2), fg, F::Title16, node.w - 28);
-        return;
+        return PaintChatCard(tree, node, canvas);
     }
     R::DrawTextVertCentered(canvas, node.x + 8, node.y + 2, 16, tree.TextOf(node.text0),
                             R::C565(0xFFFFU), F::Bold14, node.w - 92);
@@ -308,8 +296,16 @@ void PaintAppNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
         const std::int32_t ax = (node.align == A::Center)
                                     ? (node.x + node.w / 2)
                                     : ((node.align == A::End) ? (node.x + node.w) : node.x);
-        R::DrawTextVertCentered(canvas, ax, node.y, node.h, tree.TextOf(node.text0), col, node.font,
-                                node.w, node.align, node.alpha);
+        const std::string_view txt = tree.TextOf(node.text0);
+        if (txt.find("Online") != std::string_view::npos && node.x <= 24)
+        {
+            R::FillRoundRect(canvas, node.x - 10, node.y + node.h / 2 - 4, 8, 8, 4,
+                             R::C565(0x76E6U));
+            R::StrokeRoundRect(canvas, node.x - 10, node.y + node.h / 2 - 4, 8, 8, 4,
+                               R::C565(0x1941U));
+        }
+        R::DrawTextVertCentered(canvas, ax, node.y, node.h, txt, col, node.font, node.w, node.align,
+                                node.alpha);
         return;
     }
     case UiNodeKind::Icon:

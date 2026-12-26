@@ -171,6 +171,18 @@ void PaintTaskCarousel(const UiNode& node, Rgb565Canvas& canvas) noexcept
     }
 }
 
+void DrawRssBadge(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y, std::uint16_t idx) noexcept
+{
+    static constexpr std::uint16_t kTop[5]{0xFDA6U, 0xA6A8U, 0xB47CU, 0x5E3FU, 0xFC0EU};
+    static constexpr std::uint16_t kBot[5]{0xAB20U, 0x3301U, 0x490EU, 0x122FU, 0x88C3U};
+    const auto i = static_cast<std::size_t>((idx - 1U) % 5U);
+    DrawBevelBox(canvas, x, y, 24, 24, 5, R::C565(kTop[i]), R::C565(kBot[i]), R::C565(kBot[i]));
+    R::FillRoundRect(canvas, x + 2, y + 2, 20, 9, 3, R::C565(0xFFFFU), 72U);
+    R::FillRoundRect(canvas, x + 5, y + 16, 4, 4, 2, R::C565(0xFFFFU));
+    R::DrawLine(canvas, x + 5, y + 11, x + 12, y + 18, R::C565(0xFFFFU), 2);
+    R::DrawLine(canvas, x + 5, y + 6, x + 17, y + 18, R::C565(0xFFFFU), 2);
+}
+
 void PaintListRowTrailing(const UiNode& node, Rgb565Canvas& canvas, std::string_view badge,
                           ColorRgb565 fg, ColorRgb565 subFg, bool tgAvatar, bool hasPill) noexcept
 {
@@ -188,6 +200,12 @@ void PaintListRowTrailing(const UiNode& node, Rgb565Canvas& canvas, std::string_
             R::DrawTextVertCentered(canvas, node.x + node.w - 10, node.y + 3, 16, badge, subFg,
                                     F::Small13, 46, A::End);
         }
+        if (node.icon == E72IconId::Rss && node.customColor != 0U &&
+            (node.flags & kFlagAccent) != 0U && node.i2 == 0)
+        {
+            R::FillRoundRect(canvas, node.x + node.w - 14, node.y + 7, 7, 7, 3, R::C565(0x4BF6U));
+            R::StrokeRoundRect(canvas, node.x + node.w - 14, node.y + 7, 7, 7, 3, R::C565(0x19ECU));
+        }
         if (hasPill)
         {
             std::array<char, 8U> pBuf{};
@@ -202,6 +220,12 @@ void PaintListRowTrailing(const UiNode& node, Rgb565Canvas& canvas, std::string_
                                     pw - 2, A::Center);
         }
         return;
+    }
+    if (node.icon == E72IconId::Rss && node.customColor != 0U && (node.flags & kFlagAccent) != 0U &&
+        node.i2 == 0)
+    {
+        R::FillRoundRect(canvas, node.x + node.w - 14, node.y + 7, 7, 7, 3, R::C565(0x4BF6U));
+        R::StrokeRoundRect(canvas, node.x + node.w - 14, node.y + 7, 7, 7, 3, R::C565(0x19ECU));
     }
     if (hasPill)
     {
@@ -243,7 +267,10 @@ void PaintListRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
         const std::int32_t sz = (node.iconSize == E72IconSize::S16)
                                     ? 16
                                     : ((node.iconSize == E72IconSize::S24) ? 24 : 32);
-        R::DrawIcon(canvas, node.icon, node.iconSize, node.x + 8, node.y + (node.h - sz) / 2);
+        if (node.icon == E72IconId::Rss && node.customColor >= 1U && node.customColor <= 5U)
+            DrawRssBadge(canvas, node.x + 8, node.y + (node.h - 24) / 2, node.customColor);
+        else
+            R::DrawIcon(canvas, node.icon, node.iconSize, node.x + 8, node.y + (node.h - sz) / 2);
         if ((node.flags & kFlagActive) != 0U)
         {
             R::DrawIconRotated(canvas, E72IconId::SwirlBadge, E72IconSize::S16,
@@ -273,7 +300,6 @@ void PaintListRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
     }
     PaintListRowTrailing(node, canvas, badge, fg, subFg, tgAvatar, hasPill);
 }
-
 } // namespace
 
 void PaintMenuNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept

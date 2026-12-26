@@ -5,6 +5,7 @@
 #include <span>
 #include <utility>
 
+#include "DesktopShellSeeds.hpp"
 #include "gbx/Applications/AiAssistant/AiSessionModel.hpp"
 #include "gbx/Foundation/AsciiText.hpp"
 #include "gbx/Foundation/Format.hpp"
@@ -17,7 +18,7 @@ namespace
 using namespace ai_assistant;
 using namespace api::graphics::e72;
 using namespace api::user_interface::tree;
-using SV = std::string_view;
+using namespace seeds;
 
 struct AiPreset
 {
@@ -41,24 +42,11 @@ constexpr std::array<std::pair<E72IconId, SV>, 6U> kAiPrompts{{
     {E72IconId::ControlPanel, "Check C++ diff"},
     {E72IconId::Clock, "Morning brief"},
 }};
-constexpr std::array<std::pair<SV, SV>, 8U> kAiReplies{{
-    {"alex", "Meet at the north gate at 8:30 am. Bring a radio and spare batteries."},
-    {"summarize", "Meet at the north gate at 8:30 am. Bring a radio and spare batteries."},
-    {"draft", "Copy that, I will be at the north gate at 8:30 am with spare cells."},
-    {"lora", "EU868 Ch0: 3 nodes active, avg RSSI -72 dBm, 0 packet drops."},
-    {"mesh", "EU868 Ch0: 3 nodes active, avg RSSI -72 dBm, 0 packet drops."},
-    {"translate", "RU->EN: Ready for field relay check at 08:30."},
-    {"diff", "C++20 diff clean: zero heap, -fno-exceptions, static pools OK."},
-    {"brief", "Morning brief: 2 unread emails, 18 RSS items, battery 82%."},
-}};
-constexpr std::array<SV, 7U> kAiOpts{"New chat",      "Switch model ▸", "Go offline",
-                                     "Clear context", "Save as Note",   "Copy reply",
-                                     "Token stats"};
 
 struct AiViewState
 {
     AiSessionModel model{};
-    std::uint8_t tabIdx{0U}, presetIdx{1U};
+    std::uint8_t tabIdx{0U}, presetIdx{1U}, chatScroll{0U};
     std::size_t optCursor{1U}, inputLen{0U};
     bool optionsOpen{false};
     std::uint32_t contextBaseTokens{0U};
@@ -169,12 +157,19 @@ void HandleAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t no
         sh.SetActiveCursor((st->tabIdx == 1U) ? st->presetIdx : 0U);
         return;
     }
-    if (st->tabIdx == 0U && !EditLineInput(st->input.data(), st->input.size(), st->inputLen, ev) &&
-        ev.key == ShellKey::Enter && st->inputLen > 0U)
+    if (st->tabIdx == 0U && (ev.key == ShellKey::Up || ev.key == ShellKey::Down))
+    {
+        const std::size_t maxSc = (st->model.TurnCount() > 2U) ? (st->model.TurnCount() - 2U) : 0U;
+        st->chatScroll = static_cast<std::uint8_t>(
+            (ev.key == ShellKey::Up) ? std::min<std::size_t>(st->chatScroll + 1U, maxSc)
+                                     : (st->chatScroll ? (st->chatScroll - 1U) : 0U));
+    }
+    else if (st->tabIdx == 0U &&
+             !EditLineInput(st->input.data(), st->input.size(), st->inputLen, ev) &&
+             ev.key == ShellKey::Enter && st->inputLen > 0U)
     {
         SubmitAiPrompt(*st, {st->input.data(), st->inputLen}, nowMs);
-        st->input[0U] = '\0';
-        st->inputLen = 0U;
+        st->chatScroll = 0U, st->input[0U] = '\0', st->inputLen = 0U;
     }
     else if (st->tabIdx == 1U)
     {
@@ -218,8 +213,13 @@ void BuildAiChat(const AiViewState& st, UiBuilder& b, NodeId body) noexcept
         b.SetTexts(lbl, txt);
     }
     const NodeId feed = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
+    b.Tree().Node(feed).wMode = UiSizeMode::Fixed;
+    b.Tree().Node(feed).fixedW = 312;
     const std::size_t count = st.model.TurnCount();
-    for (std::size_t i = (count > 2U) ? (count - 2U) : 0U; i < count; ++i)
+    const std::size_t maxSc = (count > 2U) ? (count - 2U) : 0U;
+    const std::size_t endIdx = count - std::min<std::size_t>(st.chatScroll, maxSc);
+    const std::size_t startIdx = (endIdx > 2U) ? (endIdx - 2U) : 0U;
+    for (std::size_t i = startIdx; i < endIdx; ++i)
     {
         const auto* t = st.model.GetTurnAt(i);
         const bool isAi = (t != nullptr && t->role == AiRole::Assistant);
@@ -239,6 +239,10 @@ void BuildAiChat(const AiViewState& st, UiBuilder& b, NodeId body) noexcept
                                .view();
             b.SetTexts(c, isAi ? "AI Assist" : "You", tsV, t->text.view());
         }
+    }
+    if (count > 2U)
+    {
+        AddAppScrollbar(b, body, 66, 118, 2U, count, startIdx);
     }
     AddSymbianInput(b, body, SV{st.input.data(), st.inputLen}, "Ask AI...", !st.optionsOpen);
 }
@@ -283,11 +287,7 @@ void BuildAiPrompts(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
     {
         AddAiRow(b, list, 28, kAiPrompts[i].first, i == cur, i > 0U, kAiPrompts[i].second, {});
     }
-    if (const NodeId sb = b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 47, 6, 168);
-        sb != kInvalidNode)
-    {
-        b.Tree().Node(sb).i0 = b.Tree().Node(sb).i1 = static_cast<std::int32_t>(kAiPrompts.size());
-    }
+    AddAppScrollbar(b, body, 47, 168, kAiPrompts.size(), kAiPrompts.size(), 0U);
 }
 
 } // namespace

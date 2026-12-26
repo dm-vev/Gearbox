@@ -219,6 +219,10 @@ void HandleEmulatorInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint6
     constexpr u8 kHc[4]{1U, 2U, 0U, 3U}, kC8[4]{2U, 8U, 4U, 6U};
     auto rst = [&](int f)
     { std::copy_n(kDgTpl.data(), 325U, u.map.data()), u.px = 11, u.py = 8, u.fl = f; };
+    if (k == ShellKey::Back)
+    {
+        return scr != 1U ? sh.SetActiveSubTab(1U) : sh.ReturnHome();
+    }
     if ((k == ShellKey::Char && (ev.ascii == 'p' || ev.ascii == 'P')) ||
         (k == ShellKey::Menu && scr != 1U))
     {

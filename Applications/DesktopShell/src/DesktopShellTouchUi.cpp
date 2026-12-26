@@ -24,6 +24,8 @@ using namespace api::user_interface::tree;
 
 UiGestureRouter g_gestureRouter{};
 std::int32_t g_scrollAccumPx{0};
+ActiveAppId g_scrollApp{ActiveAppId::None};
+bool g_dragEmittedScroll{false};
 
 void SendKey(DesktopShell& sh, ShellKey key, std::uint64_t nowMs) noexcept
 {
@@ -220,32 +222,24 @@ bool DesktopShell::HandleTreeTouchOverlay(const api::input::TouchGestureEvent& g
     const bool isTap = (g.kind == K::Tap || g.kind == K::DoubleTap);
     if (m_modalKind == MenuModalKind::PowerMenu)
     {
-        if (g.kind == K::EdgeSwipeRight)
-        {
-            SendKey(*this, ShellKey::Back, nowMs);
-        }
-        else if (isTap)
-        {
-            const auto hit = UiGestureRouter::HitTestTree(LastUiTree(), g.x, g.y);
-            (hit.m_kind == UiNodeKind::PopupMenu && hit.m_subIndex >= 0)
-                ? (m_security.m_powerCursor = static_cast<std::uint8_t>(hit.m_subIndex),
-                   SendKey(*this, ShellKey::Enter, nowMs))
-                : SendKey(*this, ShellKey::Back, nowMs);
-        }
+        const auto hit = UiGestureRouter::HitTestTree(LastUiTree(), g.x, g.y);
+        const bool sel = isTap && hit.m_kind == UiNodeKind::PopupMenu && hit.m_subIndex >= 0;
+        sel ? static_cast<void>(m_security.m_powerCursor =
+                                    static_cast<std::uint8_t>(hit.m_subIndex),
+                                SendKey(*this, ShellKey::Enter, nowMs))
+            : ((g.kind == K::EdgeSwipeRight || isTap) ? SendKey(*this, ShellKey::Back, nowMs)
+                                                      : static_cast<void>(0));
         return true;
     }
     if (m_viewMode == ShellViewMode::LockScreen)
     {
-        if (m_security.m_lock.m_pocketGuardArmed &&
-            (g.kind == K::EdgeSwipeRight || g.kind == K::SwipeRight))
-        {
-            m_security.m_lock.m_pocketGuardArmed = m_security.m_lock.m_pocketFirstKeySeen = false;
-            m_dirty = true;
-        }
-        else if (isTap)
-        {
-            HandleLockScreenTap(UiGestureRouter::HitTestTree(LastUiTree(), g.x, g.y), nowMs);
-        }
+        auto& lk = m_security.m_lock;
+        (lk.m_pocketGuardArmed && (g.kind == K::EdgeSwipeRight || g.kind == K::SwipeRight))
+            ? static_cast<void>(lk.m_pocketGuardArmed = lk.m_pocketFirstKeySeen = false,
+                                m_dirty = true)
+            : (isTap ? HandleLockScreenTap(UiGestureRouter::HitTestTree(LastUiTree(), g.x, g.y),
+                                           nowMs)
+                     : static_cast<void>(0));
         return true;
     }
     if (m_viewMode == ShellViewMode::OobeWizard)
@@ -265,6 +259,13 @@ bool DesktopShell::HandleTreeTouchOverlay(const api::input::TouchGestureEvent& g
 api::user_interface::tree::UiGestureEvent
 DesktopShell::HandleTouch(const api::input::TouchEvent& touch) noexcept
 {
+    const auto p =
+        (touch.contact_count > 0U) ? touch.contacts[0U].phase : api::input::TouchPhase::Cancelled;
+    if (p == api::input::TouchPhase::Began || p == api::input::TouchPhase::Cancelled)
+    {
+        g_scrollAccumPx = 0;
+        g_dragEmittedScroll = false;
+    }
     const auto gest = g_gestureRouter.FeedTouch(touch, LastUiTree());
     ApplyTouchGesture(gest, touch.timestamp.nanoseconds() / 1'000'000ULL);
     return gest;
@@ -299,27 +300,30 @@ void DesktopShell::ApplyTouchGesture(const api::user_interface::tree::UiGestureE
     }
     if (k == UiGestureKind::ScrollStep || k == UiGestureKind::InertialScroll)
     {
-        g_scrollAccumPx += gest.m_deltaY;
-        while (g_scrollAccumPx <= -24)
+        g_scrollAccumPx = (m_activeApp != g_scrollApp) ? 0 : g_scrollAccumPx;
+        g_scrollApp = m_activeApp;
+        g_dragEmittedScroll = g_dragEmittedScroll || (k == UiGestureKind::ScrollStep);
+        for (g_scrollAccumPx += gest.m_deltaY; g_scrollAccumPx <= -22; g_scrollAccumPx += 22)
         {
-            g_scrollAccumPx += 24, SendKey(*this, ShellKey::Down, nowMs);
+            SendKey(*this, ShellKey::Down, nowMs);
         }
-        while (g_scrollAccumPx >= 24)
+        for (; g_scrollAccumPx >= 22; g_scrollAccumPx -= 22)
         {
-            g_scrollAccumPx -= 24, SendKey(*this, ShellKey::Up, nowMs);
+            SendKey(*this, ShellKey::Up, nowMs);
         }
         return;
     }
-    if (k == UiGestureKind::SwipeLeft || k == UiGestureKind::SwipeRight ||
-        k == UiGestureKind::SwipeUp || k == UiGestureKind::SwipeDown)
+    if (k >= UiGestureKind::SwipeLeft && k <= UiGestureKind::SwipeDown)
     {
-        const ShellKey dir =
-            (k == UiGestureKind::SwipeLeft)
-                ? ShellKey::Right
-                : ((k == UiGestureKind::SwipeRight)
-                       ? ShellKey::Left
-                       : ((k == UiGestureKind::SwipeUp) ? ShellKey::Down : ShellKey::Up));
-        return SendKey(*this, dir, nowMs);
+        const bool skip =
+            g_dragEmittedScroll && (k == UiGestureKind::SwipeUp || k == UiGestureKind::SwipeDown);
+        g_dragEmittedScroll = false;
+        g_scrollAccumPx = 0;
+        static constexpr std::array<ShellKey, 4U> kD{ShellKey::Right, ShellKey::Left,
+                                                     ShellKey::Down, ShellKey::Up};
+        const auto idx =
+            static_cast<std::size_t>(k) - static_cast<std::size_t>(UiGestureKind::SwipeLeft);
+        return skip ? void() : SendKey(*this, kD[idx], nowMs);
     }
     if (k == UiGestureKind::Tap || k == UiGestureKind::DoubleTap)
     {
@@ -327,13 +331,13 @@ void DesktopShell::ApplyTouchGesture(const api::user_interface::tree::UiGestureE
         {
             return HandleLockScreenTap(gest.m_hit, nowMs);
         }
-        if (gest.m_hit.m_kind == UiNodeKind::PopupMenu && gest.m_hit.m_subIndex >= 0)
+        const bool isPopup =
+            (gest.m_hit.m_kind == UiNodeKind::PopupMenu && gest.m_hit.m_subIndex >= 0);
+        if (isPopup)
         {
-            const auto idx =
-                static_cast<std::size_t>(static_cast<std::uint8_t>(gest.m_hit.m_subIndex));
-            (m_modalKind == MenuModalKind::PowerMenu)
-                ? static_cast<void>(m_security.m_powerCursor = static_cast<std::uint8_t>(idx))
-                : static_cast<void>(m_modalCursor = idx);
+            const auto i = static_cast<std::uint8_t>(gest.m_hit.m_subIndex);
+            (m_modalKind == MenuModalKind::PowerMenu) ? (m_security.m_powerCursor = i, void())
+                                                      : (m_modalCursor = i, void());
             return SendKey(*this, ShellKey::Enter, nowMs);
         }
         DispatchTapHit(*this, gest.m_hit, nowMs);

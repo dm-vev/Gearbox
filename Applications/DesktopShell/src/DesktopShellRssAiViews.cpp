@@ -78,13 +78,14 @@ void AddLbl(UiBuilder& b, NodeId p, std::int16_t h, SV txt, E72FontFace f, std::
 }
 
 void AddRow(UiBuilder& b, NodeId p, std::int16_t h, E72FontFace f, U8 fl, I32 pill, SV t0, SV t1,
-            SV t2) noexcept
+            SV t2, std::uint16_t feedBadge = 0U) noexcept
 {
     if (const NodeId r = b.AddNode(p, UiNodeKind::ListRow, h, UiSizeMode::Fixed); r != kInvalidNode)
     {
         auto& rn = b.Tree().Node(r);
         rn.icon = E72IconId::Rss, rn.iconSize = E72IconSize::S24, rn.font = f;
         rn.i0 = (h > 34) ? 1 : 0, rn.i1 = 1, rn.i2 = pill, rn.flags |= fl;
+        rn.customColor = feedBadge;
         b.SetTexts(r, t0, t1, t2);
     }
 }
@@ -191,8 +192,11 @@ void BuildRssList(const DesktopShell& sh, const RssViewState& st, UiBuilder& b, 
             const U8 fl = static_cast<U8>((i == cur ? kFlagSelected : kFlagNone) |
                                           (u > 0U ? kFlagAccent : kFlagNone));
             AddRow(b, body, 34, E72FontFace::Row17, fl, static_cast<I32>(u),
-                   f ? f->title.view() : "Feed", (u > 0U) ? BW{cb}.write_u64(u).view() : SV{}, {});
+                   f ? f->title.view() : "Feed", (u > 0U) ? BW{cb}.write_u64(u).view() : SV{}, {},
+                   static_cast<std::uint16_t>((i % 5U) + 1U));
         }
+        auto& sb = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 47, 6, 167));
+        sb.i0 = 5, sb.i1 = std::max<I32>(static_cast<I32>(n), 5), sb.i2 = static_cast<I32>(first);
         return;
     }
     const NodeId col = b.AddNode(b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill),
@@ -222,9 +226,12 @@ void BuildRssList(const DesktopShell& sh, const RssViewState& st, UiBuilder& b, 
             sw.write(f ? f->title.view() : "RSS")
                 .write(" · ")
                 .write(si < kArts.size() ? kArts[si].age : "Now");
+            const std::uint16_t fcol = static_cast<std::uint16_t>(
+                ((si < kArts.size() ? kArts[si].feedIdx : 0U) % 5U) + 1U);
             AddRow(b, col, 38, isSaved ? E72FontFace::Title16 : E72FontFace::Bold14,
-                   static_cast<U8>(kFlagDarkBg | (i == cur ? kFlagSelected : kFlagNone)), 0,
-                   a->title.view(), {}, sw.view());
+                   static_cast<U8>(kFlagDarkBg | (i == cur ? kFlagSelected : kFlagNone) |
+                                   (!isSaved ? kFlagAccent : kFlagNone)),
+                   0, a->title.view(), {}, sw.view(), fcol);
         }
     }
     (n == 0U) ? AddLbl(b, col, 36, sh.Tr("No articles", "Нет статей"), E72FontFace::Title16, 0U,
@@ -298,9 +305,9 @@ void HandleRssAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t
                    : (st->filterFeedId != 0U
                           ? static_cast<void>(st->filterFeedId = 0U, sh.SetActiveCursor(0U))
                           : sh.ReturnHome()))
-        : (k == K::Up && sc)        ? static_cast<void>(--st->readerScroll)
-        : (k == K::Down && sc < 4U) ? static_cast<void>(++st->readerScroll)
-                                    : static_cast<void>(0);
+        : (k == K::Up && sc)         ? static_cast<void>(--st->readerScroll)
+        : (k == K::Down && sc < 12U) ? static_cast<void>(++st->readerScroll)
+                                     : static_cast<void>(0);
         return;
     }
     const auto* a = (st->tabIdx != 1U && n > 0U) ? st->store.FindArticle(ids[cur]) : nullptr;
@@ -322,9 +329,7 @@ void BuildRssNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 {
     const auto* st = sh.ActiveStateAs<RssViewState>();
     if (st == nullptr)
-    {
         return;
-    }
     std::array<std::uint32_t, RssFeedStore::kMaxArticles> ids{};
     const RssFilter f{(st->tabIdx == 0U) ? st->filterFeedId : 0U, st->tabIdx == 0U,
                       st->tabIdx == 2U};

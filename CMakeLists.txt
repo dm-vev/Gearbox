@@ -966,6 +966,10 @@ if(GEARBOX_TARGET STREQUAL "host")
   target_link_libraries(TestStage0ImeUi PRIVATE GbxApplications GbxEnvironment GbxHostSystemRuntime)
   add_test(NAME TestStage0ImeUi COMMAND TestStage0ImeUi)
 
+  add_executable(TestAstra1to1Scrolling "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestAstra1to1Scrolling.cpp")
+  target_link_libraries(TestAstra1to1Scrolling PRIVATE GbxApplications GbxApiInput GbxHostSystemRuntime)
+  add_test(NAME TestAstra1to1Scrolling COMMAND TestAstra1to1Scrolling)
+
   add_executable(TestPowerAutonomy
     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestPowerAutonomy.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PowerControlEsp32S3.cpp"

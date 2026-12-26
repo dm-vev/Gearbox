@@ -151,6 +151,7 @@ void PaintE72MusicDeck(const UiTree& tree, const UiNode& node,
                        graphics::Rgb565Canvas& canvas) noexcept;
 void PaintE72Keypad(const UiNode& node, graphics::Rgb565Canvas& canvas) noexcept;
 void PaintMapNode(const UiTree& tree, const UiNode& node, graphics::Rgb565Canvas& canvas) noexcept;
+void PaintChatCard(const UiTree& tree, const UiNode& node, graphics::Rgb565Canvas& canvas) noexcept;
 
 } // namespace detail
 

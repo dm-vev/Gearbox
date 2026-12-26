@@ -74,10 +74,15 @@ void HandleBooksInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
             st->tab = kTabSepia;
             st->popupOpen = false;
         }
-        else if (ev.key == ShellKey::Backspace)
+        else if (ev.key == ShellKey::Back || ev.key == ShellKey::Backspace)
         {
             st->popupOpen = false;
         }
+        return;
+    }
+    if (ev.key == ShellKey::Back)
+    {
+        shell.ReturnHome();
         return;
     }
     if (ev.key == ShellKey::Tab)

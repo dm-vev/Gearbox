@@ -113,6 +113,19 @@ inline bool EditLineInput(char* buf, std::size_t cap, std::size_t& len,
     return false;
 }
 
+inline void AddAppScrollbar(UiBuilder& b, NodeId body, std::int16_t y, std::int16_t h,
+                            std::size_t vis, std::size_t total, std::size_t pos) noexcept
+{
+    if (const NodeId sb = b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, y, 6, h);
+        sb != api::user_interface::tree::kInvalidNode)
+    {
+        auto& sn = b.Tree().Node(sb);
+        sn.i0 = static_cast<std::int32_t>(vis);
+        sn.i1 = static_cast<std::int32_t>(std::max(total, vis));
+        sn.i2 = static_cast<std::int32_t>(pos);
+    }
+}
+
 inline void AddTabStrip(UiBuilder& b, NodeId parent, std::initializer_list<std::string_view> labels,
                         std::uint8_t active, bool darkBg = false) noexcept
 {

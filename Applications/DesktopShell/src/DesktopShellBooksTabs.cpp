@@ -125,6 +125,10 @@ void BuildLibraryNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noe
         rn.flags |= (i == cur) ? kFlagSelected : kFlagNone;
         b.SetTexts(row, kBooks[i].title, kBooks[i].pct, kBooks[i].meta);
     }
+    auto& sb = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 46, 6, 168));
+    sb.i0 = static_cast<std::int32_t>(kBooks.size());
+    sb.i1 = 12;
+    sb.i2 = 0;
 }
 
 void BuildReadingTabNodes(const BooksViewState& st, UiBuilder& b, NodeId body) noexcept
@@ -165,8 +169,15 @@ void BuildReadingTabNodes(const BooksViewState& st, UiBuilder& b, NodeId body) n
     bn.padX = 12;
     bn.padY = 4;
     bn.gap = 2;
-    BuildReadingBody(b, box, sepia ? kSepiaLines : kPaperLines, sepia ? st.sepiaPage : st.paperPage,
-                     night ? 0xE5AFU : (sepia ? 0x7A85U : 0x51AEU),
+    const std::uint16_t pg = sepia ? st.sepiaPage : st.paperPage;
+    static constexpr std::array<std::string_view, 6U> kAltLines{
+        "Morning mist clung to the breakwater.", "Far north, the beacon blinked twice.",
+        "Mara logged the frequency in pencil.",  "144.800 MHz — APRS packet clear.",
+        "She zipped her parka and stepped out",  "onto the wet timber of the jetty."};
+    const auto& lines = (pg != kPaperPage && pg != kSepiaPage && (pg % 3U) == 0U)
+                            ? kAltLines
+                            : (sepia ? kSepiaLines : kPaperLines);
+    BuildReadingBody(b, box, lines, pg, night ? 0xE5AFU : (sepia ? 0x7A85U : 0x51AEU),
                      night ? 0xE6F9U : (sepia ? 0x2923U : 0x20E4U), sepia);
 }
 
@@ -192,6 +203,10 @@ void BuildChaptersTabNodes(const DesktopShell& shell, const BooksViewState& st, 
         rn.flags |= (i == cur) ? kFlagSelected : kFlagNone;
         b.SetTexts(row, item.label, item.pageText);
     }
+    auto& sb = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 46, 6, 168));
+    sb.i0 = static_cast<std::int32_t>(count);
+    sb.i1 = marks ? static_cast<std::int32_t>(count) : 15;
+    sb.i2 = 0;
 }
 
 } // namespace gbx::apps::desktop_shell::views::books_detail
