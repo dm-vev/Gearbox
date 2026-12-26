@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShell.hpp
+ *
+ * Portable zero-heap 320x240 RGB565 desktop shell coordinating Home, Menu,
+ * Universal Search, Task Switcher, 17 interactive apps, Lock Screen / Panic PIN,
+ * Long-Press Power Menu, First-Boot OOBE Wizard, and UiTree touch gestures.
+ */
+
 #pragma once
 
 #include <array>
@@ -9,14 +22,19 @@
 
 #include "gbx/Api/Graphics/Rectangle.hpp"
 #include "gbx/Api/Graphics/Rgb565Canvas.hpp"
+#include "gbx/Api/Input/TouchEvent.hpp"
 #include "gbx/Api/Input/TouchGestureRecognizer.hpp"
 #include "gbx/Api/UserInterface/StatusBarRenderer.hpp"
 #include "gbx/Api/UserInterface/ThemePalette.hpp"
+#include "gbx/Api/UserInterface/UiFastRender.hpp"
+#include "gbx/Api/UserInterface/UiGestureRouter.hpp"
 #include "gbx/Api/UserInterface/UiLayoutEngine.hpp"
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 #include "gbx/Api/UserInterface/UiTree.hpp"
 #include "gbx/Applications/DesktopShell/E72Animator.hpp"
 #include "gbx/Applications/DesktopShell/E72State.hpp"
+#include "gbx/Applications/DesktopShell/ShellSecurityState.hpp"
+#include "gbx/Applications/DesktopShell/ShellTypes.hpp"
 #include "gbx/Applications/Launcher/LauncherModel.hpp"
 #include "gbx/Applications/Profiles/ProfileSwitcherModel.hpp"
 #include "gbx/Foundation/StaticString.hpp"
@@ -24,93 +42,6 @@
 namespace gbx::apps::desktop_shell
 {
 
-enum class ShellKey : std::uint8_t
-{
-    None = 0U,
-    Up = 1U,
-    Down = 2U,
-    Left = 3U,
-    Right = 4U,
-    Enter = 5U,
-    Back = 6U,
-    Backspace = 7U,
-    Tab = 8U,
-    Char = 9U,
-    Menu = 10U,
-    Power = 11U,
-};
-
-struct ShellInputEvent
-{
-    ShellKey key{ShellKey::None};
-    char ascii{'\0'};
-    bool pressed{false};
-};
-
-enum class SystemAction : std::uint8_t
-{
-    RebootFastboot = 0U,
-    RebootRecovery = 1U,
-    PowerOff = 2U,
-};
-
-enum class ShellViewMode : std::uint8_t
-{
-    HomeGrid = 0U,
-    UniversalSearch = 1U,
-    ActiveApp = 2U,
-    TaskSwitcher = 3U,
-    MainMenu = 4U,
-};
-
-enum class MenuModalKind : std::uint8_t
-{
-    None = 0U,
-    MainMenu = 1U,
-    MoreApps = 2U,
-};
-
-enum class ActiveAppId : std::uint8_t
-{
-    None = 0U,
-    Shell = 1U,
-    FileManager = 2U,
-    Profiles = 3U,
-    MailClient = 4U,
-    RssReader = 5U,
-    AiAssistant = 6U,
-    NativeGames = 7U,
-    Roguelike = 8U,
-    Terminal = 9U,
-    PocketPim = 10U,
-    BookReader = 11U,
-    SecurityVault = 12U,
-    OfflineMaps = 13U,
-    MediaPlayer = 14U,
-    Emulators = 15U,
-    MeshCommunicator = 16U,
-    TelegramCommunicator = 17U,
-    Calculator = 18U,
-    Clock = 19U,
-};
-
-using SystemActionFn = void (*)(void* ctx, SystemAction action) noexcept;
-using ActiveDestroyFn = void (*)(void* storage) noexcept;
-
-struct ShellPowerTelemetry
-{
-    std::uint16_t batteryMv{3980U};
-    std::uint16_t cpuFreqMhz{240U};
-    std::uint16_t estimatedDrawMa{42U};
-    std::uint16_t remainingHoursTenths{360U};
-    std::uint8_t powerTier{0U};
-    std::uint8_t backlightPercent{65U};
-    std::uint8_t loraMode{2U};
-    bool gpsSleeping{true};
-    [[nodiscard]] bool operator==(const ShellPowerTelemetry&) const noexcept = default;
-};
-
-// Portable zero-heap 320x240 RGB565 desktop shell (<= 84 KiB static storage).
 class DesktopShell
 {
 public:
@@ -132,6 +63,7 @@ public:
     static constexpr std::size_t kActiveAppStorageBytes = 82432U;
     static constexpr std::size_t kActiveAppStorageAlign = 8U;
     static constexpr std::size_t kMaxSearchQueryBytes = 32U;
+    static constexpr std::uint64_t kPowerLongPressMs = 700ULL;
 
     DesktopShell() noexcept;
     ~DesktopShell() noexcept;
@@ -156,11 +88,32 @@ public:
     void HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
     void HandleTouchGesture(const api::input::TouchGestureEvent& gesture,
                             std::uint64_t nowMs) noexcept;
+    [[nodiscard]] api::user_interface::tree::UiGestureEvent
+    HandleTouch(const api::input::TouchEvent& touch) noexcept;
     void Tick(std::uint64_t nowMs) noexcept;
     void Render(std::span<std::uint16_t> framebuffer320x240) noexcept;
     void OpenApp(ActiveAppId appId, std::uint64_t nowMs = 0ULL) noexcept;
     void OpenCatalogApp(std::string_view appId, std::uint64_t nowMs) noexcept;
     void ReturnHome() noexcept;
+
+    void LockScreen(std::uint64_t nowMs) noexcept;
+    void OpenPowerMenu(std::uint64_t nowMs) noexcept;
+    void StartOobe(std::uint64_t nowMs = 0ULL) noexcept;
+    void ConfigurePins(std::string_view unlockPin, std::string_view panicPin) noexcept;
+    void SetPocketGuardEnabled(bool enabled) noexcept
+    {
+        m_security.m_lock.m_pocketGuardEnabled = enabled;
+    }
+    [[nodiscard]] PinAttemptOutcome SubmitLockPin(std::string_view pin,
+                                                  std::uint64_t nowMs) noexcept;
+    [[nodiscard]] bool IsLocked() const noexcept { return m_viewMode == ShellViewMode::LockScreen; }
+    [[nodiscard]] bool IsOobeActive() const noexcept
+    {
+        return m_viewMode == ShellViewMode::OobeWizard;
+    }
+    [[nodiscard]] const ShellSecurityBundle& Security() const noexcept { return m_security; }
+    [[nodiscard]] static const api::user_interface::tree::UiTree& LastUiTree() noexcept;
+
     void MarkDirty() noexcept { m_dirty = true; }
     [[nodiscard]] bool NeedsContinuousTick() const noexcept;
     [[nodiscard]] bool NeedsRender(std::uint64_t nowMs) const noexcept;
@@ -218,8 +171,8 @@ public:
     [[nodiscard]] e72_ui::E72MenuStyle MenuStyle() const noexcept { return m_menuStyle; }
     void ToggleMenuStyle() noexcept
     {
-        using S = e72_ui::E72MenuStyle;
-        m_menuStyle = (m_menuStyle == S::Grid) ? S::List : S::Grid;
+        m_menuStyle = (m_menuStyle == e72_ui::E72MenuStyle::Grid) ? e72_ui::E72MenuStyle::List
+                                                                  : e72_ui::E72MenuStyle::Grid;
         m_dirty = true;
     }
     [[nodiscard]] e72_ui::E72FolderId ActiveFolder() const noexcept { return m_activeFolder; }
@@ -292,6 +245,9 @@ public:
     void BuildTaskSwitcherNodes(UiBuilder& b, NodeId screen) const noexcept;
     void BuildModalNodes(UiBuilder& b, NodeId screen) const noexcept;
     void BuildSearchNodes(UiBuilder& b, NodeId body) const noexcept;
+    void BuildLockScreenNodes(UiBuilder& b, NodeId body) const noexcept;
+    void BuildPowerMenuNodes(UiBuilder& b, NodeId screen) const noexcept;
+    void BuildOobeNodes(UiBuilder& b, NodeId body) const noexcept;
 
 private:
     void HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
@@ -299,6 +255,16 @@ private:
     void HandleModalInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
     void HandleTaskInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
     void HandleSearchInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
+    void HandleLockScreenInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
+    void HandleLockScreenTap(const api::user_interface::tree::UiHitResult& hit,
+                             std::uint64_t nowMs) noexcept;
+    void HandlePowerMenuInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
+    void HandleOobeInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
+    bool HandleTreeTouchOverlay(const api::input::TouchGestureEvent& gesture,
+                                std::uint64_t nowMs) noexcept;
+    void StepTouchGestures(std::uint64_t nowMs) noexcept;
+    void ApplyTouchGesture(const api::user_interface::tree::UiGestureEvent& gest,
+                           std::uint64_t nowMs) noexcept;
     void RecordRecentApp(ActiveAppId appId) noexcept;
     void ActivateMenuSlot(std::size_t index, std::uint64_t nowMs) noexcept;
     void BuildStandbyNodes(UiBuilder& b, NodeId body, e72_ui::E72HomeMode mode,
@@ -308,6 +274,7 @@ private:
     ProfileModel m_profiles{};
     ThemePalette m_theme{};
     StatusBarState m_statusBar{};
+    ShellSecurityBundle m_security{};
     foundation::StaticString<kMaxSearchQueryBytes> m_searchQuery{};
     std::size_t m_searchCursor{0U};
     std::size_t m_homeCursor{4U};

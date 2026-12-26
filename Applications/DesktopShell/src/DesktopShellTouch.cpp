@@ -100,13 +100,11 @@ struct TouchDispatch
 
     static void Modal(DesktopShell& sh, const Ev& g, u64 nowMs) noexcept
     {
-        if (g.kind == K::EdgeSwipeRight || (IsTap(g.kind) && !InRect(g.x, g.y, 76, 55, 273, 210)))
-        {
-            return SendKey(sh, SK::Back, '\0', nowMs);
-        }
-        IsTap(g.kind) ? (sh.m_modalCursor = ClampSz((g.y >= 59) ? ((g.y - 59) / 21) : 0, 5),
-                         SendKey(sh, SK::Enter, '\0', nowMs))
-                      : ScrollVertical(sh, g, nowMs);
+        (g.kind == K::EdgeSwipeRight || (IsTap(g.kind) && !InRect(g.x, g.y, 76, 55, 273, 210)))
+            ? SendKey(sh, SK::Back, '\0', nowMs)
+            : (IsTap(g.kind) ? (sh.m_modalCursor = ClampSz((g.y >= 59) ? ((g.y - 59) / 21) : 0, 5),
+                                SendKey(sh, SK::Enter, '\0', nowMs))
+                             : ScrollVertical(sh, g, nowMs));
     }
 
     static void Home(DesktopShell& sh, const Ev& g, u64 nowMs) noexcept
@@ -175,14 +173,11 @@ struct TouchDispatch
         }
         if (sh.m_viewMode == ShellViewMode::TaskSwitcher)
         {
-            if (IsTap(g.kind))
-            {
-                InRect(g.x, g.y, 22, 58, 298, 178)
-                    ? (sh.m_taskCursor = ClampSz((g.x - 22) / 69, 3),
-                       sh.OpenApp(sh.m_recentApps[sh.m_taskCursor], nowMs))
-                    : sh.ReturnHome();
-            }
-            return;
+            return IsTap(g.kind) ? (InRect(g.x, g.y, 22, 58, 298, 178)
+                                        ? (sh.m_taskCursor = ClampSz((g.x - 22) / 69, 3),
+                                           sh.OpenApp(sh.m_recentApps[sh.m_taskCursor], nowMs))
+                                        : sh.ReturnHome())
+                                 : static_cast<void>(0);
         }
         (IsTap(g.kind) && InRect(g.x, g.y, 0, 28, 319, 183))
             ? (sh.m_searchCursor = static_cast<sz>((g.y - 28) / 26),
@@ -329,20 +324,23 @@ struct TouchDispatch
     }
 };
 
-void DesktopShell::HandleTouchGesture(const Ev& gesture, u64 nowMs) noexcept
+void DesktopShell::HandleTouchGesture(const Ev& g, u64 nowMs) noexcept
 {
-    if (gesture.kind == K::None)
+    if (g.kind == K::None)
     {
         return;
     }
     m_lastNowMs = nowMs;
-    (IsTap(gesture.kind) && gesture.y >= 216) ? TouchDispatch::SoftKey(*this, gesture.x, nowMs)
-    : (m_modalKind != MenuModalKind::None)    ? TouchDispatch::Modal(*this, gesture, nowMs)
-    : (m_viewMode == ShellViewMode::HomeGrid) ? TouchDispatch::Home(*this, gesture, nowMs)
-    : (m_viewMode == ShellViewMode::MainMenu) ? TouchDispatch::Menu(*this, gesture, nowMs)
-    : (m_viewMode == ShellViewMode::TaskSwitcher || m_viewMode == ShellViewMode::UniversalSearch)
-        ? TouchDispatch::TaskSearch(*this, gesture, nowMs)
-        : TouchDispatch::ActiveApp(*this, gesture, nowMs);
+    if (!HandleTreeTouchOverlay(g, nowMs))
+    {
+        const auto vm = m_viewMode;
+        (IsTap(g.kind) && g.y >= 216)          ? TouchDispatch::SoftKey(*this, g.x, nowMs)
+        : (m_modalKind != MenuModalKind::None) ? TouchDispatch::Modal(*this, g, nowMs)
+        : (vm == ShellViewMode::HomeGrid)      ? TouchDispatch::Home(*this, g, nowMs)
+        : (vm == ShellViewMode::MainMenu)      ? TouchDispatch::Menu(*this, g, nowMs)
+        : (vm == ShellViewMode::ActiveApp)     ? TouchDispatch::ActiveApp(*this, g, nowMs)
+                                               : TouchDispatch::TaskSearch(*this, g, nowMs);
+    }
     m_dirty = true;
     SyncStatusBar(nowMs);
 }

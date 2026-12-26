@@ -406,6 +406,7 @@ target_link_libraries(GbxApiGraphics PUBLIC GbxFoundation GbxCoroutines GbxApiSy
 add_library(GbxApiInput STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Input/src/InputNormalizer.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Input/src/TouchGestureRecognizer.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Input/src/Utf8LineEditor.cpp"
 )
 target_include_directories(GbxApiInput PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Input/include"
@@ -416,6 +417,8 @@ add_library(GbxApiUserInterface STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/ThemePalette.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/StatusBarRenderer.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/FocusListWidget.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/UiFastRender.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/UiGestureRouter.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/UiLayoutEngine.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/UiRenderPipeline.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/UiWidgetsChrome.cpp"
@@ -604,6 +607,9 @@ add_library(GbxEnvironment STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/DisplayCompositor/src/FrameCompositor.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/DisplayCompositor/src/LiveCompositorRuntime.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/InputMethodService/src/ImeRouter.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/InputMethodService/src/ImeRouterActions.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/InputMethodService/src/SystemClipboard.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/InputMethodService/src/KeyboardBacklightController.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/OfflineOutboxStore.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/OutboxDiskPersistence.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/BurstSyncFsm.cpp"
@@ -677,7 +683,11 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/E72MenuViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/E72PopupViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShell.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellRender.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellSecurity.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellOobe.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTouch.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTouchUi.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellBooksTabs.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellBooksView.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellCalcClockViews.cpp"
@@ -695,6 +705,7 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellRssAiViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellSystemViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTelegramView.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTelegramInput.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellUtilityViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellVaultView.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/FileManager/src/FileBrowserCheckpoint.cpp"
@@ -950,6 +961,10 @@ if(GEARBOX_TARGET STREQUAL "host")
   add_executable(TestTouchGestures "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestTouchGestures.cpp")
   target_link_libraries(TestTouchGestures PRIVATE GbxApiInput GbxApplications GbxHostSystemRuntime)
   add_test(NAME TestTouchGestures COMMAND TestTouchGestures)
+
+  add_executable(TestStage0ImeUi "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestStage0ImeUi.cpp")
+  target_link_libraries(TestStage0ImeUi PRIVATE GbxApplications GbxEnvironment GbxHostSystemRuntime)
+  add_test(NAME TestStage0ImeUi COMMAND TestStage0ImeUi)
 
   add_executable(TestPowerAutonomy
     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestPowerAutonomy.cpp"
