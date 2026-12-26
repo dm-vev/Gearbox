@@ -175,6 +175,7 @@ target_link_libraries(GbxHardwareRealizations PUBLIC GbxHardwareControllers)
 add_library(GbxKernelArchitecture STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/HostCpu/src/HostRelocator.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/Xtensa/src/XtensaRelocator.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Realizations/EspressifEsp32S3/src/Esp32S3MmuPmsRegs.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Realizations/EspressifEsp32S3/src/HybridXipMmu.cpp"
 )
 target_include_directories(GbxKernelArchitecture PUBLIC
@@ -239,6 +240,8 @@ add_library(GbxKernelMemory STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/MemoryManagement/src/MemoryQuotaTracker.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/MemoryManagement/src/AppPsramArena.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/MemoryManagement/src/ArenaManager.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/MemoryManagement/src/PsramPoolManager.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/MemoryManagement/src/PsramSnapshotStore.cpp"
 )
 target_include_directories(GbxKernelMemory PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/MemoryManagement/include"
@@ -270,6 +273,8 @@ target_link_libraries(GbxKernelProcess PUBLIC
 add_library(GbxKernelImageLoader STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ImageLoader/src/ElfSegmentValidator.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ImageLoader/src/PackageVerifier.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ImageLoader/src/GbxImageLoader.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ImageLoader/src/GbxManifestParser.cpp"
 )
 target_include_directories(GbxKernelImageLoader PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ImageLoader/include"
@@ -562,6 +567,7 @@ set(GBX_ALL_API_TARGETS
 # ---------------------------------------------------------------------------
 add_library(GbxEnvironment STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/DisplayCompositor/src/FrameCompositor.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/DisplayCompositor/src/LiveCompositorRuntime.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/InputMethodService/src/ImeRouter.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/OfflineOutboxStore.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/BurstSyncFsm.cpp"
@@ -573,8 +579,11 @@ add_library(GbxEnvironment STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/MeshRadioService/src/MeshDaemon.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/MeshRadioService/src/MeshDaemonRx.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/InitSupervisor/src/InitSupervisorLoop.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/InitSupervisor/src/LiveDaemonSupervisor.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/NotificationCenterService/src/NotificationRouter.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/NotificationCenterService/src/LiveNotificationHub.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/PackageRegistryService/src/PackageRegistryIndex.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/PackageRegistryService/src/LivePackageScanner.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/PowerProfileService/src/PowerGovernor.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/PowerProfileService/src/PowerProfileManager.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/SettingsBrokerService/src/SettingsStore.cpp"
@@ -920,6 +929,21 @@ if(GEARBOX_TARGET STREQUAL "host")
     )
   endif()
 
+  add_executable(TestStage2GbxLoaderMmu
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestStage2GbxLoaderMmu.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Applications/World1Entry/GbxWorld1Entry.cpp"
+  )
+  target_link_libraries(TestStage2GbxLoaderMmu PRIVATE
+    GbxKernelImageLoader
+    GbxKernelCore
+    GbxKernelMemory
+    GbxKernelArchitecture
+    GbxEnvironment
+    GbxFoundation
+    GbxApiGraphics
+  )
+  add_test(NAME TestStage2GbxLoaderMmu COMMAND TestStage2GbxLoaderMmu)
+
   add_test(NAME SimulatorHeadlessSmoke COMMAND gbx_sim --headless --smoke-test)
 elseif(GEARBOX_TARGET STREQUAL "esp32s3")
   add_library(GbxBootloaderEsp32S3Drivers STATIC
@@ -998,6 +1022,7 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
 
   add_executable(gbx_sample_app.gbx
     "${CMAKE_CURRENT_SOURCE_DIR}/Applications/World1Entry/GbxAppStub.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Applications/World1Entry/GbxWorld1Entry.cpp"
   )
   target_link_options(gbx_sample_app.gbx PRIVATE
     -nostdlib -nostartfiles "-L${GBX_LD_DIR}" "-T${GBX_LD_DIR}/esp32s3_world1_gbx.ld"

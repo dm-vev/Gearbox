@@ -9,6 +9,7 @@
 #include "gbx/Kernel/Abi/Architecture/EspressifEsp32S3/Esp32S3SoC.h"
 #include "gbx/Kernel/Abi/Core/Handles.h"
 #include "gbx/Kernel/Abi/MemoryManagement/MemoryTypes.h"
+#include "gbx/Kernel/Architecture/Realizations/EspressifEsp32S3/Esp32S3MmuPmsRegs.hpp"
 
 namespace gbx::kernel::architecture::realizations::esp32s3
 {
@@ -65,6 +66,9 @@ public:
     HybridXipMmu() noexcept = default;
 
     [[nodiscard]] foundation::Status Initialize(std::size_t activeSlotCount = kMaxSlots) noexcept;
+    void AttachHardwareController(
+        Esp32S3MmuPmsController* controller,
+        std::uint16_t baseMmuEntryIndex = Esp32S3MmuLayout::kWorld1IromFirstEntry) noexcept;
 
     [[nodiscard]] foundation::Expected<XipMmuMappingResult>
     MapPage(GbxProcessId ownerId, std::uint64_t packageHash64, std::uint16_t pageIndex,
@@ -88,8 +92,12 @@ private:
     [[nodiscard]] static std::uint32_t BuildEntryWord(const XipMmuSlotState& slot) noexcept;
     [[nodiscard]] std::uint16_t FindFreeOrVictimSlot(bool& outEvicted) const noexcept;
     void ClearSlot(XipMmuSlotState& slot) noexcept;
+    void SyncSlotToHardware(std::uint16_t slotIndex, std::uint32_t logicalWord,
+                            bool valid) noexcept;
 
     std::array<XipMmuSlotState, kMaxSlots> m_slots{};
+    Esp32S3MmuPmsController* m_hwController{nullptr};
+    std::uint16_t m_baseMmuEntryIndex{Esp32S3MmuLayout::kWorld1IromFirstEntry};
     std::size_t m_activeSlotCount{0U};
     std::uint64_t m_tickCounter{0ULL};
     std::uint32_t m_hits{0U};
