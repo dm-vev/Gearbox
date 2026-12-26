@@ -268,7 +268,10 @@ u32 PowerControlEsp32S3::EnterLightSleep(u32 durationMs, u64 wakeGpioLowMask, u6
             (((wakeCfg.wakeupEnableMask & r::kRtcWakeGpio) != 0U) ? r::kRtcCntlGpioRejectEn : 0U));
     r::WriteReg(r::kRtcCntlIntClrReg, r::kRtcCntlSlpWakeupIntClr | r::kRtcCntlSlpRejectIntClr);
     r::SetBits(r::kRtcCntlState0Reg, r::kRtcCntlSleepEn);
-    __asm__ volatile("memw; waiti 0" ::: "memory");
+    // RTC_CNTL_SLEEP_EN stalls the CPU clock directly via the RTC FSM. Do NOT execute `waiti 0`
+    // here because bare-metal mode runs with INTENABLE == 0, which would hang permanently on
+    // sleep reject or pre-waiti wake.
+    __asm__ volatile("memw; isync" ::: "memory");
     constexpr u32 kWakeOrReject = r::kRtcCntlSlpWakeupIntRaw | r::kRtcCntlSlpRejectIntRaw;
     for (u32 spins = 40000U; spins > 0U && (r::ReadReg(r::kRtcCntlIntRawReg) & kWakeOrReject) == 0U;
          --spins)

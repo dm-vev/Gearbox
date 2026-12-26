@@ -38,9 +38,10 @@ public:
     [[nodiscard]] BootInputEvent PollTrackball() noexcept;
     [[nodiscard]] bool PollRawAscii(u8& outChar) noexcept;
     [[nodiscard]] BootTrackballState ReadBootTrackball() noexcept override;
-    [[nodiscard]] bool I2cWriteBytes(u8 addr7, const u8* data, usize len) noexcept;
-    [[nodiscard]] bool I2cWriteRead(u8 addr7, const u8* tx, usize txLen, u8* rx,
-                                    usize rxLen) noexcept;
+    [[nodiscard]] bool I2cWriteBytes(u8 addr7, const u8* data, usize len,
+                                     bool* outNack = nullptr) noexcept;
+    [[nodiscard]] bool I2cWriteRead(u8 addr7, const u8* tx, usize txLen, u8* rx, usize rxLen,
+                                    bool* outNack = nullptr) noexcept;
     void CaptureTrackballEdges(u32 nowMs) noexcept;
     bool InjectTrackballEdge(BootInputKey key, bool pressed, u32 nowMs) noexcept;
     [[nodiscard]] static I2c0TimingConfig ComputeI2c0Timing(u32 busKhz) noexcept;

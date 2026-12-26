@@ -110,12 +110,18 @@ bool DisplaySt7789::BlitRectClipped(const u16* pixels, DirtyRect rect) noexcept
         }
     }
 
+    // Only refresh tile hashes for columns FULLY covered by [clipped.x0, clipped.x1].
+    // Partial tiles outside that interval remain dirty so subsequent BlitRgb565() never drops them.
+    const u16 colStart = static_cast<u16>((clipped.x0 + kTileColWidth - 1U) / kTileColWidth);
+    const u16 colEndExcl = static_cast<u16>((clipped.x1 + 1U) / kTileColWidth);
     for (u16 y = clipped.y0; y <= clipped.y1; ++y)
     {
-        u16 minCol = 0U;
-        u16 maxCol = 0U;
-        (void)ScanRowTiles(pixels + (static_cast<usize>(y) * kRecoveryDisplayWidth), y, minCol,
-                           maxCol);
+        const u16* row = pixels + (static_cast<usize>(y) * kRecoveryDisplayWidth);
+        for (u16 col = colStart; col < colEndExcl && col < kTileCols; ++col)
+        {
+            const usize idx = (static_cast<usize>(y) * kTileCols) + col;
+            m_tileHashes[idx] = HashTileSegment(row + (static_cast<usize>(col) * kTileColWidth));
+        }
     }
     m_lastBlitRect = clipped;
     m_lastBlitDirtyRows = clipped.Height();

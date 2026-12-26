@@ -76,13 +76,15 @@ public:
     }
 
     /// @brief Encodes an EXTMEM unified MMU entry mapping one 64 KiB PSRAM page.
+    ///        Verified ESP32-S3 silicon bits: bit 14 = INVALID (0=valid), bit 15 = SPIRAM
+    ///        (1=PSRAM).
     [[nodiscard]] static constexpr u32 ComputePsramMmuEntry(u32 psramPageIdx) noexcept
     {
         if (psramPageIdx >= kPsramMmuPageCount)
         {
-            return 1U << 15U; // EXTMEM_MMU_INVALID
+            return 1U << 14U; // EXTMEM_MMU_INVALID (0x4000)
         }
-        return (1U << 14U) | psramPageIdx; // SOC_MMU_ACCESS_SPIRAM | page index
+        return (1U << 15U) | psramPageIdx; // SOC_MMU_ACCESS_SPIRAM (0x8000) | page index
     }
 
     /// @brief Brings up BBPLL 480 MHz (if needed), bumps DIG_REG safely, and sets CPU to 240 MHz.

@@ -80,10 +80,14 @@ void TestSocClockExtMemDfs() noexcept
     Expect(ext.icacheEnabled && ext.dcacheEnabled, "ICache & DCache enabled");
     Expect(ext.psramLinearMapped && ext.psramLinearBase == 0x3C800000U,
            "Linear 8 MiB PSRAM window at 0x3C800000");
-    Expect(SocBringup::ComputePsramMmuEntry(0U) == (1U << 14U), "MMU entry 0 = SPIRAM page 0");
-    Expect(SocBringup::ComputePsramMmuEntry(127U) == ((1U << 14U) | 127U),
-           "MMU entry 127 = SPIRAM page 127");
-    Expect(SocBringup::ComputePsramMmuEntry(128U) == (1U << 15U), "MMU entry >= 128 = INVALID");
+    Expect(ext.icacheSizeKb == 32U && ext.dcacheSizeKb == 32U && ext.cacheLineBytes == 32U,
+           "Safe 32 KiB ICache / 32 KiB DCache geometry avoids ROM globals");
+    Expect(SocBringup::ComputePsramMmuEntry(0U) == (1U << 15U),
+           "MMU entry 0 = valid SPIRAM page 0 (bit 15 set, bit 14 clear)");
+    Expect(SocBringup::ComputePsramMmuEntry(127U) == ((1U << 15U) | 127U),
+           "MMU entry 127 = valid SPIRAM page 127");
+    Expect(SocBringup::ComputePsramMmuEntry(128U) == (1U << 14U),
+           "MMU entry >= 128 = EXTMEM_MMU_INVALID (bit 14)");
 
     const DfsClockPlan p240 =
         PowerControlEsp32S3::ComputeDfsClockPlan(CpuFreqProfileMhz::Pll240, true, true);
@@ -153,6 +157,22 @@ void TestDisplayDirtyRectFallbackYield() noexcept
            "BlitRectClipped records clipped rect");
     Expect(yieldChecks == 1U && disp.YieldCount() == 1U,
            "32-row blit yields once on 16-scanline boundary");
+
+    // Partial-width blit inside tile 0 (0..79) must NOT mark tile 0 clean for BlitRgb565.
+    disp.BlitRgb565(fb.data()); // Seed all tiles clean at 0x001F.
+    for (u16 y = 24U; y <= 55U; ++y)
+    {
+        for (u16 x = 16U; x <= 47U; ++x)
+        {
+            fb[(static_cast<usize>(y) * kRecoveryDisplayWidth) + x] = 0xF800U;
+        }
+        fb[(static_cast<usize>(y) * kRecoveryDisplayWidth) + 5U] = 0x07E0U; // Outside clipped rect
+    }
+    Expect(disp.BlitRectClipped(fb.data(), DirtyRect{16U, 24U, 47U, 55U, true}),
+           "Partial tile blit ok");
+    disp.BlitRgb565(fb.data());
+    Expect(disp.LastBlitDirtyRows() >= 32U,
+           "Untouched dirty pixels in partial tile remain dirty for next BlitRgb565");
 }
 
 void TestGt911TrackballI2cFallback() noexcept

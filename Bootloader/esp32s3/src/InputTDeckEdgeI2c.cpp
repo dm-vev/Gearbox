@@ -63,6 +63,39 @@ void InputTDeck::NoteKeyboardNack() noexcept
     }
 }
 
+bool InputTDeck::ReadKeyboardByte(u8& outChar) noexcept
+{
+    u8 value = 0U;
+    bool nack = false;
+    bool ok = I2cWriteRead(r::kKeyboardI2cAddr, nullptr, 0U, &value, 1U, &nack);
+    if (!ok && nack && m_i2cClockKhz > kFallbackI2cKhz)
+    {
+        NoteKeyboardNack();
+        ok = I2cWriteRead(r::kKeyboardI2cAddr, nullptr, 0U, &value, 1U, nullptr);
+    }
+    ok = ok && (value != 0U);
+    outChar = ok ? value : 0U;
+    return ok;
+}
+
+void InputTDeck::SetKeyboardBacklight(u8 level) noexcept
+{
+    if (!m_i2cEnabled || m_i2cSuspended)
+    {
+        return;
+    }
+    m_keyboardBacklightLevel = level;
+    constexpr u8 kKeyboardBacklightCmd = 0x01U;
+    const std::array<u8, 2> packet{kKeyboardBacklightCmd, level};
+    bool nack = false;
+    if (!I2cWriteBytes(r::kKeyboardI2cAddr, packet.data(), packet.size(), &nack) && nack &&
+        m_i2cClockKhz > kFallbackI2cKhz)
+    {
+        NoteKeyboardNack();
+        static_cast<void>(I2cWriteBytes(r::kKeyboardI2cAddr, packet.data(), packet.size()));
+    }
+}
+
 void InputTDeck::ConfigureTrackballEdgeLatches() noexcept
 {
 #if defined(__XTENSA__)

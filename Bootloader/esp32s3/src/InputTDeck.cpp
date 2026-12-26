@@ -8,11 +8,7 @@ namespace gbx::bootloader::esp32s3
 namespace
 {
 
-constexpr u32 kVerticalPulseCooldownMs = 28;
-constexpr u32 kHorizontalPulseCooldownMs = 36;
-constexpr u32 kCrossAxisLockoutMs = 50;
 constexpr u32 kClickDebounceMs = 25;
-constexpr u8 kKeyboardBacklightCmd = 0x01;
 constexpr usize kI2cMaxFifoPayload = 16;
 
 constexpr std::array<u8, 4> kHallPins = {regs::kPinTrackballUp, regs::kPinTrackballDown,
@@ -176,7 +172,7 @@ bool InputTDeck::RunI2cTransaction(bool* outNack) noexcept
     return false;
 }
 
-bool InputTDeck::I2cWriteBytes(u8 addr7, const u8* data, usize len) noexcept
+bool InputTDeck::I2cWriteBytes(u8 addr7, const u8* data, usize len, bool* outNack) noexcept
 {
     if (!CheckBusReady(m_i2cEnabled, m_i2cSuspended,
                        data == nullptr || len == 0u || len > kI2cMaxFifoPayload) ||
@@ -188,10 +184,11 @@ bool InputTDeck::I2cWriteBytes(u8 addr7, const u8* data, usize len) noexcept
     QueueI2cCmd(0, regs::kI2cCmdRestart, 0, false, false);
     QueueI2cCmd(1, regs::kI2cCmdWrite, static_cast<u8>(len + 1u), true, false);
     QueueI2cCmd(2, regs::kI2cCmdStop, 0, false, false);
-    return RunI2cTransaction();
+    return RunI2cTransaction(outNack);
 }
 
-bool InputTDeck::I2cWriteRead(u8 addr7, const u8* tx, usize txLen, u8* rx, usize rxLen) noexcept
+bool InputTDeck::I2cWriteRead(u8 addr7, const u8* tx, usize txLen, u8* rx, usize rxLen,
+                              bool* outNack) noexcept
 {
     const bool bad = rx == nullptr || rxLen == 0u || rxLen > kI2cMaxFifoPayload ||
                      txLen > kI2cMaxFifoPayload || (txLen > 0u && tx == nullptr);
@@ -215,7 +212,7 @@ bool InputTDeck::I2cWriteRead(u8 addr7, const u8* tx, usize txLen, u8* rx, usize
     }
     QueueI2cCmd(slot++, regs::kI2cCmdRead, 1, false, true);
     QueueI2cCmd(slot, regs::kI2cCmdStop, 0, false, false);
-    const u32 rxCount = RunI2cTransaction()
+    const u32 rxCount = RunI2cTransaction(outNack)
                             ? ((regs::ReadReg(regs::kI2c0SrReg) & regs::kI2cSrRxFifoCntMask) >>
                                regs::kI2cSrRxFifoCntShift)
                             : 0u;
@@ -228,25 +225,6 @@ bool InputTDeck::I2cWriteRead(u8 addr7, const u8* tx, usize txLen, u8* rx, usize
         rx[i] = static_cast<u8>(regs::ReadReg(regs::kI2c0DataReg) & 0xFFu);
     }
     return true;
-}
-
-bool InputTDeck::ReadKeyboardByte(u8& outChar) noexcept
-{
-    u8 value = 0;
-    const bool ok = I2cWriteRead(regs::kKeyboardI2cAddr, nullptr, 0u, &value, 1u) && value != 0u;
-    outChar = ok ? value : 0u;
-    return ok;
-}
-
-void InputTDeck::SetKeyboardBacklight(u8 level) noexcept
-{
-    if (!m_i2cEnabled || m_i2cSuspended)
-    {
-        return;
-    }
-    m_keyboardBacklightLevel = level;
-    const std::array<u8, 2> packet{kKeyboardBacklightCmd, level};
-    static_cast<void>(I2cWriteBytes(regs::kKeyboardI2cAddr, packet.data(), packet.size()));
 }
 
 void InputTDeck::SetI2cSuspended(bool suspended) noexcept
