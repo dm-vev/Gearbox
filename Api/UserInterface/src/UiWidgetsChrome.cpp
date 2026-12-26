@@ -29,20 +29,21 @@ constexpr std::array<std::int8_t, 12U> kTickY{-24, -24, -12, 0, 12, 24, 24, 24, 
 void DrawBatteryWidget(Rgb565Canvas& canvas, std::int32_t percent, ColorRgb565 border,
                        bool isLight) noexcept
 {
-    // Crisp horizontal Nokia-style battery icon (x=284, y=6, w=26, h=12) + nub (310, 9, 2, 6).
-    E72Renderer::FillRoundRect(canvas, 284, 6, 26, 12, 2,
-                               isLight ? E72Renderer::C565(0xEF7DU) : E72Renderer::C565(0x18C3U));
-    E72Renderer::StrokeRoundRect(canvas, 284, 6, 26, 12, 2, border);
-    E72Renderer::FillRect(canvas, 310, 9, 2, 6, border);
-    const std::int32_t segs = std::clamp<std::int32_t>((percent * 5 + 50) / 100, 1, 5);
+    // Exact Astra horizontal 4-segment green Nokia battery icon.
+    E72Renderer::FillRoundRect(canvas, 293, 6, 20, 10, 1,
+                               isLight ? E72Renderer::C565(0xEF7DU) : E72Renderer::C565(0x18E3U));
+    E72Renderer::StrokeRoundRect(canvas, 293, 6, 20, 10, 1, border);
+    E72Renderer::FillRect(canvas, 313, 8, 2, 6, border);
+    const std::int32_t segs = std::clamp<std::int32_t>((percent * 4 + 50) / 100, 1, 4);
     const ColorRgb565 fillCol = (percent <= 15)
                                     ? E72Renderer::C565(0xE228U)
                                     : ((percent <= 30) ? E72Renderer::C565(0xF5C6U)
                                                        : (isLight ? E72Renderer::C565(0x2D48U)
-                                                                  : E72Renderer::C565(0x570DU)));
-    for (std::int32_t i = 0; i < segs; ++i)
+                                                                  : E72Renderer::C565(0x6E45U)));
+    for (std::int32_t i = 0; i < 4; ++i)
     {
-        E72Renderer::FillRect(canvas, 287 + i * 4, 9, 3, 6, fillCol);
+        E72Renderer::FillRect(canvas, 295 + i * 4, 8, 3, 6,
+                              (i < segs) ? fillCol : E72Renderer::C565(0x31A7U));
     }
 }
 
@@ -122,28 +123,44 @@ void PaintSoftKeyBar(const UiTree& tree, const UiNode& node, Rgb565Canvas& canva
 
 void PaintAnalogClock(const UiNode& node, Rgb565Canvas& canvas) noexcept
 {
-    E72Renderer::FillRoundRect(canvas, node.x, node.y, 58, 57, 4, E72Renderer::C565(0xFFFFU));
-    E72Renderer::FillRoundGradV(canvas, node.x + 1, node.y + 1, 56, 28, 3,
+    const std::int32_t w = (node.w >= 80) ? node.w : 58;
+    const std::int32_t h = (node.h >= 80) ? node.h : 57;
+    E72Renderer::FillRoundRect(canvas, node.x, node.y, w, h, 4, E72Renderer::C565(0xFFFFU));
+    const std::int32_t midH = (h - 2) / 2;
+    E72Renderer::FillRoundGradV(canvas, node.x + 1, node.y + 1, w - 2, midH, 3,
                                 E72Renderer::C565(0xB576U), E72Renderer::C565(0x52AAU));
-    E72Renderer::FillRoundGradV(canvas, node.x + 1, node.y + 29, 56, 27, 3,
+    E72Renderer::FillRoundGradV(canvas, node.x + 1, node.y + 1 + midH, w - 2, (h - 2) - midH, 3,
                                 E72Renderer::C565(0x4A29U), E72Renderer::C565(0x39C8U));
-    const std::int32_t cx = node.x + 29;
-    const std::int32_t cy = node.y + 28;
+    const std::int32_t cx = node.x + w / 2;
+    const std::int32_t cy = node.y + h / 2;
+    const std::int32_t scale = (w >= 80) ? 38 : 24;
     for (std::size_t i = 0U; i < 12U; ++i)
     {
-        const std::int32_t sz = ((i % 3U) == 0U) ? 4 : 2;
-        E72Renderer::FillRect(canvas, cx + kTickX[i] - sz / 2, cy + kTickY[i] - sz / 2, sz, sz,
+        const std::int32_t sz = ((i % 3U) == 0U) ? ((w >= 80) ? 5 : 4) : 2;
+        const std::int32_t tx = (kTickX[i] * scale) / 24;
+        const std::int32_t ty = (kTickY[i] * scale) / 24;
+        E72Renderer::FillRect(canvas, cx + tx - sz / 2, cy + ty - sz / 2, sz, sz,
                               E72Renderer::C565(0xFFFFU));
     }
     const std::size_t hIdx = static_cast<std::size_t>(node.i0) % 12U;
     const std::size_t mIdx = (static_cast<std::size_t>(node.i1) / 5U) % 12U;
-    E72Renderer::DrawLine(canvas, cx, cy, cx + (kTickX[hIdx] * 12) / 24,
-                          cy + (kTickY[hIdx] * 12) / 24, E72Renderer::C565(0xFFFFU), 3);
-    E72Renderer::DrawLine(canvas, cx, cy, cx + (kTickX[mIdx] * 19) / 24,
-                          cy + (kTickY[mIdx] * 19) / 24, E72Renderer::C565(0xFFFFU), 2);
+    E72Renderer::DrawLine(canvas, cx, cy, cx + (kTickX[hIdx] * scale) / 48,
+                          cy + (kTickY[hIdx] * scale) / 48, E72Renderer::C565(0xFFFFU), 3);
+    E72Renderer::DrawLine(canvas, cx, cy, cx + (kTickX[mIdx] * scale * 3) / 96,
+                          cy + (kTickY[mIdx] * scale * 3) / 96, E72Renderer::C565(0xFFFFU), 2);
+    E72Renderer::FillRoundRect(canvas, cx - 2, cy - 2, 4, 4, 2, E72Renderer::C565(0xFFFFU));
 }
 
 } // namespace
+
+void DrawBevelBox(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y, std::int32_t w,
+                  std::int32_t h, std::int32_t radius, ColorRgb565 top, ColorRgb565 bottom,
+                  ColorRgb565 border) noexcept
+{
+    E72Renderer::FillRoundRect(canvas, x, y, w, h, radius, border);
+    E72Renderer::FillRoundGradV(canvas, x + 1, y + 1, w - 2, h - 2,
+                                std::max<std::int32_t>(radius - 1, 0), top, bottom);
+}
 
 const E72ThemePalette& PaletteFor(E72ThemeId id) noexcept
 {

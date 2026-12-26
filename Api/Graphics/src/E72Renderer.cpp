@@ -29,6 +29,10 @@ constexpr std::array<std::int16_t, 36U> kSinDeg10Q8{
     {
         return (rec.s32.dataLength > 0U) ? rec.s32 : rec.s16;
     }
+    if (sizeSlot == E72IconSize::S24)
+    {
+        return (rec.s24.dataLength > 0U) ? rec.s24 : rec.s32;
+    }
     return (rec.s16.dataLength > 0U) ? rec.s16 : rec.s32;
 }
 

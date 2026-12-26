@@ -17,10 +17,12 @@ void PaintTabStrip(const UiNode& node, Rgb565Canvas& canvas) noexcept
 {
     const auto& th = PaletteFor(node.theme);
     const auto* data = static_cast<const TabStripData*>(node.userData);
-    E72Renderer::FillRect(canvas, node.x, node.y, node.w, node.h,
-                          th.isLight ? E72Renderer::C565(0xDEDBU) : E72Renderer::C565(0x2104U));
+    E72Renderer::FillRoundGradV(
+        canvas, node.x, node.y, node.w, node.h, 0,
+        th.isLight ? E72Renderer::C565(0xE71CU) : E72Renderer::C565(0x2966U),
+        th.isLight ? E72Renderer::C565(0xCE59U) : E72Renderer::C565(0x39E7U));
     E72Renderer::FillRect(canvas, node.x, node.y + node.h - 1, node.w, 1,
-                          th.isLight ? E72Renderer::C565(0x8410U) : E72Renderer::C565(0x0000U));
+                          th.isLight ? E72Renderer::C565(0x8410U) : E72Renderer::C565(0x2104U));
     if (data == nullptr || data->count == 0U)
     {
         return;
@@ -34,16 +36,17 @@ void PaintTabStrip(const UiNode& node, Rgb565Canvas& canvas) noexcept
         const bool active = (i == data->active);
         if (active)
         {
-            DrawSelectionCard(canvas, tx + 1, node.y + 1, tw - 2, node.h - 2, th);
+            E72Renderer::FillRoundGradV(canvas, tx + 1, node.y + 1, tw - 2, node.h - 1, 2,
+                                        E72Renderer::C565(0xFFFFU), E72Renderer::C565(0xEF3DU));
         }
-        else if (i > 0U)
+        else if (i > 0U && i != data->active + 1U)
         {
-            E72Renderer::FillRect(canvas, tx, node.y + 4, 1, node.h - 8,
-                                  E72Renderer::C565(0x630CU));
+            E72Renderer::FillRect(canvas, tx, node.y + 5, 1, node.h - 10,
+                                  E72Renderer::C565(0x6B6DU));
         }
-        const ColorRgb565 fg = active ? E72Renderer::C565(0x0000U) : E72Renderer::C565(th.ink);
+        const ColorRgb565 fg = active ? E72Renderer::C565(0x1082U) : E72Renderer::C565(0xE71CU);
         E72Renderer::DrawTextVertCentered(canvas, tx + tw / 2, node.y, node.h, data->labels[i], fg,
-                                          active ? E72FontFace::Bold14 : E72FontFace::Grid14,
+                                          active ? E72FontFace::Bold14 : E72FontFace::Small13,
                                           tw - 6, E72TextAlign::Center);
     }
 }
@@ -89,6 +92,36 @@ void PaintInfoRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
     const auto& th = PaletteFor(node.theme);
     const bool sel = (node.flags & kFlagSelected) != 0U;
     const bool darkText = sel || (node.flags & kFlagDarkBg) != 0U;
+    if ((node.flags & kFlagExpanded) != 0U)
+    {
+        const std::int32_t labelW = (node.i0 > 0) ? node.i0 : 58;
+        E72Renderer::FillRect(canvas, node.x, node.y, node.w, node.h,
+                              E72Renderer::C565(darkText ? th.paper : th.metal));
+        E72Renderer::DrawTextVertCentered(
+            canvas, node.x + 8, node.y, node.h, tree.TextOf(node.text0),
+            darkText ? E72Renderer::C565(0x52AAU) : E72Renderer::C565(th.dots),
+            E72FontFace::Small13, labelW + 4);
+        const std::int32_t fx = node.x + labelW + 4;
+        const std::int32_t fw = node.w - labelW - 12;
+        if (sel)
+        {
+            E72Renderer::FillRoundRect(canvas, fx, node.y + 3, fw, node.h - 6, 3,
+                                       E72Renderer::C565(0xFFFFU));
+            E72Renderer::StrokeRoundRect(canvas, fx, node.y + 3, fw, node.h - 6, 3,
+                                         E72Renderer::C565(th.accent));
+        }
+        const std::string_view val = tree.TextOf(node.text1);
+        const std::string_view hint = tree.TextOf(node.text2);
+        const bool showHint = val.empty() && !hint.empty();
+        E72Renderer::DrawTextVertCentered(
+            canvas, fx + 6, node.y + 3, node.h - 6, showHint ? hint : val,
+            showHint ? E72Renderer::C565(0x8C71U)
+                     : (darkText || sel ? E72Renderer::C565(0x1082U) : E72Renderer::C565(th.ink)),
+            E72FontFace::Title16, fw - 12);
+        E72Renderer::FillRect(canvas, node.x + 8, node.y + node.h - 1, node.w - 16, 1,
+                              E72Renderer::C565(0xC618U));
+        return;
+    }
     if (sel)
     {
         DrawSelectionCard(canvas, node.x + 1, node.y, node.w - 2, node.h, th);
@@ -112,79 +145,12 @@ void PaintInfoRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
 
 void PaintEqMeter(const UiNode& node, Rgb565Canvas& canvas) noexcept
 {
-    const auto& th = PaletteFor(node.theme);
-    const auto* data = static_cast<const EqMeterData*>(node.userData);
-    E72Renderer::FillRoundRect(canvas, node.x + 4, node.y + 2, node.w - 8, node.h - 4, 4,
-                               E72Renderer::C565(0x1082U));
-    E72Renderer::StrokeRoundRect(canvas, node.x + 4, node.y + 2, node.w - 8, node.h - 4, 4,
-                                 E72Renderer::C565(0x4208U));
-    if (data == nullptr)
-    {
-        return;
-    }
-    E72Renderer::DrawTextVertCentered(canvas, node.x + 12, node.y + 4, 16, data->preset,
-                                      E72Renderer::C565(0xFFFFU), E72FontFace::Bold14, node.w - 24);
-    const std::int32_t colW = (node.w - 32) / 5;
-    const std::int32_t bottomY = node.y + node.h - 22;
-    for (std::size_t i = 0U; i < 5U; ++i)
-    {
-        const std::int32_t bx = node.x + 16 + static_cast<std::int32_t>(i) * colW + colW / 2 - 14;
-        const std::int32_t level = std::clamp<std::int32_t>(data->bands[i], 0, 8);
-        for (std::int32_t s = 0; s < 8; ++s)
-        {
-            const std::int32_t sy = bottomY - (s + 1) * 9;
-            const ColorRgb565 col = (s >= level)
-                                        ? E72Renderer::C565(0x2104U)
-                                        : ((s >= 6) ? E72Renderer::C565(0xF5C6U)
-                                                    : ((s >= 4) ? E72Renderer::C565(0x570DU)
-                                                                : E72Renderer::C565(th.accent)));
-            E72Renderer::FillRoundRect(canvas, bx, sy, 28, 6, 1, col);
-        }
-        E72Renderer::DrawTextVertCentered(canvas, bx + 14, bottomY + 2, 14, data->labels[i],
-                                          E72Renderer::C565(0xCE79U), E72FontFace::Small13, colW,
-                                          E72TextAlign::Center);
-    }
+    PaintE72EqMeter(node, canvas);
 }
 
 void PaintKeypadGrid(const UiNode& node, Rgb565Canvas& canvas) noexcept
 {
-    const auto& th = PaletteFor(node.theme);
-    const auto* data = static_cast<const KeypadData*>(node.userData);
-    if (data == nullptr)
-    {
-        return;
-    }
-    const std::int32_t padX = 6;
-    const std::int32_t padY = 4;
-    const std::int32_t gap = 4;
-    const std::int32_t cellW = (node.w - 2 * padX - 3 * gap) / 4;
-    const std::int32_t cellH = (node.h - 2 * padY - 3 * gap) / 4;
-    for (std::size_t i = 0U; i < 16U; ++i)
-    {
-        const std::int32_t col = static_cast<std::int32_t>(i % 4U);
-        const std::int32_t row = static_cast<std::int32_t>(i / 4U);
-        const std::int32_t kx = node.x + padX + col * (cellW + gap);
-        const std::int32_t ky = node.y + padY + row * (cellH + gap);
-        const bool sel = (i == data->focus);
-        if (sel)
-        {
-            DrawSelectionCard(canvas, kx, ky, cellW, cellH, th);
-        }
-        else
-        {
-            E72Renderer::FillRoundGradV(
-                canvas, kx, ky, cellW, cellH, 3,
-                th.isLight ? E72Renderer::C565(0xFFFFU) : E72Renderer::C565(0x4208U),
-                th.isLight ? E72Renderer::C565(0xCE79U) : E72Renderer::C565(0x2104U));
-            E72Renderer::StrokeRoundRect(canvas, kx, ky, cellW, cellH, 3,
-                                         E72Renderer::C565(0x630CU));
-        }
-        const ColorRgb565 fg =
-            sel ? E72Renderer::C565(0x0000U)
-                : (th.isLight ? E72Renderer::C565(0x0000U) : E72Renderer::C565(0xFFFFU));
-        E72Renderer::DrawTextVertCentered(canvas, kx + cellW / 2, ky, cellH, data->keys[i], fg,
-                                          E72FontFace::Bold14, cellW - 4, E72TextAlign::Center);
-    }
+    PaintE72Keypad(node, canvas);
 }
 
 } // namespace

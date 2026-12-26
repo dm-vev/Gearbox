@@ -12,10 +12,30 @@ namespace
 {
 
 using api::user_interface::UiThemeMode;
+using api::user_interface::tree::kInvalidNode;
 
 ViewScratch g_sharedScratch{};
 
-constexpr std::array<std::string_view, 4U> kQuickCmds{"help", "status", "uname", "fastboot"};
+constexpr std::array<std::string_view, 7U> kShellOptions{
+    "New tab",      "Send Ctrl+C",  "Send Esc",       "Font size",
+    "Color scheme", "Clear buffer", "Save log to SD",
+};
+
+constexpr std::array<std::string_view, 7U> kSshSeedLines{
+    "ops@bridge:~$ systemctl status relay",
+    "* relay.service - Gearbox6 relay",
+    "Loaded: loaded (enabled)",
+    "Active: active (running) 2h 14min",
+    "Main PID: 418 (relay)",
+    "15:52:01 bridge relay[418]: started",
+    "18:06:01 bridge relay[418]: link up",
+};
+
+constexpr std::array<std::string_view, 8U> kUartSeedLines{
+    "ESP-ROM:esp32s3-20210327", "[INF] Gearbox6 r0.4 boot",  "[INF] PSRAM 8MB ok",
+    "[INF] SD mounted 32GB",    "[INF] SX1262 EU868 ok",     "[INF] RX 868.1 MHz  SF7  BW125",
+    "[WRN] RSSI -114 dBm",      "[INF] Packet 418 received",
+};
 
 struct ShellViewState
 {
@@ -24,7 +44,8 @@ struct ShellViewState
     std::size_t logCount{0U};
     std::array<char, 65U> input{};
     std::size_t inputLen{0U};
-    std::uint8_t quickIdx{0U};
+    std::uint8_t tab{0U}, popupCursor{0U};
+    bool popupOpen{false};
 
     void PushLine(std::string_view text) noexcept
     {
@@ -44,11 +65,6 @@ struct ShellViewState
             const std::size_t nl = text.find('\n', s);
             const std::size_t end = (nl == std::string_view::npos) ? text.size() : nl;
             const std::string_view seg = text.substr(s, end - s);
-            if (seg.empty())
-            {
-                s = (nl == std::string_view::npos) ? text.size() : (nl + 1U);
-                continue;
-            }
             for (std::size_t off = 0U; off < seg.size(); off += 48U)
             {
                 PushLine(seg.substr(off, 48U));
@@ -65,6 +81,17 @@ struct ShellViewState
     }
 };
 
+void SeedLocalShell(ShellViewState& st) noexcept
+{
+    st.logCount = 0U;
+    for (const std::string_view line :
+         {"gbx$ uname -a", "Gearbox6 ESP32-S3 r0.4", "gbx$ free", "SRAM 242/256K  PSRAM 6.2M free",
+          "gbx$ ls /sd", "apps/    logs/    maps/    music/", "boot.log          relay_log.txt"})
+    {
+        st.PushLine(line);
+    }
+}
+
 bool HandleSysBuiltin(DesktopShell& shell, ShellViewState& st, std::string_view cmd) noexcept
 {
     if (cmd == "fastboot" || cmd == "recovery" || cmd == "poweroff")
@@ -72,7 +99,7 @@ bool HandleSysBuiltin(DesktopShell& shell, ShellViewState& st, std::string_view 
         const auto act = (cmd == "fastboot") ? SystemAction::RebootFastboot
                                              : (cmd == "recovery" ? SystemAction::RebootRecovery
                                                                   : SystemAction::PowerOff);
-        st.PushLine("> System action requested.");
+        st.PushLine("[INF] System action requested");
         shell.RequestSystemAction(act);
         return true;
     }
@@ -82,7 +109,7 @@ bool HandleSysBuiltin(DesktopShell& shell, ShellViewState& st, std::string_view 
             ? shell.SetThemeMode(UiThemeMode::DaylightHighContrast)
             : (cmd == "theme night" ? shell.SetThemeMode(UiThemeMode::ObsidianNight)
                                     : shell.ToggleTheme());
-        st.PushLine("- Theme updated.");
+        st.PushLine("[INF] Theme updated");
         return true;
     }
     if (cmd == "lang" || cmd == "lang ru" || cmd == "lang en")
@@ -90,7 +117,7 @@ bool HandleSysBuiltin(DesktopShell& shell, ShellViewState& st, std::string_view 
         (cmd == "lang ru") ? shell.SetLocale(launcher::Locale::Russian)
                            : (cmd == "lang en" ? shell.SetLocale(launcher::Locale::English)
                                                : shell.ToggleLocale());
-        st.PushLine("- Locale updated.");
+        st.PushLine("[INF] Locale updated");
         return true;
     }
     if (cmd == "exit")
@@ -109,11 +136,10 @@ void ExecuteShellLine(DesktopShell& shell, ShellViewState& st, std::uint64_t now
     }
     const foundation::StaticString<64U> cmdBuf{std::string_view{st.input.data(), st.inputLen}};
     const std::string_view cmd = cmdBuf.view();
-    st.input[0U] = '\0';
-    st.inputLen = 0U;
+    st.SetInput("");
     std::array<char, 72U> echo{};
     foundation::BufferWriter ew{echo};
-    ew.write("$ ").write(cmd);
+    ew.write(st.tab == 1U ? "ops@bridge:~$ " : "gbx$ ").write(cmd);
     st.PushLine(ew.view());
     if (HandleSysBuiltin(shell, st, cmd))
     {
@@ -121,8 +147,8 @@ void ExecuteShellLine(DesktopShell& shell, ShellViewState& st, std::uint64_t now
     }
     if (cmd.starts_with("profile "))
     {
-        const auto p = profiles::ProfileSwitcherModel::ParseProfileName(cmd.substr(8U));
-        if (p.has_value())
+        if (const auto p = profiles::ProfileSwitcherModel::ParseProfileName(cmd.substr(8U));
+            p.has_value())
         {
             shell.MutableProfiles().SetProfile(p.value());
         }
@@ -138,69 +164,124 @@ void ExecuteShellLine(DesktopShell& shell, ShellViewState& st, std::uint64_t now
         st.logCount = 0U;
         return;
     }
-    res.has_value() ? st.PushMultiline({out.data(), res.value()}) : st.PushLine("! Command error.");
+    res.has_value() ? st.PushMultiline({out.data(), res.value()})
+                    : st.PushLine("[ERR] Unknown cmd");
+}
+
+void ApplyShellPopupAction(DesktopShell& shell, ShellViewState& st) noexcept
+{
+    const std::uint8_t act = static_cast<std::uint8_t>(st.popupCursor % kShellOptions.size());
+    st.popupOpen = false;
+    (act == 0U)   ? static_cast<void>(st.tab = static_cast<std::uint8_t>((st.tab + 1U) % 3U))
+    : (act == 1U) ? static_cast<void>((st.SetInput(""), st.PushLine("gbx$ ^C")))
+    : (act == 2U) ? st.SetInput("")
+    : (act == 4U) ? shell.CycleE72Theme()
+    : (act == 5U) ? static_cast<void>(st.logCount = 0U)
+    : (act == 6U) ? st.PushLine("[INF] Saved SD:/logs/shell.log")
+                  : static_cast<void>(0);
 }
 
 void HandleShellKey(DesktopShell& shell, ShellViewState& st, const ShellInputEvent& ev,
                     std::uint64_t nowMs) noexcept
 {
-    if (ev.key == ShellKey::Back)
+    if (st.popupOpen)
+    {
+        if (ev.key == ShellKey::Back || ev.key == ShellKey::Menu)
+        {
+            st.popupOpen = false;
+        }
+        else if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
+        {
+            const std::size_t n = kShellOptions.size();
+            st.popupCursor = static_cast<std::uint8_t>(
+                (st.popupCursor + ((ev.key == ShellKey::Up) ? (n - 1U) : 1U)) % n);
+        }
+        else if (ev.key == ShellKey::Enter)
+        {
+            ApplyShellPopupAction(shell, st);
+        }
+        return;
+    }
+    if (ev.key == ShellKey::Menu)
+    {
+        st.popupOpen = true;
+        st.popupCursor = 0U;
+    }
+    else if (ev.key == ShellKey::Back)
     {
         shell.ReturnHome();
-        return;
     }
-    if (ev.key == ShellKey::Tab)
+    else if (ev.key == ShellKey::Tab)
     {
-        st.quickIdx = static_cast<std::uint8_t>((st.quickIdx + 1U) % kQuickCmds.size());
-        st.SetInput(kQuickCmds[st.quickIdx]);
-        return;
+        st.tab = static_cast<std::uint8_t>((st.tab + 1U) % 3U);
     }
-    if (EditLineInput(st.input.data(), st.input.size(), st.inputLen, ev))
+    else if (!EditLineInput(st.input.data(), st.input.size(), st.inputLen, ev))
     {
-        return;
-    }
-    if (ev.key == ShellKey::Enter)
-    {
-        ExecuteShellLine(shell, st, nowMs);
-    }
-    else if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
-    {
-        const auto h = (ev.key == ShellKey::Up) ? st.runner.HistoryPrev() : st.runner.HistoryNext();
-        st.SetInput(h);
+        if (ev.key == ShellKey::Enter)
+        {
+            ExecuteShellLine(shell, st, nowMs);
+        }
+        else if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
+        {
+            st.SetInput((ev.key == ShellKey::Up) ? st.runner.HistoryPrev()
+                                                 : st.runner.HistoryNext());
+        }
     }
 }
 
 void BuildShellNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const auto* st = shell.ActiveStateAs<ShellViewState>();
+    const std::uint8_t tab = (st != nullptr) ? static_cast<std::uint8_t>(st->tab % 3U) : 0U;
+    AddTabStrip(b, body, {"Local", "SSH", "UART"}, tab);
     const NodeId pane = b.AddNode(body, UiNodeKind::TerminalPane, 0, UiSizeMode::Fill);
-    if (st == nullptr || pane == api::user_interface::tree::kInvalidNode)
+    if (st == nullptr || pane == kInvalidNode)
     {
         return;
     }
     auto& sc = SharedScratch();
-    const std::size_t count = std::min(st->logCount, sc.lineViews.size());
-    const std::size_t start = st->logCount - count;
-    for (std::size_t i = 0U; i < count; ++i)
+    std::size_t outCount = 0U;
+    if (tab == 2U)
     {
-        sc.lineViews[i] = st->log[start + i].view();
+        for (const auto line : kUartSeedLines)
+        {
+            sc.lineViews[outCount++] = line;
+        }
+    }
+    else
+    {
+        if (tab == 1U)
+        {
+            for (const auto line : kSshSeedLines)
+            {
+                sc.lineViews[outCount++] = line;
+            }
+        }
+        else
+        {
+            const std::size_t count = std::min<std::size_t>(st->logCount, 7U);
+            for (std::size_t i = 0U; i < count; ++i)
+            {
+                sc.lineViews[outCount++] = st->log[st->logCount - count + i].view();
+            }
+        }
+        const std::size_t shown = std::min<std::size_t>(st->inputLen, 30U);
+        std::array<char, 54U> pbuf{};
+        foundation::BufferWriter pw{pbuf};
+        pw.write(tab == 1U ? "ops@bridge:~$ " : "gbx$ ")
+            .write({st->input.data() + (st->inputLen - shown), shown})
+            .write("_");
+        (void)sc.lines[0U].assign(pw.view());
+        sc.lineViews[outCount++] = sc.lines[0U].view();
     }
     auto& pn = b.Tree().Node(pane);
     pn.userData = sc.lineViews.data();
-    pn.i0 = static_cast<std::int32_t>(count);
+    pn.i0 = static_cast<std::int32_t>(outCount);
     pn.i1 = 1;
-
-    AddActionStrip(b, body, {"help", "status", "uname", "fastboot"},
-                   static_cast<std::int8_t>(st->quickIdx));
-
-    const std::size_t shownLen = std::min<std::size_t>(st->inputLen, 44U);
-    const std::size_t tailStart = st->inputLen - shownLen;
-    std::array<char, 54U> pbuf{};
-    foundation::BufferWriter pw{pbuf};
-    pw.write("gbx$ ").write({st->input.data() + tailStart, shownLen}).write("_");
-    (void)sc.lines[0U].assign(pw.view());
-    const NodeId inp = b.AddNode(body, UiNodeKind::TextInput, 26, UiSizeMode::Fixed);
-    b.SetTexts(inp, sc.lines[0U].view());
+    if (st->popupOpen)
+    {
+        AddPopupOverlay(b, body, kShellOptions, st->popupCursor, 4, 160);
+    }
 }
 
 } // namespace
@@ -214,9 +295,7 @@ void InitCoreView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) n
 {
     if (appId == ActiveAppId::Shell)
     {
-        auto* st = shell.EmplaceActiveState<ShellViewState>();
-        st->PushLine("# Gearbox6 Shell v0.6 ready");
-        st->PushLine("- Tab: quick cmds | Up/Dn: history");
+        SeedLocalShell(*shell.EmplaceActiveState<ShellViewState>());
     }
     else if (appId == ActiveAppId::FileManager)
     {
@@ -262,22 +341,10 @@ void TickCoreView(DesktopShell&, std::uint64_t) noexcept {}
 void BuildCoreViewNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const ActiveAppId app = shell.CurrentApp();
-    if (app == ActiveAppId::Shell)
-    {
-        BuildShellNodes(shell, b, body);
-    }
-    else if (app == ActiveAppId::FileManager)
-    {
-        BuildFilesNodes(shell, b, body);
-    }
-    else if (app == ActiveAppId::Profiles)
-    {
-        BuildProfilesNodes(shell, b, body);
-    }
-    else
-    {
-        BuildFeedViewNodes(shell, b, body);
-    }
+    (app == ActiveAppId::Shell)         ? BuildShellNodes(shell, b, body)
+    : (app == ActiveAppId::FileManager) ? BuildFilesNodes(shell, b, body)
+    : (app == ActiveAppId::Profiles)    ? BuildProfilesNodes(shell, b, body)
+                                        : BuildFeedViewNodes(shell, b, body);
 }
 
 } // namespace gbx::apps::desktop_shell::views

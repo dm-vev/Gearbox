@@ -65,6 +65,7 @@ FROZEN_ABI_FILES = {
     "Api/Graphics/include/gbx/Api/Graphics/E72FontsData.hpp",
     "Api/Graphics/include/gbx/Api/Graphics/E72IconsData.hpp",
     "Api/Graphics/include/gbx/Api/Graphics/E72ThemesData.hpp",
+    "Api/Graphics/include/gbx/Api/Graphics/E72OsmSampleData.hpp",
 }
 ENTRY_MAIN_FILES = {
     "Stage2Main.cpp",

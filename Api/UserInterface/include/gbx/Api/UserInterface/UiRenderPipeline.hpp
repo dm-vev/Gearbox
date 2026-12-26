@@ -32,7 +32,7 @@ struct ActionStripData
     std::int8_t active{-1};
 };
 
-// kind: 0 = MeshNode orange diamond, 1 = Waypoint green flag, 2 = GPS blue pulse.
+// kind: 0 = MeshNode green/orange pin, 1 = Waypoint pin, 2 = GPS blue pulse.
 struct MapPinItem
 {
     std::int16_t dx{0};
@@ -41,12 +41,34 @@ struct MapPinItem
     std::string_view label{};
 };
 
+struct MapRoutePoint
+{
+    std::int16_t x{0};
+    std::int16_t y{0};
+};
+
+// mode: 0 = OSM SD Tile Map, 1 = Turn-by-Turn Route, 2 = Compass & GPS Telemetry.
 struct MapOverlayData
 {
     std::array<MapPinItem, 8U> pins{};
     std::uint8_t pinCount{0U};
+    std::array<MapRoutePoint, 8U> route{};
+    std::uint8_t routeCount{0U};
     bool gpsLocked{false};
     std::uint8_t sats{0U};
+    std::uint8_t mode{0U};
+    std::uint16_t headingDeg{34U};
+    std::int16_t altM{156};
+    std::uint16_t speedTenths{42U};
+    std::string_view routeBanner{};
+    std::string_view routeEta{};
+    std::string_view sdBadge{"SD:/maps/osm z14"};
+    std::string_view cacheSize{"148 MB"};
+    std::array<std::string_view, 6U> telemetry{};
+    // Optional SD card .gbt tile row reader (returns false to fall back to baked OSM mosaic).
+    bool (*readTileRow)(const void* ctx, std::uint8_t zoom, std::int32_t worldX,
+                        std::int32_t worldY, std::uint16_t* dst, std::int32_t w) noexcept {nullptr};
+    const void* tileCtx{nullptr};
 };
 
 struct CalendarEventItem
@@ -55,26 +77,37 @@ struct CalendarEventItem
     std::uint8_t span{1U};
     std::uint16_t color565{0x4BF6U};
     std::string_view title{};
+    std::uint8_t day{0U};
 };
 
 struct CalendarOverlayData
 {
     std::string_view dayLabel{};
-    std::array<CalendarEventItem, 6U> events{};
+    std::array<CalendarEventItem, 12U> events{};
     std::uint8_t eventCount{0U};
+    std::uint8_t weekMode{0U};
+    std::uint8_t activeDay{4U};
 };
 
+// mode: 0 = Calculator LCD + 5-col keypad, 1 = Stopwatch metallic readout + Start/Lap/Reset.
 struct KeypadData
 {
     std::array<std::string_view, 16U> keys{};
     std::uint8_t focus{0U};
+    std::uint8_t keyCount{16U};
+    std::uint8_t mode{0U};
+    bool memoryActive{false};
+    std::string_view expr{};
+    std::string_view result{};
 };
 
 struct EqMeterData
 {
     std::array<std::uint8_t, 5U> bands{};
-    std::array<std::string_view, 5U> labels{};
-    std::string_view preset{};
+    std::array<std::int8_t, 5U> dbValues{6, 3, 0, 2, 4};
+    std::array<std::string_view, 5U> labels{"60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz"};
+    std::string_view preset{"Preset: Bass booster"};
+    std::uint8_t focusBand{0U};
 };
 
 // Unified zero-heap renderer translating a laid-out UiTree into RGB565 pixels.
@@ -94,6 +127,9 @@ void DrawWallpaper(graphics::Rgb565Canvas& canvas, E72ThemeId themeId) noexcept;
 void DrawSelectionCard(graphics::Rgb565Canvas& canvas, std::int32_t x, std::int32_t y,
                        std::int32_t w, std::int32_t h, const graphics::e72::E72ThemePalette& theme,
                        std::uint8_t alpha = 255U) noexcept;
+void DrawBevelBox(graphics::Rgb565Canvas& canvas, std::int32_t x, std::int32_t y, std::int32_t w,
+                  std::int32_t h, std::int32_t radius, graphics::ColorRgb565 top,
+                  graphics::ColorRgb565 bottom, graphics::ColorRgb565 border) noexcept;
 void DrawDottedLine(graphics::Rgb565Canvas& canvas, std::int32_t x0, std::int32_t x1,
                     std::int32_t y, graphics::ColorRgb565 color) noexcept;
 void DrawScrollbar(graphics::Rgb565Canvas& canvas, const graphics::e72::E72ThemePalette& theme,
@@ -108,6 +144,11 @@ void PaintViewportNode(const UiTree& tree, const UiNode& node,
                        graphics::Rgb565Canvas& canvas) noexcept;
 void PaintExtraNode(const UiTree& tree, const UiNode& node,
                     graphics::Rgb565Canvas& canvas) noexcept;
+void PaintE72EqMeter(const UiNode& node, graphics::Rgb565Canvas& canvas) noexcept;
+void PaintE72MusicDeck(const UiTree& tree, const UiNode& node,
+                       graphics::Rgb565Canvas& canvas) noexcept;
+void PaintE72Keypad(const UiNode& node, graphics::Rgb565Canvas& canvas) noexcept;
+void PaintMapNode(const UiTree& tree, const UiNode& node, graphics::Rgb565Canvas& canvas) noexcept;
 
 } // namespace detail
 

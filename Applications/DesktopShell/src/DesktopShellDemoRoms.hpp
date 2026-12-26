@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 
 namespace gbx::apps::desktop_shell::views::demo_roms
 {
@@ -87,5 +88,17 @@ constexpr std::array<std::uint8_t, 128U> MakeZMachineDemoStory() noexcept
 }
 
 inline constexpr auto kZMachineDemoStory = MakeZMachineDemoStory();
+
+inline constexpr const char* kHub[6]{"Arcade (Snake / Breakout)", "Roguelike Dungeon",
+                                     "Game Boy (12 ROMs)",        "NES (8 ROMs)",
+                                     "CHIP-8 (24 ROMs)",          "Z-Machine (3 stories)"};
+inline constexpr const char* kRom[4]{"ROM: demo.ch8", "ROM: demo.gb", "ROM: demo.nes",
+                                     "ROM: demo.z3"};
+inline constexpr const char* kLv[4]{"", "•", "• •", "• • •"};
+inline constexpr std::string_view kDgTpl =
+    "##########################......##########.......##....$.##########....>..##......###"
+    "#...g.........##...........#####.......##......####.#######.################.#######."
+    "########.....#.....#####.########..g..#..@..###.......####...........###....$..####.."
+    "...#...............####.....#.....###.......##########################";
 
 } // namespace gbx::apps::desktop_shell::views::demo_roms

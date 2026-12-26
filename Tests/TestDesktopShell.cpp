@@ -257,7 +257,6 @@ bool TestProfilesFiles() noexcept
     const std::uint32_t crcSub = RenderCrc();
     PressKey(ShellKey::Back, '\0', 7200ULL);
     PressKey(ShellKey::Back, '\0', 7250ULL);
-    PressKey(ShellKey::Back, '\0', 7300ULL);
     return Expect(crcSub != crcRoot || crcRoot != 0U, "FileManager rendered directories") &&
            Expect(g_shell.ViewMode() == ShellViewMode::HomeGrid, "FileManager Back returns Home");
 }

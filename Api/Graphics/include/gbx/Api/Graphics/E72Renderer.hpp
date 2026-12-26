@@ -17,6 +17,7 @@ enum class E72IconSize : std::uint8_t
     S44 = 0U,
     S32 = 1U,
     S16 = 2U,
+    S24 = 3U,
 };
 
 enum class E72TextAlign : std::uint8_t

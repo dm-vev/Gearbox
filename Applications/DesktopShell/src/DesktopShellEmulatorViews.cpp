@@ -2,10 +2,8 @@
 
 #include <algorithm>
 #include <array>
-#include <span>
 
 #include "DesktopShellDemoRoms.hpp"
-#include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 #include "gbx/Applications/Emulators/Chip8Vm.hpp"
 #include "gbx/Applications/Emulators/GameBoyVm.hpp"
 #include "gbx/Applications/Emulators/NesVm.hpp"
@@ -16,327 +14,330 @@ namespace gbx::apps::desktop_shell::views
 {
 namespace
 {
-
-using api::graphics::Rgb565Canvas;
-using api::graphics::e72::E72IconId;
-using api::graphics::e72::E72Renderer;
-using api::user_interface::tree::kFlagAccent;
-using api::user_interface::tree::kInvalidNode;
-using api::user_interface::tree::PixelViewportCallback;
+using Cv = api::graphics::Rgb565Canvas;
+using namespace api::graphics::e72;
+using namespace api::user_interface::tree;
 using namespace demo_roms;
 using namespace emulators;
-
-enum class Core : std::uint8_t
+using R = E72Renderer;
+using F = E72FontFace;
+using u8 = std::uint8_t;
+using u16 = std::uint16_t;
+constexpr u16 kDmg[4]{0xD772U, 0x9DEAU, 0x4BC8U, 0x1165U};
+constexpr u16 kBkT[6]{0xFB8BU, 0xFDA8U, 0xFFADU, 0xB7A9U, 0x577FU, 0xBC9FU};
+constexpr u16 kBkB[6]{0xC084U, 0xE280U, 0xE4C0U, 0x24C3U, 0x03B9U, 0x59BAU};
+struct EmuUi
 {
-    Chip8 = 0U,
-    GameBoy = 1U,
-    Nes = 2U,
-    ZMachine = 3U,
-};
-
-constexpr std::uint8_t kCoreCount = 4U;
-constexpr std::array<std::string_view, kCoreCount> kCoreNames{
-    {"CHIP-8", "GB SM83", "NES 6502", "Z-MACH v3"}};
-constexpr std::array<std::uint16_t, 4U> kDmgPal{{0xEF5BU, 0xA66FU, 0x542AU, 0x1A06U}};
-
-[[nodiscard]] Core ActiveCore(const DesktopShell& shell) noexcept
+    std::array<u16, 6U> brk{0x7FFU, 0x7FFU, 0x77FU, 0x63BU, 0x729U, 0x401U};
+    std::array<char, 325U> map{};
+    int padX{107}, bx{184}, by{96}, vx{3}, vy{-3}, px{11}, py{8};
+    int score{1450}, bkLv{2}, lives{3}, hp{18}, fl{3}, gold{140}, dgLv{2};
+    bool paused{false};
+} g_ui{};
+void Box(Cv& c, int x, int y, int w, int h, u16 k, u8 a = 255U) noexcept
 {
-    return static_cast<Core>(shell.ActiveEmulatorCore() % kCoreCount);
+    R::FillRectAlpha(c, x, y, w, h, R::C565(k), a);
 }
-
-[[nodiscard]] std::uint16_t SampleGbPixel(const GameBoyVm& vm, std::uint8_t lcdc, std::uint8_t bgp,
-                                          std::uint8_t mx, std::uint8_t my) noexcept
+void Rnd(Cv& c, int x, int y, int w, int h, int r, u16 k, u8 a = 255U) noexcept
 {
-    if ((lcdc & 0x81U) != 0x81U)
-        return kDmgPal[0U];
-    const auto map = static_cast<std::uint16_t>((lcdc & 0x08U) != 0U ? 0x9C00U : 0x9800U);
-    const std::uint8_t tile =
-        vm.ReadByte(static_cast<std::uint16_t>(map + ((my / 8U) & 31U) * 32U + ((mx / 8U) & 31U)));
-    const std::size_t base =
-        (lcdc & 0x10U) != 0U ? static_cast<std::size_t>(tile) * 16U
-                             : static_cast<std::size_t>(0x1000 + static_cast<int8_t>(tile) * 16);
-    const std::size_t off = base + static_cast<std::size_t>(my & 7U) * 2U;
-    const auto lo = vm.ReadByte(static_cast<std::uint16_t>(0x8000U + (off & 0x1FFFU)));
-    const auto hi = vm.ReadByte(static_cast<std::uint16_t>(0x8000U + ((off + 1U) & 0x1FFFU)));
-    const auto sh = static_cast<std::uint8_t>(7U - (mx & 7U));
-    return kDmgPal[(bgp >> ((((lo >> sh) & 1U) | (((hi >> sh) & 1U) << 1U)) * 2U)) & 3U];
+    R::FillRoundRect(c, x, y, w, h, r, R::C565(k), a);
 }
-
-void DrawChip8Viewport(const void* ctx, Rgb565Canvas& canvas, std::int32_t x, std::int32_t y,
-                       std::int32_t w, std::int32_t h) noexcept
+void Grd(Cv& c, int x, int y, int w, int h, int r, u16 t, u16 b) noexcept
 {
-    const auto* vm = static_cast<const Chip8Vm*>(ctx);
-    E72Renderer::FillRect(canvas, x, y, w, h, E72Renderer::C565(0x0000U));
-    if (vm == nullptr || w < Chip8Vm::kDisplayWidth || h < Chip8Vm::kDisplayHeight)
-        return;
-    const auto sc = std::min<std::int32_t>(w / Chip8Vm::kDisplayWidth, h / Chip8Vm::kDisplayHeight);
-    const std::int32_t dw = sc * Chip8Vm::kDisplayWidth, dh = sc * Chip8Vm::kDisplayHeight;
-    const std::int32_t ox = x + (w - dw) / 2, oy = y + (h - dh) / 2;
-    E72Renderer::StrokeRoundRect(canvas, ox - 2, oy - 2, dw + 4, dh + 4, 2,
-                                 E72Renderer::C565(0x3186U));
-    for (std::uint8_t py = 0U; py < Chip8Vm::kDisplayHeight; ++py)
-        for (std::uint8_t px = 0U; px < Chip8Vm::kDisplayWidth; ++px)
-            if (vm->GetPixel(px, py))
-                E72Renderer::FillRect(canvas, ox + px * sc, oy + py * sc, sc, sc,
-                                      E72Renderer::C565(0x570DU));
+    R::FillRoundGradV(c, x, y, w, h, r, R::C565(t), R::C565(b));
 }
-
-void DrawGameBoyViewport(const void* ctx, Rgb565Canvas& canvas, std::int32_t x, std::int32_t y,
-                         std::int32_t w, std::int32_t h) noexcept
+void Txt(Cv& c, int x, int y, int h, std::string_view s, u16 k, int mw, int fm = 0) noexcept
 {
-    const auto* vm = static_cast<const GameBoyVm*>(ctx);
-    E72Renderer::FillRect(canvas, x, y, w, h, E72Renderer::C565(0x0841U));
-    if (vm == nullptr || w <= 8 || h <= 4)
+    R::DrawTextVertCentered(c, x, y, h, s, R::C565(k), fm ? F::Mono14 : F::Time14, mw,
+                            fm == 2 ? E72TextAlign::Start : E72TextAlign::Center);
+}
+void DrawBezel(Cv& c, int x, int y, int w, int h) noexcept
+{
+    Rnd(c, x - 7, y - 7, w + 14, h + 15, 6, 0x18E4U);
+    Grd(c, x - 6, y - 6, w + 12, h + 12, 5, 0xF7DFU, 0x738FU);
+    Grd(c, x - 5, y - 5, w + 10, h + 10, 4, 0xAD76U, 0x52ABU);
+    Grd(c, x - 3, y - 3, w + 6, h + 6, 3, 0x1082U, 0xE73DU);
+    Box(c, x - 1, y - 1, w + 2, h + 2, 0x10A2U);
+}
+void DrawChrome(Cv& c, int x, int y, int w, int h, std::string_view rom) noexcept
+{
+    const int my = y + h / 2 - 2;
+    for (int s = 0; s < 12; ++s)
     {
-        return;
+        const int cx = s < 6 ? x + 37 : x + w - 37, j = (s % 6) - 3 + (s % 6 >= 3 ? 1 : 0);
+        const int gw = 25 - 4 * (j < 0 ? -j : j), gy = my + (j < 0 ? -13 : 13) + j * 5;
+        Box(c, cx - gw / 2, gy, gw, 1, 0x2125U), Box(c, cx - gw / 2, gy + 1, gw, 1, 0xAD55U);
     }
-    const std::int32_t dw = std::min<std::int32_t>(w - 8, 240);
-    const std::int32_t dh = std::min<std::int32_t>(h - 4, 122);
-    const std::int32_t ox = x + (w - dw) / 2;
-    const std::int32_t oy = y + (h - dh) / 2;
-    if (ox < 0 || oy < 0 || (ox + dw) > canvas.Width() || (oy + dh) > canvas.Height())
+    Txt(c, x + 37, my - 7, 16, g_ui.paused ? "PAUSED" : "60 FPS", 0xFFFFU, 59);
+    Txt(c, x + w - 37, my - 7, 16, "Slot 1", 0xFFFFU, 59);
+    Txt(c, x + w / 2, y + h - 16, 15, rom, 0xFFFFU, 180);
+}
+using i32 = std::int32_t;
+void DrawBreakout(const void*, Cv& c, i32 x, i32 y, i32 w, i32 h) noexcept
+{
+    const int px = x + 10, py = y + 7, pw = w - 20, ph = h - 15;
+    const int bx = px + g_ui.bx, by = py + g_ui.by, pX = px + g_ui.padX, pY = py + ph - 18;
+    DrawBezel(c, px, py, pw, ph), Grd(c, px, py, pw, ph, 0, 0x0863U, 0x1107U);
+    for (int i = 0; i < 71; ++i)
     {
-        return;
-    }
-    E72Renderer::StrokeRoundRect(canvas, ox - 2, oy - 2, dw + 4, dh + 4, 2,
-                                 E72Renderer::C565(0x4208U));
-    const std::uint8_t lcdc = vm->ReadByte(0xFF40U), scy = vm->ReadByte(0xFF42U);
-    const std::uint8_t scx = vm->ReadByte(0xFF43U), bgp = vm->ReadByte(0xFF47U);
-    for (std::int32_t dy = 0; dy < dh; ++dy)
-    {
-        const auto my = static_cast<std::uint8_t>((dy * GameBoyVm::kDisplayHeight) / dh + scy);
-        auto row = canvas.MutableRowPixels(static_cast<std::uint16_t>(oy + dy));
-        for (std::int32_t dx = 0; dx < dw; ++dx)
+        i < 15 ? Box(c, px + 10 + i * 20, py, 1, ph, 0x8DDFU, 20U) : void();
+        i < 8 ? Box(c, px, py + 8 + i * 20, pw, 1, 0x8DDFU, 20U) : void();
+        if (i < 66 && ((g_ui.brk[static_cast<std::size_t>(i / 11)] >> (i % 11)) & 1U))
         {
-            const auto mx = static_cast<std::uint8_t>((dx * GameBoyVm::kDisplayWidth) / dw + scx);
-            row[static_cast<std::size_t>(ox) + static_cast<std::size_t>(dx)] =
-                SampleGbPixel(*vm, lcdc, bgp, mx, my);
+            const int x0 = px + 8 + (i % 11) * 26, y0 = py + 7 + (i / 11) * 12, r = i / 11;
+            Box(c, x0, y0 + 1, 24, 10, 0x0021U), Grd(c, x0, y0, 24, 10, 1, kBkT[r], kBkB[r]);
+            Box(c, x0 + 1, y0, 22, 1, 0xFFFFU, 192U), Box(c, x0 + 1, y0 + 1, 22, 3, 0xFFFFU, 42U);
         }
+        const int k = 71 - i, rd = std::max(2, 6 - k), tx = bx - k * g_ui.vx - rd;
+        i >= 66 ? Rnd(c, tx, by - k * g_ui.vy - rd, rd * 2, rd * 2, rd, 0x769FU, 72U) : void();
+    }
+    Rnd(c, bx - 11, by - 11, 22, 22, 11, 0x567FU, 58U);
+    Grd(c, bx - 5, by - 5, 10, 10, 5, 0xFFFFU, 0x7EDFU);
+    Rnd(c, pX, pY + 2, 66, 10, 5, 0x0022U), Grd(c, pX, pY, 66, 10, 5, 0xF7FFU, 0x02D7U);
+    Grd(c, pX + 9, pY, 48, 10, 1, 0xFFFFU, 0x5B30U), Box(c, pX + 4, pY + 1, 58, 1, 0xFFFFU);
+}
+void DrawDungeon(const void*, Cv& c, i32 x, i32 y, i32 w, i32 h) noexcept
+{
+    const int px = x + 10, py = y + 7, oy = py + 4;
+    DrawBezel(c, px, py, w - 20, h - 15), Box(c, px, py, w - 20, h - 15, 0x0862U);
+    const char* m = g_ui.map.data();
+    constexpr u8 kT[8]{3U, 0U, 17U, 5U, 8U, 7U, 22U, 7U};
+    for (int idx = 0; idx < 329; ++idx)
+    {
+        if (idx >= 325)
+        {
+            const int fx = px + 6 + kT[idx * 2 - 650] * 12, fy = oy + 6 + kT[idx * 2 - 649] * 11;
+            Rnd(c, fx - 18, fy - 18, 36, 36, 18, 0xFD88U, 36U);
+            Rnd(c, fx - 9, fy - 9, 18, 18, 9, 0xFD88U, 62U), Box(c, fx - 1, fy, 3, 5, 0x5163U);
+            Box(c, fx - 2, fy - 4, 5, 4, 0xFBC0U), Box(c, fx - 1, fy - 5, 3, 4, 0xFF92U);
+            continue;
+        }
+        const int r = idx / 25, col = idx % 25, tx = px + col * 12, ty = oy + r * 11;
+        const int r0 = std::max(0, r - 1) * 25, r1 = std::min(12, r + 1) * 25, rm = r * 25;
+        const int c0 = col ? col - 1 : 0, c1 = col < 24 ? col + 1 : 24, s = (col * 13 + r * 7) % 17;
+        const int n8 = m[r0 + c0] + m[r0 + col] + m[r0 + c1] + m[rm + c0] + m[rm + c1];
+        const bool a = (n8 + m[r1 + c0] + m[r1 + col] + m[r1 + c1]) > 280;
+        const char t = m[idx];
+        const u16 k = t == '@' ? 0xFFFFU : (t == 'g' ? 0x9FDAU : (t == '$' ? 0xFE88U : 0x677FU));
+        if (t == '#')
+        {
+            a ? (Grd(c, tx, ty, 11, 10, 1, 0x8411U, (s & 1) ? 0x52ADU : 0x424BU),
+                 Box(c, tx + 1, ty, 9, 1, 0xB575U), Box(c, tx + 1, ty + 8, 9, 1, 0x2147U))
+              : void();
+            continue;
+        }
+        Box(c, tx, ty, 12, 11, (s % 3) ? 0x2126U : 0x2947U);
+        t == '.' ? Box(c, tx + 5, ty + 5, 2, 2, 0x630EU) : Rnd(c, tx + 1, ty, 10, 11, 4, k, 38U);
+        t != '.' ? Txt(c, tx + 6, ty - 1, 12, {&t, 1U}, k, 12, 1) : void();
     }
 }
-
-void DrawNesViewport(const void* ctx, Rgb565Canvas& canvas, std::int32_t x, std::int32_t y,
-                     std::int32_t w, std::int32_t h) noexcept
+void DrawEmuRuntime(const void* ctx, Cv& c, i32 x, i32 y, i32 w, i32 h) noexcept
 {
-    const auto* vm = static_cast<const NesVm*>(ctx);
-    E72Renderer::FillRect(canvas, x, y, w, h, E72Renderer::C565(0x0841U));
-    if (vm != nullptr && canvas.Width() == NesVm::kTargetWidth &&
-        canvas.Height() == NesVm::kTargetHeight && canvas.Stride() == NesVm::kTargetWidth)
+    const auto* sh = static_cast<const DesktopShell*>(ctx);
+    const u8 core = sh ? (sh->ActiveEmulatorCore() % 4U) : 0U;
+    const int sx = x + (w - 160) / 2, sy = y + 20;
+    if (!sh || core == 3U)
     {
-        std::span<std::uint16_t> fb{canvas.MutableRowPixels(0U).data(),
-                                    DesktopShell::kFramebufferPixels};
-        (void)vm->RenderRgb565(fb);
-    }
-}
-
-PixelViewportCallback g_emuCallback{DrawChip8Viewport, nullptr};
-
-void LoadCore(DesktopShell& shell, Core core) noexcept
-{
-    shell.SetActiveEmulatorCore(static_cast<std::uint8_t>(core));
-    if (core == Core::Chip8)
-    {
-        auto* vm = shell.EmplaceActiveState<Chip8Vm>();
-        (void)vm->LoadRom(kChip8DemoRom);
-        (void)vm->RunCycles(12U);
-    }
-    else if (core == Core::GameBoy)
-    {
-        auto* vm = shell.EmplaceActiveState<GameBoyVm>();
-        (void)vm->LoadRom(kGameBoyDemoRom);
-        (void)vm->RunSteps(4096U);
-    }
-    else if (core == Core::Nes)
-    {
-        auto* vm = shell.EmplaceActiveState<NesVm>();
-        (void)vm->LoadPrgChr(kNesDemoPrg, kNesDemoChr);
-        (void)vm->RunSteps(3200U);
-    }
-    else
-    {
-        auto* vm = shell.EmplaceActiveState<ZMachineVm>();
-        (void)vm->LoadStory(kZMachineDemoStory);
-        (void)vm->RunSteps(32U);
-    }
-}
-
-void HandleCoreArrows(DesktopShell& shell, Core core, ShellKey key) noexcept
-{
-    const auto dir = static_cast<std::size_t>(key) - static_cast<std::size_t>(ShellKey::Up);
-    if (core == Core::Chip8)
-    {
-        constexpr std::array<std::uint8_t, 4U> kKeys{{2U, 8U, 4U, 6U}};
-        if (auto* vm = shell.ActiveStateAs<Chip8Vm>(); vm != nullptr)
-        {
-            vm->SetKeyState(kKeys[dir], true);
-        }
-    }
-    else if (core == Core::GameBoy)
-    {
-        if (auto* vm = shell.ActiveStateAs<GameBoyVm>(); vm != nullptr)
-        {
-            const std::uint16_t reg = (dir >= 2U) ? 0xFF43U : 0xFF42U;
-            vm->WriteByte(reg,
-                          static_cast<std::uint8_t>(vm->ReadByte(reg) + ((dir & 1U) ? 4 : -4)));
-        }
-    }
-    else if (core == Core::Nes)
-    {
-        constexpr std::array<NesButton, 4U> kBtns{
-            {NesButton::Up, NesButton::Down, NesButton::Left, NesButton::Right}};
-        if (auto* vm = shell.ActiveStateAs<NesVm>(); vm != nullptr)
-        {
-            vm->SetButton(kBtns[dir], true);
-            vm->WritePalette(1U, static_cast<std::uint8_t>((vm->StepCount() + 0x11U) & 0x3FU));
-        }
-    }
-}
-
-void FormatCoreTelemetry(const DesktopShell& shell, Core core,
-                         foundation::BufferWriter& mw) noexcept
-{
-    if (core == Core::Chip8)
-    {
-        const auto* vm = shell.ActiveStateAs<Chip8Vm>();
-        if (vm != nullptr)
-        {
-            mw.write("PC:").write_hex(vm->ProgramCounter(), 3U).write(" SP:");
-            mw.write_u64(vm->StackPointer()).write(" CYC:").write_u64(vm->CycleCount());
-        }
-        g_emuCallback = {DrawChip8Viewport, vm};
-    }
-    else if (core == Core::GameBoy)
-    {
-        const auto* vm = shell.ActiveStateAs<GameBoyVm>();
-        if (vm != nullptr)
-        {
-            mw.write("PC:").write_hex(vm->RegPc(), 4U).write(" SCX:");
-            mw.write_u64(vm->ReadByte(0xFF43U)).write(" STP:").write_u64(vm->StepCount());
-        }
-        g_emuCallback = {DrawGameBoyViewport, vm};
-    }
-    else if (core == Core::Nes)
-    {
-        const auto* vm = shell.ActiveStateAs<NesVm>();
-        if (vm != nullptr)
-        {
-            mw.write("PC:").write_hex(vm->RegPc(), 4U).write(" SP:");
-            mw.write_hex(vm->RegSp(), 2U).write(" STP:").write_u64(vm->StepCount());
-        }
-        g_emuCallback = {DrawNesViewport, vm};
-    }
-    else if (const auto* vm = shell.ActiveStateAs<ZMachineVm>(); vm != nullptr)
-    {
-        mw.write(vm->HasQuit() ? "DONE" : "RUN").write(" PC:");
-        mw.write_hex(vm->ProgramCounter(), 4U).write(" STP:").write_u64(vm->StepCount());
-    }
-}
-
-void BuildZMachinePane(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
-{
-    auto& sc = SharedScratch();
-    const auto* vm = shell.ActiveStateAs<ZMachineVm>();
-    std::size_t lineCount = 0U;
-    if (vm != nullptr)
-    {
-        std::array<char, 256U> text{};
-        std::string_view rem{text.data(), vm->CopyTranscript(text)};
-        while (!rem.empty() && lineCount < 8U)
+        const int bx = x + 16, bw = w - 32;
+        DrawBezel(c, bx, y + 10, bw, h - 32), Box(c, bx, y + 10, bw, h - 32, 0x10A3U);
+        std::array<char, 256U> buf{};
+        const auto* zm = sh ? sh->ActiveStateAs<ZMachineVm>() : nullptr;
+        std::string_view rem{buf.data(), zm ? zm->CopyTranscript(buf) : 0U};
+        for (int r = 0; !rem.empty() && r < 8; ++r)
         {
             const std::size_t nl = rem.find('\n');
-            const std::size_t take =
-                std::min<std::size_t>(nl == std::string_view::npos ? rem.size() : nl, 48U);
-            (void)sc.lines[lineCount].assign(rem.substr(0U, take));
-            sc.lineViews[lineCount] = sc.lines[lineCount].view();
-            ++lineCount;
-            rem = (nl == std::string_view::npos) ? std::string_view{} : rem.substr(nl + 1U);
+            Txt(c, x + 24, y + 16 + r * 17, 16, rem.substr(0U, nl), 0xD772U, w - 48, 2);
+            rem = nl == std::string_view::npos ? std::string_view{} : rem.substr(nl + 1U);
         }
+        return Txt(c, x + w / 2, y + h - 16, 15, kRom[3], 0xFFFFU, 180);
     }
-    const NodeId pane = b.AddNode(body, UiNodeKind::TerminalPane, 0, UiSizeMode::Fill);
-    if (pane != kInvalidNode)
+    if (core == 2U)
     {
-        auto& pn = b.Tree().Node(pane);
-        pn.userData = sc.lineViews.data();
-        pn.i0 = static_cast<std::int32_t>(lineCount);
-        pn.i1 = 1;
-    }
-}
-
-} // namespace
-
-void InitEmulatorView(DesktopShell& shell, std::uint64_t) noexcept
-{
-    LoadCore(shell, Core::Chip8);
-}
-
-void HandleEmulatorInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t) noexcept
-{
-    const Core core = ActiveCore(shell);
-    if (ev.key == ShellKey::Tab)
-    {
-        LoadCore(shell, static_cast<Core>((static_cast<std::uint8_t>(core) + 1U) % kCoreCount));
-    }
-    else if (ev.key == ShellKey::Enter)
-    {
-        LoadCore(shell, core);
-    }
-    else if (ev.key >= ShellKey::Up && ev.key <= ShellKey::Right)
-    {
-        HandleCoreArrows(shell, core, ev.key);
-    }
-}
-
-void TickEmulatorView(DesktopShell& shell, std::uint64_t) noexcept
-{
-    const Core core = ActiveCore(shell);
-    if (core == Core::Chip8)
-    {
-        if (auto* vm = shell.ActiveStateAs<Chip8Vm>(); vm != nullptr)
+        const auto* nes = sh->ActiveStateAs<NesVm>();
+        if (nes && c.Width() == 320 && c.Height() == 240 && c.Stride() == 320)
         {
-            (void)vm->RunCycles(12U);
-            vm->TickTimers();
+            (void)nes->RenderRgb565({c.MutableRowPixels(0U).data(), 76800U});
         }
+        Box(c, x, y, sx - x, h, 0x39E7U), Box(c, sx + 160, y, w - sx + x - 160, h, 0x39E7U);
+        Box(c, sx, y, 160, sy - y, 0x39E7U), Box(c, sx, sy + 144, 160, y + h - sy - 144, 0x39E7U);
+        DrawChrome(c, x, y, w, h, kRom[2]);
+        return R::StrokeRoundRect(c, sx - 5, sy - 5, 170, 154, 4, R::C565(0xF7DFU));
     }
-    else if (core == Core::GameBoy)
+    DrawChrome(c, x, y, w, h, kRom[core]), DrawBezel(c, sx, sy, 160, 144);
+    if (const auto* gb = sh->ActiveStateAs<GameBoyVm>();
+        core == 1U && gb && sx >= 0 && sy >= 0 && sx + 160 <= c.Width() && sy + 144 <= c.Height())
     {
-        if (auto* vm = shell.ActiveStateAs<GameBoyVm>(); vm != nullptr)
-            (void)vm->RunSteps(8U);
+        auto rd = [gb](int a) noexcept { return gb->ReadByte(static_cast<u16>(a)); };
+        const u8 lc = rd(0xFF40), sy0 = rd(0xFF42), sx0 = rd(0xFF43), bgp = rd(0xFF47);
+        for (int i = 0; i < 23040; ++i)
+        {
+            const int x0 = i % 160, y0 = i / 160, mx = (x0 + sx0) & 255, my = (y0 + sy0) & 255;
+            const u8 tl = rd(((lc & 8) ? 0x9C00 : 0x9800) + (my >> 3) * 32 + (mx >> 3));
+            const int o = ((lc & 16) ? tl : 256 + static_cast<std::int8_t>(tl)) * 16 + (my & 7) * 2;
+            const int b0 = (rd(0x8000 + (o & 0x1FFF)) >> (7 - (mx & 7))) & 1;
+            const int b1 = (rd(0x8000 + ((o + 1) & 0x1FFF)) >> (7 - (mx & 7))) & 1;
+            const u16 px = (lc & 129) == 129 ? kDmg[(bgp >> ((b0 | (b1 << 1)) * 2)) & 3] : kDmg[0];
+            c.MutableRowPixels(static_cast<u16>(sy + y0)).data()[sx + x0] = px;
+        }
+        return;
     }
-    else if (core == Core::Nes)
+    Box(c, sx, sy, 160, 144, 0x0841U);
+    const auto* c8 = sh->ActiveStateAs<Chip8Vm>();
+    for (int i = 0; c8 && i < 2048; ++i)
     {
-        if (auto* vm = shell.ActiveStateAs<NesVm>(); vm != nullptr)
-            (void)vm->RunSteps(8U);
+        const u8 cx = static_cast<u8>(i & 63), cy = static_cast<u8>(i >> 6);
+        c8->GetPixel(cx, cy) ? Box(c, sx + 16 + cx * 2, sy + 40 + cy * 2, 2, 2, 0x9DEAU) : void();
     }
-    else if (auto* vm = shell.ActiveStateAs<ZMachineVm>(); vm != nullptr && !vm->HasQuit())
-        (void)vm->RunSteps(4U);
 }
-
-void BuildEmulatorViewNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
+PixelViewportCallback g_vpCb{DrawEmuRuntime, nullptr};
+void LoadCore(DesktopShell& sh, u8 core) noexcept
 {
-    const Core core = ActiveCore(shell);
-    const auto coreIdx = static_cast<std::uint8_t>(core);
-    AddTabStrip(b, body, {"CHIP-8", "GB", "NES", "Z3"}, coreIdx);
-    std::array<char, 40U> meta{};
-    foundation::BufferWriter mw{meta};
-    FormatCoreTelemetry(shell, core, mw);
-    const NodeId hdr = b.AddNode(body, UiNodeKind::ChatHeader, 24, UiSizeMode::Fixed);
-    if (hdr != kInvalidNode)
-    {
-        b.Tree().Node(hdr).icon = E72IconId::Games;
-        (void)SharedScratch().labels[0U].assign(mw.view());
-        b.SetTexts(hdr, kCoreNames[coreIdx], SharedScratch().labels[0U].view());
-    }
-    if (core == Core::ZMachine)
-    {
-        BuildZMachinePane(shell, b, body);
-    }
-    else if (const NodeId vp = b.AddNode(body, UiNodeKind::PixelViewport, 0, UiSizeMode::Fill);
-             vp != kInvalidNode)
-    {
-        b.Tree().Node(vp).flags |= kFlagAccent;
-        b.Tree().Node(vp).userData = &g_emuCallback;
-    }
-    AddActionStrip(b, body, {"Tab:Core", "Enter:Reset", "Arrows:Pad"});
+    core %= 4U, sh.SetActiveEmulatorCore(core);
+    auto* v0 = core == 0U ? sh.EmplaceActiveState<Chip8Vm>() : nullptr;
+    auto* v1 = core == 1U ? sh.EmplaceActiveState<GameBoyVm>() : nullptr;
+    auto* v2 = core == 2U ? sh.EmplaceActiveState<NesVm>() : nullptr;
+    auto* v3 = core == 3U ? sh.EmplaceActiveState<ZMachineVm>() : nullptr;
+    v0 ? ((void)v0->LoadRom(kChip8DemoRom), (void)v0->RunCycles(12U)) : void();
+    v1 ? ((void)v1->LoadRom(kGameBoyDemoRom), (void)v1->RunSteps(4096U)) : void();
+    v2 ? ((void)v2->LoadPrgChr(kNesDemoPrg, kNesDemoChr), (void)v2->RunSteps(3200U)) : void();
+    v3 ? ((void)v3->LoadStory(kZMachineDemoStory), (void)v3->RunSteps(32U)) : void();
 }
-
+} // namespace
+void InitEmulatorView(DesktopShell& sh, std::uint64_t) noexcept
+{
+    g_ui = {}, std::copy_n(kDgTpl.data(), 325U, g_ui.map.data()), LoadCore(sh, 0U);
+}
+void HandleEmulatorInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t) noexcept
+{
+    auto& u = g_ui;
+    const auto k = ev.key;
+    const u8 scr = sh.ActiveSubTab() % 4U, c = sh.ActiveEmulatorCore() % 4U;
+    const bool arr = k >= ShellKey::Up && k <= ShellKey::Right, ent = k == ShellKey::Enter,
+               tab = k == ShellKey::Tab;
+    const int d = arr ? (static_cast<int>(k) - 1) : 0;
+    constexpr int kDx[4]{0, 0, -1, 1}, kDy[4]{-1, 1, 0, 0};
+    constexpr u8 kHc[4]{1U, 2U, 0U, 3U}, kC8[4]{2U, 8U, 4U, 6U};
+    auto rst = [&](int f)
+    { std::copy_n(kDgTpl.data(), 325U, u.map.data()), u.px = 11, u.py = 8, u.fl = f; };
+    if ((k == ShellKey::Char && (ev.ascii == 'p' || ev.ascii == 'P')) ||
+        (k == ShellKey::Menu && scr != 1U))
+    {
+        return k == ShellKey::Menu ? sh.SetActiveSubTab(1U) : (u.paused = !u.paused, void());
+    }
+    if (scr == 1U)
+    {
+        const std::size_t cur = std::min<std::size_t>(sh.ActiveCursor(), 5U);
+        if (!ent && k != ShellKey::Menu)
+        {
+            return tab ? sh.SetActiveSubTab(0U) : StepCursor(sh, k, 6U);
+        }
+        u.paused = false;
+        cur < 2U ? (cur == 0U ? (u = {}, rst(3)) : rst(3)) : LoadCore(sh, kHc[cur - 2U]);
+        return sh.SetActiveSubTab(cur < 2U ? static_cast<u8>(cur + 2U) : 0U);
+    }
+    if (scr == 2U)
+    {
+        u.padX = std::clamp(u.padX + (arr ? kDx[d] * 12 : 0), 4, 230);
+        return ent ? (u = {}, rst(3)) : (tab ? sh.SetActiveSubTab(3U) : void());
+    }
+    if (scr == 3U)
+    {
+        const int nx = u.px + (arr ? kDx[d] : 0), ny = u.py + (arr ? kDy[d] : 0);
+        const int dst = ny * 25 + nx;
+        const char t = (arr && nx >= 0 && ny >= 0 && nx < 25 && ny < 13) ? u.map.data()[dst] : '#';
+        if (arr && t != '#')
+        {
+            const bool g = t == 'g';
+            u.gold += t == '$' ? 25 : (g ? 15 : 0), u.hp = g ? (u.hp > 2 ? u.hp - 2 : 20) : u.hp;
+            u.dgLv += g ? 1 : 0, u.map.data()[u.py * 25 + u.px] = '.';
+            return t == '>' ? rst(u.fl + 1)
+                            : (u.map.data()[dst] = '@', u.px = nx, u.py = ny, void());
+        }
+        return !arr ? (ent ? rst(3) : (tab ? sh.SetActiveSubTab(1U) : void())) : void();
+    }
+    if (tab || ent)
+    {
+        return LoadCore(sh, static_cast<u8>((c + (tab ? 1U : 0U)) % 4U));
+    }
+    auto* v0 = (arr && c == 0U) ? sh.ActiveStateAs<Chip8Vm>() : nullptr;
+    auto* v1 = (arr && c == 1U) ? sh.ActiveStateAs<GameBoyVm>() : nullptr;
+    auto* v2 = (arr && c == 2U) ? sh.ActiveStateAs<NesVm>() : nullptr;
+    const u16 rg = d >= 2 ? 0xFF43U : 0xFF42U;
+    v0 ? v0->SetKeyState(kC8[d], true)
+       : (v1 ? v1->WriteByte(rg, static_cast<u8>(v1->ReadByte(rg) + ((d & 1) ? 4 : -4)))
+             : (v2 ? (v2->SetButton(static_cast<NesButton>(4 + d), true),
+                      v2->WritePalette(1U, static_cast<u8>((v2->StepCount() + 17U) & 63U)))
+                   : void()));
+}
+void TickEmulatorView(DesktopShell& sh, std::uint64_t) noexcept
+{
+    auto& u = g_ui;
+    const u8 scr = sh.ActiveSubTab() % 4U, c = sh.ActiveEmulatorCore() % 4U;
+    if (u.paused || (scr & 1U) != 0U)
+    {
+        return;
+    }
+    if (scr == 2U)
+    {
+        u.bx += u.vx, u.by += u.vy, u.bx = std::clamp(u.bx, 6, 294);
+        u.vx = (u.bx <= 6 || u.bx >= 294) ? -u.vx : u.vx;
+        const bool p = u.vy > 0 && u.by >= 131 && u.by <= 141 && std::abs(u.bx - u.padX - 33) <= 37;
+        u.vy = (u.by <= 6 || p) ? -u.vy : u.vy;
+        u.lives = u.by > 150 ? (u.lives > 1 ? u.lives - 1 : 3) : u.lives;
+        u.by > 150 ? (u.bx = u.padX + 33, u.by = 124, u.vy = -3) : 0;
+        const int r = (u.by - 7) / 12, col = (u.bx - 8) / 26;
+        const u16 bit = (col >= 0 && col < 11) ? static_cast<u16>(1U << col) : 0U;
+        const bool h = r >= 0 && r < 6 && (u.brk[static_cast<std::size_t>(r)] & bit) != 0U;
+        h ? (u.brk[static_cast<std::size_t>(r)] &= static_cast<u16>(~bit), u.score += 50) : 0;
+        return (u.vy = h ? -u.vy : u.vy, void());
+    }
+    auto* v0 = c == 0U ? sh.ActiveStateAs<Chip8Vm>() : nullptr;
+    auto* v1 = c == 1U ? sh.ActiveStateAs<GameBoyVm>() : nullptr;
+    auto* v2 = c == 2U ? sh.ActiveStateAs<NesVm>() : nullptr;
+    auto* v3 = c == 3U ? sh.ActiveStateAs<ZMachineVm>() : nullptr;
+    v0 ? ((void)v0->RunCycles(12U), v0->TickTimers()) : (v1 ? (void)v1->RunSteps(8U) : void());
+    v2 ? (void)v2->RunSteps(8U) : ((v3 && !v3->HasQuit()) ? (void)v3->RunSteps(4U) : void());
+}
+void BuildEmulatorViewNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
+{
+    const u8 scr = sh.ActiveSubTab() % 4U;
+    auto& tr = b.Tree();
+    if (scr == 1U)
+    {
+        const NodeId list = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
+        tr.Node(list).padX = 3;
+        const std::size_t cur = std::min<std::size_t>(sh.ActiveCursor(), 5U);
+        for (std::size_t i = 0U; i < 6U; ++i)
+        {
+            const NodeId row = b.AddNode(list, UiNodeKind::ListRow, 32, UiSizeMode::Fixed);
+            auto& n = tr.Node(row);
+            n.wMode = UiSizeMode::Fixed, n.fixedW = 305, n.i0 = 0, n.i1 = 1;
+            n.icon = E72IconId::Games, n.iconSize = E72IconSize::S24, n.font = F::Row17;
+            n.flags |= i == cur ? kFlagSelected : kFlagNone;
+            b.SetTexts(row, kHub[i], i < 2U ? "Built-in" : "SD");
+        }
+        auto& sb = tr.Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 311, 25, 6, 190));
+        return (sb.i0 = 6, sb.i1 = 6, sb.i2 = 0, void());
+    }
+    if (scr == 2U || scr == 3U)
+    {
+        auto& sc = SharedScratch();
+        std::array<char, 40U> lb{}, rb{};
+        foundation::BufferWriter lw{lb}, rw{rb};
+        auto u = [](int v) noexcept { return static_cast<std::uint64_t>(v < 0 ? 0 : v); };
+        const char* p = scr == 2U ? (g_ui.score < 10000 ? "Score 0" : "Score ") : "HP ";
+        lw.write(p).write_u64(u(scr == 2U ? g_ui.score : g_ui.hp));
+        lw.write(scr == 2U ? " · Level " : "/20 · Fl ")
+            .write_u64(u(scr == 2U ? g_ui.bkLv : g_ui.fl));
+        rw.write("Au ").write_u64(u(g_ui.gold)).write(" · Lv ").write_u64(u(g_ui.dgLv));
+        (void)sc.labels[0U].assign(lw.view()), (void)sc.labels[1U].assign(rw.view());
+        const NodeId h = b.AddNode(body, UiNodeKind::InfoRow, 24, UiSizeMode::Fixed);
+        tr.Node(h).flags |= kFlagSelected, tr.Node(h).customColor = scr == 2U ? 0xE146U : 0x10A4U;
+        b.SetTexts(h, sc.labels[0U].view(),
+                   scr == 2U ? kLv[std::clamp(g_ui.lives, 0, 3)] : sc.labels[1U].view());
+    }
+    g_vpCb = {scr == 2U ? DrawBreakout : (scr == 3U ? DrawDungeon : DrawEmuRuntime), &sh};
+    auto& vn = tr.Node(b.AddNode(body, UiNodeKind::PixelViewport, 0, UiSizeMode::Fill));
+    vn.flags |= kFlagAccent, vn.userData = &g_vpCb;
+}
 } // namespace gbx::apps::desktop_shell::views

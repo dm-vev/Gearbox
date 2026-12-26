@@ -13,99 +13,64 @@ namespace
 {
 
 namespace tg = telegram_communicator;
-using api::graphics::e72::E72FontFace;
-using api::graphics::e72::E72IconId;
-using api::graphics::e72::E72IconSize;
-using api::user_interface::tree::kInvalidNode;
+using namespace api::graphics::e72;
+using namespace api::user_interface::tree;
+using SV = std::string_view;
 
-constexpr std::uint8_t kSearchTab = 3U;
 constexpr std::size_t kPageRows = 4U;
+constexpr std::array<SV, 7U> kTgOpts{"Reply",     "Forward",      "Voice note", "Attach from SD",
+                                     "Mute chat", "Contact info", "Delete chat"};
+constexpr std::array<SV, 4U> kDialogTimes{"10:09", "10:02", "9:48", "9:31"};
 
 struct TelegramViewState
 {
     tg::TelegramChatController ctrl{};
-    std::uint8_t tab{0U};
-    bool inThread{false};
+    std::uint8_t tab{0U}, searchTab{0U};
+    bool inThread{false}, searchMode{false}, optionsOpen{false};
+    std::size_t optionsCursor{0U}, inputLen{0U}, searchLen{0U};
     std::array<char, 96U> input{};
-    std::size_t inputLen{0U};
     std::array<char, 40U> searchQuery{};
-    std::size_t searchLen{0U};
 };
 
-void AddChatHdr(UiBuilder& b, NodeId body, std::int16_t h, std::string_view title,
-                std::string_view meta) noexcept
+E72IconId DialogIcon(tg::DialogKind k) noexcept
 {
-    if (const NodeId hdr = b.AddNode(body, UiNodeKind::ChatHeader, h, UiSizeMode::Fixed);
-        hdr != kInvalidNode)
-    {
-        b.Tree().Node(hdr).icon = E72IconId::Telegram;
-        b.SetTexts(hdr, title, meta);
-    }
+    return (k == tg::DialogKind::Channel)
+               ? E72IconId::Telegram
+               : ((k == tg::DialogKind::Group) ? E72IconId::ChatIcon : E72IconId::Contacts);
 }
 
-void AddTgRow(UiBuilder& b, NodeId list, std::string_view title, std::string_view badge, bool sel,
-              bool large) noexcept
+void AddTgRow(UiBuilder& b, NodeId p, E72IconId ic, SV t0, SV t1, SV t2, bool sel,
+              std::int32_t pill) noexcept
 {
-    const NodeId r = b.AddNode(list, UiNodeKind::ListRow, 36, UiSizeMode::Fixed);
-    if (r == kInvalidNode)
-    {
-        return;
-    }
+    const NodeId r = b.AddNode(p, UiNodeKind::ListRow, 42, UiSizeMode::Fixed);
     auto& rn = b.Tree().Node(r);
-    rn.icon = E72IconId::Telegram;
-    rn.iconSize = large ? E72IconSize::S32 : E72IconSize::S16;
-    rn.font = large ? E72FontFace::Row17 : E72FontFace::Title16;
-    rn.i0 = 1;
-    rn.i1 = 1;
-    if (sel)
-    {
-        rn.flags |= api::user_interface::tree::kFlagSelected;
-    }
-    b.SetTexts(r, title, badge);
+    rn.icon = ic;
+    rn.iconSize = E72IconSize::S24;
+    rn.font = E72FontFace::Bold14;
+    rn.i0 = rn.i1 = 1;
+    rn.i2 = pill;
+    rn.flags |= static_cast<std::uint8_t>(kFlagDarkBg | (sel ? kFlagSelected : kFlagNone) |
+                                          (pill > 0 ? kFlagAccent : kFlagNone));
+    b.SetTexts(r, t0, t1, t2);
 }
 
 std::size_t CollectDialogs(const tg::TelegramChatController& ctrl,
                            std::span<const tg::TelegramDialog*> out) noexcept
 {
     const std::uint16_t folder = ctrl.ActiveFolderId();
-    std::size_t count = 0U;
+    std::size_t n = 0U;
     for (int pass = 0; pass < 2; ++pass)
     {
-        for (std::size_t i = 0U; i < ctrl.DialogCount() && count < out.size(); ++i)
+        for (std::size_t i = 0U; i < ctrl.DialogCount() && n < out.size(); ++i)
         {
-            const auto* dlg = ctrl.DialogAt(i);
-            if (dlg != nullptr && dlg->pinned == (pass == 0) &&
-                (folder == 0U || dlg->folderId == folder))
+            if (const auto* d = ctrl.DialogAt(i);
+                d && d->pinned == (pass == 0) && (folder == 0U || d->folderId == folder))
             {
-                out[count++] = dlg;
+                out[n++] = d;
             }
         }
     }
-    return count;
-}
-
-std::string_view ReceiptLabel(tg::DeliveryReceipt receipt, bool outgoing) noexcept
-{
-    static constexpr std::array<std::string_view, 5U> kLabels{"WAIT", "SEND", "OK", "READ", "FAIL"};
-    const auto idx = static_cast<std::size_t>(receipt);
-    return (outgoing && idx < kLabels.size()) ? kLabels[idx] : "IN";
-}
-
-void FormatBadge(const tg::TelegramDialog& dlg, std::span<char, 20U> out) noexcept
-{
-    foundation::BufferWriter w{out};
-    if (dlg.pinned || dlg.muted)
-    {
-        w.write(dlg.pinned ? "P" : "M").write(dlg.unreadCount > 0U ? " " : "");
-    }
-    if (dlg.unreadCount > 0U)
-    {
-        w.write_u64(dlg.unreadCount);
-    }
-    else if (!dlg.pinned && !dlg.muted)
-    {
-        w.write(dlg.hasQueuedOutbox ? "OUT" : "OK");
-    }
+    return n;
 }
 
 void OpenThread(DesktopShell& shell, TelegramViewState& st, std::int64_t id) noexcept
@@ -113,6 +78,7 @@ void OpenThread(DesktopShell& shell, TelegramViewState& st, std::int64_t id) noe
     if (st.ctrl.SelectDialog(id).is_ok())
     {
         st.inThread = true;
+        st.searchMode = st.optionsOpen = false;
         st.input[0U] = '\0';
         st.inputLen = 0U;
         shell.SetActiveCursor(0U);
@@ -122,47 +88,44 @@ void OpenThread(DesktopShell& shell, TelegramViewState& st, std::int64_t id) noe
 void BuildDialogList(const DesktopShell& shell, const TelegramViewState& st, UiBuilder& b,
                      NodeId body) noexcept
 {
-    AddTabStrip(b, body, {"All", "Work", "Mesh", "Search"}, st.tab);
-    std::array<char, 28U> meta{};
-    foundation::BufferWriter hw{meta};
-    hw.write_u64(st.ctrl.TotalUnmutedUnread()).write(" unread");
-    AddChatHdr(b, body, 26, "Telegram", hw.view());
+    AddTabStrip(b, body, {"All", "Work", "Channels"}, st.tab, false);
+    const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
     std::array<const tg::TelegramDialog*, tg::TelegramChatController::kMaxDialogs> dlgs{};
     const std::size_t total = CollectDialogs(st.ctrl, dlgs);
-    const std::size_t cur = (total > 0U) ? std::min(shell.ActiveCursor(), total - 1U) : 0U;
+    const std::size_t cur = total ? std::min(shell.ActiveCursor(), total - 1U) : 0U;
     const std::size_t first = (cur >= kPageRows) ? (cur - kPageRows + 1U) : 0U;
-    const NodeId list = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
     for (std::size_t r = 0U; r < kPageRows && (first + r) < total; ++r)
     {
-        std::array<char, 20U> badge{};
-        FormatBadge(*dlgs[first + r], badge);
-        AddTgRow(b, list, dlgs[first + r]->title.view(), badge.data(), (first + r) == cur, true);
-    }
-    if (total > kPageRows)
-    {
-        if (const NodeId sb = b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 74, 6, 138);
-            sb != kInvalidNode)
-        {
-            b.Tree().Node(sb).i0 = static_cast<std::int32_t>(kPageRows);
-            b.Tree().Node(sb).i1 = static_cast<std::int32_t>(total);
-            b.Tree().Node(sb).i2 = static_cast<std::int32_t>(first);
-        }
+        const auto& d = *dlgs[first + r];
+        std::array<char, 16U> bdg{};
+        const bool pill = (d.unreadCount > 0U && !d.muted);
+        const auto ti =
+            static_cast<std::size_t>(std::clamp<std::int64_t>(d.dialogId - 101LL, 0LL, 3LL));
+        const SV right = pill ? foundation::BufferWriter{bdg}.write_u64(d.unreadCount).view()
+                              : (d.muted ? "Muted" : kDialogTimes[ti]);
+        AddTgRow(b, paper, DialogIcon(d.kind), d.title.view(), right, d.lastPreview.view(),
+                 (first + r) == cur, pill ? static_cast<std::int32_t>(d.unreadCount) : 0);
     }
 }
 
 void BuildThread(const TelegramViewState& st, UiBuilder& b, NodeId body) noexcept
 {
     const auto* dlg = st.ctrl.FindDialog(st.ctrl.ActiveDialogId());
-    const bool saved = (dlg != nullptr && dlg->kind == tg::DialogKind::SavedMessages);
-    AddChatHdr(b, body, 24, dlg ? dlg->title.view() : "Chat",
-               saved ? "Saved · Local" : "MTProto · Online");
+    std::array<char, 48U> hBuf{};
+    const SV title = dlg ? foundation::BufferWriter{hBuf}
+                               .write(dlg->title.view())
+                               .write(dlg->kind == tg::DialogKind::DirectUser ? " · online" : "")
+                               .view()
+                         : SV{"Alexey · online"};
+    const NodeId hdr = b.AddNode(body, UiNodeKind::ChatHeader, 26, UiSizeMode::Fixed);
+    b.Tree().Node(hdr).icon = E72IconId::Telegram;
+    b.SetTexts(hdr, title, (dlg && dlg->muted) ? "Muted" : "Bridge");
     const NodeId feed = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
     std::array<const tg::TelegramMessage*, tg::TelegramChatController::kMaxMessages> msgs{};
     std::size_t total = 0U;
-    for (std::size_t i = 0U; dlg != nullptr && i < st.ctrl.MessageCount() && total < msgs.size();
-         ++i)
+    for (std::size_t i = 0U; dlg && i < st.ctrl.MessageCount() && total < msgs.size(); ++i)
     {
-        if (const auto* m = st.ctrl.MessageAt(i); m != nullptr && m->dialogId == dlg->dialogId)
+        if (const auto* m = st.ctrl.MessageAt(i); m && m->dialogId == dlg->dialogId)
         {
             msgs[total++] = m;
         }
@@ -170,95 +133,126 @@ void BuildThread(const TelegramViewState& st, UiBuilder& b, NodeId body) noexcep
     for (std::size_t i = (total > kPageRows) ? (total - kPageRows) : 0U; i < total; ++i)
     {
         const auto* msg = msgs[i];
-        std::array<char, 20U> meta{};
-        foundation::BufferWriter mw{meta};
-        const auto mins = static_cast<std::uint64_t>(msg->messageId % 60LL);
-        mw.write(mins < 10U ? "18:0" : "18:")
-            .write_u64(mins)
-            .write(" ")
-            .write(ReceiptLabel(msg->receipt, msg->outgoing));
-        b.SetTexts(b.AddNode(feed, UiNodeKind::ChatMessage, 36, UiSizeMode::Fixed),
-                   msg->outgoing ? "You" : msg->sender.view(), mw.view(), msg->text.view());
+        const NodeId row = b.AddNode(feed, UiNodeKind::ChatMessage, 34, UiSizeMode::Fixed);
+        b.Tree().Node(row).flags |=
+            static_cast<std::uint8_t>(kFlagExpanded | (msg->outgoing ? kFlagAccent : kFlagNone));
+        std::array<char, 12U> tBuf{};
+        const auto mOff = static_cast<std::uint64_t>((5LL + msg->messageId) % 60LL);
+        b.SetTexts(row, msg->outgoing ? "You" : msg->sender.view(),
+                   foundation::BufferWriter{tBuf}
+                       .write(mOff < 10U ? "10:0" : "10:")
+                       .write_u64(mOff)
+                       .view(),
+                   msg->text.view());
     }
-    std::array<char, 108U> inpBuf{};
-    foundation::BufferWriter iw{inpBuf};
-    iw.write("Msg> ").write({st.input.data(), st.inputLen}).write("_");
-    b.SetTexts(b.AddNode(body, UiNodeKind::TextInput, 24, UiSizeMode::Fixed), iw.view());
+    AddSymbianInput(b, body, {st.input.data(), st.inputLen}, "Write a message...", true);
 }
 
 void BuildSearch(const DesktopShell& shell, const TelegramViewState& st, UiBuilder& b,
                  NodeId body) noexcept
 {
-    AddTabStrip(b, body, {"All", "Work", "Mesh", "Search"}, st.tab);
-    const std::string_view q{st.searchQuery.data(), st.searchLen};
-    std::array<char, 48U> qBuf{};
-    foundation::BufferWriter qw{qBuf};
-    qw.write(q.empty() ? "Search chats..." : q).write(q.empty() ? "" : "_");
-    b.SetTexts(b.AddNode(body, UiNodeKind::SearchBar, 26, UiSizeMode::Fixed), qw.view());
-    const NodeId list = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
+    AddTabStrip(b, body, {"Global", "In chat"}, st.searchTab, false);
+    const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
+    const SV q{st.searchQuery.data(), st.searchLen};
     std::array<tg::SearchMatch, tg::TelegramChatController::kMaxMessages> hits{};
-    const std::size_t n = q.empty() ? 0U : st.ctrl.SearchLocal(q, hits);
-    if (n == 0U)
+    const std::size_t n = st.ctrl.SearchLocal(q.empty() ? "relay" : q, hits);
+    const std::size_t cur = n ? std::min(shell.ActiveCursor(), n - 1U) : 0U;
+    const std::size_t first = (cur >= 3U) ? (cur - 2U) : 0U;
+    for (std::size_t r = 0U; r < 3U && (first + r) < n; ++r)
     {
-        const std::string_view hint = q.empty() ? "Type to filter dialogs & msgs" : "No matches";
-        b.SetTexts(b.AddNode(list, UiNodeKind::ListRow, 36, UiSizeMode::Fixed), hint, "");
-        return;
+        const auto& hit = hits[first + r];
+        const auto* dlg = st.ctrl.FindDialog(hit.dialogId);
+        const auto* msg = hit.isDialogTitle ? nullptr : st.ctrl.FindMessage(hit.messageId);
+        AddTgRow(b, paper, dlg ? DialogIcon(dlg->kind) : E72IconId::Telegram,
+                 dlg ? dlg->title.view() : "Chat", hit.isDialogTitle ? "CHAT" : "10:07",
+                 msg ? msg->text.view() : "Matching dialog", (first + r) == cur, 0);
     }
-    const std::size_t cur = std::min(shell.ActiveCursor(), n - 1U);
-    const std::size_t first = (cur >= kPageRows) ? (cur - kPageRows + 1U) : 0U;
-    for (std::size_t r = 0U; r < kPageRows && (first + r) < n; ++r)
+    const NodeId sb = b.AddNode(body, UiNodeKind::SearchBar, 26, UiSizeMode::Fixed);
+    b.Tree().Node(sb).flags |= kFlagSelected;
+    b.SetTexts(sb, q, "Search relay...");
+}
+
+void ExecTgOption(DesktopShell& shell, TelegramViewState& st) noexcept
+{
+    const std::size_t p = st.optionsCursor;
+    st.optionsOpen = false;
+    std::array<const tg::TelegramDialog*, tg::TelegramChatController::kMaxDialogs> dlgs{};
+    const std::size_t n = CollectDialogs(st.ctrl, dlgs);
+    const std::int64_t tid =
+        st.inThread ? st.ctrl.ActiveDialogId()
+                    : (n ? dlgs[std::min(shell.ActiveCursor(), n - 1U)]->dialogId : 101LL);
+    const auto* d = st.ctrl.FindDialog(tid);
+    if (p == 0U && !st.inThread)
     {
-        const auto& m = hits[first + r];
-        const auto* dlg = st.ctrl.FindDialog(m.dialogId);
-        const auto* msg = m.isDialogTitle ? nullptr : st.ctrl.FindMessage(m.messageId);
-        const std::string_view txt =
-            m.isDialogTitle ? (dlg ? dlg->title.view() : "") : (msg ? msg->text.view() : "");
-        AddTgRow(b, list, txt, m.isDialogTitle ? "CHAT" : "MSG", (first + r) == cur, false);
+        return OpenThread(shell, st, tid);
+    }
+    if (p == 1U)
+    {
+        st.searchMode = true;
+        st.inThread = false;
+        return shell.SetActiveCursor(0U);
+    }
+    if ((p == 2U || p == 3U) && st.inThread)
+    {
+        (void)st.ctrl.QueueOutgoing(tid, p == 2U ? "[Voice note 0:04]" : "[SD: relay_log.txt]");
+    }
+    else if ((p == 4U || p == 5U) && d)
+    {
+        p == 4U ? static_cast<void>(st.ctrl.SetDialogMuted(tid, !d->muted))
+                : static_cast<void>(st.ctrl.SetDialogPinned(tid, !d->pinned));
+    }
+    else if (p == 6U)
+    {
+        (void)st.ctrl.ClearDraft(tid);
+        st.inThread = false;
     }
 }
 
-void HandleSearchInput(DesktopShell& shell, TelegramViewState& st,
-                       const ShellInputEvent& ev) noexcept
+void HandleSearchOrList(DesktopShell& shell, TelegramViewState& st,
+                        const ShellInputEvent& ev) noexcept
 {
-    if (EditLineInput(st.searchQuery.data(), st.searchQuery.size(), st.searchLen, ev))
+    const auto k = ev.key;
+    if (st.searchMode)
     {
+        if (k == ShellKey::Left || k == ShellKey::Right || k == ShellKey::Tab)
+        {
+            st.searchTab = static_cast<std::uint8_t>((st.searchTab + 1U) % 2U);
+            return;
+        }
+        if (EditLineInput(st.searchQuery.data(), st.searchQuery.size(), st.searchLen, ev))
+        {
+            shell.SetActiveCursor(0U);
+            return;
+        }
+        std::array<tg::SearchMatch, tg::TelegramChatController::kMaxMessages> hits{};
+        const SV q{st.searchQuery.data(), st.searchLen};
+        const std::size_t n = st.ctrl.SearchLocal(q.empty() ? "relay" : q, hits);
+        (k == ShellKey::Enter && n)
+            ? OpenThread(shell, st, hits[std::min(shell.ActiveCursor(), n - 1U)].dialogId)
+            : StepCursor(shell, k, n);
+        return;
+    }
+    if (k == ShellKey::Left || k == ShellKey::Right || k == ShellKey::Tab)
+    {
+        st.tab = static_cast<std::uint8_t>((st.tab + (k == ShellKey::Left ? 2U : 1U)) % 3U);
+        (void)st.ctrl.SelectFolder(st.tab == 1U ? 1U : (st.tab == 2U ? 2U : 0U));
         shell.SetActiveCursor(0U);
         return;
     }
-    std::array<tg::SearchMatch, tg::TelegramChatController::kMaxMessages> hits{};
-    const std::size_t n =
-        (st.searchLen > 0U) ? st.ctrl.SearchLocal({st.searchQuery.data(), st.searchLen}, hits) : 0U;
-    if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
+    if (k == ShellKey::Char && (ev.ascii == '/' || (ev.ascii | 32) == 's'))
     {
-        StepCursor(shell, ev.key, n);
+        st.searchMode = true;
+        shell.SetActiveCursor(0U);
+        return;
     }
-    else if (ev.key == ShellKey::Enter && n > 0U)
-    {
-        OpenThread(shell, st, hits[std::min(shell.ActiveCursor(), n - 1U)].dialogId);
-    }
-}
-
-void HandleListInput(DesktopShell& shell, TelegramViewState& st, const ShellInputEvent& ev) noexcept
-{
     std::array<const tg::TelegramDialog*, tg::TelegramChatController::kMaxDialogs> dlgs{};
     const std::size_t n = CollectDialogs(st.ctrl, dlgs);
-    const std::size_t cur = (n > 0U) ? std::min(shell.ActiveCursor(), n - 1U) : 0U;
-    if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
-    {
-        StepCursor(shell, ev.key, n);
-    }
-    else if (ev.key == ShellKey::Enter && n > 0U)
-    {
-        OpenThread(shell, st, dlgs[cur]->dialogId);
-    }
-    else if (ev.key == ShellKey::Char && n > 0U && (ev.ascii == 'p' || ev.ascii == 'P'))
-    {
-        (void)st.ctrl.SetDialogPinned(dlgs[cur]->dialogId, !dlgs[cur]->pinned);
-    }
-    else if (ev.key == ShellKey::Char && n > 0U && (ev.ascii == 'm' || ev.ascii == 'M'))
-    {
-        (void)st.ctrl.SetDialogMuted(dlgs[cur]->dialogId, !dlgs[cur]->muted);
-    }
+    const std::size_t cur = n ? std::min(shell.ActiveCursor(), n - 1U) : 0U;
+    (k == ShellKey::Enter && n)
+        ? OpenThread(shell, st, dlgs[cur]->dialogId)
+        : ((k == ShellKey::Char && n && (ev.ascii | 32) == 'm')
+               ? static_cast<void>(st.ctrl.SetDialogMuted(dlgs[cur]->dialogId, !dlgs[cur]->muted))
+               : StepCursor(shell, k, n));
 }
 
 } // namespace
@@ -267,26 +261,22 @@ void InitTelegramView(DesktopShell& shell, std::uint64_t /*nowMs*/) noexcept
 {
     auto& c = shell.EmplaceActiveState<TelegramViewState>()->ctrl;
     (void)c.AddFolder(1U, "Work");
-    (void)c.AddFolder(2U, "Mesh");
-    (void)c.AddDialog(101LL, 1U, tg::DialogKind::DirectUser, "Relay Ops", true, false);
-    (void)c.AddDialog(102LL, 2U, tg::DialogKind::Group, "T-Deck Builders", true, false);
-    (void)c.AddDialog(103LL, 2U, tg::DialogKind::Group, "Field Dispatch", false, false);
-    (void)c.AddDialog(104LL, 1U, tg::DialogKind::Channel, "Gearbox News", false, true);
-    (void)c.AddDialog(105LL, 0U, tg::DialogKind::SavedMessages, "Saved Notes", false, false);
-    (void)c.IngestIncoming(101LL, "Ops", "Bridge online, RTT 18ms.");
-    if (const auto id = c.QueueOutgoing(101LL, "Copy, switching to EU868."); id.has_value())
-    {
-        (void)c.UpdateReceipt(*id, tg::DeliveryReceipt::Read);
-    }
-    (void)c.IngestIncoming(101LL, "Ops", "Telemetry check at 19:00.");
-    (void)c.IngestIncoming(102LL, "Mika", "New E72 font build ready");
-    (void)c.IngestIncoming(102LL, "Den", "Flash test OK on T-Deck+");
-    (void)c.IngestIncoming(103LL, "Base-01", "Scout-3 moved to ridge");
-    (void)c.IngestIncoming(104LL, "Gearbox", "v0.6 UI tree landed");
-    if (const auto id = c.QueueOutgoing(105LL, "EU868 Ch0 freq 869.525"); id.has_value())
-    {
-        (void)c.UpdateReceipt(*id, tg::DeliveryReceipt::Delivered);
-    }
+    (void)c.AddFolder(2U, "Channels");
+    (void)c.AddDialog(101LL, 1U, tg::DialogKind::DirectUser, "Alexey", false, false);
+    (void)c.AddDialog(102LL, 1U, tg::DialogKind::Group, "Relay crew", false, false);
+    (void)c.AddDialog(103LL, 0U, tg::DialogKind::DirectUser, "Nina", false, false);
+    (void)c.AddDialog(104LL, 2U, tg::DialogKind::Channel, "Telegram", false, false);
+    const auto q1 = c.QueueOutgoing(101LL, "Can you hear me?");
+    (void)c.UpdateReceipt(q1.has_value() ? *q1 : 0LL, tg::DeliveryReceipt::Read);
+    (void)c.IngestIncoming(101LL, "Alexey", "No. Is the relay on?");
+    const auto q2 = c.QueueOutgoing(101LL, "It is now. Try channel 3.");
+    (void)c.UpdateReceipt(q2.has_value() ? *q2 : 0LL, tg::DeliveryReceipt::Read);
+    (void)c.IngestIncoming(101LL, "Alexey", "Loud and clear!");
+    (void)c.IngestIncoming(102LL, "Mira", "Mira: Meet at the north gate.");
+    (void)c.IngestIncoming(103LL, "Nina", "I left the relay at the cabin.");
+    (void)c.IngestIncoming(103LL, "Nina", "I sent you the route.");
+    (void)c.SelectDialog(103LL);
+    (void)c.IngestIncoming(104LL, "Telegram", "New sign-in on your laptop.");
     (void)c.SelectFolder(0U);
 }
 
@@ -294,55 +284,66 @@ void HandleTelegramInput(DesktopShell& shell, const ShellInputEvent& ev,
                          std::uint64_t /*nowMs*/) noexcept
 {
     auto* st = shell.ActiveStateAs<TelegramViewState>();
-    if (st == nullptr || (!st->inThread && ev.key == ShellKey::Back))
+    if (!st)
     {
-        if (ev.key == ShellKey::Back)
-        {
-            shell.ReturnHome();
-        }
         return;
     }
-    if (st->inThread)
+    const auto k = ev.key;
+    if (st->optionsOpen)
     {
-        if (ev.key == ShellKey::Back)
-        {
-            st->inThread = false;
-            shell.SetActiveCursor(0U);
-        }
-        else if (!EditLineInput(st->input.data(), st->input.size(), st->inputLen, ev) &&
-                 ev.key == ShellKey::Enter && st->inputLen > 0U)
+        (k == ShellKey::Back || k == ShellKey::Menu)
+            ? static_cast<void>(st->optionsOpen = false)
+            : (k == ShellKey::Enter
+                   ? ExecTgOption(shell, *st)
+                   : (k == ShellKey::Up || k == ShellKey::Down
+                          ? static_cast<void>(
+                                st->optionsCursor =
+                                    (st->optionsCursor + (k == ShellKey::Up ? 6U : 1U)) % 7U)
+                          : static_cast<void>(0)));
+        return;
+    }
+    if (k == ShellKey::Menu ||
+        (!st->inThread && !st->searchMode && k == ShellKey::Char && (ev.ascii | 32) == 'o'))
+    {
+        st->optionsOpen = true;
+        st->optionsCursor = 0U;
+    }
+    else if (k == ShellKey::Back)
+    {
+        st->inThread
+            ? static_cast<void>(st->inThread = false)
+            : (st->searchMode ? static_cast<void>(st->searchMode = false) : shell.ReturnHome());
+        shell.SetActiveCursor(0U);
+    }
+    else if (st->inThread)
+    {
+        if (!EditLineInput(st->input.data(), st->input.size(), st->inputLen, ev) &&
+            k == ShellKey::Enter && st->inputLen > 0U)
         {
             (void)st->ctrl.QueueOutgoing(st->ctrl.ActiveDialogId(),
                                          {st->input.data(), st->inputLen});
             st->input[0U] = '\0';
             st->inputLen = 0U;
         }
-        return;
     }
-    if (ev.key == ShellKey::Left || ev.key == ShellKey::Right || ev.key == ShellKey::Tab)
+    else
     {
-        st->tab = static_cast<std::uint8_t>((st->tab + (ev.key == ShellKey::Left ? 3U : 1U)) % 4U);
-        (void)st->ctrl.SelectFolder((st->tab == 1U) ? 1U : ((st->tab == 2U) ? 2U : 0U));
-        shell.SetActiveCursor(0U);
-        return;
+        HandleSearchOrList(shell, *st, ev);
     }
-    st->tab == kSearchTab ? HandleSearchInput(shell, *st, ev) : HandleListInput(shell, *st, ev);
 }
 
 void BuildTelegramNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
-    const auto* st = shell.ActiveStateAs<TelegramViewState>();
-    if (st == nullptr)
+    if (const auto* st = shell.ActiveStateAs<TelegramViewState>(); st)
     {
-        AddChatHdr(b, body, 26, "Telegram", "OFF");
-        return;
+        st->inThread ? BuildThread(*st, b, body)
+                     : (st->searchMode ? BuildSearch(shell, *st, b, body)
+                                       : BuildDialogList(shell, *st, b, body));
+        if (st->optionsOpen)
+        {
+            AddPopupOverlay(b, body, kTgOpts, st->optionsCursor, 4, 163);
+        }
     }
-    if (st->inThread)
-    {
-        BuildThread(*st, b, body);
-        return;
-    }
-    st->tab == kSearchTab ? BuildSearch(shell, *st, b, body) : BuildDialogList(shell, *st, b, body);
 }
 
 } // namespace gbx::apps::desktop_shell::views

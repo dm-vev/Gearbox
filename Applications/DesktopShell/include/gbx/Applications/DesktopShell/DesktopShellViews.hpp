@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
@@ -57,6 +58,7 @@ struct ViewScratch
     std::array<foundation::StaticString<54U>, 12U> lines{};
     std::array<std::string_view, 12U> lineViews{};
     std::array<foundation::StaticString<40U>, 8U> labels{};
+    std::array<std::string_view, 8U> popupItems{};
     api::user_interface::tree::TabStripData tabs{};
     api::user_interface::tree::ActionStripData actions{};
     api::user_interface::tree::MapOverlayData mapOverlay{};
@@ -136,24 +138,66 @@ inline void AddTabStrip(UiBuilder& b, NodeId parent, std::initializer_list<std::
     }
 }
 
-inline void AddActionStrip(UiBuilder& b, NodeId parent,
-                           std::initializer_list<std::string_view> chips,
-                           std::int8_t active = -1) noexcept
+inline void AddSymbianInput(UiBuilder& b, NodeId parent, std::string_view value,
+                            std::string_view hint, bool focused,
+                            std::string_view suffix = {}) noexcept
 {
-    auto& sc = SharedScratch();
-    sc.actions = {};
-    sc.actions.active = active;
-    for (const auto ch : chips)
-    {
-        if (sc.actions.count < sc.actions.chips.size())
-        {
-            sc.actions.chips[sc.actions.count++] = ch;
-        }
-    }
-    const NodeId id = b.AddNode(parent, UiNodeKind::ActionStrip, 20, UiSizeMode::Fixed);
+    const NodeId id = b.AddNode(parent, UiNodeKind::TextInput, 26, UiSizeMode::Fixed);
     if (id != api::user_interface::tree::kInvalidNode)
     {
-        b.Tree().Node(id).userData = &sc.actions;
+        if (focused)
+        {
+            b.Tree().Node(id).flags |= api::user_interface::tree::kFlagSelected;
+        }
+        b.SetTexts(id, value, hint, suffix);
+    }
+}
+
+inline void AddFormRow(UiBuilder& b, NodeId parent, std::string_view label, std::string_view value,
+                       std::string_view hint, bool selected, std::int32_t labelW = 48,
+                       bool darkBg = true, std::int16_t rowH = 26) noexcept
+{
+    const NodeId id = b.AddNode(parent, UiNodeKind::InfoRow, rowH, UiSizeMode::Fixed);
+    if (id != api::user_interface::tree::kInvalidNode)
+    {
+        auto& n = b.Tree().Node(id);
+        n.flags |= api::user_interface::tree::kFlagExpanded;
+        if (selected)
+        {
+            n.flags |= api::user_interface::tree::kFlagSelected;
+        }
+        if (darkBg)
+        {
+            n.flags |= api::user_interface::tree::kFlagDarkBg;
+        }
+        n.i0 = labelW;
+        b.SetTexts(id, label, value, hint);
+    }
+}
+
+inline void AddPopupOverlay(UiBuilder& b, NodeId root, std::span<const std::string_view> items,
+                            std::size_t cursor, std::int16_t x = 4, std::int16_t w = 160) noexcept
+{
+    if (items.empty())
+    {
+        return;
+    }
+    auto& sc = SharedScratch();
+    const std::size_t count = std::min(items.size(), sc.popupItems.size());
+    for (std::size_t i = 0U; i < count; ++i)
+    {
+        sc.popupItems[i] = items[i];
+    }
+    const std::int16_t rowH = (count > 5U) ? 21 : 23;
+    const std::int16_t h = static_cast<std::int16_t>(static_cast<std::int16_t>(count) * rowH + 10);
+    const NodeId id =
+        b.AddAbsolute(root, UiNodeKind::PopupMenu, x, static_cast<std::int16_t>(216 - h), w, h);
+    if (id != api::user_interface::tree::kInvalidNode)
+    {
+        auto& n = b.Tree().Node(id);
+        n.i0 = static_cast<std::int32_t>(count);
+        n.i1 = static_cast<std::int32_t>(std::min(cursor, count - 1U));
+        n.userData = sc.popupItems.data();
     }
 }
 

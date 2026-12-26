@@ -12,128 +12,128 @@ namespace gbx::apps::desktop_shell::views
 namespace
 {
 
+using namespace api::graphics::e72;
 using namespace api::user_interface::tree;
 using namespace mail_client;
+using SV = std::string_view;
 
 constexpr std::uint8_t kReadBit = static_cast<std::uint8_t>(MailFlag::Read);
 constexpr std::uint8_t kStarBit = static_cast<std::uint8_t>(MailFlag::Starred);
+constexpr std::uint64_t kDayMs = 86400000ULL;
+constexpr std::array<SV, 7U> kMailOpts{"Reply",       "Reply all", "Forward", "New email",
+                                       "Mark unread", "Delete",    "Sync now"};
 
 struct MailSeed
 {
-    MailFolder folder;
-    std::uint8_t flags;
-    std::string_view sender, recipient, subject, snippet;
+    MailFolder f;
+    std::uint8_t fl;
+    std::uint64_t ts;
+    SV s, r, subj, snip;
 };
 
-constexpr std::array<MailSeed, 5U> kSeedEmails{{
-    {MailFolder::Inbox, kStarBit, "ops@gearbox.local", "me@local", "Mesh Relay Healthy",
-     "All 3 EU868 nodes synced at -72 dBm RSSI. Solar pack steady at 84%."},
-    {MailFolder::Inbox, 0U, "build@gearbox.local", "me@local", "Firmware E72 Tree UI",
-     "Unified Layer 2 UiTree stack passed ASan/UBSan and host smoke checks."},
-    {MailFolder::Inbox, static_cast<std::uint8_t>(kReadBit | kStarBit), "elena@tdeck.radio",
-     "me@local", "Field Test Coordinates",
-     "Meet at Ridge Gate 51.507N 0.127W before dusk with spare 18650 cells."},
-    {MailFolder::Sent, kReadBit, "me@local", "ops@gearbox.local", "Re: Night Watch Schedule",
-     "Confirmed 02:00 UTC relay check. Packet relay latency under 180 ms."},
-    {MailFolder::Drafts, 0U, "me@local", "team@gearbox.local", "Daily LoRa Checkin",
-     "Queued status report: T-Deck Plus link nominal, 18h battery remaining."},
+constexpr std::array<MailSeed, 6U> kSeeds{{
+    {MailFolder::Inbox, kReadBit, kDayMs + 592ULL * 60000ULL, "Mira Chen <mira@example.org>",
+     "Alex Morgan", "Ridge relay log",
+     "Hi Alex, Ridge relay is back online. Attached morning log. Check lookout signal?"},
+    {MailFolder::Inbox, 0U, kDayMs + 511ULL * 60000ULL, "Jon Bell <jon@example.org>", "Alex Morgan",
+     "Spare battery for Saturday?", "Bringing two spare 18650 cells for the ridge hike."},
+    {MailFolder::Inbox, static_cast<std::uint8_t>(kReadBit | kStarBit), 1166ULL * 60000ULL,
+     "North Loop Club <club@northloop.org>", "Alex Morgan", "Winter trail map",
+     "Updated offline OSM tiles for the North Loop trail are ready on SD:/maps."},
+    {MailFolder::Inbox, 0U, 968ULL * 60000ULL, "Lena Ortiz <lena@example.org>", "Alex Morgan",
+     "Photos from the lookout", "Uploaded six lookout panoramas and relay alignment notes."},
+    {MailFolder::Drafts, 0U, kDayMs + 605ULL * 60000ULL, "Alex Morgan", "team@northloop.org",
+     "Daily LoRa Checkin", "T-Deck Plus link nominal, 18h battery left."},
+    {MailFolder::Sent, kReadBit, kDayMs + 550ULL * 60000ULL, "Alex Morgan",
+     "Mira Chen <mira@example.org>", "Re: Night Watch Schedule",
+     "Confirmed 02:00 UTC relay check. Latency under 180 ms."},
 }};
-
-constexpr std::array<std::string_view, 4U> kFolderNames{"Inbox", "Sent", "Outbox", "Archive"};
 
 struct MailViewState
 {
     MailInboxModel model{};
     std::uint8_t folderIdx{0U}, composeField{0U};
-    bool unreadOnly{false}, composeOpen{false};
-    std::array<char, 48U> to{};
-    std::array<char, 64U> subject{};
-    std::array<char, 160U> body{};
-    std::size_t toLen{0U}, subjectLen{0U}, bodyLen{0U};
+    bool composeOpen{false}, optionsOpen{false};
+    std::size_t optionsCursor{0U};
+    std::array<std::array<char, 160U>, 4U> fld{};
+    std::array<std::size_t, 4U> flen{};
+    [[nodiscard]] SV Field(std::size_t i) const noexcept { return {fld[i].data(), flen[i]}; }
 };
 
-[[nodiscard]] std::size_t CollectMailIds(const MailViewState& st,
-                                         std::span<std::uint32_t> out) noexcept
+SV FormatTime(std::uint64_t tsMs, std::span<char, 16U> out) noexcept
 {
-    const MailFolder f = (st.folderIdx == 2U)
+    const auto mins = static_cast<std::uint32_t>((tsMs / 60000ULL) % 1440ULL);
+    const std::uint32_t h = mins / 60U, m = mins % 60U;
+    return foundation::BufferWriter{out}
+        .write_u64((h % 12U) ? (h % 12U) : 12U)
+        .write(m < 10U ? ":0" : ":")
+        .write_u64(m)
+        .write(h >= 12U ? " pm" : " am")
+        .view();
+}
+
+std::size_t CollectMailIds(const MailViewState& st, std::span<std::uint32_t> out) noexcept
+{
+    const MailFolder f = st.folderIdx == 2U
                              ? MailFolder::Drafts
-                             : ((st.folderIdx == 3U) ? MailFolder::Sent : MailFolder::Inbox);
+                             : (st.folderIdx == 3U ? MailFolder::Sent : MailFolder::Inbox);
     std::array<std::uint32_t, MailInboxModel::kMaxMessages> raw{};
     const std::size_t rawN =
-        (st.folderIdx == 1U) ? st.model.Search("", raw) : st.model.ListFolder(f, raw);
-    std::size_t outN = 0U;
-    for (std::size_t i = 0U; i < rawN && outN < out.size(); ++i)
+        st.folderIdx == 1U ? st.model.Search("", raw) : st.model.ListFolder(f, raw);
+    std::size_t n = 0U;
+    for (std::size_t i = 0U; i < rawN && n < out.size(); ++i)
     {
-        const MailMessage* m = st.model.FindMessage(raw[i]);
-        if ((m != nullptr) && (st.folderIdx != 1U || m->IsStarred()) &&
-            (!st.unreadOnly || !m->IsRead()))
+        if (const auto* m = st.model.FindMessage(raw[i]);
+            m && (st.folderIdx != 1U || m->IsStarred()))
         {
-            out[outN++] = raw[i];
+            out[n++] = raw[i];
         }
     }
-    return outN;
+    return n;
 }
 
-void AddMailRecord(MailInboxModel& model, const MailSeed& s, std::uint64_t ts) noexcept
-{
-    MailMessage msg{0U, s.folder, s.flags, ts, {}, {}, {}, {}};
-    (void)msg.sender.assign(s.sender);
-    (void)msg.recipient.assign(s.recipient);
-    (void)msg.subject.assign(s.subject);
-    (void)msg.snippet.assign(s.snippet);
-    (void)model.AddMessage(msg);
-}
-
-void AddLabel(UiBuilder& b, NodeId parent, std::int16_t h, std::string_view text, E72FontFace font,
-              std::uint8_t flags = kFlagDarkBg, std::uint16_t color = 0U,
-              E72TextAlign align = E72TextAlign::Start) noexcept
-{
-    if (const NodeId id = b.AddNode(parent, UiNodeKind::Label, h, UiSizeMode::Fixed);
-        id != kInvalidNode)
-    {
-        auto& n = b.Tree().Node(id);
-        n.font = font;
-        n.flags |= flags;
-        n.customColor = color;
-        n.align = align;
-        b.SetTexts(id, text);
-    }
-}
-
-void StartCompose(MailViewState& st, const MailMessage* replyTo) noexcept
+void StartCompose(MailViewState& st, const MailMessage* msg, bool fwd) noexcept
 {
     st.composeOpen = true;
-    st.to[0U] = st.subject[0U] = st.body[0U] = '\0';
-    st.toLen = st.subjectLen = st.bodyLen = 0U;
-    st.composeField = (replyTo != nullptr) ? 2U : 0U;
-    if (replyTo != nullptr)
+    st.optionsOpen = false;
+    st.fld = {};
+    st.flen = {};
+    st.composeField = (msg && !fwd) ? 3U : 0U;
+    if (msg)
     {
-        st.toLen = foundation::BufferWriter{st.to}.write(replyTo->sender.view()).size();
-        foundation::BufferWriter sw{st.subject};
-        st.subjectLen = sw.write(replyTo->subject.view().starts_with("Re: ") ? "" : "Re: ")
-                            .write(replyTo->subject.view())
-                            .size();
+        const SV raw = msg->sender.view(), pfx = fwd ? "Fwd: " : "Re: ";
+        const std::size_t lt = raw.find('<'), gt = raw.find('>');
+        const SV addr = (lt != SV::npos && gt != SV::npos && gt > lt + 1U)
+                            ? raw.substr(lt + 1U, gt - lt - 1U)
+                            : raw;
+        st.flen[0U] = fwd ? 0U : foundation::BufferWriter{st.fld[0U]}.write(addr).size();
+        st.flen[2U] = foundation::BufferWriter{st.fld[2U]}
+                          .write(msg->subject.view().starts_with(pfx) ? SV{} : pfx)
+                          .write(msg->subject.view())
+                          .size();
+        st.flen[3U] =
+            fwd ? foundation::BufferWriter{st.fld[3U]}.write(msg->snippet.view()).size() : 0U;
     }
 }
 
-void HandleComposeInput(DesktopShell& shell, MailViewState& st, const ShellInputEvent& ev,
-                        std::uint64_t nowMs) noexcept
+void HandleCompose(DesktopShell& shell, MailViewState& st, const ShellInputEvent& ev,
+                   std::uint64_t nowMs) noexcept
 {
     if (ev.key == ShellKey::Tab || ev.key == ShellKey::Down || ev.key == ShellKey::Up)
     {
-        st.composeField = static_cast<std::uint8_t>(
-            (st.composeField + ((ev.key == ShellKey::Up) ? 2U : 1U)) % 3U);
+        st.composeField =
+            static_cast<std::uint8_t>((st.composeField + (ev.key == ShellKey::Up ? 3U : 1U)) % 4U);
     }
-    else if (ev.key == ShellKey::Enter && st.toLen > 0U && st.subjectLen > 0U)
+    else if (ev.key == ShellKey::Enter && st.flen[0U] > 0U && st.flen[2U] > 0U)
     {
-        const std::string_view to{st.to.data(), st.toLen};
-        const std::string_view subj{st.subject.data(), st.subjectLen};
-        const std::string_view body{st.body.data(), st.bodyLen};
-        if (st.model.SetDraft(to, subj, body).is_ok() &&
+        if (st.model.SetDraft(st.Field(0U), st.Field(2U), st.Field(3U)).is_ok() &&
             st.model.QueueDraftForSend(nowMs).has_value())
         {
-            AddMailRecord(st.model, {MailFolder::Drafts, 0U, "me@local", to, subj, body}, nowMs);
-            st.composeOpen = st.unreadOnly = false;
+            MailMessage msg{0U, MailFolder::Drafts, 0U, kDayMs + 614ULL * 60000ULL, {}, {}, {}, {}};
+            (void)(msg.sender.assign("Alex Morgan") && msg.recipient.assign(st.Field(0U)) &&
+                   msg.subject.assign(st.Field(2U)) && msg.snippet.assign(st.Field(3U)) &&
+                   st.model.AddMessage(msg).is_ok());
+            st.composeOpen = false;
             st.folderIdx = 2U;
             shell.SetActiveCursor(0U);
             shell.SetActiveDetailOpen(false);
@@ -141,192 +141,209 @@ void HandleComposeInput(DesktopShell& shell, MailViewState& st, const ShellInput
     }
     else
     {
-        char* buf = (st.composeField == 0U)
-                        ? st.to.data()
-                        : ((st.composeField == 1U) ? st.subject.data() : st.body.data());
-        const std::size_t cap =
-            (st.composeField == 0U) ? 48U : ((st.composeField == 1U) ? 64U : 160U);
-        std::size_t& len = (st.composeField == 0U)
-                               ? st.toLen
-                               : ((st.composeField == 1U) ? st.subjectLen : st.bodyLen);
-        (void)EditLineInput(buf, cap, len, ev);
+        const std::size_t f = std::min<std::size_t>(st.composeField, 3U);
+        const std::size_t cap = (f == 3U) ? 160U : (f == 2U ? 64U : 48U);
+        (void)EditLineInput(st.fld[f].data(), cap, st.flen[f], ev);
     }
 }
 
-void HandleMailChar(DesktopShell& shell, MailViewState& st, char ch, const MailMessage* cur,
-                    std::uint32_t curId) noexcept
+void BuildReaderNodes(const MailMessage& m, UiBuilder& b, NodeId body) noexcept
 {
-    if (ch == 'c' || ch == 'C')
+    const NodeId hdr = b.AddNode(body, UiNodeKind::Paper, 98, UiSizeMode::Fixed);
+    std::array<char, 16U> tBuf{};
+    std::array<char, 40U> dBuf{};
+    AddFormRow(b, hdr, "From:", m.sender.view(), "", false, 58, true, 18);
+    AddFormRow(b, hdr, "To:", m.recipient.view(), "", false, 58, true, 18);
+    AddFormRow(b, hdr, "Date:",
+               foundation::BufferWriter{dBuf}
+                   .write(m.timestampMs >= kDayMs ? "Fri, 25 Dec 2026, " : "Thu, 24 Dec 2026, ")
+                   .write(FormatTime(m.timestampMs, tBuf))
+                   .view(),
+               "", false, 58, true, 18);
+    AddFormRow(b, hdr, "Subject:", m.subject.view(), "", false, 58, true, 18);
+    const NodeId c = b.AddNode(hdr, UiNodeKind::TextInput, 22, UiSizeMode::Fixed);
+    b.Tree().Node(c).wMode = UiSizeMode::Fixed;
+    b.Tree().Node(c).fixedW = 162;
+    b.SetTexts(c, "relay_log.txt (4 KB)");
+    const NodeId cnt = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
+    b.Tree().Node(cnt).padX = 10;
+    b.Tree().Node(cnt).padY = 6;
+    b.Tree().Node(cnt).gap = 2;
+    const SV txt = m.snippet.view();
+    for (std::size_t line = 0U, pos = 0U; line < 5U && pos < txt.size(); ++line)
     {
-        StartCompose(st, nullptr);
-    }
-    else if ((ch == 'r' || ch == 'R') && cur != nullptr)
-    {
-        StartCompose(st, cur);
-    }
-    else if (ch == '*' && cur != nullptr)
-    {
-        (void)st.model.ToggleStar(curId);
-    }
-    else if ((ch == 'a' || ch == 'A') && cur != nullptr)
-    {
-        (void)st.model.MoveToFolder(curId, MailFolder::Archive);
-        shell.SetActiveDetailOpen(false);
-    }
-    else if (!shell.ActiveDetailOpen() && (ch == 'f' || ch == 'F'))
-    {
-        st.unreadOnly = !st.unreadOnly;
-        shell.SetActiveCursor(0U);
+        std::size_t len = std::min<std::size_t>(40U, txt.size() - pos);
+        const std::size_t sp =
+            (pos + len < txt.size()) ? txt.substr(pos, len).rfind(' ') : SV::npos;
+        len = (sp != SV::npos && sp > 12U) ? sp : len;
+        const NodeId ln = b.AddNode(cnt, UiNodeKind::Label, 15, UiSizeMode::Fixed);
+        b.Tree().Node(ln).flags |= kFlagDarkBg;
+        b.SetTexts(ln, txt.substr(pos, len));
+        pos += len + ((pos + len < txt.size() && txt[pos + len] == ' ') ? 1U : 0U);
     }
 }
 
-void BuildComposeNodes(const MailViewState& st, UiBuilder& b, NodeId body) noexcept
+void BuildInboxNodes(const DesktopShell& shell, const MailViewState& st, UiBuilder& b, NodeId body,
+                     std::span<const std::uint32_t> ids, std::size_t curIdx) noexcept
 {
     AddTabStrip(b, body, {"Inbox", "Star", "Outbox", "Sent"}, st.folderIdx, true);
     const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
-    auto& pn = b.Tree().Node(paper);
-    pn.padX = 6;
-    pn.padY = 5;
-    pn.gap = 4;
-    AddLabel(b, paper, 16, "Compose / Reply", E72FontFace::Bold14);
-    constexpr std::array<std::string_view, 3U> kPfx{"To: ", "Subj: ", "Body: "};
-    const std::array<std::string_view, 3U> vals{std::string_view{st.to.data(), st.toLen},
-                                                std::string_view{st.subject.data(), st.subjectLen},
-                                                std::string_view{st.body.data(), st.bodyLen}};
-    for (std::size_t i = 0U; i < 3U; ++i)
+    const std::size_t first = (curIdx >= 4U) ? (curIdx - 3U) : 0U;
+    int lastGrp = -1;
+    for (std::size_t i = first; i < std::min(ids.size(), first + 4U); ++i)
     {
-        std::array<char, 176U> line{};
-        const bool act = (st.composeField == i);
-        foundation::BufferWriter w{line};
-        w.write(act ? "> " : "  ").write(kPfx[i]).write(vals[i]).write(act ? "_" : "");
-        b.SetTexts(b.AddNode(paper, UiNodeKind::TextInput, 28, UiSizeMode::Fixed), w.view());
+        const MailMessage& m = *st.model.FindMessage(ids[i]);
+        if (const int g = (m.timestampMs >= kDayMs) ? 1 : 0; g != lastGrp)
+        {
+            b.SetTexts(b.AddNode(paper, UiNodeKind::MailGroupHeader, 18, UiSizeMode::Fixed),
+                       g ? (shell.IsRussian() ? "Сегодня" : "Today")
+                         : (shell.IsRussian() ? "Вчера" : "Yesterday"));
+            lastGrp = g;
+        }
+        const NodeId r =
+            b.AddNode(paper, UiNodeKind::ListRow, (i < first + 2U) ? 34 : 33, UiSizeMode::Fixed);
+        auto& rn = b.Tree().Node(r);
+        rn.icon = m.IsRead() ? E72IconId::Email : E72IconId::Messaging;
+        rn.iconSize = E72IconSize::S24;
+        rn.font = m.IsRead() ? E72FontFace::Title16 : E72FontFace::Bold14;
+        rn.i0 = rn.i1 = 1;
+        rn.flags |=
+            static_cast<std::uint8_t>(kFlagDarkBg | (i == curIdx ? kFlagSelected : kFlagNone));
+        const SV raw = m.sender.view();
+        const std::size_t lt = raw.find(" <");
+        std::array<char, 16U> tBuf{};
+        b.SetTexts(r, (lt != SV::npos && lt > 0U) ? raw.substr(0U, lt) : raw,
+                   FormatTime(m.timestampMs, tBuf), m.subject.view());
     }
-    AddLabel(b, paper, 14, "Tab:Field  Enter:Send  Back:Cancel", E72FontFace::Small13, 0U, 0x4208U);
-    AddActionStrip(b, body, {"Tab:Next", "Enter:Send", "Back:Drop"});
+    if (ids.empty())
+    {
+        const NodeId e = b.AddNode(paper, UiNodeKind::Label, 32, UiSizeMode::Fixed);
+        auto& en = b.Tree().Node(e);
+        en.flags |= kFlagDarkBg;
+        en.align = E72TextAlign::Center;
+        b.SetTexts(e, shell.IsRussian() ? "Нет писем" : "No messages");
+    }
+}
+
+void ExecOpt(DesktopShell& shell, MailViewState& st, const MailMessage* cur, std::uint32_t id,
+             std::uint64_t nowMs) noexcept
+{
+    const std::size_t p = st.optionsCursor;
+    st.optionsOpen = false;
+    (p == 3U || (p <= 2U && cur))
+        ? StartCompose(st, p == 3U ? nullptr : cur, p == 2U)
+        : (p == 4U && cur
+               ? static_cast<void>(st.model.SetRead(id, !cur->IsRead()))
+               : (p == 5U && cur
+                      ? (static_cast<void>(st.model.MoveToFolder(id, MailFolder::Archive)),
+                         shell.SetActiveDetailOpen(false))
+                      : ((p == 6U && st.model.PeekNextQueued())
+                             ? static_cast<void>(st.model.MarkQueuedSent(
+                                   st.model.PeekNextQueued()->queueId, nowMs))
+                             : static_cast<void>(0))));
 }
 
 } // namespace
 
-void InitMailView(DesktopShell& shell, std::uint64_t nowMs) noexcept
+void InitMailView(DesktopShell& shell, std::uint64_t /*nowMs*/) noexcept
 {
     auto* st = shell.EmplaceActiveState<MailViewState>();
-    for (const auto& seed : kSeedEmails)
+    for (const auto& s : kSeeds)
     {
-        AddMailRecord(st->model, seed, nowMs);
+        MailMessage msg{0U, s.f, s.fl, s.ts, {}, {}, {}, {}};
+        (void)(msg.sender.assign(s.s) && msg.recipient.assign(s.r) && msg.subject.assign(s.subj) &&
+               msg.snippet.assign(s.snip) && st->model.AddMessage(msg).is_ok());
     }
 }
 
 void HandleMailInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
     auto* st = shell.ActiveStateAs<MailViewState>();
-    if (st == nullptr || ev.key == ShellKey::Back)
+    if (!st)
     {
-        (st != nullptr && st->composeOpen)
-            ? static_cast<void>(st->composeOpen = false)
-            : ((st != nullptr && shell.ActiveDetailOpen()) ? shell.SetActiveDetailOpen(false)
-                                                           : shell.ReturnHome());
-        return;
-    }
-    if (st->composeOpen)
-    {
-        HandleComposeInput(shell, *st, ev, nowMs);
         return;
     }
     std::array<std::uint32_t, MailInboxModel::kMaxMessages> ids{};
     const std::size_t n = CollectMailIds(*st, ids);
-    const std::uint32_t curId = (n > 0U) ? ids[std::min(shell.ActiveCursor(), n - 1U)] : 0U;
-    const MailMessage* cur = (n > 0U) ? st->model.FindMessage(curId) : nullptr;
-    if (ev.key == ShellKey::Char)
+    const std::uint32_t id = n ? ids[std::min(shell.ActiveCursor(), n - 1U)] : 0U;
+    const MailMessage* cur = n ? st->model.FindMessage(id) : nullptr;
+    const auto k = ev.key;
+    if (st->optionsOpen)
     {
-        HandleMailChar(shell, *st, ev.ascii, cur, curId);
+        return (k == ShellKey::Back || k == ShellKey::Menu)
+                   ? static_cast<void>(st->optionsOpen = false)
+                   : (k == ShellKey::Enter
+                          ? ExecOpt(shell, *st, cur, id, nowMs)
+                          : ((k == ShellKey::Up || k == ShellKey::Down)
+                                 ? static_cast<void>(
+                                       st->optionsCursor =
+                                           (st->optionsCursor + (k == ShellKey::Up ? 6U : 1U)) % 7U)
+                                 : static_cast<void>(0)));
+    }
+    if (k == ShellKey::Back)
+    {
+        return st->composeOpen ? static_cast<void>(st->composeOpen = false)
+                               : (shell.ActiveDetailOpen() ? shell.SetActiveDetailOpen(false)
+                                                           : shell.ReturnHome());
+    }
+    if (k == ShellKey::Menu || (!st->composeOpen && k == ShellKey::Char && (ev.ascii | 32) == 'o'))
+    {
+        st->optionsOpen = true;
+        st->optionsCursor = 0U;
+    }
+    else if (st->composeOpen)
+    {
+        HandleCompose(shell, *st, ev, nowMs);
+    }
+    else if (k == ShellKey::Char)
+    {
+        const char lc = static_cast<char>(ev.ascii | 32);
+        lc == 'c' ? StartCompose(*st, nullptr, false)
+                  : (lc == 'r' && cur
+                         ? StartCompose(*st, cur, false)
+                         : (ev.ascii == '*' && cur ? static_cast<void>(st->model.ToggleStar(id))
+                                                   : static_cast<void>(0)));
     }
     else if (!shell.ActiveDetailOpen())
     {
-        if (ev.key == ShellKey::Left || ev.key == ShellKey::Right || ev.key == ShellKey::Tab)
-        {
-            st->folderIdx = static_cast<std::uint8_t>(
-                (st->folderIdx + ((ev.key == ShellKey::Left) ? 3U : 1U)) % 4U);
-            shell.SetActiveCursor(0U);
-        }
-        else if (ev.key == ShellKey::Enter && cur != nullptr)
-        {
-            (void)st->model.SetRead(curId, true);
-            shell.SetActiveDetailOpen(true);
-        }
-        else
-        {
-            StepCursor(shell, ev.key, n);
-        }
+        (k == ShellKey::Left || k == ShellKey::Right || k == ShellKey::Tab)
+            ? (st->folderIdx = static_cast<std::uint8_t>(
+                   (st->folderIdx + (k == ShellKey::Left ? 3U : 1U)) % 4U),
+               shell.SetActiveCursor(0U))
+            : ((k == ShellKey::Enter && cur) ? (static_cast<void>(st->model.SetRead(id, true)),
+                                                shell.SetActiveDetailOpen(true))
+                                             : StepCursor(shell, k, n));
     }
 }
 
 void BuildMailNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
-    const auto* st = shell.ActiveStateAs<MailViewState>();
-    if (st == nullptr)
+    if (const auto* st = shell.ActiveStateAs<MailViewState>(); st)
     {
-        return;
-    }
-    if (st->composeOpen)
-    {
-        BuildComposeNodes(*st, b, body);
-        return;
-    }
-    std::array<std::uint32_t, MailInboxModel::kMaxMessages> ids{};
-    const std::size_t n = CollectMailIds(*st, ids);
-    const std::size_t curIdx = (n > 0U) ? std::min(shell.ActiveCursor(), n - 1U) : 0U;
-    if (shell.ActiveDetailOpen() && n > 0U)
-    {
-        if (const MailMessage* m = st->model.FindMessage(ids[curIdx]); m != nullptr)
+        if (st->composeOpen)
         {
-            AddDetailPaper(b, body, m->subject.view(), {}, m->snippet.view());
-            const NodeId meta = b.AddNode(body, UiNodeKind::Paper, 72, UiSizeMode::Fixed);
-            const std::string_view stTxt = m->IsStarred() ? (m->IsRead() ? "Read *" : "Unread *")
-                                                          : (m->IsRead() ? "Read" : "Unread");
-            AddInfoRow(b, meta, "From", m->sender.view(), false, true);
-            AddInfoRow(b, meta, "Folder", kFolderNames[static_cast<std::size_t>(m->folder) & 3U],
-                       false, true);
-            AddInfoRow(b, meta, "Status", stTxt, false, true);
-            AddActionStrip(b, body, {"r:Reply", "*:Star", "a:Arch", "c:New"});
-            return;
+            const NodeId p = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
+            AddFormRow(b, p, "To:", st->Field(0U), "recipient@example.org", st->composeField == 0U,
+                       58, true, 26);
+            AddFormRow(b, p, "Cc:", st->Field(1U), "", st->composeField == 1U, 58, true, 26);
+            AddFormRow(b, p, "Subject:", st->Field(2U), "Subject", st->composeField == 2U, 58, true,
+                       26);
+            AddSymbianInput(b, p, st->Field(3U), "Write email...", st->composeField == 3U);
         }
-    }
-    AddTabStrip(b, body, {"Inbox", "Star", "Outbox", "Sent"}, st->folderIdx, true);
-    const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
-    b.SetTexts(b.AddNode(paper, UiNodeKind::MailFilterBar, 24, UiSizeMode::Fixed),
-               st->unreadOnly ? "Unread" : "All", "Date");
-    b.SetTexts(b.AddNode(paper, UiNodeKind::MailGroupHeader, 20, UiSizeMode::Fixed),
-               shell.IsRussian() ? "Сегодня · 27.11.2009" : "Today · 27/11/2009");
-    if (n == 0U)
-    {
-        AddLabel(b, paper, 32, shell.IsRussian() ? "Нет писем" : "No messages",
-                 E72FontFace::Title16, kFlagDarkBg, 0U, E72TextAlign::Center);
-        return;
-    }
-    const std::size_t first = (curIdx >= 3U) ? (curIdx - 2U) : 0U;
-    for (std::size_t i = first; i < std::min(n, first + 3U); ++i)
-    {
-        const MailMessage* m = st->model.FindMessage(ids[i]);
-        const NodeId r = b.AddNode(paper, UiNodeKind::MailItemRow, 42, UiSizeMode::Fixed);
-        if (m == nullptr || r == kInvalidNode)
+        else
         {
-            continue;
+            std::array<std::uint32_t, MailInboxModel::kMaxMessages> ids{};
+            const std::size_t n = CollectMailIds(*st, ids);
+            const std::size_t curIdx = n ? std::min(shell.ActiveCursor(), n - 1U) : 0U;
+            const MailMessage* m =
+                (shell.ActiveDetailOpen() && n) ? st->model.FindMessage(ids[curIdx]) : nullptr;
+            m ? BuildReaderNodes(*m, b, body)
+              : BuildInboxNodes(shell, *st, b, body, {ids.data(), n}, curIdx);
         }
-        b.Tree().Node(r).flags |= (i == curIdx) ? kFlagSelected : kFlagNone;
-        std::array<char, 68U> subjBuf{};
-        foundation::BufferWriter sw{subjBuf};
-        sw.write(m->IsStarred() ? "* " : "").write(m->subject.view());
-        const std::string_view badge =
-            m->IsStarred() ? (m->IsRead() ? "STAR" : "*NEW") : (m->IsRead() ? "READ" : "NEW");
-        b.SetTexts(r, m->sender.view(), badge, sw.view());
-    }
-    if (const NodeId sb =
-            (n > 3U) ? b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 90, 6, 126) : kInvalidNode;
-        sb != kInvalidNode)
-    {
-        b.Tree().Node(sb).i0 = 3;
-        b.Tree().Node(sb).i1 = static_cast<std::int32_t>(n);
-        b.Tree().Node(sb).i2 = static_cast<std::int32_t>(first);
+        if (st->optionsOpen)
+        {
+            AddPopupOverlay(b, body, kMailOpts, st->optionsCursor, 4, 164);
+        }
     }
 }
 
