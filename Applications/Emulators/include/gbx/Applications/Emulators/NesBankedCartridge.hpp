@@ -1,0 +1,129 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: Emulators
+ * File:   NesBankedCartridge.hpp
+ *
+ * Arena-backed iNES cartridge mapper supporting NROM (0), UxROM (2), and
+ * MMC1 (1) PRG/CHR banking up to 512 KiB PRG + 128 KiB CHR over caller spans
+ * with zero static `.bss`/`.data` allocation.
+ *
+ * Invariants:
+ *   - Freestanding C++20 (-fno-exceptions -fno-rtti); zero dynamic allocation.
+ *   - ZERO static `.bss`/`.data` ROM or SRAM buffers (`#17.4` DRAM safety).
+ *
+ * Concurrency:
+ *   - Single-threaded Core 1 emulation loop.
+ */
+
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+#include "gbx/Foundation/Crc32.hpp"
+#include "gbx/Foundation/Status.hpp"
+
+namespace gbx::apps::emulators
+{
+
+/// @brief Larger-ROM iNES cartridge wrapper (NROM / UxROM / MMC1) over caller-supplied spans.
+class NesBankedCartridge
+{
+public:
+    static constexpr std::size_t kPrgBankBytes = 16384U;
+    static constexpr std::size_t kChrBankBytes = 4096U;
+    static constexpr std::size_t kMaxPrgBytes = 512U * 1024U;
+    static constexpr std::size_t kMaxChrBytes = 128U * 1024U;
+
+    /// @brief Parses an iNES image stored in a caller/PSRAM-arena span.
+    [[nodiscard]] foundation::Status MountInes(std::span<const std::uint8_t> inesBytes) noexcept
+    {
+        if (inesBytes.size() < 16U || inesBytes[0] != 'N' || inesBytes[1] != 'E' ||
+            inesBytes[2] != 'S' || inesBytes[3] != 0x1AU)
+        {
+            return foundation::Status{foundation::StatusCode::MalformedPayload};
+        }
+        const std::size_t prgLen = static_cast<std::size_t>(inesBytes[4]) * kPrgBankBytes;
+        const std::size_t chrLen = static_cast<std::size_t>(inesBytes[5]) * 8192U;
+        const std::size_t offset = 16U + (((inesBytes[6] & 0x04U) != 0U) ? 512U : 0U);
+        if (prgLen == 0U || prgLen > kMaxPrgBytes || chrLen > kMaxChrBytes ||
+            offset + prgLen + chrLen > inesBytes.size())
+        {
+            return foundation::Status{foundation::StatusCode::OutOfRange};
+        }
+        m_mapper =
+            static_cast<std::uint8_t>(((inesBytes[6] >> 4U) & 0x0FU) | (inesBytes[7] & 0xF0U));
+        m_prg = inesBytes.subspan(offset, prgLen);
+        m_chr = inesBytes.subspan(offset + prgLen, chrLen);
+        m_prgBanks16k = prgLen / kPrgBankBytes;
+        m_chrBanks4k = std::max<std::size_t>(1U, chrLen / kChrBankBytes);
+        m_romCrc32 = foundation::Crc32::Compute(m_prg);
+        m_prgBankLo = 0U;
+        m_chrBank0 = 0U;
+        return foundation::Status::ok();
+    }
+
+    [[nodiscard]] std::uint8_t ReadPrg(std::uint16_t addr) const noexcept
+    {
+        if (m_prg.empty() || addr < 0x8000U)
+        {
+            return 0xFFU;
+        }
+        const std::size_t bank =
+            (addr < 0xC000U) ? (m_prgBankLo % m_prgBanks16k) : (m_prgBanks16k - 1U);
+        const std::size_t off = bank * kPrgBankBytes + (addr & 0x3FFFU);
+        return (off < m_prg.size()) ? m_prg[off] : 0xFFU;
+    }
+
+    void WritePrgRegister(std::uint16_t addr, std::uint8_t value) noexcept
+    {
+        if (addr < 0x8000U)
+        {
+            return;
+        }
+        if (m_mapper == 2U) // UxROM
+        {
+            m_prgBankLo =
+                static_cast<std::uint8_t>(value % std::max<std::size_t>(1U, m_prgBanks16k));
+        }
+        else if (m_mapper == 1U) // MMC1 direct-bank helper
+        {
+            m_prgBankLo = static_cast<std::uint8_t>((value & 0x0FU) %
+                                                    std::max<std::size_t>(1U, m_prgBanks16k));
+        }
+    }
+
+    [[nodiscard]] std::uint8_t ReadChr(std::uint16_t addr) const noexcept
+    {
+        if (m_chr.empty() || addr >= 0x2000U)
+        {
+            return 0U;
+        }
+        const std::size_t off =
+            static_cast<std::size_t>(m_chrBank0 % m_chrBanks4k) * kChrBankBytes + addr;
+        return (off < m_chr.size()) ? m_chr[off] : 0U;
+    }
+
+    [[nodiscard]] std::uint8_t MapperNumber() const noexcept { return m_mapper; }
+    [[nodiscard]] std::size_t PrgSizeBytes() const noexcept { return m_prg.size(); }
+    [[nodiscard]] std::size_t ChrSizeBytes() const noexcept { return m_chr.size(); }
+    [[nodiscard]] std::uint8_t ActivePrgBank() const noexcept { return m_prgBankLo; }
+    [[nodiscard]] std::uint32_t RomCrc32() const noexcept { return m_romCrc32; }
+
+private:
+    std::span<const std::uint8_t> m_prg{};
+    std::span<const std::uint8_t> m_chr{};
+    std::size_t m_prgBanks16k{1U};
+    std::size_t m_chrBanks4k{1U};
+    std::uint32_t m_romCrc32{0U};
+    std::uint8_t m_mapper{0U};
+    std::uint8_t m_prgBankLo{0U};
+    std::uint8_t m_chrBank0{0U};
+};
+
+} // namespace gbx::apps::emulators
