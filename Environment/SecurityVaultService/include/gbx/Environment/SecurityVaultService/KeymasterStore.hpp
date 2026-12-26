@@ -46,6 +46,23 @@ enum class KeymasterMode : std::uint8_t
 
 using WipeCallback = void (*)(void* userContext, KeyDomain domain, bool isPanic) noexcept;
 
+/// @brief Hardware-abstracted device-binding HMAC callback (e.g. ESP32-S3 eFuse HMAC_UP slot).
+using DeviceHmacBindFn = foundation::Status (*)(void* userContext,
+                                                std::span<const std::uint8_t> message,
+                                                std::span<std::uint8_t, 32U> outDigest) noexcept;
+
+/// @brief Optional storage backend hooks for persisting Keymaster checkpoints and panic scrubbing.
+struct KeymasterStorageHooks
+{
+    void* userContext{nullptr};
+    foundation::Status (*writeFile)(void* ctx, std::string_view path,
+                                    std::span<const std::uint8_t> data) noexcept {nullptr};
+    foundation::Expected<std::size_t> (*readFile)(void* ctx, std::string_view path,
+                                                  std::span<std::uint8_t> dst) noexcept {nullptr};
+    foundation::Status (*scrubFile)(void* ctx, std::string_view path) noexcept {nullptr};
+    foundation::Status (*purgeDir)(void* ctx, std::string_view dirPath) noexcept {nullptr};
+};
+
 struct KeymasterConfig
 {
     std::uint32_t pbkdf2Iterations{1000U};
@@ -93,6 +110,10 @@ public:
         16U + kPinSlotCount * (kSaltBytes + kVerifierBytes);
     static constexpr std::size_t kMaxCheckpointBytes =
         foundation::CheckpointHeader::kEncodedBytes + kCheckpointPayloadBytes;
+    static constexpr std::string_view kDefaultPersistPath = "/flash/sys/keymaster.bin";
+    static constexpr std::string_view kFlashVerifiersPath = "/flash/config/vault_verifiers.bin";
+    static constexpr std::string_view kSdVaultPath = "/sd/sys/vault.enc";
+    static constexpr std::string_view kSdCacheDir = "/sd/sys/cache";
 
     explicit KeymasterStore(const KeymasterConfig& config = {}) noexcept;
     ~KeymasterStore() noexcept { ZeroizeAllMaterial(); }
@@ -174,6 +195,29 @@ public:
 
     [[nodiscard]] foundation::Status
     LoadVerifierCheckpoint(std::span<const std::uint8_t> envelopeBytes) noexcept;
+
+    /// @brief Binds an eFuse-backed hardware HMAC callback used to pepper PINs before KDF.
+    void BindHardwareHmac(DeviceHmacBindFn callback, void* userContext) noexcept;
+
+    /// @brief Returns true when an external hardware HMAC device-binding callback is attached.
+    [[nodiscard]] bool HasHardwareHmacBinding() const noexcept { return m_hwHmacFn != nullptr; }
+
+    /// @brief Installs custom VFS/storage hooks for persistence and panic wipe (defaults to VFS).
+    void SetStorageHooks(const KeymasterStorageHooks& hooks) noexcept { m_storageHooks = hooks; }
+
+    /// @brief Persists the sealed Keymaster verifier checkpoint to `/flash/sys/keymaster.bin`.
+    [[nodiscard]] foundation::Status
+    PersistToFlash(std::string_view path = kDefaultPersistPath) const noexcept;
+
+    /// @brief Loads and verifies the Keymaster verifier checkpoint from `/flash/sys/keymaster.bin`.
+    [[nodiscard]] foundation::Status
+    LoadFromFlash(std::string_view path = kDefaultPersistPath) noexcept;
+
+    /// @brief Scrubs Flash secrets, `/sd/sys/vault.enc`, and `/sd/sys/cache/` on panic wipe.
+    [[nodiscard]] foundation::Status ExecutePanicStorageWipe() noexcept;
+
+    /// @brief Returns true if the last `EmergencyPanicWipe()` attempted persistent storage scrub.
+    [[nodiscard]] bool PanicStorageWipeExecuted() const noexcept { return m_panicWipeDone; }
 
     [[nodiscard]] KeymasterMode Mode() const noexcept { return m_mode; }
     [[nodiscard]] std::uint32_t FailedAttempts() const noexcept { return m_failedAttempts; }
@@ -276,6 +320,11 @@ private:
         }
     }
 
+    [[nodiscard]] foundation::Status
+    ComputePinKeyInput(std::span<const std::uint8_t> salt, std::string_view rawPin,
+                       std::span<std::uint8_t, kKeyBytes> outKeyInput,
+                       bool& outUsedHwBinding) const noexcept;
+
     KeymasterConfig m_config{};
     KeymasterMode m_mode{KeymasterMode::Unprovisioned};
     std::array<PinVerifier, kPinSlotCount> m_pins{};
@@ -286,6 +335,10 @@ private:
     std::uint32_t m_nextGeneration{1U};
     std::uint32_t m_failedAttempts{0U};
     std::uint64_t m_cooldownUntilMs{0ULL};
+    DeviceHmacBindFn m_hwHmacFn{nullptr};
+    void* m_hwHmacCtx{nullptr};
+    KeymasterStorageHooks m_storageHooks{};
+    bool m_panicWipeDone{false};
 };
 
 } // namespace gbx::environment::security_vault_service

@@ -126,6 +126,9 @@ add_library(GbxBootloader STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootCrypto.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootSha256.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootDecisionEngine.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/OtaUpdateManager.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/UsbMscBotProtocol.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/RecoverySdFatReader.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/FastbootProtocol.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/FastbootVars.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/FastbootCommands.cpp"
@@ -162,6 +165,7 @@ target_link_libraries(GbxHardwareControllers PUBLIC GbxHardwareAbstract)
 
 add_library(GbxHardwareRealizations STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3CryptoAccel.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3HmacEfuse.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Sx1262Driver.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Sx1262Power.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiAdapter.cpp"
@@ -417,6 +421,7 @@ target_link_libraries(GbxApiPower INTERFACE GbxFoundation GbxCoroutines GbxApiSy
 
 add_library(GbxApiSecurity STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/CryptoBackendHook.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/Sha1Engine.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/Sha256Engine.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/HmacEngine.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/Aes256Cipher.cpp"
@@ -574,6 +579,7 @@ add_library(GbxEnvironment STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/BurstSyncFsm.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/SyncSessionClient.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/SecurityVaultService/src/KeymasterStore.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/SecurityVaultService/src/KeymasterPersistence.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/NetworkManager/src/WifiBurstFsm.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/MeshRadioService/src/VirtualLoraPipe.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/MeshRadioService/src/MeshStackPersister.cpp"
@@ -664,6 +670,10 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/RssReader/src/RssFeedStore.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/SecurityVault/src/TotpVaultCodec.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/SecurityVault/src/TotpVaultModel.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/SecurityVault/src/TotpSha512.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/SecurityVault/src/TotpVaultPersistence.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/SecurityVault/src/KdbxXml.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/SecurityVault/src/KdbxCodec.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Shell/src/ShellCheckpoint.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Shell/src/ShellCommandRunner.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/TelegramCommunicator/src/TelegramChatCodec.cpp"
@@ -926,6 +936,23 @@ if(GEARBOX_TARGET STREQUAL "host")
   target_link_libraries(TestStage2XtensaDualCore PRIVATE GbxKernelCore)
   add_test(NAME TestStage2XtensaDualCore COMMAND TestStage2XtensaDualCore)
 
+  add_executable(TestStage6SecurityOta
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestStage6SecurityOta.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/ImageChainloader.cpp"
+  )
+  target_include_directories(TestStage6SecurityOta PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/include"
+  )
+  target_link_libraries(TestStage6SecurityOta PRIVATE
+    GbxHardwareRealizations
+    GbxApiSecurity
+    GbxEnvironment
+    GbxApplications
+    GbxBootloader
+    GbxHostSystemRuntime
+  )
+  add_test(NAME TestStage6SecurityOta COMMAND TestStage6SecurityOta)
+
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_FOUND)
     add_test(NAME TestCompanionBridgeE2E
@@ -953,6 +980,8 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/TouchGt911.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/EfuseSecurity.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/ImageChainloader.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/RecoverySdSpi.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/UsbMscBotDevice.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/UsbFastbootDevice.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/UsbFastbootDescriptors.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/UsbFastbootTransfers.cpp"

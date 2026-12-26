@@ -59,10 +59,19 @@ Status KeymasterStore::ProvisionPins(std::string_view primaryPin, std::string_vi
     for (std::size_t i = 0U; i < kPinSlotCount; ++i)
     {
         auto st = entropy.Generate(staged[i].salt);
+        std::array<std::uint8_t, kKeyBytes> boundKey{};
+        ScopedMemoryZeroizer boundGuard{std::span<std::uint8_t>{boundKey}};
+        bool usedHw = false;
         if (st.is_ok())
         {
-            st = HmacEngine::Pbkdf2Derive(TextBytes(raw[i]), staged[i].salt,
-                                          m_config.pbkdf2Iterations, staged[i].hash);
+            st = ComputePinKeyInput(staged[i].salt, raw[i], boundKey, usedHw);
+        }
+        if (st.is_ok())
+        {
+            const auto pwSpan =
+                usedHw ? std::span<const std::uint8_t>{boundKey} : TextBytes(raw[i]);
+            st = HmacEngine::Pbkdf2Derive(pwSpan, staged[i].salt, m_config.pbkdf2Iterations,
+                                          staged[i].hash);
         }
         if (!st.is_ok())
         {
@@ -75,6 +84,7 @@ Status KeymasterStore::ProvisionPins(std::string_view primaryPin, std::string_vi
     secure_zero_memory(staged.data(), sizeof(staged));
     m_failedAttempts = 0U;
     m_cooldownUntilMs = 0ULL;
+    m_panicWipeDone = false;
     m_mode = KeymasterMode::Locked;
     return Status::ok();
 }
@@ -95,8 +105,17 @@ Expected<PinOutcome> KeymasterStore::SubmitPin(std::string_view pin, std::uint64
     // Always evaluate all 3 verifiers without early exit.
     for (std::size_t i = 0U; i < kPinSlotCount; ++i)
     {
-        if (const auto st = HmacEngine::Pbkdf2Derive(TextBytes(pin), m_pins[i].salt,
-                                                     m_config.pbkdf2Iterations, cand);
+        std::array<std::uint8_t, kKeyBytes> boundKey{};
+        ScopedMemoryZeroizer boundGuard{std::span<std::uint8_t>{boundKey}};
+        bool usedHw = false;
+        if (const auto bst = ComputePinKeyInput(m_pins[i].salt, pin, boundKey, usedHw);
+            !bst.is_ok())
+        {
+            return bst;
+        }
+        const auto pwSpan = usedHw ? std::span<const std::uint8_t>{boundKey} : TextBytes(pin);
+        if (const auto st =
+                HmacEngine::Pbkdf2Derive(pwSpan, m_pins[i].salt, m_config.pbkdf2Iterations, cand);
             !st.is_ok())
         {
             return st;
@@ -165,6 +184,7 @@ void KeymasterStore::EmergencyPanicWipe() noexcept
 {
     ZeroizeAllMaterial();
     m_mode = KeymasterMode::PanicWiped;
+    (void)ExecutePanicStorageWipe();
     NotifyWipeCallbacks(true);
 }
 
