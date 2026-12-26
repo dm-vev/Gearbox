@@ -2,10 +2,12 @@
 
 #include <cstring>
 
+#include "gbx/Bootloader/BootEd25519.hpp"
 #include "gbx/Bootloader/BootPartitionTable.hpp"
 #include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"
 #include "gbx/Bootloader/Esp32S3/Registers.hpp"
 #include "gbx/Bootloader/Esp32S3/RomApi.hpp"
+#include "gbx/Bootloader/OtaUpdateManager.hpp"
 #include "gbx/Foundation/ByteOrder.hpp"
 
 namespace gbx::bootloader::esp32s3
@@ -215,6 +217,31 @@ Status ImageChainloader::Validate(u32 partitionOffset, u32 partitionSize,
     return Status::ok();
 }
 
+Status ImageChainloader::ValidateLockdownSignature(u32 partitionOffset, u32 partitionSize,
+                                                   u32 payloadBytes,
+                                                   const BootControlBlock& bcb) noexcept
+{
+    if (bcb.lock_state != BootloaderLockState::ProductionLockdown)
+    {
+        return Status::ok();
+    }
+    if (payloadBytes > partitionSize ||
+        (partitionSize - payloadBytes) < static_cast<u32>(kBootSignatureEnvelopeBytes))
+    {
+        return StatusCode::SignatureVerificationFailed;
+    }
+
+    usize verifiedPayloadLen = 0U;
+    Sha256Digest sha{};
+    const u32 totalWithTrailer = payloadBytes + static_cast<u32>(kBootSignatureEnvelopeBytes);
+    const Ed25519VerifyFn activeVerifier =
+        (m_verifier != nullptr) ? m_verifier : &BootEd25519Verify;
+    const SignatureCheckResult res = OtaUpdateManager::VerifyFlashedTrailer(
+        m_flash, partitionOffset, totalWithTrailer, bcb, activeVerifier, verifiedPayloadLen, sha);
+    return (res == SignatureCheckResult::Verified) ? Status::ok()
+                                                   : StatusCode::SignatureVerificationFailed;
+}
+
 Status ImageChainloader::Chainload(u32 partitionOffset, u32 partitionSize) noexcept
 {
     ChainloadValidation info{};
@@ -222,6 +249,17 @@ Status ImageChainloader::Chainload(u32 partitionOffset, u32 partitionSize) noexc
     if (!st.is_ok())
     {
         return st;
+    }
+
+    BootMetadataStore store(m_flash);
+    BootControlBlock bcb{};
+    if (store.LoadControlBlock(bcb) && bcb.lock_state == BootloaderLockState::ProductionLockdown)
+    {
+        st = ValidateLockdownSignature(partitionOffset, partitionSize, info.totalImageBytes, bcb);
+        if (!st.is_ok())
+        {
+            return st;
+        }
     }
 #if defined(__XTENSA__)
     Cache_Disable_ICache();

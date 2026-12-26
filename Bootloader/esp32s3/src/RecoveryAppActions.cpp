@@ -1,5 +1,10 @@
 #include "RecoveryAppInternal.hpp"
+#include "gbx/Bootloader/BootEd25519.hpp"
+#include "gbx/Bootloader/Esp32S3/RecoverySdSpi.hpp"
+#include "gbx/Bootloader/Esp32S3/UsbMscBotDevice.hpp"
 #include "gbx/Bootloader/LockdownPolicy.hpp"
+#include "gbx/Bootloader/OtaUpdateManager.hpp"
+#include "gbx/Bootloader/RecoverySdFatReader.hpp"
 
 namespace gbx::bootloader::esp32s3
 {
@@ -34,10 +39,10 @@ void RecoveryApp::HandleAction(const RecoveryActionRequest& action) noexcept
         HandleSlotAction(action);
         break;
     case RecoveryActionKind::InstallSdUpdate:
-        m_hw.LogLine("[Recovery] InstallSdUpdate not supported yet");
+        ExecuteSdUpdate();
         break;
     case RecoveryActionKind::RescueMassStorage:
-        m_hw.LogLine("[Recovery] RescueMassStorage not supported yet");
+        ExecuteRescueMassStorage();
         break;
     case RecoveryActionKind::None:
         break;
@@ -207,6 +212,123 @@ void RecoveryApp::RebootWithMode(BootRequestMode mode) noexcept
         m_hw.LogLine("[Recovery] Warning: failed to persist reboot request mode");
     }
     m_hw.Reboot();
+}
+
+namespace
+{
+struct SdStreamCtx
+{
+    RecoverySdFatReader* reader{nullptr};
+    RecoverySdFatReader::FileHandle* file{nullptr};
+};
+
+usize ReadSdOtaStream(void* ctx, u8* dst, usize maxBytes) noexcept
+{
+    auto* stream = static_cast<SdStreamCtx*>(ctx);
+    return (stream != nullptr && stream->reader != nullptr && stream->file != nullptr)
+               ? stream->reader->ReadFile(*stream->file, dst, maxBytes)
+               : 0U;
+}
+
+void FeedRecoveryWdt(void* ctx) noexcept
+{
+    if (ctx != nullptr)
+    {
+        static_cast<HardwareBringup*>(ctx)->FeedWatchdog();
+    }
+}
+} // namespace
+
+void RecoveryApp::ExecuteSdUpdate() noexcept
+{
+    RecoverySdSpi sd{};
+    m_renderState.sdUpdate = {};
+    if (!sd.Init().is_ok())
+    {
+        m_hw.LogLine("[Recovery] SD mount failed: card missing");
+        m_menu.MarkDirty();
+        return;
+    }
+
+    // Reuse idle Fastboot staging buffer (zero extra DRAM .bss in Recovery!).
+    std::span<u8, kMscSectorBytes> fatBuf{g_fastbootStaging, kMscSectorBytes};
+    std::span<u8, OtaUpdateManager::kChunkBytes> otaBuf{g_fastbootStaging + kMscSectorBytes,
+                                                        OtaUpdateManager::kChunkBytes};
+    RecoverySdFatReader fat{sd, fatBuf};
+    RecoverySdFatReader::FileHandle file{};
+    if (!fat.Mount().is_ok() || !fat.OpenFile("/sd/update/gearbox_ota.bin", file).is_ok())
+    {
+        m_hw.LogLine("[Recovery] /sd/update/gearbox_ota.bin not found");
+        m_menu.MarkDirty();
+        return;
+    }
+
+    m_renderState.sdUpdate.sd_mounted = true;
+    m_renderState.sdUpdate.package_present = true;
+    m_renderState.sdUpdate.package_size_bytes = file.fileSizeBytes;
+    const u32 activeIdx = (m_renderState.ota.active_slot == BootSlotId::SlotB) ? 1U : 0U;
+    const u32 minVer = (m_renderState.security.efuse_anti_rollback_version >
+                        m_renderState.ota.slots[activeIdx].image_version_code)
+                           ? m_renderState.security.efuse_anti_rollback_version
+                           : m_renderState.ota.slots[activeIdx].image_version_code;
+    const bool requireSig =
+        (m_renderState.bcb.lock_state == BootloaderLockState::ProductionLockdown) ||
+        (m_renderState.bcb.owner_key_present != 0U);
+
+    OtaUpdateManager ota{m_flash, otaBuf, OtaUpdateHooks{&m_hw, &FeedRecoveryWdt, nullptr}};
+    SdStreamCtx streamCtx{&fat, &file};
+    OtaCommitResult result{};
+    const Status st =
+        ota.ApplyFromStream(&ReadSdOtaStream, &streamCtx, minVer + 1U, file.fileSizeBytes, minVer,
+                            m_renderState.bcb, &BootEd25519Verify, requireSig, result);
+    if (st.is_ok())
+    {
+        m_renderState.sdUpdate.sha256_match = true;
+        m_renderState.sdUpdate.signature_verified = requireSig;
+        m_renderState.otaValid = m_store.LoadOta(m_renderState.ota);
+        m_hw.LogLine("[Recovery] SD OTA staged (PendingVerify, attempts=3)");
+    }
+    else
+    {
+        m_hw.LogLine("[Recovery] SD OTA rejected (digest/signature/flash error)");
+    }
+    m_menu.MarkDirty();
+}
+
+void RecoveryApp::ExecuteRescueMassStorage() noexcept
+{
+    RecoverySdSpi sd{};
+    if (!sd.Init().is_ok())
+    {
+        m_hw.LogLine("[Recovery] Rescue MSC failed: SD card not ready");
+        m_menu.MarkDirty();
+        return;
+    }
+
+    std::span<u8, kMscSectorBytes> mscBuf{g_fastbootStaging, kMscSectorBytes};
+    UsbMscBotDevice msc{sd, mscBuf};
+    if (!msc.Start())
+    {
+        m_hw.LogLine("[Recovery] Rescue MSC USB DWC2 start failed");
+        m_menu.MarkDirty();
+        return;
+    }
+
+    m_hw.LogLine("[Recovery] Rescue USB Mass Storage active (press Back to exit)");
+    for (;;)
+    {
+        m_hw.FeedWatchdog();
+        msc.Poll();
+        const BootInputEvent ev = m_input.Poll();
+        if (ev.pressed && (ev.key == BootInputKey::Back || ev.key == BootInputKey::Click))
+        {
+            break;
+        }
+        m_hw.DelayUs(50U);
+    }
+    msc.Stop();
+    m_hw.LogLine("[Recovery] Rescue USB Mass Storage stopped");
+    m_menu.MarkDirty();
 }
 
 } // namespace gbx::bootloader::esp32s3

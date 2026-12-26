@@ -1,5 +1,7 @@
 #pragma once
 
+#include "gbx/Bootloader/BootControlBlock.hpp"
+#include "gbx/Bootloader/BootCrypto.hpp"
 #include "gbx/Bootloader/BootPlatform.hpp"
 #include "gbx/Bootloader/BootTypes.hpp"
 #include "gbx/Foundation/Status.hpp"
@@ -31,17 +33,26 @@ struct ChainloadValidation
 class ImageChainloader
 {
 public:
-    explicit ImageChainloader(IBootFlashStorage& flash) noexcept
+    explicit ImageChainloader(IBootFlashStorage& flash, Ed25519VerifyFn verifier = nullptr) noexcept
         : m_flash(flash)
+        , m_verifier(verifier)
     {
     }
 
-    // Validates the ESP32-S3 image header, segment ranges, and XOR checksum.
+    /// @brief Injects the Ed25519 signature verifier used when `ProductionLockdown` is active.
+    void SetEd25519Verifier(Ed25519VerifyFn verifier) noexcept { m_verifier = verifier; }
+
+    /// @brief Validates the ESP32-S3 image header, segment ranges, and XOR checksum.
     [[nodiscard]] foundation::Status Validate(u32 partitionOffset, u32 partitionSize,
                                               ChainloadValidation& out) noexcept;
 
-    // Maps XIP IROM/DROM pages, copies safe IRAM/DRAM segments, enables caches,
-    // and jumps to the image entry point. Returns an error only if chainloading failed.
+    /// @brief Enforces trailer SHA-256 + Ed25519 verification when `bcb.lock_state` is locked.
+    [[nodiscard]] foundation::Status
+    ValidateLockdownSignature(u32 partitionOffset, u32 partitionSize, u32 payloadBytes,
+                              const BootControlBlock& bcb) noexcept;
+
+    /// @brief Maps XIP IROM/DROM pages, copies safe IRAM/DRAM segments, enables caches,
+    ///        and jumps to the image entry point. Returns an error if validation fails.
     [[nodiscard]] foundation::Status Chainload(u32 partitionOffset, u32 partitionSize) noexcept;
 
 private:
@@ -53,6 +64,7 @@ private:
     [[nodiscard]] static bool IsSafeRamSegment(u32 addr, u32 len) noexcept;
 
     IBootFlashStorage& m_flash;
+    Ed25519VerifyFn m_verifier{nullptr};
 };
 
 } // namespace gbx::bootloader::esp32s3
