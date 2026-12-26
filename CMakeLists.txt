@@ -873,6 +873,7 @@ if(GEARBOX_TARGET STREQUAL "host")
   add_executable(TestSocBringup
     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestSocBringup.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringup.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringupExtMem.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Applications/World1Entry/GbxAppStub.cpp"
   )
   target_include_directories(TestSocBringup PRIVATE
@@ -901,10 +902,13 @@ if(GEARBOX_TARGET STREQUAL "host")
     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestPowerAutonomy.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PowerControlEsp32S3.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/BatteryAdcEsp32S3.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/BatteryCalibrationEsp32S3.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PeripheralPowerEsp32S3.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789Control.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789Dma.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/InputTDeck.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/InputTDeckEdgeI2c.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/TouchGt911.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/HardwareBringup.cpp"
   )
@@ -926,6 +930,27 @@ if(GEARBOX_TARGET STREQUAL "host")
   target_link_libraries(TestStage2XtensaDualCore PRIVATE GbxKernelCore)
   add_test(NAME TestStage2XtensaDualCore COMMAND TestStage2XtensaDualCore)
 
+  add_executable(TestStage0HardwareBringup
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestStage0HardwareBringup.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringup.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringupExtMem.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PowerControlEsp32S3.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/BatteryAdcEsp32S3.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/BatteryCalibrationEsp32S3.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789Control.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789Dma.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/InputTDeck.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/InputTDeckEdgeI2c.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/TouchGt911.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/HardwareBringup.cpp"
+  )
+  target_include_directories(TestStage0HardwareBringup PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/include"
+  )
+  target_link_libraries(TestStage0HardwareBringup PRIVATE GbxBootloader GbxFoundation)
+  add_test(NAME TestStage0HardwareBringup COMMAND TestStage0HardwareBringup)
+
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_FOUND)
     add_test(NAME TestCompanionBridgeE2E
@@ -944,12 +969,16 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/HardwareBringup.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PowerControlEsp32S3.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/BatteryAdcEsp32S3.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/BatteryCalibrationEsp32S3.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PeripheralPowerEsp32S3.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringup.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringupExtMem.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/FlashStorage.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789Control.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789Dma.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/InputTDeck.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/InputTDeckEdgeI2c.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/TouchGt911.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/EfuseSecurity.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/ImageChainloader.cpp"

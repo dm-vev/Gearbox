@@ -65,7 +65,6 @@ u32 g_cpuFreqMhz = 0U;
 bool g_pllConfigured = false;
 bool g_core1Booted = false;
 SocBringup::Core1EntryFn g_core1Entry = nullptr;
-u32 g_hostMockPsramBytes = 0U;
 
 #if defined(__XTENSA__)
 [[nodiscard]] constexpr u8 ClampVoltageCode(u8 currentCode) noexcept
@@ -165,24 +164,6 @@ bool SocBringup::ConfigureCpuPll240Mhz() noexcept
     return true;
 }
 
-u32 SocBringup::ProbeExternalPsramBytes() noexcept
-{
-#if defined(__XTENSA__)
-    const u32 dcacheCtrl = regs::ReadReg(kExtmemDcacheCtrlReg);
-    const u32 dcacheCtrl1 = regs::ReadReg(regs::kExtmemDcacheCtrl1Reg);
-    const bool dcacheEnabled = (dcacheCtrl & kExtmemDcacheEnable) != 0U;
-    const bool core0BusActive = (dcacheCtrl1 & regs::kExtmemDcacheShutCore0Bus) == 0U;
-    if (dcacheEnabled && core0BusActive)
-    {
-        return kDefaultPsramBytes;
-    }
-
-    return 0U;
-#else
-    return g_hostMockPsramBytes;
-#endif
-}
-
 bool SocBringup::BootAppCpuCore1(Core1EntryFn entryPoint) noexcept
 {
     if (entryPoint == nullptr)
@@ -230,18 +211,13 @@ SocBringup::Core1EntryFn SocBringup::Core1Entry() noexcept
     return g_core1Entry;
 }
 
-void SocBringup::SetHostMockPsramBytes(u32 bytes) noexcept
-{
-    g_hostMockPsramBytes = bytes;
-}
-
 void SocBringup::ResetHostState() noexcept
 {
     g_cpuFreqMhz = 0U;
     g_pllConfigured = false;
     g_core1Booted = false;
     g_core1Entry = nullptr;
-    g_hostMockPsramBytes = 0U;
+    SetHostMockPsramBytes(0U);
 }
 
 } // namespace gbx::bootloader::esp32s3
