@@ -131,7 +131,7 @@ bool TestHomeThemesLocale() noexcept
 bool TestUniversalSearch() noexcept
 {
     ResetShell();
-    TypeText("shell", 2000ULL);
+    TypeText("rss", 2000ULL);
     if (!Expect(g_shell.ViewMode() == ShellViewMode::UniversalSearch, "Entered search mode"))
     {
         return false;
@@ -143,8 +143,57 @@ bool TestUniversalSearch() noexcept
     }
     PressKey(ShellKey::Enter, '\0', 2100ULL);
     const std::uint32_t crcApp = RenderCrc();
-    return Expect(g_shell.CurrentApp() == ActiveAppId::Shell, "Search launched Shell") &&
+    return Expect(g_shell.CurrentApp() == ActiveAppId::RssReader, "Search launched RSS Reader") &&
            Expect(crcApp != crcSearch, "Launching app changes frame CRC");
+}
+
+bool TestHomeHotkeysTasksMenu() noexcept
+{
+    ResetShell();
+    PressKey(ShellKey::Char, 'm', 3000ULL);
+    if (!Expect(g_shell.CurrentApp() == ActiveAppId::MeshCommunicator, "Hotkey M opens Mesh"))
+    {
+        return false;
+    }
+    PressKey(ShellKey::Back, '\0', 3050ULL);
+    PressKey(ShellKey::Char, 'k', 3100ULL);
+    if (!Expect(g_shell.CurrentApp() == ActiveAppId::SecurityVault, "Hotkey K opens Vault"))
+    {
+        return false;
+    }
+    PressKey(ShellKey::Back, '\0', 3150ULL);
+    PressKey(ShellKey::Back, '\0', 3200ULL);
+    if (!Expect(g_shell.ViewMode() == ShellViewMode::TaskSwitcher, "Back on Home opens Tasks"))
+    {
+        return false;
+    }
+    const std::uint32_t crcTasks = RenderCrc();
+    PressKey(ShellKey::Right, '\0', 3250ULL);
+    const std::uint32_t crcTasksMoved = RenderCrc();
+    if (!Expect(crcTasks != crcTasksMoved, "Task Switcher Right moves focus"))
+    {
+        return false;
+    }
+    PressKey(ShellKey::Enter, '\0', 3300ULL);
+    if (!Expect(g_shell.CurrentApp() == ActiveAppId::MeshCommunicator,
+                "Tasks Switcher Enter switches to recent Mesh"))
+    {
+        return false;
+    }
+    PressKey(ShellKey::Back, '\0', 3350ULL);
+    PressKey(ShellKey::Menu, '\0', 3400ULL);
+    const std::uint32_t crcMenu = RenderCrc();
+    PressKey(ShellKey::Down, '\0', 3410ULL);
+    PressKey(ShellKey::Down, '\0', 3420ULL);
+    PressKey(ShellKey::Enter, '\0', 3430ULL);
+    const std::uint32_t crcMore = RenderCrc();
+    if (!Expect(crcMore != crcMenu && crcMore != 0U, "More Apps modal rendered"))
+    {
+        return false;
+    }
+    PressKey(ShellKey::Enter, '\0', 3440ULL);
+    return Expect(g_shell.CurrentApp() == ActiveAppId::RssReader,
+                  "More Apps Enter launches RSS Reader");
 }
 
 bool TestShellFastboot() noexcept
@@ -371,9 +420,9 @@ int main()
 {
     static_cast<void>(
         std::fprintf(stdout, "sizeof(DesktopShell) = %zu bytes\n", sizeof(DesktopShell)));
-    if (!TestHomeThemesLocale() || !TestUniversalSearch() || !TestShellFastboot() ||
-        !TestProfilesFiles() || !TestGamesRoguelike() || !TestAllFourEmulators() ||
-        !TestChip8VaultSmoke() || !TestMeshLiveController())
+    if (!TestHomeThemesLocale() || !TestUniversalSearch() || !TestHomeHotkeysTasksMenu() ||
+        !TestShellFastboot() || !TestProfilesFiles() || !TestGamesRoguelike() ||
+        !TestAllFourEmulators() || !TestChip8VaultSmoke() || !TestMeshLiveController())
     {
         return 1;
     }

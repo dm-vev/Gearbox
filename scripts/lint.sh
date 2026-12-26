@@ -26,6 +26,7 @@ baseline = set(json.loads(baseline_path.read_text(encoding="utf-8")).keys()) if 
 excluded = {
     "Bootloader/include/gbx/Bootloader/RecoveryAssets.hpp",
     "Bootloader/include/gbx/Bootloader/BootPartitionTable.hpp",
+    "Api/Graphics/include/gbx/Api/Graphics/DeckUiFontsData.hpp",
 }
 dirs = ("Bootloader", "Libraries", "Hardware", "Devices", "Kernel", "Api", "Environment", "Applications", "Simulator", "SystemImage", "Tests")
 files = []

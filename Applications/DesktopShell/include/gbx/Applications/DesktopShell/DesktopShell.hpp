@@ -53,6 +53,14 @@ enum class ShellViewMode : std::uint8_t
     HomeGrid = 0U,
     UniversalSearch = 1U,
     ActiveApp = 2U,
+    TaskSwitcher = 3U,
+};
+
+enum class MenuModalKind : std::uint8_t
+{
+    None = 0U,
+    MainMenu = 1U,
+    MoreApps = 2U,
 };
 
 enum class ActiveAppId : std::uint8_t
@@ -150,6 +158,8 @@ public:
     }
 
     [[nodiscard]] ShellViewMode ViewMode() const noexcept { return m_viewMode; }
+    [[nodiscard]] MenuModalKind ActiveModal() const noexcept { return m_modalKind; }
+    [[nodiscard]] std::size_t HomeSelection() const noexcept { return m_homeCursor; }
     [[nodiscard]] ActiveAppId CurrentApp() const noexcept { return m_activeApp; }
     [[nodiscard]] api::user_interface::UiThemeMode ThemeMode() const noexcept
     {
@@ -233,10 +243,15 @@ public:
 
 private:
     void HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
+    void HandleModalInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
+    void HandleTaskInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
     void HandleSearchInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
     void RenderChrome(api::graphics::Rgb565Canvas& canvas) const noexcept;
     void RenderHomeGrid(api::graphics::Rgb565Canvas& canvas) const noexcept;
+    void RenderTaskSwitcher(api::graphics::Rgb565Canvas& canvas) const noexcept;
+    void RenderModalOverlay(api::graphics::Rgb565Canvas& canvas) const noexcept;
     void RenderUniversalSearch(api::graphics::Rgb565Canvas& canvas) const noexcept;
+    void RecordRecentApp(ActiveAppId appId) noexcept;
 
     launcher::LauncherModel m_launcher{};
     profiles::ProfileSwitcherModel m_profiles{};
@@ -244,11 +259,18 @@ private:
     api::user_interface::StatusBarState m_statusBar{};
     foundation::StaticString<kMaxSearchQueryBytes> m_searchQuery{};
     std::size_t m_searchCursor{0U};
+    std::size_t m_homeCursor{0U};
+    std::size_t m_taskCursor{0U};
+    std::size_t m_modalCursor{0U};
+    MenuModalKind m_modalKind{MenuModalKind::None};
+    std::array<ActiveAppId, 4U> m_recentApps{ActiveAppId::TelegramCommunicator,
+                                             ActiveAppId::OfflineMaps, ActiveAppId::PocketPim,
+                                             ActiveAppId::Shell};
     std::size_t m_activeCursor{0U};
     std::uint8_t m_activeSubTab{0U};
     std::uint8_t m_activeEmulatorCore{0U};
     bool m_activeDetailOpen{false};
-    std::uint8_t m_batteryPercent{88U};
+    std::uint8_t m_batteryPercent{82U};
     bool m_charging{false};
     ShellViewMode m_viewMode{ShellViewMode::HomeGrid};
     ActiveAppId m_activeApp{ActiveAppId::None};

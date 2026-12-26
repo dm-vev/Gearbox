@@ -7,10 +7,11 @@
 #include <string_view>
 
 #include "gbx/Api/Graphics/ColorRgb565.hpp"
-#include "gbx/Api/Graphics/GlyphAtlas.hpp"
+#include "gbx/Api/Graphics/DeckUiFont.hpp"
 #include "gbx/Api/Graphics/Rectangle.hpp"
 #include "gbx/Api/Graphics/Rgb565Canvas.hpp"
 #include "gbx/Api/UserInterface/ThemePalette.hpp"
+#include "gbx/Applications/DesktopShell/DeckUiArt.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Foundation/Format.hpp"
 
@@ -60,9 +61,6 @@ inline constexpr std::array<AppEntryMeta, 20U> kApps{{
     {"gbx.telegram", ActiveAppId::TelegramCommunicator, 0U, "Telegram", "Телеграм"},
 }};
 
-inline constexpr std::array<std::uint16_t, 6U> kCatColors{0x2549U, 0x2B9DU, 0x1C72U,
-                                                          0x3B54U, 0xA998U, 0xC365U};
-
 inline constexpr api::graphics::Rectangle MakeRect(std::int32_t x, std::int32_t y, std::int32_t w,
                                                    std::int32_t h) noexcept
 {
@@ -77,8 +75,9 @@ inline void DrawClippedText(api::graphics::Rgb565Canvas& canvas,
 {
     const auto prev = canvas.ClipRect();
     canvas.SetClipRect(prev.intersection(box));
-    (void)api::graphics::GlyphAtlas::DrawText(canvas, box.x + offsetX, box.y + offsetY, textUtf8,
-                                              color, 1U);
+    static_cast<void>(api::graphics::DeckUiFont::DrawText(
+        canvas, box.x + offsetX, box.y + offsetY - 3, textUtf8, color,
+        api::graphics::DeckFontFace::Regular12, box.width));
     canvas.SetClipRect(prev);
 }
 
@@ -86,23 +85,25 @@ inline void DrawFocusRow(api::graphics::Rgb565Canvas& canvas, const api::graphic
                          std::string_view titleUtf8, std::string_view rightMetaUtf8, bool selected,
                          const api::user_interface::ThemePalette& theme) noexcept
 {
+    const bool night = (theme.m_mode == api::user_interface::UiThemeMode::ObsidianNight);
     if (selected)
     {
-        canvas.FillGradientV(row, theme.m_focusTop, theme.m_focusBottom);
-        canvas.StrokeRoundedRect(row, theme.m_focusBorder);
-        canvas.DrawHLine(row.x + 2, row.y + 1, row.width - 4, theme.m_focusGlint);
+        art::DrawFocusBevel(canvas, row.x, row.y, row.width, row.height, night);
     }
     else
     {
-        canvas.FillRoundedRect(row, theme.m_tabSurface);
+        canvas.DrawHLine(row.x, row.y + row.height - 1, row.width, theme.m_divider);
     }
-    const auto fg = selected ? theme.m_focusText : theme.m_textPrimary;
-    const auto metaFg = selected ? theme.m_focusGlint : theme.m_accentLink;
-    const std::int32_t ty = row.y + (static_cast<std::int32_t>(row.height) - 7) / 2;
-    DrawClippedText(canvas, MakeRect(row.x + 6, ty, row.width - 78, 10), titleUtf8, fg);
-    (void)api::graphics::GlyphAtlas::DrawTextAligned(
-        canvas, MakeRect(row.x + row.width - 72, ty, 66, 10), rightMetaUtf8, metaFg, 1U,
-        api::graphics::GlyphAlign::Right);
+    const auto fg = selected ? art::Hex(0xFFFFFFU) : theme.m_textPrimary;
+    const auto metaFg = selected ? art::Hex(0xFFFFFFU) : theme.m_accentLink;
+    const std::int32_t ty = row.y + (static_cast<std::int32_t>(row.height) - 16) / 2;
+    const std::int32_t rw =
+        api::graphics::DeckUiFont::MeasureWidth(rightMetaUtf8, api::graphics::DeckFontFace::Mono11);
+    static_cast<void>(api::graphics::DeckUiFont::DrawText(
+        canvas, row.x + 8, ty, titleUtf8, fg, api::graphics::DeckFontFace::Bold12,
+        static_cast<std::int32_t>(row.width) - rw - 20));
+    api::graphics::DeckUiFont::DrawTextRight(canvas, row.x + row.width - 7, ty + 1, rightMetaUtf8,
+                                             metaFg, api::graphics::DeckFontFace::Mono11, 120);
 }
 
 inline void DrawInputLine(api::graphics::Rgb565Canvas& canvas, const api::graphics::Rectangle& box,
@@ -114,67 +115,16 @@ inline void DrawInputLine(api::graphics::Rgb565Canvas& canvas, const api::graphi
     std::array<char, 96U> line{};
     foundation::BufferWriter w{line};
     w.write(prompt).write(text).write("_");
-    DrawClippedText(canvas, MakeRect(box.x + 4, box.y + 6, box.width - 8, 10), w.view(),
-                    theme.m_chromeText);
+    static_cast<void>(api::graphics::DeckUiFont::DrawText(
+        canvas, box.x + 6, box.y + 2, w.view(), art::Hex(0xFFFFFFU),
+        api::graphics::DeckFontFace::Mono11, box.width - 12));
 }
 
 inline void DrawSoftKeys(api::graphics::Rgb565Canvas& canvas, std::string_view leftText,
                          std::string_view centerText, std::string_view rightText,
-                         const api::user_interface::ThemePalette& theme) noexcept
+                         const api::user_interface::ThemePalette& /*theme*/) noexcept
 {
-    using api::graphics::GlyphAlign;
-    using api::graphics::GlyphAtlas;
-    const api::graphics::Rectangle bar =
-        MakeRect(0, kCmdBarY, api::user_interface::ThemePalette::kDisplayWidth,
-                 api::user_interface::ThemePalette::kCommandBarHeight);
-    canvas.FillRect(bar, theme.m_chromeBackground);
-    canvas.DrawHLine(0, bar.y, bar.width, theme.m_chromeEdge);
-    const std::int32_t ty = bar.y + 7;
-    (void)GlyphAtlas::DrawTextAligned(canvas, MakeRect(6, ty, 100, 10), leftText,
-                                      theme.m_chromeText, 1U, GlyphAlign::Left);
-    (void)GlyphAtlas::DrawTextAligned(canvas, MakeRect(106, ty, 108, 10), centerText,
-                                      theme.m_accentLink, 1U, GlyphAlign::Center);
-    (void)GlyphAtlas::DrawTextAligned(canvas, MakeRect(214, ty, 100, 10), rightText,
-                                      theme.m_chromeText, 1U, GlyphAlign::Right);
-}
-
-inline void DrawHomeTile(api::graphics::Rgb565Canvas& canvas, const api::graphics::Rectangle& box,
-                         const launcher::AppCatalogEntry& entry, std::string_view title,
-                         bool selected, const api::user_interface::ThemePalette& theme) noexcept
-{
-    using api::graphics::ColorRgb565;
-    using api::graphics::GlyphAlign;
-    using api::graphics::GlyphAtlas;
-    if (selected)
-    {
-        canvas.FillGradientV(box, theme.m_focusTop, theme.m_focusBottom);
-        canvas.StrokeRoundedRect(box, theme.m_focusBorder);
-        canvas.DrawHLine(box.x + 2, box.y + 1, box.width - 4, theme.m_focusGlint);
-    }
-    else
-    {
-        canvas.FillRoundedRect(box, theme.m_tabSurface);
-        canvas.StrokeRoundedRect(box, theme.m_divider);
-    }
-    const api::graphics::Rectangle icon = MakeRect(box.x + 24, box.y + 10, 28, 20);
-    const auto ci = std::min<std::size_t>(static_cast<std::size_t>(entry.category), 5U);
-    canvas.FillRoundedRect(icon, ColorRgb565::from_raw(kCatColors[ci]));
-    const char glyph[2] = {entry.shortcut, '\0'};
-    (void)GlyphAtlas::DrawTextAligned(canvas, MakeRect(icon.x, icon.y + 6, icon.width, 10),
-                                      {glyph, 1U}, api::user_interface::ThemePalette::kWhite, 1U,
-                                      GlyphAlign::Center);
-    if (entry.unreadCount > 0U)
-    {
-        std::array<char, 8U> ubuf{};
-        foundation::BufferWriter uw{ubuf};
-        uw.write_u64(entry.unreadCount);
-        const api::graphics::Rectangle pill = MakeRect(box.x + box.width - 22, box.y + 3, 19, 11);
-        canvas.FillRoundedRect(pill, theme.m_unreadFill);
-        (void)GlyphAtlas::DrawTextAligned(canvas, MakeRect(pill.x, pill.y + 2, pill.width, 9),
-                                          uw.view(), theme.m_unreadText, 1U, GlyphAlign::Center);
-    }
-    DrawClippedText(canvas, MakeRect(box.x + 2, box.y + 36, box.width - 4, 12), title,
-                    selected ? theme.m_focusText : theme.m_textPrimary);
+    art::DrawDeckCommandBar(canvas, leftText, centerText, rightText);
 }
 
 inline void DrawProgressBar(api::graphics::Rgb565Canvas& canvas,

@@ -365,6 +365,7 @@ target_link_libraries(GbxApiStorage PUBLIC GbxFoundation GbxCoroutines GbxApiSys
 add_library(GbxApiGraphics STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/src/Rgb565Canvas.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/src/GlyphAtlas.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/src/DeckUiFont.cpp"
 )
 target_include_directories(GbxApiGraphics PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/include"
@@ -602,10 +603,14 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Emulators/src/GameBoyVm.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Emulators/src/NesVm.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Emulators/src/ZMachineVm.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DeckUiArt.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DeckUiChrome.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DeckUiIcons.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShell.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellCoreViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellEmulatorViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellFeedViews.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellHomeViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellPocketViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellUtilityViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/FileManager/src/FileBrowserCheckpoint.cpp"
