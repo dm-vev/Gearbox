@@ -48,86 +48,52 @@ class MemoryBlockDevice final : public abstract::IBlockStorageDevice
 public:
     static constexpr std::size_t kSectorCount = 16U;
     static constexpr std::size_t kSectorBytes = 512U;
-
     std::string_view component_name() const noexcept override { return "test.ramdisk"; }
     Status initialize() noexcept override { return Status::ok(); }
     Status set_power_state(abstract::HardwarePowerState) noexcept override { return Status::ok(); }
-    abstract::HardwarePowerState power_state() const noexcept override
-    {
-        return abstract::HardwarePowerState::Active;
-    }
+    abstract::HardwarePowerState power_state() const noexcept override { return abstract::HardwarePowerState::Active; }
     abstract::HardwareHealthReport health_report() const noexcept override { return {}; }
-    bool is_media_present() const noexcept override { return m_present; }
-    bool is_write_protected() const noexcept override { return m_ro; }
+    bool is_media_present() const noexcept override { return true; }
+    bool is_write_protected() const noexcept override { return false; }
     std::uint32_t media_generation() const noexcept override { return 1U; }
     gbx::foundation::Expected<std::uint32_t> probe_media() noexcept override { return 1U; }
-    abstract::BlockStorageGeometry geometry() const noexcept override
+    abstract::BlockStorageGeometry geometry() const noexcept override { return {kSectorBytes, kSectorCount, true, false, 4U, 8U}; }
+    Status read_card_identification(abstract::BlockCardIdentification&) const noexcept override { return StatusCode::NotSupported; }
+    Status read_blocks(std::uint64_t lba, std::size_t cnt, std::span<std::uint8_t> dst) noexcept override
     {
-        return {kSectorBytes, kSectorCount, true, m_ro, 4U, 8U};
-    }
-    Status read_card_identification(abstract::BlockCardIdentification&) const noexcept override
-    {
-        return StatusCode::NotSupported;
-    }
-    Status read_blocks(std::uint64_t lba, std::size_t cnt,
-                       std::span<std::uint8_t> dst) noexcept override
-    {
-        if (lba + cnt > kSectorCount || dst.size() < cnt * kSectorBytes)
-            return StatusCode::OutOfRange;
+        if (lba + cnt > kSectorCount || dst.size() < cnt * kSectorBytes) { return StatusCode::OutOfRange; }
         std::memcpy(dst.data(), m_data.data() + (lba * kSectorBytes), cnt * kSectorBytes);
         return Status::ok();
     }
-    Status write_blocks(std::uint64_t lba, std::size_t cnt,
-                        std::span<const std::uint8_t> src) noexcept override
+    Status write_blocks(std::uint64_t lba, std::size_t cnt, std::span<const std::uint8_t> src) noexcept override
     {
-        if (m_ro)
-            return StatusCode::ReadOnlyFileSystem;
-        if (lba + cnt > kSectorCount || src.size() < cnt * kSectorBytes)
-            return StatusCode::OutOfRange;
+        if (lba + cnt > kSectorCount || src.size() < cnt * kSectorBytes) { return StatusCode::OutOfRange; }
         std::memcpy(m_data.data() + (lba * kSectorBytes), src.data(), cnt * kSectorBytes);
         return Status::ok();
     }
     Status erase_blocks(std::uint64_t, std::size_t) noexcept override { return Status::ok(); }
     Status flush() noexcept override { return Status::ok(); }
     abstract::BlockStorageStatistics statistics() const noexcept override { return {}; }
-
     std::array<std::uint8_t, kSectorCount * kSectorBytes> m_data{};
-    bool m_present{true};
-    bool m_ro{false};
 };
 
-class BitWriter
+struct BitWriter
 {
-public:
-    explicit BitWriter(std::span<std::uint8_t> out) noexcept
-        : m_out(out)
-    {
-    }
+    std::span<std::uint8_t> m_out{};
+    std::size_t m_byte{0U};
+    std::uint8_t m_bit{0U};
     void WriteBits(std::uint32_t val, std::uint32_t count) noexcept
     {
         for (std::uint32_t i = 0U; i < count; ++i)
         {
-            const std::uint32_t bit = (val >> (count - 1U - i)) & 1U;
-            m_out[m_byte] = static_cast<std::uint8_t>((m_out[m_byte] << 1U) | bit);
-            if (++m_bit == 8U)
-            {
-                m_bit = 0U;
-                ++m_byte;
-            }
+            m_out[m_byte] = static_cast<std::uint8_t>((m_out[m_byte] << 1U) | ((val >> (count - 1U - i)) & 1U));
+            if (++m_bit == 8U) { m_bit = 0U; ++m_byte; }
         }
     }
     void Align() noexcept
     {
-        if (m_bit != 0U)
-        {
-            m_out[m_byte] <<= (8U - m_bit);
-            m_bit = 0U;
-            ++m_byte;
-        }
+        if (m_bit != 0U) { m_out[m_byte] <<= (8U - m_bit); m_bit = 0U; ++m_byte; }
     }
-    std::span<std::uint8_t> m_out{};
-    std::size_t m_byte{0U};
-    std::uint8_t m_bit{0U};
 };
 
 struct MemSink
@@ -135,26 +101,16 @@ struct MemSink
     std::array<std::uint8_t, 4096U> buf{};
     std::size_t len{0U};
     std::uint32_t syncs{0U};
-    static gbx::foundation::Status WriteAt(void* c, std::uint64_t off,
-                                           std::span<const std::uint8_t> d) noexcept
+    static Status WriteAt(void* c, std::uint64_t off, std::span<const std::uint8_t> d) noexcept
     {
         auto* s = static_cast<MemSink*>(c);
-        if (off + d.size() > s->buf.size())
-            return gbx::foundation::StatusCode::BufferTooSmall;
+        if (off + d.size() > s->buf.size()) { return StatusCode::BufferTooSmall; }
         std::memcpy(s->buf.data() + off, d.data(), d.size());
-        if (off + d.size() > s->len)
-            s->len = static_cast<std::size_t>(off + d.size());
-        return gbx::foundation::Status::ok();
+        if (off + d.size() > s->len) { s->len = static_cast<std::size_t>(off + d.size()); }
+        return Status::ok();
     }
-    static gbx::foundation::Status Append(void* c, std::span<const std::uint8_t> d) noexcept
-    {
-        return WriteAt(c, static_cast<MemSink*>(c)->len, d);
-    }
-    static gbx::foundation::Status Sync(void* c) noexcept
-    {
-        static_cast<MemSink*>(c)->syncs += 1U;
-        return gbx::foundation::Status::ok();
-    }
+    static Status Append(void* c, std::span<const std::uint8_t> d) noexcept { return WriteAt(c, static_cast<MemSink*>(c)->len, d); }
+    static Status Sync(void* c) noexcept { static_cast<MemSink*>(c)->syncs += 1U; return Status::ok(); }
 };
 
 void MakeCbw(std::uint32_t tag, std::uint32_t len, std::uint8_t flags,
@@ -174,7 +130,9 @@ void FeedNmea(realizations::Esp32S3GnssUartDriver& drv, std::string_view payload
 {
     std::uint8_t x = 0U;
     for (char c : payload)
+    {
         x ^= static_cast<std::uint8_t>(c);
+    }
     char line[128]{};
     const int n = std::snprintf(line, sizeof(line), "$%.*s*%02X\r\n",
                                 static_cast<int>(payload.size()), payload.data(), x);
@@ -197,10 +155,12 @@ void TestI2sAudioDriver() noexcept
 
     std::array<std::int16_t, 256U> pcm{};
     pcm.fill(16000);
+    std::memset(txArena.data() + 512U, 0xFF, 1536U);
     const auto wr = tx.write_samples(pcm);
     assert(wr.has_value() && wr.value() == 256U && tx.RampEnvelopePermille() == 1000U);
     assert(tx.PendingTxBytes() == 512U && tx.ServiceTxDmaSlot() == 2048U);
     assert(tx.output_statistics().dma_underrun_count == 1U);
+    assert(txArena[512U] == 0U && txArena[2047U] == 0U);
     tx.reset_underrun_counter();
     assert(tx.output_statistics().dma_underrun_count == 0U);
 
@@ -242,7 +202,9 @@ void TestGnssUartDriver() noexcept
     gbx::foundation::write_little_endian_u16(p + 4U, 2026U);
     const std::uint8_t navFields[][2] = {{6, 12}, {7, 26}, {8, 12}, {20, 3}, {21, 1}, {23, 11}};
     for (const auto& f : navFields)
+    {
         p[f[0]] = f[1];
+    }
     gbx::foundation::write_little_endian_u32(p + 24U, 376173000U);
     gbx::foundation::write_little_endian_u32(p + 28U, 557558000U);
     gbx::foundation::write_little_endian_u32(p + 36U, 156000U);
@@ -271,34 +233,32 @@ void TestUsbSubsystems() noexcept
     assert(usb.configure_mode(abstract::UsbDeviceMode::MassStorageBlockBridge, &lun).is_ok());
     std::array<std::uint8_t, 31U> cbw{};
     std::array<std::uint8_t, 13U> csw{};
+    auto runIn = [&](std::uint32_t tag, std::span<const std::uint8_t> cdb,
+                     std::span<std::uint8_t> out) noexcept
+    {
+        MakeCbw(tag, static_cast<std::uint32_t>(out.size()), 0x80U, cdb, cbw);
+        assert(usb.MassStorage().ProcessCbw(cbw).is_ok() &&
+               usb.MassStorage().ReadDataIn(out).value() == out.size() &&
+               usb.MassStorage().BuildCsw(csw).is_ok() && csw[12] == 0U);
+    };
     const std::array<std::uint8_t, 6U> inq = {0x12, 0, 0, 0, 36, 0};
-    MakeCbw(1U, 36U, 0x80U, inq, cbw);
     std::array<std::uint8_t, 36U> inqOut{};
-    assert(usb.MassStorage().ProcessCbw(cbw).is_ok() &&
-           usb.MassStorage().ReadDataIn(inqOut).value() == 36U);
-    assert(std::memcmp(inqOut.data() + 8U, "GBXOS", 5U) == 0 &&
-           usb.MassStorage().BuildCsw(csw).is_ok() && csw[12] == 0U);
-
+    runIn(1U, inq, inqOut);
+    assert(std::memcmp(inqOut.data() + 8U, "GBXOS", 5U) == 0);
     const std::array<std::uint8_t, 10U> cap = {0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-    MakeCbw(2U, 8U, 0x80U, cap, cbw);
     std::array<std::uint8_t, 8U> capOut{};
-    assert(usb.MassStorage().ProcessCbw(cbw).is_ok() &&
-           usb.MassStorage().ReadDataIn(capOut).value() == 8U);
-    assert(gbx::foundation::read_big_endian_u32(capOut.data()) == 15U &&
-           usb.MassStorage().BuildCsw(csw).is_ok());
+    runIn(2U, cap, capOut);
+    assert(gbx::foundation::read_big_endian_u32(capOut.data()) == 15U);
 
     const std::array<std::uint8_t, 10U> wr10 = {0x2A, 0, 0, 0, 0, 2, 0, 0, 1, 0};
     sector.fill(0xA5U);
     MakeCbw(3U, 512U, 0x00U, wr10, cbw);
     assert(usb.MassStorage().ProcessCbw(cbw).is_ok() &&
-           usb.MassStorage().WriteDataOut(sector).value() == 512U);
-    assert(usb.MassStorage().BuildCsw(csw).is_ok() && disk.m_data[2U * 512U] == 0xA5U);
-
+           usb.MassStorage().WriteDataOut(sector).value() == 512U &&
+           usb.MassStorage().BuildCsw(csw).is_ok() && disk.m_data[2U * 512U] == 0xA5U);
     const std::array<std::uint8_t, 10U> rd10 = {0x28, 0, 0, 0, 0, 2, 0, 0, 1, 0};
-    MakeCbw(4U, 512U, 0x80U, rd10, cbw);
-    assert(usb.MassStorage().ProcessCbw(cbw).is_ok() &&
-           usb.MassStorage().ReadDataIn(rdOut).value() == 512U);
-    assert(rdOut[511] == 0xA5U && usb.MassStorage().BuildCsw(csw).is_ok() && csw[12] == 0U);
+    runIn(4U, rd10, rdOut);
+    assert(rdOut[511] == 0xA5U);
 
     lun.read_only = true;
     assert(usb.configure_mode(abstract::UsbDeviceMode::MassStorageBlockBridge, &lun).is_ok());
@@ -361,7 +321,9 @@ void TestAudioCodecs() noexcept
     const std::uint32_t fields[][2] = {{0x3FFE, 14}, {0, 2}, {6, 4}, {4, 4}, {0, 4},
                                        {4, 3},       {0, 1}, {0, 8}, {15, 8}};
     for (const auto& f : fields)
+    {
         bw.WriteBits(f[0], f[1]);
+    }
     bw.WriteBits(FlacDecoder::ComputeCrc8({frame.data(), bw.m_byte}), 8);
     bw.WriteBits(0, 8);
     bw.WriteBits(0x1234, 16);
@@ -377,8 +339,9 @@ void TestAudioCodecs() noexcept
     std::array<std::uint8_t, 440U> mp3Buf{0xAA, 0xBB, 0xFF, 0xFB, 0x90, 0x64};
     std::array<std::int16_t, 2304U> mp3Out{};
     const auto mp3Dec = mp3.DecodeFrame(mp3Buf, mp3Out, consumed);
-    assert(mp3Dec.has_value() && mp3Dec.value() == 2304U &&
-           mp3.LastFrameInfo().sampleRateHz == 44100U);
+    assert(!mp3Dec.has_value() && mp3Dec.error().code() == StatusCode::NotSupported &&
+           consumed == 419U && mp3.LastFrameInfo().sampleRateHz == 44100U &&
+           mp3.LastSideInfo().granuleCount == 2U);
 }
 
 void TestNavigationTiles() noexcept

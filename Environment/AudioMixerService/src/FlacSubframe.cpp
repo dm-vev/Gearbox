@@ -30,7 +30,9 @@ namespace
     const std::uint32_t escapeParam = (method == 0U) ? 15U : 31U;
     const std::size_t baseSamples = blockSize >> partOrder;
     if ((blockSize & (partitions - 1U)) != 0U || baseSamples < order)
+    {
         return false;
+    }
 
     std::size_t pos = order;
     for (std::size_t p = 0U; p < partitions; ++p)
@@ -38,16 +40,22 @@ namespace
         const std::size_t count = (p == 0U) ? (baseSamples - order) : baseSamples;
         std::uint32_t riceParam = 0U;
         if (!br.ReadUnsigned(paramBits, riceParam))
+        {
             return false;
+        }
         if (riceParam == escapeParam)
         {
             std::uint32_t rawBits = 0U;
             if (!br.ReadUnsigned(5U, rawBits))
+            {
                 return false;
+            }
             for (std::size_t i = 0U; i < count; ++i)
             {
                 if (!br.ReadSigned(rawBits, out[pos++]))
+                {
                     return false;
+                }
             }
             continue;
         }
@@ -57,15 +65,23 @@ namespace
             while (true)
             {
                 if (!br.ReadBit(bit))
+                {
                     return false;
+                }
                 if (bit == 1U)
+                {
                     break;
+                }
                 if (++quotient > 65536U)
+                {
                     return false;
+                }
             }
             std::uint32_t rem = 0U;
             if (riceParam > 0U && !br.ReadUnsigned(riceParam, rem))
+            {
                 return false;
+            }
             const std::uint32_t zz = (quotient << riceParam) | rem;
             out[pos++] = ((zz & 1U) != 0U) ? -static_cast<std::int32_t>((zz >> 1U) + 1U)
                                            : static_cast<std::int32_t>(zz >> 1U);
@@ -78,14 +94,20 @@ namespace
                                        std::uint32_t bps, std::span<std::int32_t> out) noexcept
 {
     if (order > 4U || order > blockSize)
+    {
         return false;
+    }
     for (std::size_t i = 0U; i < order; ++i)
     {
         if (!br.ReadSigned(bps, out[i]))
+        {
             return false;
+        }
     }
     if (!DecodeRiceResiduals(br, blockSize, order, out))
+    {
         return false;
+    }
     for (std::size_t i = order; i < blockSize; ++i)
     {
         std::int64_t pred = 0;
@@ -118,11 +140,15 @@ namespace
                                      std::uint32_t bps, std::span<std::int32_t> out) noexcept
 {
     if (order == 0U || order > 12U || order > blockSize)
+    {
         return false;
+    }
     for (std::size_t i = 0U; i < order; ++i)
     {
         if (!br.ReadSigned(bps, out[i]))
+        {
             return false;
+        }
     }
     std::uint32_t prec = 0U;
     std::int32_t shift = 0;
@@ -135,10 +161,14 @@ namespace
     for (std::size_t j = 0U; j < order; ++j)
     {
         if (!br.ReadSigned(prec, coeffs[j]))
+        {
             return false;
+        }
     }
     if (!DecodeRiceResiduals(br, blockSize, order, out))
+    {
         return false;
+    }
     for (std::size_t i = order; i < blockSize; ++i)
     {
         std::int64_t acc = 0;
@@ -168,7 +198,9 @@ bool DecodeSubframe(FlacBitReader& br, std::size_t blockSize, std::uint32_t bps,
         do
         {
             if (!br.ReadBit(b))
+            {
                 return false;
+            }
             wasted += 1U;
         } while (b == 0U && wasted < 32U);
     }
@@ -179,13 +211,17 @@ bool DecodeSubframe(FlacBitReader& br, std::size_t blockSize, std::uint32_t bps,
         std::int32_t c = 0;
         ok = br.ReadSigned(effBps, c);
         for (std::size_t i = 0U; ok && i < blockSize; ++i)
+        {
             out[i] = c;
+        }
     }
     else if (type == 1U)
     {
         ok = true;
         for (std::size_t i = 0U; ok && i < blockSize; ++i)
+        {
             ok = br.ReadSigned(effBps, out[i]);
+        }
     }
     else if (type >= 8U && type <= 12U)
     {
@@ -198,7 +234,9 @@ bool DecodeSubframe(FlacBitReader& br, std::size_t blockSize, std::uint32_t bps,
     if (ok && wasted > 0U)
     {
         for (std::size_t i = 0U; i < blockSize; ++i)
+        {
             out[i] <<= wasted;
+        }
     }
     return ok;
 }

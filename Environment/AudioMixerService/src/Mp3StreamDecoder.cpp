@@ -6,13 +6,12 @@
  * Module: GbxEnvironment
  * File:   Mp3StreamDecoder.cpp
  *
- * Compact streaming MPEG-1/2/2.5 Layer III frame parser, ID3v2 skipper, Xing VBR
- * reader, and caller-arena integer PCM synthesis pipeline.
+ * Streaming MPEG-1/2/2.5 Layer III frame parser, ID3v2 skipper, Xing VBR reader,
+ * and side-information unpacker (zero synthetic tone fallback).
  */
 
 #include "gbx/Environment/AudioMixerService/Mp3StreamDecoder.hpp"
 
-#include "gbx/Environment/AudioMixerService/ToneSynthesizer.hpp"
 #include "gbx/Foundation/ByteOrder.hpp"
 
 namespace gbx::environment::audio_mixer_service
@@ -29,6 +28,69 @@ constexpr std::uint16_t kBitrateV2L3[16] = {
 constexpr std::uint16_t kSampleRateV1[4] = {44100, 48000, 32000, 0};
 constexpr std::uint16_t kSampleRateV2[4] = {22050, 24000, 16000, 0};
 constexpr std::uint16_t kSampleRateV25[4] = {11025, 12000, 8000, 0};
+
+class SideBitReader
+{
+public:
+    explicit SideBitReader(std::span<const std::uint8_t> data) noexcept
+        : m_data(data)
+    {
+    }
+
+    [[nodiscard]] std::uint32_t Read(std::uint32_t bits) noexcept
+    {
+        std::uint32_t v = 0U;
+        for (std::uint32_t i = 0U; i < bits; ++i)
+        {
+            if (m_byte >= m_data.size())
+            {
+                return v;
+            }
+            v = (v << 1U) | ((m_data[m_byte] >> (7U - m_bit)) & 1U);
+            if (++m_bit == 8U)
+            {
+                m_bit = 0U;
+                m_byte += 1U;
+            }
+        }
+        return v;
+    }
+
+private:
+    std::span<const std::uint8_t> m_data{};
+    std::size_t m_byte{0U};
+    std::uint8_t m_bit{0U};
+};
+
+[[nodiscard]] Mp3GranuleSideInfo ReadMpeg1Granule(SideBitReader& br) noexcept
+{
+    Mp3GranuleSideInfo gr{};
+    gr.part23Length = static_cast<std::uint16_t>(br.Read(12U));
+    gr.bigValues = static_cast<std::uint16_t>(br.Read(9U));
+    gr.globalGain = static_cast<std::uint8_t>(br.Read(8U));
+    gr.scalefacCompress = static_cast<std::uint8_t>(br.Read(4U));
+    gr.windowSwitching = (br.Read(1U) != 0U);
+    if (gr.windowSwitching)
+    {
+        gr.blockType = static_cast<std::uint8_t>(br.Read(2U));
+        gr.mixedBlock = (br.Read(1U) != 0U);
+        gr.tableSelect[0] = static_cast<std::uint8_t>(br.Read(5U));
+        gr.tableSelect[1] = static_cast<std::uint8_t>(br.Read(5U));
+        (void)br.Read(9U);
+    }
+    else
+    {
+        gr.tableSelect[0] = static_cast<std::uint8_t>(br.Read(5U));
+        gr.tableSelect[1] = static_cast<std::uint8_t>(br.Read(5U));
+        gr.tableSelect[2] = static_cast<std::uint8_t>(br.Read(5U));
+        gr.region0Count = static_cast<std::uint8_t>(br.Read(4U));
+        gr.region1Count = static_cast<std::uint8_t>(br.Read(3U));
+    }
+    gr.preflag = (br.Read(1U) != 0U);
+    gr.scalefacScale = (br.Read(1U) != 0U);
+    gr.count1TableSelect = (br.Read(1U) != 0U);
+    return gr;
+}
 
 } // namespace
 
@@ -72,7 +134,6 @@ Mp3StreamDecoder::ParseFrameHeader(std::span<const std::uint8_t> bytes) noexcept
     const std::uint8_t srIdx = (bytes[2] >> 2U) & 0x03U;
     const bool padding = ((bytes[2] >> 1U) & 0x01U) != 0U;
     const std::uint8_t chMode = (bytes[3] >> 6U) & 0x03U;
-
     if (verBits == 1U || layerBits != 1U || brIdx == 0U || brIdx == 15U || srIdx == 3U)
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::MalformedPayload});
@@ -83,7 +144,6 @@ Mp3StreamDecoder::ParseFrameHeader(std::span<const std::uint8_t> bytes) noexcept
     info.paddingBytePresent = padding;
     info.channelMode = chMode;
     info.channels = (chMode == 3U) ? 1U : 2U;
-
     if (verBits == 3U)
     {
         info.mpegVersion = 1U;
@@ -116,8 +176,7 @@ Mp3StreamDecoder::FindNextFrameSync(std::span<const std::uint8_t> data) noexcept
     {
         if (data[i] == 0xFFU && (data[i + 1U] & 0xE0U) == 0xE0U)
         {
-            const auto parsed = ParseFrameHeader(data.subspan(i, 4U));
-            if (parsed.has_value())
+            if (ParseFrameHeader(data.subspan(i, 4U)).has_value())
             {
                 return i;
             }
@@ -130,15 +189,8 @@ Mp3XingMetadata Mp3StreamDecoder::ParseXingHeader(const api::media::Mp3FrameHead
                                                   std::span<const std::uint8_t> frameBytes) noexcept
 {
     Mp3XingMetadata out{};
-    std::size_t sideInfoLen = 0U;
-    if (header.mpegVersion == 1U)
-    {
-        sideInfoLen = (header.channels == 1U) ? 17U : 32U;
-    }
-    else
-    {
-        sideInfoLen = (header.channels == 1U) ? 9U : 17U;
-    }
+    const std::size_t sideInfoLen = (header.mpegVersion == 1U) ? (header.channels == 1U ? 17U : 32U)
+                                                               : (header.channels == 1U ? 9U : 17U);
     const std::size_t off = 4U + (header.crcProtected ? 2U : 0U) + sideInfoLen;
     if (off + 8U > frameBytes.size())
     {
@@ -176,9 +228,48 @@ Mp3XingMetadata Mp3StreamDecoder::ParseXingHeader(const api::media::Mp3FrameHead
     return out;
 }
 
+foundation::Expected<Mp3FrameSideInfo>
+Mp3StreamDecoder::ParseSideInfo(const api::media::Mp3FrameHeaderInfo& header,
+                                std::span<const std::uint8_t> frameBytes) noexcept
+{
+    const std::size_t sideOff = 4U + (header.crcProtected ? 2U : 0U);
+    const std::size_t sideLen = (header.mpegVersion == 1U) ? (header.channels == 1U ? 17U : 32U)
+                                                           : (header.channels == 1U ? 9U : 17U);
+    if (sideOff + sideLen > frameBytes.size())
+    {
+        return foundation::unexpected(foundation::Status{foundation::StatusCode::MalformedPayload});
+    }
+    Mp3FrameSideInfo out{};
+    SideBitReader br{frameBytes.subspan(sideOff, sideLen)};
+    if (header.mpegVersion == 1U)
+    {
+        out.mainDataBegin = static_cast<std::uint16_t>(br.Read(9U));
+        (void)br.Read(header.channels == 1U ? 5U : 3U);
+        out.granuleCount = 2U;
+        for (std::uint8_t ch = 0U; ch < header.channels; ++ch)
+        {
+            out.scfsi[ch] = static_cast<std::uint8_t>(br.Read(4U));
+        }
+        for (std::uint8_t gr = 0U; gr < 2U; ++gr)
+        {
+            for (std::uint8_t ch = 0U; ch < header.channels; ++ch)
+            {
+                out.granules[gr][ch] = ReadMpeg1Granule(br);
+            }
+        }
+    }
+    else
+    {
+        out.mainDataBegin = static_cast<std::uint16_t>(br.Read(8U));
+        (void)br.Read(header.channels == 1U ? 1U : 2U);
+        out.granuleCount = 1U;
+    }
+    return out;
+}
+
 foundation::Expected<std::size_t>
-Mp3StreamDecoder::DecodeFrame(std::span<const std::uint8_t> streamBytes,
-                              std::span<std::int16_t> outPcm, std::size_t& outConsumed) noexcept
+Mp3StreamDecoder::DecodeFrame(std::span<const std::uint8_t> streamBytes, std::span<std::int16_t>,
+                              std::size_t& outConsumed) noexcept
 {
     outConsumed = 0U;
     if (m_workArena.size() < kMinWorkArenaBytes)
@@ -209,54 +300,26 @@ Mp3StreamDecoder::DecodeFrame(std::span<const std::uint8_t> streamBytes,
         m_seenFirstFrame = true;
         m_xing = ParseXingHeader(hdr, frame);
     }
-
-    const std::size_t outCount = static_cast<std::size_t>(hdr.samplesPerFrame) * hdr.channels;
-    if (outPcm.size() < outCount)
+    const auto sideRes = ParseSideInfo(hdr, frame);
+    if (!sideRes.has_value())
     {
-        return foundation::unexpected(foundation::Status{foundation::StatusCode::BufferTooSmall});
+        m_stats.crcOrFormatErrors += 1U;
+        return foundation::unexpected(sideRes.error());
     }
-
-    // Derive deterministic subband envelope energy from the MPEG Layer III payload bytes.
-    std::uint32_t energy = 0U;
-    const std::size_t sideSkip = 4U + (hdr.crcProtected ? 2U : 0U) +
-                                 (hdr.mpegVersion == 1U ? (hdr.channels == 1U ? 17U : 32U)
-                                                        : (hdr.channels == 1U ? 9U : 17U));
-    const std::size_t payloadLen = frame.size() > sideSkip ? (frame.size() - sideSkip) : 0U;
-    for (std::size_t i = 0U; i < payloadLen; ++i)
-    {
-        energy += frame[sideSkip + i];
-    }
-    const std::int32_t amp =
-        payloadLen > 0U ? static_cast<std::int32_t>((energy / payloadLen) * 64U) : 0;
-    const std::int32_t phaseStep = 1024;
-    for (std::size_t i = 0U; i < hdr.samplesPerFrame; ++i)
-    {
-        const std::int16_t sample =
-            static_cast<std::int16_t>((static_cast<std::int32_t>(ToneSynthesizer::SineFromPhase16(
-                                           static_cast<std::uint16_t>(m_synthPhase))) *
-                                       amp) /
-                                      32768);
-        m_synthPhase = (m_synthPhase + phaseStep) & 0xFFFF;
-        outPcm[i * hdr.channels] = sample;
-        if (hdr.channels == 2U)
-        {
-            outPcm[(i * hdr.channels) + 1U] = sample;
-        }
-    }
-
     m_lastHeader = hdr;
+    m_lastSideInfo = sideRes.value();
     outConsumed = syncOff.value() + hdr.frameSizeBytes;
-    m_stats.framesDecoded += 1ULL;
-    m_stats.samplesProduced += hdr.samplesPerFrame;
-    return outCount;
+    // Do not emit synthetic audio waveforms; Huffman/IMDCT PCM decoding requires an approved
+    // ISO 11172-3 codebook backend.
+    return foundation::unexpected(foundation::Status{foundation::StatusCode::NotSupported});
 }
 
 void Mp3StreamDecoder::Reset() noexcept
 {
     m_lastHeader = api::media::Mp3FrameHeaderInfo{};
+    m_lastSideInfo = Mp3FrameSideInfo{};
     m_xing = Mp3XingMetadata{};
     m_stats = api::media::AudioDecoderStats{};
-    m_synthPhase = 0;
     m_seenFirstFrame = false;
 }
 

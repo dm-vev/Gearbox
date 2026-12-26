@@ -34,10 +34,14 @@ constexpr std::size_t kSectorSize = 512U;
 bool UsbMassStorageBot::CheckLbaRange(std::uint64_t lba, std::uint32_t count) const noexcept
 {
     if (m_device == nullptr || count == 0U)
+    {
         return false;
+    }
     const auto geom = m_device->geometry();
     if (geom.block_size_bytes != kSectorSize || lba >= geom.total_blocks)
+    {
         return false;
+    }
     return static_cast<std::uint64_t>(count) <= (geom.total_blocks - lba);
 }
 

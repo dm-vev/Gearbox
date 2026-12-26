@@ -19,26 +19,6 @@ namespace gbx::hardware::realizations
 namespace
 {
 
-constexpr std::uint32_t kI2sRxConfOffset = 0x20U;
-constexpr std::uint32_t kI2sRxConf1Offset = 0x28U;
-constexpr std::uint32_t kI2sRxClkmConfOffset = 0x30U;
-constexpr std::uint32_t kI2sRxClkmDivOffset = 0x38U;
-constexpr std::uint32_t kGdmaChStride = 0xC0U;
-constexpr std::uint32_t kGdmaInConf0Offset = 0x00U;
-constexpr std::uint32_t kGdmaInLinkOffset = 0x20U;
-constexpr std::uint32_t kGdmaInPeriSelOffset = 0x54U;
-
-#if defined(GEARBOX_TARGET_ESP32S3)
-inline void MmioWrite(std::uint32_t addr, std::uint32_t val) noexcept
-{
-    *reinterpret_cast<volatile std::uint32_t*>(static_cast<std::uintptr_t>(addr)) = val;
-}
-[[nodiscard]] inline std::uint32_t MmioRead(std::uint32_t addr) noexcept
-{
-    return *reinterpret_cast<volatile std::uint32_t*>(static_cast<std::uintptr_t>(addr));
-}
-#endif
-
 [[nodiscard]] std::uint16_t SampleAbs(std::int16_t sample) noexcept
 {
     const std::int32_t v = static_cast<std::int32_t>(sample);
@@ -78,38 +58,6 @@ void Esp32S3I2sAudioInput::BuildRxDescriptorRing() noexcept
     m_rxDesc[1].bufferAddr = b1;
     m_rxDesc[1].nextAddr = d0;
     m_rxDesc[1].ConfigureTransfer(Esp32S3I2sConfig::kPingPongBufferBytes, 0U, false, true);
-}
-
-void Esp32S3I2sAudioInput::ConfigureI2s1Hardware() noexcept
-{
-#if defined(GEARBOX_TARGET_ESP32S3)
-    MmioWrite(Esp32S3I2sConfig::kSystemPeripClkEn0Reg,
-              MmioRead(Esp32S3I2sConfig::kSystemPeripClkEn0Reg) | Esp32S3I2sConfig::kI2s1ClkRstBit);
-    MmioWrite(Esp32S3I2sConfig::kSystemPeripClkEn1Reg,
-              MmioRead(Esp32S3I2sConfig::kSystemPeripClkEn1Reg) | Esp32S3I2sConfig::kGdmaClkRstBit);
-    MmioWrite(Esp32S3I2sConfig::kGpioFuncOutSelBase + (m_config.rxMclkGpio * 4U),
-              Esp32S3I2sConfig::kSigI2s1MclkOut);
-    MmioWrite(Esp32S3I2sConfig::kGpioFuncOutSelBase + (m_config.rxSckGpio * 4U),
-              Esp32S3I2sConfig::kSigI2s1BckOut);
-    MmioWrite(Esp32S3I2sConfig::kGpioFuncOutSelBase + (m_config.rxWsGpio * 4U),
-              Esp32S3I2sConfig::kSigI2s1WsOut);
-    MmioWrite(Esp32S3I2sConfig::kGpioFuncInSelBase + (Esp32S3I2sConfig::kSigI2s1SdIn * 4U),
-              (1U << 6U) | m_config.rxDinGpio);
-    MmioWrite(Esp32S3I2sConfig::kI2s1Base + kI2sRxClkmConfOffset, (1U << 29U) | (2U << 27U) | 10U);
-    MmioWrite(Esp32S3I2sConfig::kI2s1Base + kI2sRxClkmDivOffset, 0U);
-    MmioWrite(Esp32S3I2sConfig::kI2s1Base + kI2sRxConf1Offset, (15U << 13U) | (7U << 6U));
-    MmioWrite(Esp32S3I2sConfig::kI2s1Base + kI2sRxConfOffset, (1U << 27U) | (1U << 11U));
-
-    const std::uint32_t chBase =
-        Esp32S3I2sConfig::kGdmaBase +
-        (static_cast<std::uint32_t>(m_config.rxGdmaChannel) * kGdmaChStride);
-    MmioWrite(chBase + kGdmaInConf0Offset, 0x01U);
-    MmioWrite(chBase + kGdmaInConf0Offset, 0x00U);
-    MmioWrite(chBase + kGdmaInPeriSelOffset, Esp32S3I2sConfig::kGdmaPeriI2s1);
-    const auto descAddr =
-        static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&m_rxDesc[0]));
-    MmioWrite(chBase + kGdmaInLinkOffset, (descAddr & 0x000FFFFFU) | (1U << 22U));
-#endif
 }
 
 foundation::Status Esp32S3I2sAudioInput::initialize() noexcept

@@ -6,16 +6,19 @@
  * Module: GbxEnvironment
  * File:   Mp3StreamDecoder.hpp
  *
- * Compact streaming MPEG-1/2/2.5 Layer III frame parser, ID3v2 skipper, Xing VBR
- * reader, side-info unpacker, and caller-arena integer PCM synthesis pipeline.
+ * Streaming MPEG-1/2/2.5 Layer III container parser, ID3v2 skipper, Xing VBR
+ * reader, and side-information unpacker backed by a caller-supplied work arena.
  *
  * Invariants:
  *   - Pure Layer 3 C++20 (-fno-exceptions -fno-rtti); zero static `.bss` > 2.5 KiB.
- *   - All frame scratch buffers are carved from the caller-supplied `workArena`.
+ *   - Zero heap allocation; never emits synthetic audio/noise for compressed frames.
+ *   - Returns `StatusCode::NotSupported` for full Huffman-coded Layer III PCM decode
+ *     until an approved ISO 11172-3 Huffman codebook backend is linked.
  */
 
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -36,7 +39,34 @@ struct Mp3XingMetadata
     std::uint32_t quality{0U};
 };
 
-/// @brief Compact streaming MP3 pipeline backed by a caller/arena working buffer.
+/// @brief Unpacked ISO 11172-3 Layer III side-information granule descriptor.
+struct Mp3GranuleSideInfo
+{
+    std::uint16_t part23Length{0U};
+    std::uint16_t bigValues{0U};
+    std::uint8_t globalGain{0U};
+    std::uint8_t scalefacCompress{0U};
+    bool windowSwitching{false};
+    std::uint8_t blockType{0U};
+    bool mixedBlock{false};
+    std::array<std::uint8_t, 3U> tableSelect{};
+    std::uint8_t region0Count{0U};
+    std::uint8_t region1Count{0U};
+    bool preflag{false};
+    bool scalefacScale{false};
+    bool count1TableSelect{false};
+};
+
+/// @brief Decoded frame-level MPEG-1 Layer III side information.
+struct Mp3FrameSideInfo
+{
+    std::uint16_t mainDataBegin{0U};
+    std::uint8_t granuleCount{0U};
+    std::array<std::uint8_t, 2U> scfsi{};
+    std::array<std::array<Mp3GranuleSideInfo, 2U>, 2U> granules{};
+};
+
+/// @brief Compact streaming MP3 frame/metadata decoder backed by caller memory.
 class Mp3StreamDecoder
 {
 public:
@@ -44,7 +74,7 @@ public:
 
     Mp3StreamDecoder() noexcept = default;
 
-    /// @brief Binds a caller-allocated working buffer used for granule/subband scratch.
+    /// @brief Binds a caller-allocated working buffer used for bitstream parsing.
     [[nodiscard]] foundation::Status BindWorkArena(std::span<std::uint8_t> workArena) noexcept;
 
     /// @brief Computes ID3v2 tag length to skip at the beginning of an MP3 stream.
@@ -63,13 +93,15 @@ public:
     ParseXingHeader(const api::media::Mp3FrameHeaderInfo& header,
                     std::span<const std::uint8_t> frameBytes) noexcept;
 
-    /// @brief Decodes one MPEG Layer III frame into interleaved `S16_LE` PCM output.
+    /// @brief Unpacks MPEG-1/2 Layer III side-information bytes from a synced frame.
+    [[nodiscard]] static foundation::Expected<Mp3FrameSideInfo>
+    ParseSideInfo(const api::media::Mp3FrameHeaderInfo& header,
+                  std::span<const std::uint8_t> frameBytes) noexcept;
+
+    /// @brief Synchronizes, parses header + Xing + side-info, and advances `outConsumed`.
     ///
-    /// Unpacks the header, optional CRC, MPEG-1/2 side information, and granule energy
-    /// envelope to synthesize deterministic PCM samples inside `outPcm` with zero heap.
-    ///
-    /// @param outConsumed Receives byte offset advanced past the processed frame.
-    /// @return Number of `int16_t` samples written to `outPcm`.
+    /// Does NOT synthesize fake audio waveforms: returns `StatusCode::NotSupported` for
+    /// Huffman-compressed Layer III PCM decode until an approved codebook backend is attached.
     [[nodiscard]] foundation::Expected<std::size_t>
     DecodeFrame(std::span<const std::uint8_t> streamBytes, std::span<std::int16_t> outPcm,
                 std::size_t& outConsumed) noexcept;
@@ -78,6 +110,7 @@ public:
     {
         return m_lastHeader;
     }
+    [[nodiscard]] const Mp3FrameSideInfo& LastSideInfo() const noexcept { return m_lastSideInfo; }
     [[nodiscard]] const api::media::AudioDecoderStats& Stats() const noexcept { return m_stats; }
     [[nodiscard]] const Mp3XingMetadata& XingInfo() const noexcept { return m_xing; }
     void Reset() noexcept;
@@ -85,9 +118,9 @@ public:
 private:
     std::span<std::uint8_t> m_workArena{};
     api::media::Mp3FrameHeaderInfo m_lastHeader{};
+    Mp3FrameSideInfo m_lastSideInfo{};
     Mp3XingMetadata m_xing{};
     api::media::AudioDecoderStats m_stats{};
-    std::int32_t m_synthPhase{0};
     bool m_seenFirstFrame{false};
 };
 

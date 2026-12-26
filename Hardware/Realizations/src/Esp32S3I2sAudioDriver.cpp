@@ -20,25 +20,6 @@ namespace
 {
 
 constexpr std::uint16_t kRampStepPermille = 50U;
-constexpr std::uint32_t kI2sTxConfOffset = 0x24U;
-constexpr std::uint32_t kI2sTxConf1Offset = 0x2CU;
-constexpr std::uint32_t kI2sTxClkmConfOffset = 0x34U;
-constexpr std::uint32_t kI2sTxClkmDivOffset = 0x3CU;
-constexpr std::uint32_t kGdmaChStride = 0xC0U;
-constexpr std::uint32_t kGdmaOutConf0Offset = 0x60U;
-constexpr std::uint32_t kGdmaOutLinkOffset = 0x80U;
-constexpr std::uint32_t kGdmaOutPeriSelOffset = 0xB4U;
-
-#if defined(GEARBOX_TARGET_ESP32S3)
-inline void MmioWrite(std::uint32_t addr, std::uint32_t val) noexcept
-{
-    *reinterpret_cast<volatile std::uint32_t*>(static_cast<std::uintptr_t>(addr)) = val;
-}
-[[nodiscard]] inline std::uint32_t MmioRead(std::uint32_t addr) noexcept
-{
-    return *reinterpret_cast<volatile std::uint32_t*>(static_cast<std::uintptr_t>(addr));
-}
-#endif
 
 [[nodiscard]] bool
 VerifyDescRing(const std::array<I2sDmaDescriptor, Esp32S3I2sConfig::kPingPongCount>& desc,
@@ -95,47 +76,6 @@ void Esp32S3I2sAudioOutput::BuildTxDescriptorRing() noexcept
     m_txDesc[1].nextAddr = d0;
     m_txDesc[1].ConfigureTransfer(Esp32S3I2sConfig::kPingPongBufferBytes,
                                   Esp32S3I2sConfig::kPingPongBufferBytes, true, true);
-}
-
-void Esp32S3I2sAudioOutput::ConfigureI2s0Hardware() noexcept
-{
-#if defined(GEARBOX_TARGET_ESP32S3)
-    MmioWrite(Esp32S3I2sConfig::kSystemPeripClkEn0Reg,
-              MmioRead(Esp32S3I2sConfig::kSystemPeripClkEn0Reg) | Esp32S3I2sConfig::kI2s0ClkRstBit);
-    MmioWrite(Esp32S3I2sConfig::kSystemPeripClkEn1Reg,
-              MmioRead(Esp32S3I2sConfig::kSystemPeripClkEn1Reg) | Esp32S3I2sConfig::kGdmaClkRstBit);
-    MmioWrite(Esp32S3I2sConfig::kSystemPeripRstEn0Reg,
-              MmioRead(Esp32S3I2sConfig::kSystemPeripRstEn0Reg) &
-                  ~Esp32S3I2sConfig::kI2s0ClkRstBit);
-    MmioWrite(Esp32S3I2sConfig::kSystemPeripRstEn1Reg,
-              MmioRead(Esp32S3I2sConfig::kSystemPeripRstEn1Reg) &
-                  ~Esp32S3I2sConfig::kGdmaClkRstBit);
-
-    MmioWrite(Esp32S3I2sConfig::kGpioFuncOutSelBase + (m_config.txBclkGpio * 4U),
-              Esp32S3I2sConfig::kSigI2s0BckOut);
-    MmioWrite(Esp32S3I2sConfig::kGpioFuncOutSelBase + (m_config.txWsGpio * 4U),
-              Esp32S3I2sConfig::kSigI2s0WsOut);
-    MmioWrite(Esp32S3I2sConfig::kGpioFuncOutSelBase + (m_config.txDoutGpio * 4U),
-              Esp32S3I2sConfig::kSigI2s0SdOut);
-
-    const std::uint32_t rate = m_format.sample_rate_hz == 0U ? 44100U : m_format.sample_rate_hz;
-    const std::uint32_t mclkDiv = 160000000U / (rate * 256U);
-    MmioWrite(Esp32S3I2sConfig::kI2s0Base + kI2sTxClkmConfOffset,
-              (1U << 29U) | (2U << 27U) | ((mclkDiv < 2U ? 2U : mclkDiv) & 0xFFU));
-    MmioWrite(Esp32S3I2sConfig::kI2s0Base + kI2sTxClkmDivOffset, 0U);
-    MmioWrite(Esp32S3I2sConfig::kI2s0Base + kI2sTxConf1Offset, (15U << 13U) | (7U << 6U));
-    MmioWrite(Esp32S3I2sConfig::kI2s0Base + kI2sTxConfOffset, (1U << 27U) | (1U << 11U));
-
-    const std::uint32_t chBase =
-        Esp32S3I2sConfig::kGdmaBase +
-        (static_cast<std::uint32_t>(m_config.txGdmaChannel) * kGdmaChStride);
-    MmioWrite(chBase + kGdmaOutConf0Offset, 0x01U);
-    MmioWrite(chBase + kGdmaOutConf0Offset, 0x00U);
-    MmioWrite(chBase + kGdmaOutPeriSelOffset, Esp32S3I2sConfig::kGdmaPeriI2s0);
-    const auto descAddr =
-        static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&m_txDesc[0]));
-    MmioWrite(chBase + kGdmaOutLinkOffset, (descAddr & 0x000FFFFFU) | (1U << 22U));
-#endif
 }
 
 foundation::Status Esp32S3I2sAudioOutput::initialize() noexcept
@@ -280,10 +220,12 @@ std::size_t Esp32S3I2sAudioOutput::ServiceTxDmaSlot() noexcept
         return 0U;
     }
     const std::size_t slotBytes = Esp32S3I2sConfig::kPingPongBufferBytes;
+    const std::size_t slotBase = m_activeDescIndex * slotBytes;
     const std::size_t available = m_txRingCount < slotBytes ? m_txRingCount : slotBytes;
     if (available < slotBytes)
     {
         m_stats.dma_underrun_count += 1U;
+        std::memset(m_txArena.data() + slotBase + available, 0, slotBytes - available);
     }
     m_txRingTail = (m_txRingTail + available) % m_txArena.size();
     m_txRingCount -= available;

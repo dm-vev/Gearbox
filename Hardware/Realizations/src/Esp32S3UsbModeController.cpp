@@ -16,27 +16,6 @@
 
 namespace gbx::hardware::realizations
 {
-namespace
-{
-
-#if defined(GEARBOX_TARGET_ESP32S3)
-constexpr std::uint32_t kUsbOtgDctlReg = 0x60080804U;
-constexpr std::uint32_t kUsbOtgDctlSftDiscon = 1U << 1U;
-constexpr std::uint32_t kUsbWrapOtgConfReg = 0x60008000U;
-constexpr std::uint32_t kUsbWrapPadPullOverride = 1U << 12U;
-constexpr std::uint32_t kUsbWrapPhySel = 1U << 19U;
-
-inline void MmioWrite(std::uint32_t addr, std::uint32_t val) noexcept
-{
-    *reinterpret_cast<volatile std::uint32_t*>(static_cast<std::uintptr_t>(addr)) = val;
-}
-[[nodiscard]] inline std::uint32_t MmioRead(std::uint32_t addr) noexcept
-{
-    return *reinterpret_cast<volatile std::uint32_t*>(static_cast<std::uintptr_t>(addr));
-}
-#endif
-
-} // namespace
 
 foundation::Status
 Esp32S3UsbModeController::BindMscBounceBuffer(std::span<std::uint8_t> bounceBuffer) noexcept
@@ -54,25 +33,6 @@ void Esp32S3UsbModeController::RegisterFastbootLatchCallback(FastbootBcbLatchCal
 {
     m_fastbootCb = cb;
     m_fastbootCtx = context;
-}
-
-void Esp32S3UsbModeController::ApplyHardwarePhyMode(abstract::UsbDeviceMode mode) noexcept
-{
-#if defined(GEARBOX_TARGET_ESP32S3)
-    if (mode == abstract::UsbDeviceMode::Disabled || mode == abstract::UsbDeviceMode::ChargingOnly)
-    {
-        MmioWrite(kUsbOtgDctlReg, MmioRead(kUsbOtgDctlReg) | kUsbOtgDctlSftDiscon);
-        MmioWrite(kUsbWrapOtgConfReg, MmioRead(kUsbWrapOtgConfReg) | kUsbWrapPadPullOverride);
-    }
-    else
-    {
-        MmioWrite(kUsbWrapOtgConfReg,
-                  (MmioRead(kUsbWrapOtgConfReg) | kUsbWrapPhySel) & ~kUsbWrapPadPullOverride);
-        MmioWrite(kUsbOtgDctlReg, MmioRead(kUsbOtgDctlReg) & ~kUsbOtgDctlSftDiscon);
-    }
-#else
-    (void)mode;
-#endif
 }
 
 foundation::Status Esp32S3UsbModeController::initialize() noexcept
@@ -289,10 +249,10 @@ void Esp32S3UsbModeController::BuildDeviceDescriptor(
         b = 0U;
     }
     out[0] = 18U;
-    out[1] = 0x01U; // DEVICE descriptor
+    out[1] = 0x01U;
     out[2] = 0x00U;
-    out[3] = 0x02U; // USB 2.0
-    out[7] = 64U;   // EP0 max packet size
+    out[3] = 0x02U;
+    out[7] = 64U;
     foundation::write_little_endian_u16(out.data() + 8U, kVendorId);
     std::uint16_t pid = kProductIdCdc;
     if (m_mode == abstract::UsbDeviceMode::MassStorageBlockBridge)
@@ -311,7 +271,6 @@ void Esp32S3UsbModeController::BuildDeviceDescriptor(
         out[4] = 0x02U;
     }
     foundation::write_little_endian_u16(out.data() + 10U, pid);
-    out[12] = 0x00U;
     out[13] = 0x01U;
     out[14] = 1U;
     out[15] = 2U;

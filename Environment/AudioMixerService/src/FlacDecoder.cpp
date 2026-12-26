@@ -24,16 +24,26 @@ namespace
                                                 flac_detail::FlacBitReader& br) noexcept
 {
     if (code == 1U)
+    {
         return 192U;
+    }
     if (code >= 2U && code <= 5U)
+    {
         return 576U << (code - 2U);
+    }
     if (code >= 8U && code <= 15U)
+    {
         return 256U << (code - 8U);
+    }
     std::uint32_t v = 0U;
     if (code == 6U && br.ReadUnsigned(8U, v))
+    {
         return v + 1U;
+    }
     if (code == 7U && br.ReadUnsigned(16U, v))
+    {
         return v + 1U;
+    }
     return 0U;
 }
 
@@ -46,9 +56,13 @@ void WriteInterleavedSamples(std::span<const std::int32_t> ch0, std::span<const 
         std::int32_t left = ch0[i];
         std::int32_t right = (chCount == 2U) ? ch1[i] : left;
         if (chAssign == 8U)
+        {
             right = left - right;
+        }
         else if (chAssign == 9U)
+        {
             left = left + right;
+        }
         else if (chAssign == 10U)
         {
             const std::int32_t mid = (left * 2) + (right & 1);
@@ -57,7 +71,9 @@ void WriteInterleavedSamples(std::span<const std::int32_t> ch0, std::span<const 
         }
         outPcm[i * chCount] = static_cast<std::int16_t>(left);
         if (chCount == 2U)
+        {
             outPcm[(i * chCount) + 1U] = static_cast<std::int16_t>(right);
+        }
     }
 }
 
@@ -103,7 +119,9 @@ foundation::Status FlacDecoder::BindWorkArena(std::span<std::uint8_t> workArena)
     const auto skip =
         static_cast<std::size_t>(aligned - reinterpret_cast<std::uintptr_t>(workArena.data()));
     if (skip >= workArena.size())
+    {
         return foundation::StatusCode::InvalidArgument;
+    }
     const std::size_t totalInts = (workArena.size() - skip) / sizeof(std::int32_t);
     m_maxScratchSamples = totalInts / kMaxChannels;
     auto* base = reinterpret_cast<std::int32_t*>(workArena.data() + skip);
@@ -150,7 +168,9 @@ FlacDecoder::ParseStreamHeader(std::span<const std::uint8_t> data) noexcept
         }
         pos += len;
         if (isLast)
+        {
             break;
+        }
     }
     if (!sawStreamInfo || m_info.channels > kMaxChannels)
     {

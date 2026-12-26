@@ -9,6 +9,7 @@
  * Zero-heap NMEA-0183 / UBX streaming state machine and UTC epoch conversion.
  */
 
+#include "gbx/Foundation/ByteOrder.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3GnssUartDriver.hpp"
 
 namespace gbx::hardware::realizations
@@ -19,11 +20,17 @@ namespace
 [[nodiscard]] int HexDigitValue(char ch) noexcept
 {
     if (ch >= '0' && ch <= '9')
+    {
         return ch - '0';
+    }
     if (ch >= 'A' && ch <= 'F')
+    {
         return 10 + (ch - 'A');
+    }
     if (ch >= 'a' && ch <= 'f')
+    {
         return 10 + (ch - 'a');
+    }
     return -1;
 }
 
@@ -53,14 +60,20 @@ std::int64_t GnssProtocolParser::CalendarToUnixSeconds(std::uint16_t year, std::
 bool GnssProtocolParser::VerifyNmeaChecksum(std::string_view sentence) noexcept
 {
     if (sentence.size() < 4U || sentence[0] != '$')
+    {
         return false;
+    }
     const std::size_t star = sentence.find('*');
     if (star == std::string_view::npos || star + 3U > sentence.size())
+    {
         return false;
+    }
     const int hi = HexDigitValue(sentence[star + 1U]);
     const int lo = HexDigitValue(sentence[star + 2U]);
     if (hi < 0 || lo < 0)
+    {
         return false;
+    }
     std::uint8_t calc = 0U;
     for (std::size_t i = 1U; i < star; ++i)
     {
@@ -81,6 +94,51 @@ void GnssProtocolParser::ComputeUbxChecksum(std::span<const std::uint8_t> data, 
     }
     outA = a;
     outB = b;
+}
+
+std::size_t
+Esp32S3GnssUartDriver::BuildUbxRestartCommand(abstract::GnssRestartMode mode,
+                                              std::span<std::uint8_t, 12U> outFrame) noexcept
+{
+    outFrame[0] = 0xB5U;
+    outFrame[1] = 0x62U;
+    outFrame[2] = 0x06U;
+    outFrame[3] = 0x04U;
+    outFrame[4] = 0x04U;
+    outFrame[5] = 0x00U;
+    const std::uint16_t bbrMask =
+        (mode == abstract::GnssRestartMode::HotStartRetainAll)
+            ? 0x0000U
+            : ((mode == abstract::GnssRestartMode::WarmStartClearEphemeris) ? 0x0001U : 0xFFFFU);
+    foundation::write_little_endian_u16(outFrame.data() + 6U, bbrMask);
+    outFrame[8] = 0x02U;
+    outFrame[9] = 0x00U;
+    std::uint8_t ckA = 0U;
+    std::uint8_t ckB = 0U;
+    GnssProtocolParser::ComputeUbxChecksum({outFrame.data() + 2U, 8U}, ckA, ckB);
+    outFrame[10] = ckA;
+    outFrame[11] = ckB;
+    return outFrame.size();
+}
+
+std::size_t
+Esp32S3GnssUartDriver::BuildUbxBackupCommand(std::uint32_t durationMs,
+                                             std::span<std::uint8_t, 16U> outFrame) noexcept
+{
+    outFrame[0] = 0xB5U;
+    outFrame[1] = 0x62U;
+    outFrame[2] = 0x02U;
+    outFrame[3] = 0x41U;
+    outFrame[4] = 0x08U;
+    outFrame[5] = 0x00U;
+    foundation::write_little_endian_u32(outFrame.data() + 6U, durationMs);
+    foundation::write_little_endian_u32(outFrame.data() + 10U, 0x02U);
+    std::uint8_t ckA = 0U;
+    std::uint8_t ckB = 0U;
+    GnssProtocolParser::ComputeUbxChecksum({outFrame.data() + 2U, 12U}, ckA, ckB);
+    outFrame[14] = ckA;
+    outFrame[15] = ckB;
+    return outFrame.size();
 }
 
 void GnssProtocolParser::ResetState() noexcept
@@ -176,7 +234,9 @@ bool GnssProtocolParser::FeedUbxByte(std::uint8_t byte, abstract::GnssRawFix& ou
         m_ubxCkA = static_cast<std::uint8_t>(m_ubxCkA + byte);
         m_ubxCkB = static_cast<std::uint8_t>(m_ubxCkB + m_ubxCkA);
         if (m_ubxPayloadLen == m_ubxExpectedLen)
+        {
             m_state = ParseState::UbxCkA;
+        }
         return false;
     }
     if (m_state == ParseState::UbxCkA)

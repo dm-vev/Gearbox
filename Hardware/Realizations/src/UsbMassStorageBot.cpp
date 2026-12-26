@@ -287,7 +287,9 @@ foundation::Status UsbMassStorageBot::ProcessCbw(std::span<const std::uint8_t> c
         return foundation::Status::ok();
     case kScsiSyncCache10:
         if (m_device != nullptr)
+        {
             (void)m_device->flush();
+        }
         FinishCommand(UsbBotConstants::kCswStatusPassed, 0U);
         return foundation::Status::ok();
     default:

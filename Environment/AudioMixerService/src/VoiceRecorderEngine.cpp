@@ -94,9 +94,13 @@ VoiceRecorderEngine::IngestSamples(std::span<const std::int16_t> samples) noexce
         const std::int32_t v = static_cast<std::int32_t>(s);
         const auto mag = static_cast<std::uint32_t>(v < 0 ? -v : v);
         if (mag > maxAbs)
+        {
             maxAbs = mag;
+        }
         if (mag >= 32700U)
+        {
             m_clippingDetected = true;
+        }
         sumSq += static_cast<std::uint64_t>(mag) * static_cast<std::uint64_t>(mag);
     }
     const std::uint32_t rms = IntegerSqrt(sumSq / samples.size());

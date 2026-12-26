@@ -86,6 +86,8 @@ private:
     [[nodiscard]] foundation::Status WriteScaledInt(std::int32_t value,
                                                     std::uint8_t fracDigits) noexcept;
     [[nodiscard]] foundation::Status WriteIso8601Utc(std::int64_t unixSec) noexcept;
+    [[nodiscard]] foundation::Status WritePointTag(std::string_view tag, std::int32_t scaled,
+                                                   std::uint8_t fracDigits) noexcept;
     [[nodiscard]] foundation::Status RecordPointStats(const GeoPointE7& point) noexcept;
 
     GpxOutputSink m_sink{};

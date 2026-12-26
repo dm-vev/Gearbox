@@ -35,31 +35,28 @@ namespace
 
 [[nodiscard]] bool ParseUnsigned(std::string_view text, std::uint32_t& out) noexcept
 {
-    if (text.empty())
-        return false;
     std::uint32_t val = 0U;
     for (char ch : text)
     {
         if (ch < '0' || ch > '9')
+        {
             return false;
+        }
         val = (val * 10U) + static_cast<std::uint32_t>(ch - '0');
     }
     out = val;
-    return true;
+    return !text.empty();
 }
 
 [[nodiscard]] bool ParseScaledDecimal(std::string_view text, std::uint32_t fracScale,
                                       std::int32_t& out) noexcept
 {
-    if (text.empty())
-        return false;
-    const bool neg = (text[0] == '-');
+    const bool neg = !text.empty() && text[0] == '-';
     if (neg)
+    {
         text.remove_prefix(1U);
-    if (text.empty())
-        return false;
-    std::int64_t whole = 0;
-    std::int64_t frac = 0;
+    }
+    std::int64_t whole = 0, frac = 0;
     std::uint32_t div = fracScale;
     bool inFrac = false;
     for (char ch : text)
@@ -70,7 +67,9 @@ namespace
             continue;
         }
         if (ch < '0' || ch > '9')
+        {
             return false;
+        }
         if (!inFrac)
         {
             whole = (whole * 10) + (ch - '0');
@@ -78,12 +77,12 @@ namespace
         else if (div > 1U)
         {
             div /= 10U;
-            frac += static_cast<std::int64_t>(ch - '0') * static_cast<std::int64_t>(div);
+            frac += static_cast<std::int64_t>(ch - '0') * div;
         }
     }
     const std::int64_t val = (whole * static_cast<std::int64_t>(fracScale)) + frac;
     out = static_cast<std::int32_t>(neg ? -val : val);
-    return true;
+    return !text.empty();
 }
 
 [[nodiscard]] bool ParseNmeaCoordE7(std::string_view coord, std::string_view hemi,
@@ -104,9 +103,13 @@ namespace
     std::int64_t totalE7 =
         (static_cast<std::int64_t>(deg) * 10000000LL) + (static_cast<std::int64_t>(minE7) / 60LL);
     if (hemi[0] == 'S' || hemi[0] == 'W')
+    {
         totalE7 = -totalE7;
+    }
     else if (hemi[0] != 'N' && hemi[0] != 'E')
+    {
         return false;
+    }
     outE7 = static_cast<std::int32_t>(totalE7);
     return true;
 }
@@ -125,19 +128,31 @@ bool GnssProtocolParser::DispatchNmeaSentence(abstract::GnssRawFix& outFix) noex
     std::string_view body = full.substr(1U, star - 1U);
     const std::string_view type = NextCsvField(body);
     if (type.size() < 5U)
+    {
         return false;
+    }
     const std::string_view suffix = type.substr(2U);
     bool updated = false;
     if (suffix == "GGA")
+    {
         updated = ParseGga(body, outFix);
+    }
     else if (suffix == "RMC")
+    {
         updated = ParseRmc(body, outFix);
+    }
     else if (suffix == "GSA")
+    {
         updated = ParseGsa(body, outFix);
+    }
     else if (suffix == "GSV")
+    {
         updated = ParseGsv(body, outFix);
+    }
     if (updated)
+    {
         m_stats.nmeaValidCount += 1U;
+    }
     return updated;
 }
 
@@ -160,18 +175,28 @@ bool GnssProtocolParser::ParseGga(std::string_view body, abstract::GnssRawFix& o
         return true;
     }
     if (!ParseNmeaCoordE7(lat, ns, latE7) || !ParseNmeaCoordE7(lon, ew, lonE7))
+    {
         return false;
+    }
     outFix.latitude_e7 = latE7;
     outFix.longitude_e7 = lonE7;
     if (ParseUnsigned(sats, satsVal))
+    {
         outFix.satellites_used = static_cast<std::uint8_t>(satsVal);
+    }
     if (ParseScaledDecimal(hdop, 100U, hdop100))
+    {
         outFix.hdop_hundredths = static_cast<std::uint16_t>(hdop100);
+    }
     if (ParseScaledDecimal(alt, 1000U, altMm))
+    {
         outFix.altitude_mm = altMm;
+    }
     outFix.fix_valid = true;
     if (outFix.fix_dimension < 2U)
+    {
         outFix.fix_dimension = 2U;
+    }
     return true;
 }
 
@@ -193,7 +218,9 @@ bool GnssProtocolParser::ParseRmc(std::string_view body, abstract::GnssRawFix& o
     }
     std::int32_t latE7 = 0, lonE7 = 0, speedKn100 = 0, courseDeci = 0;
     if (!ParseNmeaCoordE7(lat, ns, latE7) || !ParseNmeaCoordE7(lon, ew, lonE7))
+    {
         return false;
+    }
     outFix.latitude_e7 = latE7;
     outFix.longitude_e7 = lonE7;
     if (ParseScaledDecimal(speedKn, 100U, speedKn100) && speedKn100 >= 0)
@@ -233,7 +260,9 @@ bool GnssProtocolParser::ParseGsa(std::string_view body, abstract::GnssRawFix& o
         outFix.fix_dimension = (dimVal >= 2U) ? static_cast<std::uint8_t>(dimVal) : 0U;
     }
     for (int i = 0; i < 12; ++i)
+    {
         (void)NextCsvField(body);
+    }
     (void)NextCsvField(body);
     std::int32_t v = 0;
     if (ParseScaledDecimal(NextCsvField(body), 100U, v) && v >= 0)
@@ -257,7 +286,9 @@ bool GnssProtocolParser::ParseGsv(std::string_view body, abstract::GnssRawFix& o
     }
     outFix.satellites_in_view = static_cast<std::uint8_t>(totalSats > 255U ? 255U : totalSats);
     if (msgNum == 1U)
+    {
         m_satCount = 0U;
+    }
     for (int i = 0; i < 4 && m_satCount < kMaxSatellites && !body.empty(); ++i)
     {
         std::uint32_t prn = 0U, el = 0U, az = 0U, snr = 0U;
@@ -266,7 +297,9 @@ bool GnssProtocolParser::ParseGsv(std::string_view body, abstract::GnssRawFix& o
         const auto azF = NextCsvField(body);
         const auto snrF = NextCsvField(body);
         if (!ParseUnsigned(prnF, prn))
+        {
             continue;
+        }
         (void)ParseUnsigned(elF, el);
         (void)ParseUnsigned(azF, az);
         (void)ParseUnsigned(snrF, snr);
@@ -280,7 +313,9 @@ bool GnssProtocolParser::ParseGsv(std::string_view body, abstract::GnssRawFix& o
 bool GnssProtocolParser::DispatchUbxNavPvt(abstract::GnssRawFix& outFix) noexcept
 {
     if (m_ubxHdr[0] != 0x01U || m_ubxHdr[1] != 0x07U || m_ubxExpectedLen != 92U)
+    {
         return false;
+    }
     const std::uint8_t* p = m_ubxPayload.data();
     const std::uint8_t fixType = p[20];
     const std::uint8_t flags = p[21];
@@ -295,7 +330,9 @@ bool GnssProtocolParser::DispatchUbxNavPvt(abstract::GnssRawFix& outFix) noexcep
     std::int32_t headDeci =
         static_cast<std::int32_t>(foundation::read_little_endian_u32(p + 64U)) / 10000;
     if (headDeci < 0)
+    {
         headDeci += 3600;
+    }
     outFix.heading_decidegrees = static_cast<std::uint16_t>(headDeci % 3600);
     outFix.hdop_hundredths = foundation::read_little_endian_u16(p + 76U);
     outFix.fix_dimension = (fixType >= 3U) ? 3U : ((fixType == 2U) ? 2U : 0U);

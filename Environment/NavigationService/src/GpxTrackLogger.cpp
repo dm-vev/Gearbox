@@ -60,11 +60,15 @@ foundation::Status GpxTrackLogger::WriteXmlEscaped(std::string_view text) noexce
         {
             const foundation::Status st = WriteText(text.substr(start, i - start));
             if (!st.is_ok())
+            {
                 return st;
+            }
         }
         const foundation::Status entSt = WriteText(ent);
         if (!entSt.is_ok())
+        {
             return entSt;
+        }
         start = i + 1U;
     }
     return (start < text.size()) ? WriteText(text.substr(start)) : foundation::Status::ok();
@@ -82,7 +86,9 @@ foundation::Status GpxTrackLogger::WriteScaledInt(std::int32_t value,
     }
     std::uint64_t scale = 1ULL;
     for (std::uint8_t i = 0U; i < fracDigits; ++i)
+    {
         scale *= 10ULL;
+    }
     (void)buf.append_unsigned(static_cast<std::uint64_t>(mag) / scale);
     (void)buf.append_char('.');
     const std::uint64_t rem = static_cast<std::uint64_t>(mag) % scale;
@@ -98,7 +104,9 @@ foundation::Status GpxTrackLogger::WriteScaledInt(std::int32_t value,
 foundation::Status GpxTrackLogger::WriteIso8601Utc(std::int64_t unixSec) noexcept
 {
     if (unixSec < 0LL)
+    {
         unixSec = 0LL;
+    }
     const std::int64_t z = (unixSec / 86400LL) + 719468LL;
     const auto sod = static_cast<std::uint32_t>(unixSec % 86400LL);
     const std::int64_t era = (z >= 0LL ? z : z - 146096LL) / 146097LL;
@@ -141,9 +149,13 @@ foundation::Status GpxTrackLogger::StartTrack(std::string_view filePath, std::st
                                               std::uint32_t checkpointEveryPoints) noexcept
 {
     if (m_active)
+    {
         return foundation::StatusCode::AlreadyExists;
+    }
     if (filePath.empty() || sink.append == nullptr)
+    {
         return foundation::StatusCode::InvalidArgument;
+    }
     m_sink = sink;
     m_activePath.clear();
     (void)m_activePath.assign(filePath);
@@ -154,16 +166,24 @@ foundation::Status GpxTrackLogger::StartTrack(std::string_view filePath, std::st
 
     foundation::Status st = WriteText("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     if (!st.is_ok())
+    {
         return st;
+    }
     st = WriteText("<gpx version=\"1.1\" creator=\"Gearbox6\">\n  <trk>\n    <name>");
     if (!st.is_ok())
+    {
         return st;
+    }
     st = WriteXmlEscaped(trackName);
     if (!st.is_ok())
+    {
         return st;
+    }
     st = WriteText("</name>\n    <trkseg>\n");
     if (!st.is_ok())
+    {
         return st;
+    }
 
     m_active = true;
     m_segmentOpen = true;
@@ -179,7 +199,9 @@ foundation::Status GpxTrackLogger::RecordPointStats(const GeoPointE7& point) noe
     {
         const auto dist = NavigationBroker::HaversineDistanceMeters(m_lastPoint, point);
         if (dist.has_value())
+        {
             m_stats.totalDistanceMeters += dist.value();
+        }
         if (m_lastPoint.hasAltitude && point.hasAltitude && point.altMm > m_lastPoint.altMm)
         {
             m_stats.totalAscentMeters +=
@@ -201,76 +223,60 @@ foundation::Status GpxTrackLogger::RecordPointStats(const GeoPointE7& point) noe
     return foundation::Status::ok();
 }
 
+foundation::Status GpxTrackLogger::WritePointTag(std::string_view tag, std::int32_t scaled,
+                                                 std::uint8_t fracDigits) noexcept
+{
+    foundation::Status st = WriteText("        <");
+    if (st.is_ok()) { st = WriteText(tag); }
+    if (st.is_ok()) { st = WriteText(">"); }
+    if (st.is_ok()) { st = WriteScaledInt(scaled, fracDigits); }
+    if (st.is_ok()) { st = WriteText("</"); }
+    if (st.is_ok()) { st = WriteText(tag); }
+    return st.is_ok() ? WriteText(">\n") : st;
+}
+
 foundation::Status GpxTrackLogger::AppendPoint(const GeoPointE7& point, std::int64_t utcUnixSeconds,
                                                std::uint16_t hdopHundredths) noexcept
 {
     if (!m_active || !m_segmentOpen)
-        return foundation::StatusCode::InvalidState;
-    if (!point.IsValid())
-        return foundation::StatusCode::InvalidArgument;
-
-    foundation::Status st = WriteText("      <trkpt lat=\"");
-    if (!st.is_ok())
-        return st;
-    st = WriteScaledInt(point.latE7, 7U);
-    if (!st.is_ok())
-        return st;
-    st = WriteText("\" lon=\"");
-    if (!st.is_ok())
-        return st;
-    st = WriteScaledInt(point.lonE7, 7U);
-    if (!st.is_ok())
-        return st;
-    st = WriteText("\">\n");
-    if (!st.is_ok())
-        return st;
-    if (point.hasAltitude)
     {
-        st = WriteText("        <ele>");
-        if (!st.is_ok())
-            return st;
-        st = WriteScaledInt(point.altMm, 3U);
-        if (!st.is_ok())
-            return st;
-        st = WriteText("</ele>\n");
-        if (!st.is_ok())
-            return st;
+        return foundation::StatusCode::InvalidState;
     }
-    if (utcUnixSeconds > 0LL)
+    if (!point.IsValid())
+    {
+        return foundation::StatusCode::InvalidArgument;
+    }
+    foundation::Status st = WriteText("      <trkpt lat=\"");
+    if (st.is_ok()) { st = WriteScaledInt(point.latE7, 7U); }
+    if (st.is_ok()) { st = WriteText("\" lon=\""); }
+    if (st.is_ok()) { st = WriteScaledInt(point.lonE7, 7U); }
+    if (st.is_ok()) { st = WriteText("\">\n"); }
+    if (st.is_ok() && point.hasAltitude) { st = WritePointTag("ele", point.altMm, 3U); }
+    if (st.is_ok() && utcUnixSeconds > 0LL)
     {
         st = WriteText("        <time>");
-        if (!st.is_ok())
-            return st;
-        st = WriteIso8601Utc(utcUnixSeconds);
-        if (!st.is_ok())
-            return st;
-        st = WriteText("</time>\n");
-        if (!st.is_ok())
-            return st;
+        if (st.is_ok()) { st = WriteIso8601Utc(utcUnixSeconds); }
+        if (st.is_ok()) { st = WriteText("</time>\n"); }
     }
-    if (hdopHundredths > 0U && hdopHundredths < 9999U)
+    if (st.is_ok() && hdopHundredths > 0U && hdopHundredths < 9999U)
     {
-        st = WriteText("        <hdop>");
-        if (!st.is_ok())
-            return st;
-        st = WriteScaledInt(static_cast<std::int32_t>(hdopHundredths), 2U);
-        if (!st.is_ok())
-            return st;
-        st = WriteText("</hdop>\n");
-        if (!st.is_ok())
-            return st;
+        st = WritePointTag("hdop", static_cast<std::int32_t>(hdopHundredths), 2U);
     }
-    st = WriteText("      </trkpt>\n");
+    if (st.is_ok()) { st = WriteText("      </trkpt>\n"); }
     return st.is_ok() ? RecordPointStats(point) : st;
 }
 
 foundation::Status GpxTrackLogger::PauseSegment() noexcept
 {
     if (!m_active || !m_segmentOpen)
+    {
         return foundation::StatusCode::InvalidState;
+    }
     const foundation::Status st = WriteText("    </trkseg>\n");
     if (!st.is_ok())
+    {
         return st;
+    }
     m_segmentOpen = false;
     m_stats.paused = true;
     m_hasLastPoint = false;
@@ -280,10 +286,14 @@ foundation::Status GpxTrackLogger::PauseSegment() noexcept
 foundation::Status GpxTrackLogger::ResumeNewSegment() noexcept
 {
     if (!m_active || m_segmentOpen)
+    {
         return foundation::StatusCode::InvalidState;
+    }
     const foundation::Status st = WriteText("    <trkseg>\n");
     if (!st.is_ok())
+    {
         return st;
+    }
     m_segmentOpen = true;
     m_stats.paused = false;
     m_stats.segmentCount += 1U;
@@ -300,17 +310,23 @@ foundation::Expected<GpxTrackStats> GpxTrackLogger::Finalize() noexcept
     {
         const foundation::Status st = WriteText("    </trkseg>\n");
         if (!st.is_ok())
+        {
             return foundation::unexpected(st);
+        }
         m_segmentOpen = false;
     }
     const foundation::Status endSt = WriteText("  </trk>\n</gpx>\n");
     if (!endSt.is_ok())
+    {
         return foundation::unexpected(endSt);
+    }
     if (m_sink.sync != nullptr)
     {
         const foundation::Status syncSt = m_sink.sync(m_sink.context);
         if (!syncSt.is_ok())
+        {
             return foundation::unexpected(syncSt);
+        }
     }
     m_active = false;
     m_stats.recording = false;

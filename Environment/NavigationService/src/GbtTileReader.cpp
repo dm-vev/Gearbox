@@ -115,7 +115,9 @@ bool GbtTileReader::DecodePayload(const api::navigation::GbtTileHeader& hdr,
     if (hdr.encoding == api::navigation::GbtTileEncoding::RawRgb565)
     {
         if (payload.size() != totalPixels * 2U)
+        {
             return false;
+        }
         for (std::size_t i = 0U; i < totalPixels; ++i)
         {
             outPixels[i] = foundation::read_little_endian_u16(payload.data() + (i * 2U));
@@ -127,7 +129,9 @@ bool GbtTileReader::DecodePayload(const api::navigation::GbtTileHeader& hdr,
         const std::size_t palCount = static_cast<std::size_t>(hdr.paletteCountMinusOne) + 1U;
         const std::size_t palBytes = palCount * 2U;
         if (payload.size() != palBytes + totalPixels)
+        {
             return false;
+        }
         std::array<std::uint16_t, 256U> palette{};
         for (std::size_t c = 0U; c < palCount; ++c)
         {
@@ -137,7 +141,9 @@ bool GbtTileReader::DecodePayload(const api::navigation::GbtTileHeader& hdr,
         for (std::size_t p = 0U; p < totalPixels; ++p)
         {
             if (idx[p] >= palCount)
+            {
                 return false;
+            }
             outPixels[p] = palette[idx[p]];
         }
         return true;
@@ -153,18 +159,24 @@ bool GbtTileReader::DecodePayload(const api::navigation::GbtTileHeader& hdr,
             {
                 const std::size_t run = static_cast<std::size_t>(ctrl) + 1U;
                 if (inPos + 2U > payload.size() || outPos + run > totalPixels)
+                {
                     return false;
+                }
                 const std::uint16_t color =
                     foundation::read_little_endian_u16(payload.data() + inPos);
                 inPos += 2U;
                 for (std::size_t k = 0U; k < run; ++k)
+                {
                     outPixels[outPos++] = color;
+                }
             }
             else
             {
                 const std::size_t lit = static_cast<std::size_t>(ctrl - 128U) + 1U;
                 if (inPos + (lit * 2U) > payload.size() || outPos + lit > totalPixels)
+                {
                     return false;
+                }
                 for (std::size_t k = 0U; k < lit; ++k)
                 {
                     outPixels[outPos++] =
@@ -275,7 +287,9 @@ bool GbtTileReader::ReadTileRowCallback(const void* ctx, std::uint8_t zoom, std:
                                         std::int32_t w) noexcept
 {
     if (ctx == nullptr)
+    {
         return false;
+    }
     return static_cast<const GbtTileReader*>(ctx)->ReadTileRow(zoom, worldX, worldY, dst, w);
 }
 
@@ -297,12 +311,16 @@ bool GbtTileReader::ReadTileRow(std::uint8_t zoom, std::int32_t worldX, std::int
         const std::int32_t colInTile = curX % ts;
         const CacheSlot* slot = FindOrLoadTile(zoom, tileX, tileY);
         if (slot == nullptr)
+        {
             return false;
+        }
         const std::int32_t copyCols = (ts - colInTile) < (w - done) ? (ts - colInTile) : (w - done);
         const std::uint16_t* srcRow =
             slot->pixels + (static_cast<std::size_t>(rowInTile) * m_tileSizePx) + colInTile;
         for (std::int32_t c = 0; c < copyCols; ++c)
+        {
             dst[done + c] = srcRow[c];
+        }
         done += copyCols;
     }
     return true;
