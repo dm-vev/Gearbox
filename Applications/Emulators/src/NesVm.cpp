@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   NesVm.cpp
+ *
+ * Implements MOS 6502 instruction groups, indirect-JMP page-wrap quirk,
+ * nametable/attribute RGB565 rendering, and CRC-sealed checkpoints.
+ */
+
 #include "gbx/Applications/Emulators/NesVm.hpp"
 
 #include "gbx/Foundation/BinaryReader.hpp"
@@ -147,6 +159,7 @@ Status NesVm::ExecFlow(u8 op) noexcept
         return Status::ok();
     }
     const u16 p = FetchWord();
+    // Emulate the classic 6502 indirect JMP bug: high byte wraps within the same 256-byte page.
     const auto hi = static_cast<u16>((p & 0xFF00U) | ((p + 1U) & 0xFFU));
     m_pc =
         (op == 0x4CU) ? p : static_cast<u16>(ReadByte(p) | (static_cast<u16>(ReadByte(hi)) << 8U));

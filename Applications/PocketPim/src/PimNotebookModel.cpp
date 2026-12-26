@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   PimNotebookModel.cpp
+ *
+ * Implementation of PIM CRUD operations, case-insensitive search, and atomic
+ * CRC-32 checkpoint save/restore for `PimNotebookModel`.
+ */
+
 #include "gbx/Applications/PocketPim/PimNotebookModel.hpp"
 
 #include "gbx/Foundation/AsciiText.hpp"
@@ -288,6 +300,7 @@ Status PimNotebookModel::RestoreCheckpoint(std::span<const std::uint8_t> env) no
     {
         return Status{StatusCode::CheckpointCorrupt};
     }
+    // Stage decoded records in `cand` so corrupt checkpoints cannot partially overwrite state.
     PimNotebookModel cand{};
     cand.m_nextId = *nextId;
     cand.m_contactCount = *nc;

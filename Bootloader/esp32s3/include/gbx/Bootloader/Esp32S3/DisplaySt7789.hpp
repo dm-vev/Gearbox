@@ -1,3 +1,17 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0)
+ * Module: GbxBootloader
+ * File:   DisplaySt7789.hpp
+ *
+ * Bare-metal SPI2/GDMA driver for the ST7789 320x240 RGB565 panel implementing
+ * IBootDisplay with tile-hash partial updates, clipped dirty-rect DMA blits,
+ * LEDC backlight control, and sleep/idle power modes. Static state only; no
+ * heap allocation; single-threaded caller with optional bus-yield callback.
+ */
+
 #pragma once
 
 #include <array>
@@ -10,6 +24,7 @@ namespace gbx::bootloader::esp32s3
 
 class HardwareBringup;
 
+/// Diagnostic counters captured during GDMA/SPI2 strip blits.
 struct DmaBlitDiagnostics
 {
     u32 spiErrFlags{0};

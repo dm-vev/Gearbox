@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Hardware Realizations (Host Simulator)
+ * Module: GbxHardwareRealizations
+ * File:   HostVirtualPeripherals.hpp
+ *
+ * Virtualized host realizations of display, UDP LoRa transceiver, and block
+ * storage devices implementing the same abstract hardware contracts on Linux.
+ */
+
 #pragma once
 
 #include "gbx/Hardware/Abstract/AudioInputDevice.hpp"

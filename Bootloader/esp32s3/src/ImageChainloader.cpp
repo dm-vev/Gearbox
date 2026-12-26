@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0)
+ * Module: GbxBootloader
+ * File:   ImageChainloader.cpp
+ *
+ * Validates ESP32-S3 ROM flash images (header, segment bounds avoiding Stage2
+ * IRAM/DRAM overlap, XOR checksum, and lockdown Ed25519 signature), programs
+ * MMU XIP mappings, loads RAM segments, and jumps to the kernel entry point.
+ */
+
 #include "gbx/Bootloader/Esp32S3/ImageChainloader.hpp"
 
 #include <cstring>

@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   ZMachineVm.hpp
+ *
+ * Declares the deterministic Z-Machine v3 interactive-fiction VM with static
+ * story memory, call frames, ZSCII decoding, transcript ring, and checkpoints.
+ */
+
 #pragma once
 
 #include <array>
@@ -11,8 +23,8 @@
 namespace gbx::apps::emulators
 {
 
-// Minimal deterministic Z-Machine v3 interactive-fiction VM with static storage,
-// ZSCII 5-bit alphabet decoding, transcript ring buffer, and CRC-32 checkpoints.
+/// Minimal deterministic Z-Machine v3 interactive-fiction VM with static storage,
+/// ZSCII 5-bit alphabet decoding, transcript ring buffer, and CRC-32 checkpoints.
 class ZMachineVm
 {
 public:
@@ -26,6 +38,7 @@ public:
     static constexpr std::size_t kEvalStackDepth = 64U;
     static constexpr std::size_t kTranscriptBytes = 1024U;
 
+    /// Single routine invocation frame stored on the static call stack.
     struct CallFrame
     {
         std::uint32_t returnPc{0U};
@@ -87,7 +100,9 @@ public:
         return foundation::Status::ok();
     }
 
+    /// Fetches and executes one Z-Machine v3 instruction.
     [[nodiscard]] foundation::Status StepInstruction() noexcept;
+    /// Runs up to @p count instructions until completion, quit, or error.
     [[nodiscard]] foundation::Status RunSteps(std::uint32_t count) noexcept
     {
         for (std::uint32_t i = 0U; i < count && !m_quit; ++i)
@@ -100,6 +115,7 @@ public:
         return foundation::Status::ok();
     }
 
+    /// Copies the oldest-to-newest bytes of the transcript ring buffer into @p outBuffer.
     [[nodiscard]] std::size_t CopyTranscript(std::span<char> outBuffer) const noexcept
     {
         const std::size_t n =
@@ -113,8 +129,10 @@ public:
         return n;
     }
 
+    /// Serializes VM headers, call stack, eval stack, transcript, and story memory.
     [[nodiscard]] foundation::Expected<std::size_t>
     SaveCheckpoint(std::span<std::uint8_t> dst) const noexcept;
+    /// Validates and restores full Z-Machine state from a CRC-sealed envelope.
     [[nodiscard]] foundation::Status
     RestoreCheckpoint(std::span<const std::uint8_t> envelope) noexcept;
 

@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   MediaDeckModel.hpp
+ *
+ * Declares the zero-heap audio playback and voice recorder deck model featuring
+ * a fixed-capacity playlist ring buffer, deterministic xorshift shuffle,
+ * volume/mute clamping, SD free-space guards, and CRC-32 checkpointing.
+ */
+
 #pragma once
 
 #include <array>
@@ -13,6 +26,7 @@
 namespace gbx::apps::media_player
 {
 
+/// Transport state of the audio playback deck.
 enum class PlaybackState : std::uint8_t
 {
     Stopped = 0U,
@@ -20,6 +34,7 @@ enum class PlaybackState : std::uint8_t
     Paused = 2U,
 };
 
+/// Repeat policy applied when reaching the end of a track or playlist.
 enum class RepeatMode : std::uint8_t
 {
     Off = 0U,
@@ -27,6 +42,7 @@ enum class RepeatMode : std::uint8_t
     All = 2U,
 };
 
+/// Lifecycle state of the voice memo recorder.
 enum class RecorderState : std::uint8_t
 {
     Idle = 0U,
@@ -34,19 +50,20 @@ enum class RecorderState : std::uint8_t
     Paused = 2U,
 };
 
+/// Metadata for a single queued audio track.
 struct TrackEntry
 {
     static constexpr std::size_t kMaxTitleBytes = 47U;
     static constexpr std::size_t kMaxPathBytes = 63U;
 
-    foundation::StaticString<kMaxTitleBytes> title{};
-    foundation::StaticString<kMaxPathBytes> path{};
-    std::uint32_t durationMs{0U};
+    foundation::StaticString<kMaxTitleBytes> title{}; ///< Display title.
+    foundation::StaticString<kMaxPathBytes> path{};   ///< VFS path to audio asset.
+    std::uint32_t durationMs{0U};                     ///< Track length in milliseconds.
 };
 
-// Layer 4 Audio Playback & Voice Recorder deck model for Gearbox6 OS.
-// Uses a fixed-capacity playlist ring buffer, deterministic shuffle state, volume/mute clamping,
-// SD free-space recording guards, and CRC-32 checkpoint suspend/resume.
+/// Layer 4 Audio Playback & Voice Recorder deck model for Gearbox6 OS.
+/// Uses a fixed-capacity playlist ring buffer, deterministic shuffle state, volume/mute clamping,
+/// SD free-space recording guards, and CRC-32 checkpoint suspend/resume.
 class MediaDeckModel
 {
 public:
@@ -62,8 +79,10 @@ public:
 
     MediaDeckModel() noexcept = default;
 
+    /// Appends a track to the playlist ring buffer (evicting the oldest when full).
     [[nodiscard]] foundation::Status EnqueueTrack(std::string_view title, std::string_view path,
                                                   std::uint32_t durationMs) noexcept;
+    /// Empties the playlist and resets playback to Stopped at offset 0.
     void ClearPlaylist() noexcept
     {
         m_head = 0U;
@@ -73,11 +92,13 @@ public:
         m_playbackState = PlaybackState::Stopped;
     }
 
+    /// Returns the currently selected track, or OutOfRange when empty.
     [[nodiscard]] foundation::Expected<TrackEntry> CurrentTrack() const noexcept
     {
         return TrackAt(m_currentOffset);
     }
 
+    /// Returns the track at logical playlist index @p logicalIndex.
     [[nodiscard]] foundation::Expected<TrackEntry> TrackAt(std::size_t logicalIndex) const noexcept
     {
         if (logicalIndex >= m_count)
@@ -87,6 +108,7 @@ public:
         return m_tracks[PhysicalSlot(logicalIndex)];
     }
 
+    /// Starts or resumes playback, auto-pausing any active voice recording for half-duplex safety.
     [[nodiscard]] foundation::Status Play() noexcept
     {
         if (m_count == 0U)
@@ -101,6 +123,7 @@ public:
         return foundation::Status::ok();
     }
 
+    /// Pauses active playback.
     [[nodiscard]] foundation::Status Pause() noexcept
     {
         if (m_playbackState != PlaybackState::Playing)
@@ -111,12 +134,14 @@ public:
         return foundation::Status::ok();
     }
 
+    /// Stops playback and rewinds the current track position to 0 ms.
     void Stop() noexcept
     {
         m_playbackState = PlaybackState::Stopped;
         m_positionMs = 0U;
     }
 
+    /// Seeks within the current track, clamping to its duration.
     [[nodiscard]] foundation::Status SeekMs(std::uint32_t positionMs) noexcept
     {
         if (m_count == 0U)
@@ -128,20 +153,29 @@ public:
         return foundation::Status::ok();
     }
 
+    /// Advances to the next track honoring shuffle and RepeatAll settings.
     [[nodiscard]] foundation::Status NextTrack() noexcept;
+    /// Restarts the current track if past kRestartThresholdMs, otherwise steps backward.
     [[nodiscard]] foundation::Status PreviousTrack() noexcept;
+    /// Advances playback time by @p elapsedMs, handling track transitions and repeat modes.
     void AdvanceMs(std::uint32_t elapsedMs) noexcept;
 
+    /// Sets the repeat policy (Off, Track, or All).
     void SetRepeatMode(RepeatMode mode) noexcept { m_repeatMode = mode; }
+    /// Enables or disables deterministic xorshift track shuffle.
     void SetShuffle(bool enabled) noexcept { m_shuffleEnabled = enabled; }
+    /// Sets master volume percentage, clamped to [0, kMaxVolumePercent].
     void SetVolume(std::uint8_t percent) noexcept
     {
         m_volumePercent = (percent <= kMaxVolumePercent) ? percent : kMaxVolumePercent;
     }
+    /// Sets or clears mute without altering the stored volume level.
     void SetMuted(bool muted) noexcept { m_muted = muted; }
 
+    /// Starts a voice memo recording if SD free space meets kMinFreeBytesToStart.
     [[nodiscard]] foundation::Status StartRecording(std::string_view memoLabel,
                                                     std::uint64_t sdFreeBytes) noexcept;
+    /// Pauses an active voice recording.
     [[nodiscard]] foundation::Status PauseRecording() noexcept
     {
         if (m_recorderState != RecorderState::Recording)
@@ -151,6 +185,7 @@ public:
         m_recorderState = RecorderState::Paused;
         return foundation::Status::ok();
     }
+    /// Resumes a paused recording if SD free space remains above kMinFreeBytesToContinue.
     [[nodiscard]] foundation::Status ResumeRecording(std::uint64_t sdFreeBytes) noexcept
     {
         if (m_recorderState != RecorderState::Paused)
@@ -168,6 +203,7 @@ public:
         m_recorderState = RecorderState::Recording;
         return foundation::Status::ok();
     }
+    /// Stops an active or paused recording and clears live level metering.
     [[nodiscard]] foundation::Status StopRecording() noexcept
     {
         if (m_recorderState == RecorderState::Idle)
@@ -178,6 +214,7 @@ public:
         m_currentLevel = 0U;
         return foundation::Status::ok();
     }
+    /// Updates live/peak metering and elapsed recording duration, aborting on low SD space.
     [[nodiscard]] foundation::Status FeedAudioLevel(std::uint16_t absSampleLevel,
                                                     std::uint32_t elapsedMs,
                                                     std::uint64_t sdFreeBytes) noexcept
@@ -198,8 +235,10 @@ public:
         return foundation::Status::ok();
     }
 
+    /// Serializes playlist, playback position, volume, and recorder state into a checkpoint.
     [[nodiscard]] foundation::Expected<std::size_t>
     SaveCheckpoint(std::span<std::uint8_t> destination) const noexcept;
+    /// Restores deck state from a CRC-verified checkpoint (downgrading Recording to Paused).
     [[nodiscard]] foundation::Status
     RestoreCheckpoint(std::span<const std::uint8_t> envelopeBytes) noexcept;
 

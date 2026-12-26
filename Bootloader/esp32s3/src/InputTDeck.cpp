@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0)
+ * Module: GbxBootloader
+ * File:   InputTDeck.cpp
+ *
+ * Implements I2C0 keyboard polling with clock fallback on repeated NACKs and
+ * edge-latched GPIO trackball decoding into a bounded ring buffer. Uses fixed
+ * static state only (zero heap); polled single-threaded context assumed.
+ */
+
 #include "gbx/Bootloader/Esp32S3/InputTDeck.hpp"
 
 #include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"

@@ -1,12 +1,21 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0)
+ * Module: GbxBootloader
+ * File:   RegistersBase.hpp
+ *
+ * Verified peripheral MMIO base addresses for ESP32-S3 (QFN56, rev v0.2).
+ * Pure constexpr constants with zero external OS runtime dependencies.
+ */
+
 #pragma once
 
 #include "gbx/Bootloader/BootTypes.hpp"
 
 namespace gbx::bootloader::esp32s3::regs
 {
-
-// Verified bare-metal peripheral base addresses for ESP32-S3 (QFN56, rev v0.2).
-// Zero FreeRTOS / ESP-IDF OS runtime dependencies.
 
 inline constexpr u32 kUart0Base = 0x60000000;
 inline constexpr u32 kGpioBase = 0x60004000;

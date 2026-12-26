@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   TelegramChatController.hpp
+ *
+ * Bounded offline-first Telegram dialog, folder, draft, message, outbox, and
+ * search state controller with two-phase sealed checkpoint serialization.
+ */
+
 #pragma once
 
 #include <array>
@@ -18,6 +30,7 @@ class BinaryWriter;
 namespace gbx::apps::telegram_communicator
 {
 
+/// Telegram conversation category.
 enum class DialogKind : std::uint8_t
 {
     DirectUser = 0U,
@@ -26,6 +39,7 @@ enum class DialogKind : std::uint8_t
     SavedMessages = 3U,
 };
 
+/// Delivery status tracked for outgoing messages.
 enum class DeliveryReceipt : std::uint8_t
 {
     QueuedOffline = 0U,
@@ -35,6 +49,7 @@ enum class DeliveryReceipt : std::uint8_t
     Failed = 4U,
 };
 
+/// Bounded metadata for an RGB565 thumbnail/media preview attachment.
 struct MediaPreviewMeta
 {
     static constexpr std::uint16_t kMaxWidth = 320U;
@@ -54,6 +69,7 @@ struct MediaPreviewMeta
     }
 };
 
+/// Folder grouping entry for filtering the dialog roster.
 struct TelegramFolder
 {
     std::uint16_t folderId{0U};
@@ -61,6 +77,7 @@ struct TelegramFolder
     foundation::StaticString<31U> title{};
 };
 
+/// Dialog roster record with unread count, pin/mute flags, and last preview text.
 struct TelegramDialog
 {
     std::int64_t dialogId{0LL};
@@ -74,6 +91,7 @@ struct TelegramDialog
     foundation::StaticString<63U> lastPreview{};
 };
 
+/// Per-dialog offline draft and optional reply anchor.
 struct TelegramDraftSlot
 {
     std::int64_t dialogId{0LL};
@@ -81,6 +99,7 @@ struct TelegramDraftSlot
     foundation::StaticString<127U> text{};
 };
 
+/// Cached incoming or outgoing Telegram message entry.
 struct TelegramMessage
 {
     std::int64_t messageId{0LL};
@@ -95,6 +114,7 @@ struct TelegramMessage
     foundation::StaticString<159U> text{};
 };
 
+/// Hit produced by `TelegramChatController::SearchLocal()`.
 struct SearchMatch
 {
     std::int64_t dialogId{0LL};
@@ -102,10 +122,11 @@ struct SearchMatch
     bool isDialogTitle{false};
 };
 
+/// Fixed-capacity offline Telegram state machine with checkpoint persistence.
 class TelegramChatController
 {
 public:
-    static constexpr std::uint32_t kCheckpointMagic = 0x47544C47U;
+    static constexpr std::uint32_t kCheckpointMagic = 0x47544C47U; // "GTLG"
     static constexpr std::uint32_t kCheckpointVersion = 1U;
     static constexpr std::size_t kMaxFolders = 4U;
     static constexpr std::size_t kMaxDialogs = 6U;

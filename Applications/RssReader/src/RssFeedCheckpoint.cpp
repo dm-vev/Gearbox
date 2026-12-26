@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   RssFeedCheckpoint.cpp
+ *
+ * Two-phase (validate-then-apply) checkpoint codec for `RssFeedStore`.
+ * Ensures malformed envelopes never leave the in-memory store partially mutated.
+ */
+
 #include "gbx/Applications/RssReader/RssFeedStore.hpp"
 
 #include <array>
@@ -136,6 +148,7 @@ Status RssFeedStore::RestoreCheckpoint(std::span<const std::uint8_t> envelope) n
     {
         return payload.error();
     }
+    // Two-phase decode: dry-run validate into scratch records before mutating live state.
     const Status valid = DecodePayload(payload.value(), false);
     return valid.is_ok() ? DecodePayload(payload.value(), true) : valid;
 }

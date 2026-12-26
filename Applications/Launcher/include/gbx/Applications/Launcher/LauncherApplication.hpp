@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   LauncherApplication.hpp
+ *
+ * Declares the World1 Home Screen, Universal Search, Symbian-style Task
+ * Switcher, and Quick Radio/Profile Switcher application (gbx.launcher).
+ * Strictly isolated to Layer 4 (Api/ and Libraries/Foundation+Coroutines).
+ */
+
 #pragma once
 
 #include <array>
@@ -112,8 +125,7 @@ struct LauncherGridTile {
   }
 };
 
-// Compact indexed device record for Universal Search across Contacts, `/sd/notes` Markdown notes,
-// Telegram/Mesh threads, Emails, and microSD files (`PRODUCT_VISION.md` §4).
+/// Compact indexed device record for Universal Search across device data (`PRODUCT_VISION.md` §4).
 struct IndexedSearchEntry {
   SearchHitKind kind{SearchHitKind::NoteDocument};
   foundation::StaticString<47U> title{};
@@ -139,8 +151,7 @@ struct UniversalSearchHit {
   bool enabled{true};
 };
 
-// Pluggable zero-heap Universal Search provider interface allowing external PIM / Mail / Mesh /
-// Telegram / VFS indexers to contribute ranked results without coupling `LauncherApplication`.
+/// Pluggable zero-heap search provider interface for PIM, Mail, Mesh, Telegram, and VFS indexers.
 class IUniversalSearchProvider {
  public:
   virtual ~IUniversalSearchProvider() = default;
@@ -152,9 +163,7 @@ class IUniversalSearchProvider {
 
 namespace detail {
 
-// Delegates UTF-8 NFC + full Cyrillic (`А-Я`, `Ё`/`ё` <-> `е`) case-folding directly to
-// `Api/Application/LocaleCatalog.hpp`. Returns `2` for prefix match, `1` for substring match, `0`
-// for no match.
+/// UTF-8/Cyrillic case-folded match rank via LocaleCatalog (2=prefix, 1=substring, 0=none).
 [[nodiscard]] constexpr std::uint8_t utf8_match_rank(std::string_view haystack,
                                                      std::string_view needle) noexcept {
   if (needle.empty()) {
@@ -172,10 +181,7 @@ namespace detail {
   return 0U;
 }
 
-// Strict weak ordering for Universal Search hits:
-//   1. `relevance_score` descending
-//   2. `recency_timestamp_ms` descending
-//   3. `primary_title` lexicographically ascending (deterministic tie-break)
+/// Strict weak ordering: relevance_score desc, recency_timestamp_ms desc, primary_title asc.
 [[nodiscard]] inline bool search_hit_comes_before(const UniversalSearchHit& lhs,
                                                   const UniversalSearchHit& rhs) noexcept {
   if (lhs.relevance_score != rhs.relevance_score) {
@@ -215,9 +221,7 @@ namespace detail {
 
 }  // namespace detail
 
-// 320x240 4-column BlackBerry / Symbian Communicator Home Grid widget rendering tactile icon tiles
-// with BBOS single-letter shortcut badges (`[M]`, `[T]`, `[S]`), red unread pills (`99+`), Flash
-// XIP residency indicators, and fine-grained single-tile dirty rectangle invalidation.
+/// 4-column Home Grid widget with shortcut badges, unread pills, XIP markers, and dirty-rect invalidation.
 class LauncherHomeGridWidget final : public api::user_interface::Widget {
  public:
   static constexpr std::size_t kColumns = 4U;
@@ -619,8 +623,7 @@ class LauncherHomeGridWidget final : public api::user_interface::Widget {
   TileActivatedCallback on_activated_{};
 };
 
-// Virtualized O(1)-RAM list adapter projecting Universal Search hits across Apps, Tasks, Profiles,
-// LoRa Radio, Contacts, Notes, Telegram/Mesh threads, Emails, SD files, and direct Intents.
+/// Virtualized O(1)-RAM list adapter projecting ranked Universal Search hits.
 class UniversalSearchListModel final : public api::user_interface::IVirtualListModel {
  public:
   constexpr UniversalSearchListModel() noexcept = default;
@@ -656,8 +659,7 @@ class UniversalSearchListModel final : public api::user_interface::IVirtualListM
   std::span<const UniversalSearchHit> hits_{};
 };
 
-// Virtualized O(1)-RAM list adapter projecting live PSRAM processes alongside zero-PSRAM frozen
-// `/sd/sys/state/*.chk` tasks inside the Symbian E90/E71-inspired Task Switcher overlay.
+/// Virtualized O(1)-RAM list adapter for live PSRAM and frozen checkpoint tasks.
 class SymbianTaskListModel final : public api::user_interface::IVirtualListModel {
  public:
   constexpr SymbianTaskListModel() noexcept = default;
@@ -720,9 +722,7 @@ class SymbianTaskListModel final : public api::user_interface::IVirtualListModel
   api::application::LocaleId locale_{api::application::LocaleId::Russian};
 };
 
-// Starter World1 Home Screen, Universal Search, Symbian Task Switcher, and Quick Radio / Nokia
-// Profile Switcher `.gbx` application (`gbx.launcher`).
-// Strictly isolated to Layer 4: depends ONLY on `gbx/Api/*`, `gbx/Foundation/*`, `gbx/Coroutines/*`.
+/// Starter World1 Launcher, Search, Task Switcher, and Radio/Profile app (`gbx.launcher`, Layer 4).
 class LauncherApplication final : public api::application::IApplicationDelegate {
  public:
   static constexpr std::string_view kAppId = "gbx.launcher";

@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   AiSessionCheckpoint.cpp
+ *
+ * Implements CRC-sealed checkpoint encoding and two-phase (validate then apply)
+ * decoding for AiSessionModel, preserving existing session state on any error.
+ */
+
 #include "gbx/Applications/AiAssistant/AiSessionModel.hpp"
 
 #include <array>
@@ -124,6 +136,7 @@ Status AiSessionModel::DecodePayload(std::span<const std::uint8_t> payload, bool
     const auto nextTurn = r.ReadU32();
     const auto nextPrompt = r.ReadU32();
     const auto tCount = r.ReadU16();
+    // Reject a streaming flag with zero turns because m_activeStreamSlot requires a valid slot.
     if (!budget.has_value() || !used.has_value() || !online.has_value() || !streaming.has_value() ||
         !nextTurn.has_value() || !nextPrompt.has_value() || !tCount.has_value() ||
         budget.value() == 0U || online.value() > 1U || streaming.value() > 1U ||
@@ -178,6 +191,8 @@ Status AiSessionModel::RestoreCheckpoint(std::span<const std::uint8_t> envelope)
     {
         return payload.error();
     }
+    // Two-phase decode: validate the entire payload into scratch storage before mutating state
+    // so a truncated or malformed checkpoint never leaves the session partially overwritten.
     const Status valid = DecodePayload(payload.value(), false);
     return valid.is_ok() ? DecodePayload(payload.value(), true) : valid;
 }

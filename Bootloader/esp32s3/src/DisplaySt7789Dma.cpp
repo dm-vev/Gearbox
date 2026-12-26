@@ -1,19 +1,20 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0) | Module: GbxBootloader
+ * File:   DisplaySt7789Dma.cpp — SPI2/GDMA strip blitter, tile hash & band fallback.
+ */
 #include "gbx/Bootloader/Esp32S3/DisplaySt7789.hpp"
-
-#include <array>
-#include <cstdint>
-
 #include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"
 #include "gbx/Bootloader/Esp32S3/Registers.hpp"
-
+#include <array>
+#include <cstdint>
 namespace gbx::bootloader::esp32s3
 {
 namespace
 {
-
-// Single toggle for 80 MHz SPI2 pixel bursts on PLL_80M (falls back to 40 MHz when false or XTAL).
+// Toggle for 80 MHz SPI2 pixel bursts on PLL_80M (falls back to 40 MHz on XTAL/error).
 constexpr bool kEnable80MhzPixelClock = true;
-
 constexpr u32 kSpi2Clock20MhzFromPll80 = (3u << regs::kSpiClkCntNShift) |
                                          (1u << regs::kSpiClkCntHShift) |
                                          (3u << regs::kSpiClkCntLShift);
@@ -128,12 +129,11 @@ void StartDmaStrip(const GdmaDescriptor* descHead, u32 stripBytes,
     regs::WriteReg(regs::kSpi2DmaIntClrReg, 0xFFFFFFFFu);
 
     regs::WriteReg(regs::kSpi2MsDlenReg, (stripBytes * 8u) - 1u);
-    __asm__ volatile("memw" ::: "memory");
+    __asm__ volatile("memw" ::: "memory"); // Flush descriptor/pixel writes before GDMA reads.
     const u32 linkAddr =
         static_cast<u32>(reinterpret_cast<std::uintptr_t>(descHead)) & regs::kGdmaOutLinkAddrMask;
     regs::WriteReg(regs::kGdmaOutLinkCh0Reg, linkAddr);
     regs::WriteReg(regs::kGdmaOutLinkCh0Reg, linkAddr | regs::kGdmaOutLinkStart);
-
     regs::WriteReg(regs::kSpi2CmdReg, regs::kSpiCmdUpdate);
     for (u32 s = 200000u; s > 0u && (regs::ReadReg(regs::kSpi2CmdReg) & regs::kSpiCmdUpdate) != 0u;
          --s)

@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0)
+ * Module: GbxBootloader
+ * File:   RomApi.hpp
+ *
+ * Minimal self-contained C declarations matching verified ESP32-S3 ROM symbols
+ * in `Bootloader/ld/esp32s3_rom_symbols.ld` (reset, timing, analog I2C, SPI1
+ * flash, cache/MMU, and USB-OTG DWC2). Zero external ESP-IDF header deps.
+ */
+
 #pragma once
 
 #include "gbx/Bootloader/BootTypes.hpp"
@@ -5,11 +18,10 @@
 namespace gbx::bootloader::esp32s3
 {
 
-// Minimal self-contained C declarations matching verified ESP32-S3 ROM symbols in
-// `Bootloader/ld/esp32s3_rom_symbols.ld`. Zero external ESP-IDF includes.
-
+/// MMU access flag selecting external SPI flash backing.
 inline constexpr u32 kSocMmuAccessFlash = 0;
 
+/// Return status codes from ESP32-S3 ROM SPI flash routines.
 enum class RomSpiFlashResult : i32
 {
     Ok = 0,
@@ -17,6 +29,7 @@ enum class RomSpiFlashResult : i32
     Timeout = 2,
 };
 
+/// Status callback events emitted by the ROM USB-OTG DWC2 device stack.
 enum class RomUsbDcStatusCode : i32
 {
     Error = 0,
@@ -32,6 +45,7 @@ enum class RomUsbDcStatusCode : i32
     Unknown = 10,
 };
 
+/// Endpoint callback events emitted by the ROM USB-OTG DWC2 device stack.
 enum class RomUsbDcEpCbStatusCode : i32
 {
     Setup = 0,
@@ -39,6 +53,7 @@ enum class RomUsbDcEpCbStatusCode : i32
     DataIn = 2,
 };
 
+/// USB endpoint transfer types accepted by `usb_dc_ep_configure`.
 enum class RomUsbDcEpType : i32
 {
     Control = 0,
@@ -47,6 +62,7 @@ enum class RomUsbDcEpType : i32
     Interrupt = 3,
 };
 
+/// Endpoint configuration descriptor passed to `usb_dc_ep_configure`.
 struct RomUsbDcEpCfgData
 {
     u8 epAddr;
@@ -60,6 +76,7 @@ using RomUsbDcStatusCallback = void (*)(RomUsbDcStatusCode cbStatus, u8* param);
 using RomUsbOsGlueIntFn = void (*)(void);
 using RomUsbOsGlueWaitFn = int (*)(int delayUs);
 
+/// Minimal OS-glue hook table consumed by the ROM USB-OTG DWC2 controller.
 struct RomUsbOsGlueData
 {
     RomUsbOsGlueIntFn intDisProc;

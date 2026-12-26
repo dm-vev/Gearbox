@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Hardware Realizations (World0)
+ * Module: GbxHardwareRealizations
+ * File:   Esp32S3WifiOsiTable.cpp
+ *
+ * C-compatible trampoline functions forwarding Espressif `wifi_osi_funcs_t`
+ * calls into the currently bound `Esp32S3WifiOsiAdapter` instance.
+ */
+
 #include "gbx/Hardware/Realizations/Esp32S3WifiOsiTable.hpp"
 
 #include <array>

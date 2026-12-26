@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   TelegramChatCodec.cpp
+ *
+ * Two-phase sealed checkpoint serialization/deserialization for
+ * `TelegramChatController` (folders, dialogs, drafts, messages, media meta).
+ */
 #include "gbx/Applications/TelegramCommunicator/TelegramChatController.hpp"
 
 #include <array>

@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Simulator — Host Linux Harness
+ * Module: gbx_sim
+ * File:   SimulatorMain.cpp
+ *
+ * CLI entrypoint for the host simulator supporting `--headless --smoke-test`,
+ * deterministic PPM framebuffer export, virtual SD backing, and optional SDL2
+ * interactive presentation of `DesktopShell`.
+ */
+
 #include <array>
 #include <cstdint>
 #include <cstdio>

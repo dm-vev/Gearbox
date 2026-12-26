@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0)
+ * Module: GbxBootloader
+ * File:   TouchGt911.hpp
+ *
+ * Polled I2C driver for the Goodix GT911 capacitive touch controller with
+ * coordinate rotation from portrait sensor space to landscape 320x240 display
+ * space. Zero heap allocation; single-threaded polled usage via shared I2C0.
+ */
+
 #pragma once
 
 #include <cstdint>
@@ -10,6 +23,7 @@ namespace gbx::bootloader::esp32s3
 
 using i16 = std::int16_t;
 
+/// Landscape-mapped single-point touch sample with monotonic timestamp.
 struct TouchRawSample
 {
     bool touched{false};
@@ -18,18 +32,23 @@ struct TouchRawSample
     u32 timestampMs{0};
 };
 
+/// Minimal polled GT911 capacitive touch controller driver.
 class TouchGt911
 {
 public:
     TouchGt911() noexcept = default;
 
+    /// Probes the GT911 on I2C0 (0x5D / 0x14) and validates its 4-byte product ID.
     [[nodiscard]] bool Init(InputTDeck& i2c) noexcept;
+    /// Reads the latest touch point and clears the GT911 buffer-ready status byte.
     [[nodiscard]] bool Poll(InputTDeck& i2c, u32 nowMs, TouchRawSample& out) noexcept;
 
     /// @brief Maps raw portrait GT911 (240x320) coords into landscape ST7789 (320x240) space.
     [[nodiscard]] static bool ParsePointSample(u8 status, const u8 rx[4], u32 nowMs,
                                                TouchRawSample& out) noexcept;
+    /// Returns true if `id` matches a known ASCII GT911 product identifier.
     [[nodiscard]] static bool IsValidProductId(const u8 id[4]) noexcept;
+    /// Returns the 7-bit I2C address latched by the INT strap during reset.
     [[nodiscard]] static constexpr u8 AddressForIntStrap(bool intHighDuringReset) noexcept
     {
         return intHighDuringReset ? 0x14U : 0x5DU;

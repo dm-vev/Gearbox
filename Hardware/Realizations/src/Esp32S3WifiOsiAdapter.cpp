@@ -1,7 +1,10 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project | Layer 1: GbxHardwareRealizations
+ * File: Esp32S3WifiOsiAdapter.cpp — Static-pool Core-0 Wi-Fi OSI primitives.
+ */
 #include "gbx/Hardware/Realizations/Esp32S3WifiOsiAdapter.hpp"
-
 #include <cstring>
-
 namespace gbx::hardware::realizations
 {
 namespace

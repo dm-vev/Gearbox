@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0)
+ * Module: GbxBootloader
+ * File:   DisplaySt7789.cpp
+ *
+ * ST7789 SPI2 initialization, LEDC 5 kHz backlight PWM, tile-hash dirty-row
+ * scanning, and polled RGB565 blit routines. Shares SPI2 safely with SD/LoRa
+ * by deselecting sibling CS lines on init. Zero heap allocation.
+ */
+
 #include "gbx/Bootloader/Esp32S3/DisplaySt7789.hpp"
 
 #include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"

@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0)
+ * Module: GbxBootloader
+ * File:   EfuseSecurity.cpp
+ *
+ * Reads ESP32-S3 eFuse blocks for factory MAC, anti-rollback version, flash
+ * encryption parity, Secure Boot V2 state, and HMAC key-purpose flags.
+ * Read-only MMIO access; zero heap allocation; single-threaded usage.
+ */
+
 #include "gbx/Bootloader/Esp32S3/EfuseSecurity.hpp"
 
 #include "gbx/Bootloader/Esp32S3/Registers.hpp"

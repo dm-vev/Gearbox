@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0)
+ * Module: GbxBootloader
+ * File:   Registers.hpp
+ *
+ * Verified bare-metal MMIO accessors and core SoC register definitions (UART0,
+ * RTC_CNTL, TIMG0/1 WDT, SYSTEM clocks, SYSTIMER, GPIO, IO_MUX). On non-Xtensa
+ * hosts MMIO ops compile to safe no-ops for unit testing.
+ */
+
 #pragma once
 
 #include <cstdint>
@@ -8,10 +21,9 @@
 namespace gbx::bootloader::esp32s3::regs
 {
 
-// Verified bare-metal register offsets for ESP32-S3 (QFN56, rev v0.2).
 // Zero FreeRTOS / ESP-IDF OS runtime dependencies.
 
-// --- MMIO helpers ---
+/// Reads a 32-bit volatile MMIO register (returns 0 on non-Xtensa hosts).
 [[nodiscard]] inline u32 ReadReg(u32 addr) noexcept
 {
 #if defined(__XTENSA__)
@@ -22,6 +34,7 @@ namespace gbx::bootloader::esp32s3::regs
 #endif
 }
 
+/// Writes a 32-bit volatile MMIO register (no-op on non-Xtensa hosts).
 inline void WriteReg(u32 addr, u32 value) noexcept
 {
 #if defined(__XTENSA__)
@@ -32,11 +45,13 @@ inline void WriteReg(u32 addr, u32 value) noexcept
 #endif
 }
 
+/// Read-modify-writes `addr`, setting all bits in `mask`.
 inline void SetBits(u32 addr, u32 mask) noexcept
 {
     WriteReg(addr, ReadReg(addr) | mask);
 }
 
+/// Read-modify-writes `addr`, clearing all bits in `mask`.
 inline void ClearBits(u32 addr, u32 mask) noexcept
 {
     WriteReg(addr, ReadReg(addr) & ~mask);

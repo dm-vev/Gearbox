@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   Vt100TerminalCore.hpp
+ *
+ * Zero-heap VT100/ANSI monospace terminal cell ring buffer (46x32) with CSI
+ * escape parsing, UTF-8 decoding, SSH target parsing, and sealed checkpoints.
+ */
+
 #pragma once
 
 #include <algorithm>
@@ -14,13 +26,15 @@
 namespace gbx::apps::terminal
 {
 
+/// Active console session tab displayed by the Terminal application.
 enum class TerminalTab : std::uint8_t
 {
-    LocalShell = 0U,
-    SshSession = 1U,
-    UartMonitor = 2U,
+    LocalShell = 0U,  ///< Local diagnostic/VFS shell.
+    SshSession = 1U,  ///< Remote SSH session.
+    UartMonitor = 2U, ///< Raw serial/UART monitor.
 };
 
+/// 3-bit ANSI foreground color palette index stored inside `TerminalCell`.
 enum class AnsiColor : std::uint8_t
 {
     DefaultText = 0U,
@@ -33,14 +47,15 @@ enum class AnsiColor : std::uint8_t
     Gray = 7U,
 };
 
+/// Parsed `[user@]host[:port]` connection target for the SSH tab.
 struct SshTarget
 {
-    foundation::StaticString<31U> user{};
-    foundation::StaticString<95U> host{};
-    std::uint16_t port{22U};
+    foundation::StaticString<31U> user{}; ///< Optional SSH username.
+    foundation::StaticString<95U> host{}; ///< Hostname or IP literal.
+    std::uint16_t port{22U};              ///< TCP port (defaults to 22).
 };
 
-// 4-byte packed cell: 21-bit Unicode codepoint, 3-bit ANSI foreground color, 1-bit bold flag.
+/// 4-byte packed cell: 21-bit Unicode codepoint, 3-bit ANSI foreground color, 1-bit bold flag.
 struct TerminalCell
 {
     static constexpr std::uint32_t kGlyphMask = 0x001FFFFFU;
@@ -71,21 +86,23 @@ struct TerminalCell
 
 static_assert(sizeof(TerminalCell) == 4U, "TerminalCell must remain 4 bytes packed");
 
-// Zero-heap VT100/ANSI monospace terminal cell ring buffer (46x32) with CSI parsing,
-// UTF-8 handling, SSH target parser, tab switch state, and checkpoint persistence.
+/// Zero-heap VT100/ANSI monospace terminal cell ring buffer (46x32) with CSI parsing,
+/// UTF-8 handling, SSH target parser, tab switch state, and checkpoint persistence.
 class Vt100TerminalCore
 {
 public:
-    static constexpr std::uint32_t kCheckpointMagic = 0x5445524DU;
+    static constexpr std::uint32_t kCheckpointMagic = 0x5445524DU; // "TERM"
     static constexpr std::uint32_t kSchemaVersion = 1U;
     static constexpr std::size_t kColumns = 46U;
     static constexpr std::size_t kRows = 32U;
 
     Vt100TerminalCore() noexcept { ClearScreen(); }
 
+    /// Parses `[user@]host[:port]` into a bounded `SshTarget`.
     [[nodiscard]] static foundation::Expected<SshTarget>
     ParseSshTarget(std::string_view rawTarget) noexcept;
 
+    /// Resets the scrollback ring, cursor, SGR attributes, and escape parser state.
     void ClearScreen() noexcept
     {
         for (auto& row : m_ring)
@@ -98,7 +115,9 @@ public:
         m_currentBold = false;
         m_escapeState = EscapeState::Ground;
     }
+    /// Decodes UTF-8 bytes and ANSI/CSI sequences into the cell ring.
     void WriteUtf8(std::string_view text) noexcept;
+    /// Shifts the viewport scroll offset (positive scrolls upward into history).
     void ScrollBy(std::int32_t deltaUp) noexcept
     {
         const std::int64_t next = static_cast<std::int64_t>(m_scrollOffset) + deltaUp;
@@ -114,8 +133,10 @@ public:
     [[nodiscard]] AnsiColor GetCurrentColor() const noexcept { return m_currentColor; }
     [[nodiscard]] bool IsCurrentBold() const noexcept { return m_currentBold; }
 
+    /// Re-encodes row `back` (0 = newest row) into a UTF-8 string without trailing spaces.
     [[nodiscard]] foundation::StaticString<kColumns * 4U>
     ReadLineUtf8(std::size_t back = 0U) const noexcept;
+    /// Returns the packed cell at `(back, col)` or `OutOfRange`.
     [[nodiscard]] foundation::Expected<TerminalCell> GetCell(std::size_t back,
                                                              std::size_t col) const noexcept
     {
@@ -125,8 +146,10 @@ public:
                    : foundation::unexpected(foundation::Status{foundation::StatusCode::OutOfRange});
     }
 
+    /// Serializes terminal screen buffer and metadata into a sealed checkpoint.
     [[nodiscard]] foundation::Expected<std::size_t>
     SaveCheckpoint(std::span<std::uint8_t> destination) const noexcept;
+    /// Validates and restores terminal screen buffer and metadata from a checkpoint.
     [[nodiscard]] foundation::Status
     RestoreCheckpoint(std::span<const std::uint8_t> envelope) noexcept;
 

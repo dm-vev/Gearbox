@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   TotpVaultCodec.cpp
+ *
+ * PBKDF2/HMAC key-tag derivation and two-phase sealed checkpoint codec for
+ * `TotpVaultModel`. Scrubs transient key/tag buffers on every exit path.
+ */
+
 #include "gbx/Applications/SecurityVault/TotpVaultModel.hpp"
 
 #include <array>
@@ -103,6 +115,7 @@ template <typename Auth> [[nodiscard]] bool ReadAuth(BinaryReader& r, Auth& p) n
     {
         return st;
     }
+    // Derive domain-separated HMAC tag so verifier comparison never leaks the raw AES key.
     auto tag = HmacEngine::Compute(
         outKey, std::span<const std::uint8_t>{
                     reinterpret_cast<const std::uint8_t*>(tagLabel.data()), tagLabel.size()});
@@ -192,6 +205,7 @@ Status TotpVaultModel::RestoreCheckpoint(std::span<const std::uint8_t> envelopeB
     std::uint8_t decoyFlag = 0U;
     std::uint64_t tmpTimeout = 0ULL;
     std::uint64_t tmpNonce = 0ULL;
+    // Validate the entire envelope before scrubbing existing in-memory vault state.
     constexpr std::uint32_t kMaxKdfIterations = 1000000U;
     bool valid = ReadAuth(check, tmpMaster) && tmpMaster.iterations > 0U &&
                  tmpMaster.iterations <= kMaxKdfIterations && ReadInto(check.ReadU8(), decoyFlag) &&

@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0)
+ * Module: GbxBootloader
+ * File:   RegistersPower.hpp
+ *
+ * Verified bare-metal register definitions for LEDC PWM, APB_SARADC/SENS,
+ * RTC_IO analog pads, RTC_CNTL sleep/wakeup/pad-hold, SYSTEM clock gating,
+ * and UART1 GNSS control. Pure constexpr definitions; zero OS dependencies.
+ */
+
 #pragma once
 
 #include "gbx/Bootloader/Esp32S3/Registers.hpp"
@@ -5,10 +18,7 @@
 namespace gbx::bootloader::esp32s3::regs
 {
 
-// Verified bare-metal power, clock-gating, LEDC PWM, SAR ADC, and sleep/wakeup
-// register definitions for ESP32-S3 (QFN56, rev v0.2).
-
-// --- Additional peripheral base addresses ---
+// Additional peripheral base addresses
 inline constexpr u32 kRtcIoBase = 0x60008400U;
 inline constexpr u32 kSensBase = 0x60008800U;
 inline constexpr u32 kUart1Base = 0x60010000U;

@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Hardware Realizations (World0)
+ * Module: GbxHardwareRealizations
+ * File:   TDeckInputRealizations.hpp
+ *
+ * Concrete input device realizations for handheld QWERTY keyboards (I2C),
+ * 4-way optical/hall GPIO trackballs, and calibrated GT911 capacitive touch.
+ */
+
 #pragma once
 
 #include "gbx/Hardware/Abstract/Buses.hpp"

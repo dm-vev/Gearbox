@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Hardware Realizations (World0)
+ * Module: GbxHardwareRealizations
+ * File:   Sx1262TcxoRfModule.hpp
+ *
+ * Concrete SX1262 sub-GHz LoRa module realization with 1.8 V DIO3 TCXO,
+ * DIO2 RF switch control, DC-DC regulator, and +22 dBm high-power PA.
+ */
+
 #pragma once
 
 #include "gbx/Hardware/Abstract/Buses.hpp"

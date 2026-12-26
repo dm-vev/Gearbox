@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Simulator — Host Linux Harness
+ * Module: GbxHostSystemRuntime
+ * File:   HostDirectoryBlockBackend.hpp
+ *
+ * POSIX file-backed 512-byte sector block device (`sdcard.img`) implementing
+ * `IBlockStorageBackend` for deterministic host simulator storage testing.
+ */
+
 #pragma once
 
 #include <array>
@@ -12,7 +24,7 @@
 namespace gbx::simulator
 {
 
-// Maps a host directory (backed by a fixed-size image file "sdcard.img") to 512-byte sectors.
+/// @brief Maps a host directory (backed by `sdcard.img`) to 512-byte sectors.
 class HostDirectoryBlockBackend final : public devices::host_simulator::IBlockStorageBackend
 {
 public:

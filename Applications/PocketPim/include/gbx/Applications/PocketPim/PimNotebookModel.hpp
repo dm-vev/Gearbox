@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   PimNotebookModel.hpp
+ *
+ * Zero-heap Personal Information Manager (PIM) store covering contacts,
+ * Markdown notes, prioritized tasks, calendar events, case-insensitive
+ * search, and sealed CRC-32 checkpoint persistence.
+ */
+
 #pragma once
 
 #include <algorithm>
@@ -14,40 +27,45 @@
 namespace gbx::apps::pocket_pim
 {
 
+/// Address-book entry stored in `PimNotebookModel`.
 struct Contact
 {
-    std::uint32_t id{0U};
-    foundation::StaticString<31U> name{};
-    foundation::StaticString<31U> handle{};
-    foundation::StaticString<23U> phone{};
+    std::uint32_t id{0U};                   ///< Monotonic non-zero record ID.
+    foundation::StaticString<31U> name{};   ///< Full display name.
+    foundation::StaticString<31U> handle{}; ///< Optional messaging/mesh handle.
+    foundation::StaticString<23U> phone{};  ///< Optional phone number.
 };
 
+/// Plain-text/Markdown note record.
 struct Note
 {
-    std::uint32_t id{0U};
-    foundation::StaticString<31U> title{};
-    foundation::StaticString<191U> body{};
-    std::uint32_t updatedDayKey{0U};
+    std::uint32_t id{0U};                  ///< Monotonic non-zero record ID.
+    foundation::StaticString<31U> title{}; ///< Note heading.
+    foundation::StaticString<191U> body{}; ///< Note body content.
+    std::uint32_t updatedDayKey{0U};       ///< Last modification date (`YYYYMMDD`).
 };
 
+/// Prioritized to-do item with optional completion state.
 struct TaskItem
 {
-    std::uint32_t id{0U};
-    foundation::StaticString<47U> title{};
-    std::uint8_t priority{2U};
-    std::uint32_t dueDayKey{0U};
-    bool completed{false};
+    std::uint32_t id{0U};                  ///< Monotonic non-zero record ID.
+    foundation::StaticString<47U> title{}; ///< Task summary.
+    std::uint8_t priority{2U};             ///< Priority rank (lower = higher urgency).
+    std::uint32_t dueDayKey{0U};           ///< Due date key (`YYYYMMDD`).
+    bool completed{false};                 ///< True once checked off.
 };
 
+/// Scheduled calendar appointment indexed by `YYYYMMDD` day key.
 struct CalendarEvent
 {
-    std::uint32_t id{0U};
-    std::uint32_t dayKey{0U};
-    std::uint16_t startMinute{0U};
-    std::uint16_t durationMinutes{30U};
-    foundation::StaticString<39U> title{};
+    std::uint32_t id{0U};                  ///< Monotonic non-zero record ID.
+    std::uint32_t dayKey{0U};              ///< Event date (`YYYYMMDD`).
+    std::uint16_t startMinute{0U};         ///< Start time as minutes since midnight.
+    std::uint16_t durationMinutes{30U};    ///< Duration in minutes.
+    foundation::StaticString<39U> title{}; ///< Event title.
 };
 
+/// Discriminator for cross-collection `SearchHit` results.
 enum class SearchItemKind : std::uint8_t
 {
     Contact = 0U,
@@ -56,18 +74,19 @@ enum class SearchItemKind : std::uint8_t
     Event = 3U,
 };
 
+/// Reference to a record matched by `PimNotebookModel::SearchAll()`.
 struct SearchHit
 {
-    SearchItemKind kind{SearchItemKind::Contact};
-    std::uint32_t id{0U};
+    SearchItemKind kind{SearchItemKind::Contact}; ///< Collection owning `id`.
+    std::uint32_t id{0U};                         ///< Record ID within that collection.
 };
 
-// Zero-heap Pocket PC PIM store: contacts, Markdown notes, tasks, calendar events,
-// case-insensitive AsciiText search, and CRC-32 checkpoint persistence.
+/// Zero-heap Pocket PC PIM store: contacts, Markdown notes, tasks, calendar events,
+/// case-insensitive AsciiText search, and CRC-32 checkpoint persistence.
 class PimNotebookModel
 {
 public:
-    static constexpr std::uint32_t kCheckpointMagic = 0x50494D31U;
+    static constexpr std::uint32_t kCheckpointMagic = 0x50494D31U; // "PIM1"
     static constexpr std::uint32_t kSchemaVersion = 1U;
     static constexpr std::size_t kMaxContacts = 24U;
     static constexpr std::size_t kMaxNotes = 16U;

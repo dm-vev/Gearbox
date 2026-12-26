@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   DungeonEngine.cpp
+ *
+ * Implementation of turn stepping, procedural floor generation, combat,
+ * ASCII rendering, and atomic checkpoint persistence for `DungeonEngine`.
+ */
+
 #include "gbx/Applications/Roguelike/DungeonEngine.hpp"
 
 #include "gbx/Foundation/BinaryReader.hpp"
@@ -90,6 +102,7 @@ void DungeonEngine::GenerateFloor() noexcept
             m_rooms[m_core.roomCount++] = rm;
         }
     }
+    // Guarantee at least two connected rooms even if random placement collides repeatedly.
     if (m_core.roomCount < 2U)
     {
         m_rooms[0U] = {2U, 2U, 6U, 5U};
@@ -283,6 +296,7 @@ foundation::Status DungeonEngine::RestoreCheckpoint(std::span<const std::uint8_t
         return pl.error();
     }
     foundation::BinaryReader r{pl.value()};
+    // Decode into a temporary engine so corrupt envelopes leave live state untouched.
     DungeonEngine t{};
     if (!r.ReadBytes({reinterpret_cast<std::uint8_t*>(&t.m_core), sizeof(t.m_core)}).is_ok() ||
         t.m_core.depth == 0U || t.m_core.playerLevel == 0U || t.m_core.playerX >= kMapWidth ||

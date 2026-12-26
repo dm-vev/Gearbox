@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0)
+ * Module: GbxBootloader
+ * File:   SocBringup.cpp
+ *
+ * Bare-metal ESP32-S3 SoC bringup: analog BBPLL calibration, 240 MHz CPU PLL
+ * switch, Core 1 release/startup sequencing, and DCache enablement. Uses only
+ * verified MMIO registers and ROM symbols; zero heap allocation.
+ */
+
 #include "gbx/Bootloader/Esp32S3/SocBringup.hpp"
 
 #include <cstdint>

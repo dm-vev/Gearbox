@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0)
+ * Module: GbxBootloader
+ * File:   KernelStubMain.cpp
+ *
+ * Minimal World0 diagnostic kernel stub used to validate Stage2 chainloading,
+ * A/B OTA slot confirmation, ST7789 status rendering, and trackball-triggered
+ * reboot back into Fastboot recovery. Static storage only; zero heap.
+ */
+
 #include <new>
 
 #include "gbx/Bootloader/BootControlBlock.hpp"

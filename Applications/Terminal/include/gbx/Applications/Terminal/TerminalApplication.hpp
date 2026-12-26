@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   TerminalApplication.hpp
+ *
+ * Engineering Console (`gbx.terminal`): local diagnostic/VFS/`.gsh` shell,
+ * encrypted OpenSSHv2 client, and expansion UART serial monitor.
+ */
 #pragma once
 
 #include <array>
@@ -317,10 +328,7 @@ constexpr void append_signed_i64(foundation::StaticString<Cap>& dst, std::int64_
 
 }  // namespace detail
 
-// Zero-heap fixed-grid VT100/ANSI monospace terminal screen & circular scrollback widget sized for
-// T-Deck Plus 320x240 (`Mono11` font, 46 columns, XOR-inverted cursor via `invert_rect`).
-// Packs each cell into 4 bytes (21-bit Unicode codepoint + 3-bit ANSI color + 1-bit bold) with
-// 32 inline rows (5.8 KB) and optional PSRAM `SharedMemory` expansion up to 128 scrollback rows.
+/// Zero-heap 46-col VT100/ANSI viewport (4 B/cell, 32 inline rows + optional PSRAM scrollback).
 class TerminalViewportWidget final : public api::user_interface::Widget {
  public:
   static constexpr std::size_t kMaxColumns = 46U;
@@ -1198,15 +1206,7 @@ class OpenSshSessionController {
   OpenSshConnectionState state_{OpenSshConnectionState::Disconnected};
 };
 
-// Starter World1 Engineering Console `.gbx` application (`gbx.terminal`):
-//   - Tab 1 (`Alt+1` Shell): Local Gearbox6 diagnostic, networking, VFS, hardware, and `.gsh` shell
-//     (`sysinfo`, `spi`, `ps`, `pkg`, `pwd`, `cd`, `ls`, `cat`, `mkdir`, `rm`, `cp`, `mv`, `ping`,
-//      `dns`, `http`, `ntp`, `i2c`, `gpio`, `usb`, `sh <file.gsh>`, `profile`, `mesh`, `wifi`,
-//      `ssh-keys`, `ssh-keygen`, `ssh`, `serial`)
-//   - Tab 2 (`Alt+2` SSH): Encrypted OpenSSHv2 client (`SshClientSession` + `SshAgentClient` +
-//     `known_hosts` + RAII `WifiBurstLease` + live `EventLoop` readiness watch)
-//   - Tab 3 (`Alt+3` UART): Hardware Expansion UART Serial Monitor (`SerialMonitorSession` at
-//     `9600`/`115200`/`921600` `8N1`, 42-col HEX+ASCII view, BREAK, SD logging, `EventLoop` watch)
+/// World1 Engineering Console `.gbx` application (`gbx.terminal`: Shell, SSHv2, UART).
 class TerminalApplication final : public api::application::IApplicationDelegate {
  public:
   static constexpr std::string_view kAppId = "gbx.terminal";

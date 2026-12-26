@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   FileBrowserCheckpoint.cpp
+ *
+ * Implements strict VFS path validation and CRC-sealed checkpoint encoding and
+ * decoding for FileBrowserModel, rejecting dot-segments and unknown roots.
+ */
+
 #include "gbx/Applications/FileManager/FileBrowserModel.hpp"
 
 #include <array>
@@ -20,6 +32,7 @@ Status FileBrowserModel::ValidatePath(std::string_view raw,
     {
         return Status{StatusCode::InvalidArgument};
     }
+    // Reject dot-segments and invalid characters early to block directory traversal attempts.
     if (pv.has_invalid_characters() || pv.has_dot_segments())
     {
         return Status{StatusCode::AccessDenied};
@@ -107,6 +120,7 @@ Status FileBrowserModel::RestoreCheckpoint(std::span<const std::uint8_t> envelop
     {
         return Status{StatusCode::CheckpointCorrupt};
     }
+    // Mutate member state only after every path and index in the checkpoint has been validated.
     m_currentPath = nextPath;
     m_sortMode = static_cast<SortMode>(sort.value());
     m_clipboardOp = static_cast<ClipboardOp>(clipOp.value());

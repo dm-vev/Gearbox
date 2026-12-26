@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   LauncherModel.cpp
+ *
+ * Implements the default 18-app catalog, clamped 4-column cursor navigation,
+ * tiered search scoring, and CRC-sealed checkpoint serialization.
+ */
+
 #include "gbx/Applications/Launcher/LauncherModel.hpp"
 
 #include <algorithm>
@@ -101,6 +113,7 @@ void LauncherModel::MoveCursor(std::int32_t deltaCol, std::int32_t deltaRow) noe
     const std::int64_t row = std::clamp<std::int64_t>(static_cast<std::int64_t>(SelectedRow()) +
                                                           static_cast<std::int64_t>(deltaRow),
                                                       0, rowCount - 1);
+    // Clamp final row*cols+col to maxIndex because the last grid row may be partially filled.
     m_selectedIndex = static_cast<std::size_t>(
         std::min(row * static_cast<std::int64_t>(kGridColumns) + col, maxIndex));
 }
@@ -174,6 +187,7 @@ std::uint16_t LauncherModel::ComputeSearchScore(const AppCatalogEntry& entry,
     {
         return 0U;
     }
+    // Favor installed apps and cap unread boost at 5 so exact/prefix tiers always dominate.
     const std::uint16_t unreadBoost = std::min<std::uint16_t>(entry.unreadCount, 5U);
     return static_cast<std::uint16_t>(base + (entry.installed ? 10U : 0U) + unreadBoost);
 }
@@ -278,6 +292,7 @@ Status LauncherModel::RestoreCheckpoint(std::span<const std::uint8_t> envelopeBy
     {
         return Status{StatusCode::CheckpointCorrupt};
     }
+    // Commit staged state only after full envelope decoding and trailing-byte check pass.
     m_locale = static_cast<Locale>(localeRaw.value());
     m_selectedIndex = selectedRaw.value();
     if (!m_searchQuery.assign(queryRaw.value()))

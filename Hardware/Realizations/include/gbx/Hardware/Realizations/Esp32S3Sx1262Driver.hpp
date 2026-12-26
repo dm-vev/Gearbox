@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Hardware Realizations (World0)
+ * Module: GbxHardwareRealizations
+ * File:   Esp32S3Sx1262Driver.hpp
+ *
+ * Low-level SX1262 sub-GHz LoRa SPI command-frame codec and transceiver FSM
+ * over an abstract `ISx1262Bus` transport. Bounded BUSY polling; zero heap.
+ */
+
 #pragma once
 
 #include <cstddef>

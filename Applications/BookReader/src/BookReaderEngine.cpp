@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   BookReaderEngine.cpp
+ *
+ * Implements UTF-8 safe word-wrapping pagination, Markdown heading detection,
+ * bookmark CRUD, and rollback-safe checkpoint persistence for BookReaderEngine.
+ */
+
 #include "gbx/Applications/BookReader/BookReaderEngine.hpp"
 
 #include <cstring>
@@ -29,6 +41,7 @@ using foundation::StatusCode;
         {
             return pos + 1U;
         }
+        // Decode by codepoint so wrapping never splits a multibyte UTF-8 sequence.
         const auto dec = foundation::utf8::decode_one(text.substr(pos));
         const std::size_t step = (dec.byte_length == 0U) ? 1U : dec.byte_length;
         if (dec.codepoint == U' ' || dec.codepoint == U'\t')
@@ -259,6 +272,7 @@ Status BookReaderEngine::RestoreCheckpoint(std::span<const std::uint8_t> env) no
     {
         valid = (tmp[i].pageIndex < m_pageCount);
     }
+    // Roll back layout dimensions if any saved page or bookmark falls outside the repaginated doc.
     if (!valid)
     {
         m_charsPerLine = prevCpl;

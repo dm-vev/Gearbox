@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0)
+ * Module: GbxBootloader
+ * File:   RecoveryMain.cpp
+ *
+ * Recovery firmware entry point and main event loop: brings up display, flash,
+ * input, metadata store, Fastboot USB server, and UI renderer using static
+ * DRAM framebuffer and staging buffers (zero heap allocation).
+ */
+
 #include <cstring>
 #include <new>
 

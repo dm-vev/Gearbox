@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0)
+ * Module: GbxBootloader
+ * File:   RecoveryAppActions.cpp
+ *
+ * Recovery menu action handlers: slot switching/confirmation, lockdown state
+ * transitions, XIP wipe, factory reset, SD-card signed updates, and USB MSC
+ * rescue mass storage. Zero heap allocation; single-threaded recovery loop.
+ */
+
 #include "RecoveryAppInternal.hpp"
 #include "gbx/Bootloader/BootEd25519.hpp"
 #include "gbx/Bootloader/Esp32S3/RecoverySdSpi.hpp"

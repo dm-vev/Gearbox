@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   TelegramChatController.cpp
+ *
+ * Implementation of offline Telegram folder/dialog/draft/message mutation,
+ * delivery receipt transitions, outbox flagging, and case-insensitive search.
+ */
+
 #include "gbx/Applications/TelegramCommunicator/TelegramChatController.hpp"
 
 #include "gbx/Foundation/AsciiText.hpp"
@@ -185,6 +197,7 @@ Expected<std::int64_t> TelegramChatController::AppendMessage(std::int64_t did,
     ++m_nextMessageId;
     const std::string_view preview = text.empty() ? std::string_view{"[media]"} : text;
     static_cast<void>(dialog->lastPreview.assign(preview));
+    // Only count incoming messages toward unread badges when their dialog is not active.
     if (!outgoing && did != m_activeDialogId && dialog->unreadCount < 0xFFFFU)
     {
         dialog->unreadCount = static_cast<std::uint16_t>(dialog->unreadCount + 1U);
@@ -204,6 +217,7 @@ Status TelegramChatController::UpdateReceipt(std::int64_t id, DeliveryReceipt re
     {
         return StatusCode::NotFound;
     }
+    // Incoming messages cannot revert to outgoing-only transport states.
     if (!m->outgoing &&
         (receipt == DeliveryReceipt::QueuedOffline || receipt == DeliveryReceipt::Uploading))
     {
