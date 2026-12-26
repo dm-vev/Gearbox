@@ -184,7 +184,7 @@ if command -v clang-tidy >/dev/null 2>&1 && [ "${#TIDY_FILES[@]}" -gt 0 ]; then
   fi
   if [ -f "build-host/compile_commands.json" ]; then
     if ! python3 - "$STRICT" -- "${TIDY_FILES[@]}" <<'PY'
-import json, pathlib, re, subprocess, sys
+import concurrent.futures, json, os, pathlib, re, subprocess, sys
 
 strict = sys.argv[1] == "1"
 sep = sys.argv.index("--")
@@ -194,29 +194,40 @@ root = pathlib.Path(".").resolve()
 baseline_path = root / "scripts" / "lint_legacy_baseline.json"
 baseline = set(json.loads(baseline_path.read_text(encoding="utf-8")).keys()) if baseline_path.is_file() else set()
 
-cmd = ["clang-tidy", "-p", "build-host", "--quiet", *files]
-proc = subprocess.run(cmd, capture_output=True, text=True)
+jobs = max(1, min(len(files), int(os.environ.get("GBX_LINT_JOBS", os.cpu_count() or 1))))
 rx = re.compile(r"^(/[^:]+):\d+:\d+: (warning|error): ")
+
+def run_one(path: str) -> str:
+    proc = subprocess.run(
+        ["clang-tidy", "-p", "build-host", "--quiet", path],
+        capture_output=True,
+        text=True,
+    )
+    return proc.stdout + "\n" + proc.stderr
+
+with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+    outputs = list(pool.map(run_one, files))
 
 new_diags = []
 legacy_diags = 0
-keep_block = False
-for line in (proc.stdout + "\n" + proc.stderr).splitlines():
-    m = rx.match(line)
-    if m:
-        p = pathlib.Path(m.group(1)).resolve()
-        try:
-            rel = p.relative_to(root).as_posix()
-        except ValueError:
-            rel = m.group(1)
-        if rel in baseline:
-            legacy_diags += 1
-            keep_block = False
-        else:
+for combined in outputs:
+    keep_block = False
+    for line in combined.splitlines():
+        m = rx.match(line)
+        if m:
+            p = pathlib.Path(m.group(1)).resolve()
+            try:
+                rel = p.relative_to(root).as_posix()
+            except ValueError:
+                rel = m.group(1)
+            if rel in baseline:
+                legacy_diags += 1
+                keep_block = False
+            else:
+                new_diags.append(line)
+                keep_block = True
+        elif keep_block and not re.match(r"^\d+ warnings? generated\.$", line.strip()):
             new_diags.append(line)
-            keep_block = True
-    elif keep_block and not re.match(r"^\d+ warnings? generated\.$", line.strip()):
-        new_diags.append(line)
 
 if new_diags:
     for item in new_diags:
@@ -225,7 +236,7 @@ if new_diags:
     if strict:
         sys.exit(1)
 else:
-    print(f"  clang-tidy: OK ({len(files)} files, {legacy_diags} legacy header warning(s) ignored)")
+    print(f"  clang-tidy: OK ({len(files)} files, {jobs} jobs, {legacy_diags} legacy header warning(s) ignored)")
 PY
     then
       FAILED=1
@@ -245,7 +256,7 @@ if command -v cppcheck >/dev/null 2>&1; then
   # Filter findings against scripts/lint_legacy_baseline.json so legacy 3cec4d0 headers
   # pulled in transitively never block strict checks on newly added / decomposed files.
   if ! python3 - "${INCLUDE_ARGS[@]}" -- "${CPPCHECK_FILES[@]}" <<'PY'
-import json, pathlib, re, subprocess, sys
+import json, os, pathlib, re, subprocess, sys
 
 root = pathlib.Path(".")
 baseline_path = root / "scripts" / "lint_legacy_baseline.json"
@@ -256,8 +267,10 @@ sep = argv.index("--")
 inc_args = argv[:sep]
 files = argv[sep + 1:]
 
+jobs = max(1, min(len(files) or 1, int(os.environ.get("GBX_LINT_JOBS", os.cpu_count() or 1))))
 cmd = [
     "cppcheck",
+    f"-j{jobs}",
     "--std=c++20",
     "--language=c++",
     "--enable=warning,performance,portability",
@@ -291,7 +304,7 @@ if new_issues:
     print(f"  cppcheck: FAILED ({len(new_issues)} issue(s) in non-legacy files, {legacy_count} legacy ignored)", file=sys.stderr)
     sys.exit(1)
 
-print(f"  cppcheck: OK ({len(files)} files, {legacy_count} legacy header warning(s) ignored)")
+print(f"  cppcheck: OK ({len(files)} files, {jobs} jobs, {legacy_count} legacy header warning(s) ignored)")
 PY
   then
     FAILED=1
