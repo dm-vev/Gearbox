@@ -69,7 +69,7 @@ public:
     SendMessage(std::int64_t dialogId, std::string_view textUtf8,
                 std::int64_t replyTo = 0LL) noexcept
     {
-        const auto msgId = m_ctrl.QueueOutgoing(dialogId, textUtf8, replyTo);
+        auto msgId = m_ctrl.QueueOutgoing(dialogId, textUtf8, replyTo);
         if (!msgId.has_value())
         {
             return msgId;

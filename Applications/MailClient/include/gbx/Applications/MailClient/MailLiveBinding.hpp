@@ -57,21 +57,25 @@ public:
     {
     }
 
-    /// @brief Queues the active draft locally and persists it to `/sd/outbox/` for `syncd`.
+    /// @brief Queues the active draft locally and persists that exact item to `/sd/outbox/`.
     [[nodiscard]] foundation::Expected<std::uint32_t>
     SendDraftToOutbox(std::uint64_t nowMs) noexcept
     {
-        const auto qId = m_model.QueueDraftForSend(nowMs);
+        const MailDraft draftSnapshot = m_model.GetDraft();
+        auto qId = m_model.QueueDraftForSend(nowMs);
         if (!qId.has_value())
         {
             return qId;
         }
-        if (const QueuedMail* next = m_model.PeekNextQueued(); next != nullptr)
+        QueuedMail item{};
+        item.queueId = qId.value();
+        item.queuedAtMs = nowMs;
+        item.recipient = draftSnapshot.recipient;
+        item.subject = draftSnapshot.subject;
+        item.body = draftSnapshot.body;
+        if (const auto st = m_port.EnqueueOutbox(item); !st.is_ok())
         {
-            if (const auto st = m_port.EnqueueOutbox(*next); !st.is_ok())
-            {
-                return foundation::unexpected(st);
-            }
+            return foundation::unexpected(st);
         }
         return qId;
     }

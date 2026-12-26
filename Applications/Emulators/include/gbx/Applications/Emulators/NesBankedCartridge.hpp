@@ -6,9 +6,10 @@
  * Module: Emulators
  * File:   NesBankedCartridge.hpp
  *
- * Arena-backed iNES cartridge mapper supporting NROM (0), UxROM (2), and
- * MMC1 (1) PRG/CHR banking up to 512 KiB PRG + 128 KiB CHR over caller spans
- * with zero static `.bss`/`.data` allocation.
+ * Arena-backed iNES cartridge mapper supporting NROM (0), MMC1 (1) 5-bit
+ * serial shift register (control, CHR0, CHR1, PRG), and UxROM (2) PRG/CHR
+ * banking up to 512 KiB PRG + 128 KiB CHR over caller spans with zero static
+ * `.bss`/`.data` allocation.
  *
  * Invariants:
  *   - Freestanding C++20 (-fno-exceptions -fno-rtti); zero dynamic allocation.
@@ -31,7 +32,7 @@
 namespace gbx::apps::emulators
 {
 
-/// @brief Larger-ROM iNES cartridge wrapper (NROM / UxROM / MMC1) over caller-supplied spans.
+/// @brief Larger-ROM iNES cartridge wrapper (NROM / MMC1 / UxROM) over caller-supplied spans.
 class NesBankedCartridge
 {
 public:
@@ -65,6 +66,10 @@ public:
         m_romCrc32 = foundation::Crc32::Compute(m_prg);
         m_prgBankLo = 0U;
         m_chrBank0 = 0U;
+        m_chrBank1 = 0U;
+        m_mmc1Control = 0x0CU;
+        m_mmc1Shift = 0U;
+        m_mmc1ShiftCount = 0U;
         return foundation::Status::ok();
     }
 
@@ -80,20 +85,53 @@ public:
         return (off < m_prg.size()) ? m_prg[off] : 0xFFU;
     }
 
+    /// @brief Handles UxROM direct PRG writes and MMC1 5-bit serial shift register writes.
     void WritePrgRegister(std::uint16_t addr, std::uint8_t value) noexcept
     {
         if (addr < 0x8000U)
         {
             return;
         }
-        if (m_mapper == 2U) // UxROM
+        if (m_mapper == 2U)
         {
             m_prgBankLo =
                 static_cast<std::uint8_t>(value % std::max<std::size_t>(1U, m_prgBanks16k));
+            return;
         }
-        else if (m_mapper == 1U) // MMC1 direct-bank helper
+        if (m_mapper != 1U)
         {
-            m_prgBankLo = static_cast<std::uint8_t>((value & 0x0FU) %
+            return;
+        }
+        if ((value & 0x80U) != 0U)
+        {
+            m_mmc1Shift = 0U;
+            m_mmc1ShiftCount = 0U;
+            m_mmc1Control = static_cast<std::uint8_t>(m_mmc1Control | 0x0CU);
+            return;
+        }
+        m_mmc1Shift = static_cast<std::uint8_t>((m_mmc1Shift >> 1U) | ((value & 0x01U) << 4U));
+        if (++m_mmc1ShiftCount < 5U)
+        {
+            return;
+        }
+        const std::uint8_t regVal = m_mmc1Shift;
+        m_mmc1Shift = 0U;
+        m_mmc1ShiftCount = 0U;
+        if (addr < 0xA000U)
+        {
+            m_mmc1Control = regVal;
+        }
+        else if (addr < 0xC000U)
+        {
+            m_chrBank0 = static_cast<std::uint8_t>(regVal % m_chrBanks4k);
+        }
+        else if (addr < 0xE000U)
+        {
+            m_chrBank1 = static_cast<std::uint8_t>(regVal % m_chrBanks4k);
+        }
+        else
+        {
+            m_prgBankLo = static_cast<std::uint8_t>((regVal & 0x0FU) %
                                                     std::max<std::size_t>(1U, m_prgBanks16k));
         }
     }
@@ -104,8 +142,9 @@ public:
         {
             return 0U;
         }
+        const std::uint8_t sel = (addr < 0x1000U) ? m_chrBank0 : m_chrBank1;
         const std::size_t off =
-            static_cast<std::size_t>(m_chrBank0 % m_chrBanks4k) * kChrBankBytes + addr;
+            static_cast<std::size_t>(sel % m_chrBanks4k) * kChrBankBytes + (addr & 0x0FFFU);
         return (off < m_chr.size()) ? m_chr[off] : 0U;
     }
 
@@ -113,6 +152,8 @@ public:
     [[nodiscard]] std::size_t PrgSizeBytes() const noexcept { return m_prg.size(); }
     [[nodiscard]] std::size_t ChrSizeBytes() const noexcept { return m_chr.size(); }
     [[nodiscard]] std::uint8_t ActivePrgBank() const noexcept { return m_prgBankLo; }
+    [[nodiscard]] std::uint8_t ActiveChrBank0() const noexcept { return m_chrBank0; }
+    [[nodiscard]] std::uint8_t ActiveChrBank1() const noexcept { return m_chrBank1; }
     [[nodiscard]] std::uint32_t RomCrc32() const noexcept { return m_romCrc32; }
 
 private:
@@ -124,6 +165,10 @@ private:
     std::uint8_t m_mapper{0U};
     std::uint8_t m_prgBankLo{0U};
     std::uint8_t m_chrBank0{0U};
+    std::uint8_t m_chrBank1{0U};
+    std::uint8_t m_mmc1Control{0x0CU};
+    std::uint8_t m_mmc1Shift{0U};
+    std::uint8_t m_mmc1ShiftCount{0U};
 };
 
 } // namespace gbx::apps::emulators

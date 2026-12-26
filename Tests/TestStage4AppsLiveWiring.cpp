@@ -226,18 +226,35 @@ void TestEmulatorsLive() noexcept
     mbc3.Write(0xA000U, 58U);
     mbc3.TickRtcSeconds(5U);
     CHECK(mbc3.Read(0xA000U) == 3U && emuLib.SaveSram(0x1234U, {gbSram.data(), 16U}).is_ok());
+    mbc3.Write(0x6000U, 0x00U);
+    mbc3.Write(0x6000U, 0x01U);
+    mbc3.TickRtcSeconds(10U);
+    CHECK(mbc3.Read(0xA000U) == 3U);
+    mbc3.Write(0x4000U, 0x0CU);
+    mbc3.Write(0xA000U, 0x40U);
+    mbc3.TickRtcSeconds(86400U);
+    mbc3.Write(0x4000U, 0x08U);
+    CHECK(mbc3.Read(0xA000U) == 13U);
 
-    std::array<std::uint8_t, 16U + 65536U> ines{};
+    std::array<std::uint8_t, 16U + 65536U + 16384U> ines{};
     ines[0] = 'N';
     ines[1] = 'E';
     ines[2] = 'S';
     ines[3] = 0x1AU;
     ines[4] = 4U;
-    ines[6] = 0x20U;
+    ines[5] = 2U;
+    ines[6] = 0x10U;
     gbx::apps::emulators::NesBankedCartridge nes{};
-    CHECK(nes.MountInes(ines).is_ok() && nes.MapperNumber() == 2U);
-    nes.WritePrgRegister(0x8000U, 2U);
-    CHECK(nes.ActivePrgBank() == 2U);
+    CHECK(nes.MountInes(ines).is_ok() && nes.MapperNumber() == 1U);
+    for (int i = 0; i < 5; ++i)
+    {
+        nes.WritePrgRegister(0xE000U, static_cast<std::uint8_t>((2U >> i) & 1U));
+    }
+    for (int i = 0; i < 5; ++i)
+    {
+        nes.WritePrgRegister(0xA000U, static_cast<std::uint8_t>((3U >> i) & 1U));
+    }
+    CHECK(nes.ActivePrgBank() == 2U && nes.ActiveChrBank0() == 3U);
     std::array<std::uint8_t, 128U> z5{};
     z5[0] = 5U;
     z5[7] = 0x40U;
@@ -330,6 +347,12 @@ void TestCommsProfilesGamesLive() noexcept
     gbx::apps::ai_assistant::AiSessionModel ai{};
     gbx::apps::ai_assistant::AiLiveBinding aiLive{ai, p};
     CHECK(aiLive.SubmitPrompt("status?", 50ULL).has_value() && tgLive.IsMediaCached(1ULL));
+    CHECK(mail.SetDraft("a@b", "First", "body1").is_ok() &&
+          mailLive.SendDraftToOutbox(10ULL).has_value());
+    CHECK(mail.SetDraft("c@d", "Second", "body2").is_ok() &&
+          mailLive.SendDraftToOutbox(20ULL).has_value());
+    CHECK(p.queuedMailCount == 2U && p.queuedMailSubjects[0].view() == "First" &&
+          p.queuedMailSubjects[1].view() == "Second");
     CHECK(mailLive.ListCursor() == 0U && rssLive.FeedCursor() == 0U);
 
     gbx::apps::profiles::ProfileSwitcherModel prof{};

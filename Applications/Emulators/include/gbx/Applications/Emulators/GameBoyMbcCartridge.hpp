@@ -7,7 +7,8 @@
  * File:   GameBoyMbcCartridge.hpp
  *
  * Game Boy / Game Boy Color MBC1 and MBC3 cartridge mapper with ROM banking,
- * external battery-backed SRAM banking, and MBC3 RTC register latch/tick
+ * external battery-backed SRAM banking, and MBC3 live-vs-latched RTC
+ * registers (0x00 -> 0x01 latch, DH halt bit 0x40, 9-bit day counter & carry)
  * operating strictly over caller/PSRAM-arena spans.
  *
  * Invariants:
@@ -45,6 +46,8 @@ public:
 
     static constexpr std::size_t kRomBankBytes = 16384U;
     static constexpr std::size_t kRamBankBytes = 8192U;
+    static constexpr std::uint8_t kRtcHaltBit = 0x40U;
+    static constexpr std::uint8_t kRtcDayCarryBit = 0x80U;
 
     [[nodiscard]] foundation::Status Mount(std::span<const std::uint8_t> romSpan,
                                            std::span<std::uint8_t> sramSpan) noexcept
@@ -62,9 +65,11 @@ public:
         m_bankHi = 0U;
         m_ramEnabled = false;
         m_mbc1RamMode = false;
-        m_rtcLatched = false;
+        m_rtcLatchPrev = 0xFFU;
+        m_rtcLatchedActive = false;
         m_rtcSelected = 0U;
-        m_rtcRegs.fill(0U);
+        m_rtcLive.fill(0U);
+        m_rtcLatchedRegs.fill(0U);
         return foundation::Status::ok();
     }
 
@@ -86,7 +91,8 @@ public:
         {
             if (m_mapper == MapperKind::Mbc3 && m_rtcSelected >= 0x08U && m_rtcSelected <= 0x0CU)
             {
-                return m_rtcRegs[m_rtcSelected - 0x08U];
+                const auto idx = static_cast<std::size_t>(m_rtcSelected - 0x08U);
+                return m_rtcLatchedActive ? m_rtcLatchedRegs[idx] : m_rtcLive[idx];
             }
             if (!m_sram.empty())
             {
@@ -139,7 +145,12 @@ public:
             }
             else if (m_mapper == MapperKind::Mbc3)
             {
-                m_rtcLatched = (value == 0x01U);
+                if (m_rtcLatchPrev == 0x00U && value == 0x01U)
+                {
+                    m_rtcLatchedRegs = m_rtcLive;
+                    m_rtcLatchedActive = true;
+                }
+                m_rtcLatchPrev = value;
             }
             return;
         }
@@ -147,7 +158,9 @@ public:
         {
             if (m_mapper == MapperKind::Mbc3 && m_rtcSelected >= 0x08U && m_rtcSelected <= 0x0CU)
             {
-                m_rtcRegs[m_rtcSelected - 0x08U] = value;
+                const auto idx = static_cast<std::size_t>(m_rtcSelected - 0x08U);
+                m_rtcLive[idx] = value;
+                m_rtcLatchedActive = false;
                 return;
             }
             if (!m_sram.empty())
@@ -161,18 +174,26 @@ public:
         }
     }
 
+    /// @brief Advances live MBC3 RTC unless DH halt bit (`0x40`) is set; carries into 9-bit days.
     void TickRtcSeconds(std::uint32_t elapsedSec) noexcept
     {
-        if (m_mapper != MapperKind::Mbc3 || m_rtcLatched)
+        if (m_mapper != MapperKind::Mbc3 || (m_rtcLive[4] & kRtcHaltBit) != 0U)
         {
             return;
         }
-        const std::uint32_t sec = static_cast<std::uint32_t>(m_rtcRegs[0]) + elapsedSec;
-        const std::uint32_t min = static_cast<std::uint32_t>(m_rtcRegs[1]) + (sec / 60U);
-        const std::uint32_t hrs = static_cast<std::uint32_t>(m_rtcRegs[2]) + (min / 60U);
-        m_rtcRegs[0] = static_cast<std::uint8_t>(sec % 60U);
-        m_rtcRegs[1] = static_cast<std::uint8_t>(min % 60U);
-        m_rtcRegs[2] = static_cast<std::uint8_t>(hrs % 24U);
+        const std::uint32_t sec = static_cast<std::uint32_t>(m_rtcLive[0]) + elapsedSec;
+        const std::uint32_t min = static_cast<std::uint32_t>(m_rtcLive[1]) + (sec / 60U);
+        const std::uint32_t hrs = static_cast<std::uint32_t>(m_rtcLive[2]) + (min / 60U);
+        const std::uint32_t days = static_cast<std::uint32_t>(m_rtcLive[3]) +
+                                   ((static_cast<std::uint32_t>(m_rtcLive[4] & 0x01U)) << 8U) +
+                                   (hrs / 24U);
+        m_rtcLive[0] = static_cast<std::uint8_t>(sec % 60U);
+        m_rtcLive[1] = static_cast<std::uint8_t>(min % 60U);
+        m_rtcLive[2] = static_cast<std::uint8_t>(hrs % 24U);
+        m_rtcLive[3] = static_cast<std::uint8_t>(days & 0xFFU);
+        const std::uint8_t carry = (days >= 512U) ? kRtcDayCarryBit : 0U;
+        m_rtcLive[4] = static_cast<std::uint8_t>((m_rtcLive[4] & kRtcDayCarryBit) | carry |
+                                                 ((days >> 8U) & 0x01U));
     }
 
     [[nodiscard]] std::size_t ActiveRomBank() const noexcept
@@ -227,10 +248,12 @@ private:
     std::uint8_t m_romBankLo{1U};
     std::uint8_t m_bankHi{0U};
     std::uint8_t m_rtcSelected{0U};
+    std::uint8_t m_rtcLatchPrev{0xFFU};
     bool m_ramEnabled{false};
     bool m_mbc1RamMode{false};
-    bool m_rtcLatched{false};
-    std::array<std::uint8_t, 5U> m_rtcRegs{};
+    bool m_rtcLatchedActive{false};
+    std::array<std::uint8_t, 5U> m_rtcLive{};
+    std::array<std::uint8_t, 5U> m_rtcLatchedRegs{};
 };
 
 } // namespace gbx::apps::emulators

@@ -73,7 +73,7 @@ public:
     [[nodiscard]] foundation::Expected<std::size_t> SyncPackages() noexcept
     {
         std::array<InstalledAppInfo, LauncherModel::kCatalogSize> apps{};
-        const auto count = m_port.ScanInstalledPackages(apps);
+        auto count = m_port.ScanInstalledPackages(apps);
         if (!count.has_value())
         {
             return count;

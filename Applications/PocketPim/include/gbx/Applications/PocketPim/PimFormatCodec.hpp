@@ -11,12 +11,8 @@
  * task lists.
  *
  * Invariants:
- *   - Freestanding C++20 (-fno-exceptions -fno-rtti); zero dynamic allocation.
- *   - Zero static mutable `.bss`/`.data`; caller provides output spans.
+ *   - Freestanding C++20 (-fno-exceptions -fno-rtti); zero heap/static RAM.
  *   - Round-trip safe for Contacts, Calendar Events, Notes, and Tasks.
- *
- * Concurrency:
- *   - Stateless pure codec functions.
  */
 
 #pragma once
@@ -51,12 +47,14 @@ public:
             {
                 break;
             }
-            if (!Append(out, pos, "BEGIN:VCARD\nVERSION:3.0\nFN:") ||
-                !Append(out, pos, c->name.view()) || !Append(out, pos, "\nNICKNAME:") ||
-                !Append(out, pos, c->handle.view()) || !Append(out, pos, "\nTEL:") ||
-                !Append(out, pos, c->phone.view()) || !Append(out, pos, "\nEND:VCARD\n"))
-                return foundation::unexpected(
-                    foundation::Status{foundation::StatusCode::BufferTooSmall});
+            const bool ok = Append(out, pos, "BEGIN:VCARD\nVERSION:3.0\nFN:") &&
+                            Append(out, pos, c->name.view()) && Append(out, pos, "\nNICKNAME:") &&
+                            Append(out, pos, c->handle.view()) && Append(out, pos, "\nTEL:") &&
+                            Append(out, pos, c->phone.view()) && Append(out, pos, "\nEND:VCARD\n");
+            if (!ok)
+            {
+                return BufTooSmall();
+            }
         }
         return pos;
     }
@@ -66,24 +64,29 @@ public:
     {
         std::size_t pos = 0U;
         if (!Append(out, pos, "BEGIN:VCALENDAR\nVERSION:2.0\n"))
-            return foundation::unexpected(
-                foundation::Status{foundation::StatusCode::BufferTooSmall});
+        {
+            return BufTooSmall();
+        }
         for (std::size_t i = 0U; i < pim.GetEventCount(); ++i)
         {
             const auto e = pim.GetEventAt(i);
             if (!e.has_value())
+            {
                 break;
-            if (!Append(out, pos, "BEGIN:VEVENT\nDAY:") || !AppendUint(out, pos, e->dayKey) ||
-                !Append(out, pos, "\nMIN:") || !AppendUint(out, pos, e->startMinute) ||
-                !Append(out, pos, "\nDUR:") || !AppendUint(out, pos, e->durationMinutes) ||
-                !Append(out, pos, "\nSUMMARY:") || !Append(out, pos, e->title.view()) ||
-                !Append(out, pos, "\nEND:VEVENT\n"))
-                return foundation::unexpected(
-                    foundation::Status{foundation::StatusCode::BufferTooSmall});
+            }
+            const bool ok = Append(out, pos, "BEGIN:VEVENT\nDAY:") &&
+                            AppendUint(out, pos, e->dayKey) && Append(out, pos, "\nMIN:") &&
+                            AppendUint(out, pos, e->startMinute) && Append(out, pos, "\nDUR:") &&
+                            AppendUint(out, pos, e->durationMinutes) &&
+                            Append(out, pos, "\nSUMMARY:") && Append(out, pos, e->title.view()) &&
+                            Append(out, pos, "\nEND:VEVENT\n");
+            if (!ok)
+            {
+                return BufTooSmall();
+            }
         }
         return Append(out, pos, "END:VCALENDAR\n") ? foundation::Expected<std::size_t>{pos}
-                                                   : foundation::unexpected(foundation::Status{
-                                                         foundation::StatusCode::BufferTooSmall});
+                                                   : BufTooSmall();
     }
 
     [[nodiscard]] static foundation::Expected<std::size_t>
@@ -97,12 +100,14 @@ public:
             {
                 break;
             }
-            if (!Append(out, pos, "# ") || !Append(out, pos, n->title.view()) ||
-                !Append(out, pos, "\n@day=") || !AppendUint(out, pos, n->updatedDayKey) ||
-                !Append(out, pos, "\n") || !Append(out, pos, n->body.view()) ||
-                !Append(out, pos, "\n---\n"))
-                return foundation::unexpected(
-                    foundation::Status{foundation::StatusCode::BufferTooSmall});
+            const bool ok = Append(out, pos, "# ") && Append(out, pos, n->title.view()) &&
+                            Append(out, pos, "\n@day=") && AppendUint(out, pos, n->updatedDayKey) &&
+                            Append(out, pos, "\n") && Append(out, pos, n->body.view()) &&
+                            Append(out, pos, "\n---\n");
+            if (!ok)
+            {
+                return BufTooSmall();
+            }
         }
         return pos;
     }
@@ -118,12 +123,14 @@ public:
             {
                 break;
             }
-            if (!Append(out, pos, t->completed ? "[x] P" : "[ ] P") ||
-                !AppendUint(out, pos, t->priority) || !Append(out, pos, " ") ||
-                !AppendUint(out, pos, t->dueDayKey) || !Append(out, pos, " ") ||
-                !Append(out, pos, t->title.view()) || !Append(out, pos, "\n"))
-                return foundation::unexpected(
-                    foundation::Status{foundation::StatusCode::BufferTooSmall});
+            const bool ok = Append(out, pos, t->completed ? "[x] P" : "[ ] P") &&
+                            AppendUint(out, pos, t->priority) && Append(out, pos, " ") &&
+                            AppendUint(out, pos, t->dueDayKey) && Append(out, pos, " ") &&
+                            Append(out, pos, t->title.view()) && Append(out, pos, "\n");
+            if (!ok)
+            {
+                return BufTooSmall();
+            }
         }
         return pos;
     }
@@ -152,17 +159,11 @@ public:
                 }
                 inCard = false;
             }
-            else if (inCard && line.starts_with("FN:"))
+            else if (inCard)
             {
-                (void)name.assign(line.substr(3U));
-            }
-            else if (inCard && line.starts_with("NICKNAME:"))
-            {
-                (void)handle.assign(line.substr(9U));
-            }
-            else if (inCard && line.starts_with("TEL:"))
-            {
-                (void)phone.assign(line.substr(4U));
+                AssignPrefixed(line, "FN:", name);
+                AssignPrefixed(line, "NICKNAME:", handle);
+                AssignPrefixed(line, "TEL:", phone);
             }
         }
     }
@@ -201,21 +202,21 @@ public:
                 }
                 inEv = false;
             }
-            else if (inEv && line.starts_with("DAY:"))
+            else if (inEv)
             {
-                day = ParseUint(line.substr(4U));
-            }
-            else if (inEv && line.starts_with("MIN:"))
-            {
-                min = static_cast<std::uint16_t>(ParseUint(line.substr(4U)));
-            }
-            else if (inEv && line.starts_with("DUR:"))
-            {
-                dur = static_cast<std::uint16_t>(ParseUint(line.substr(4U)));
-            }
-            else if (inEv && line.starts_with("SUMMARY:"))
-            {
-                (void)title.assign(line.substr(8U));
+                if (line.starts_with("DAY:"))
+                {
+                    day = ParseUint(line.substr(4U));
+                }
+                else if (line.starts_with("MIN:"))
+                {
+                    min = static_cast<std::uint16_t>(ParseUint(line.substr(4U)));
+                }
+                else if (line.starts_with("DUR:"))
+                {
+                    dur = static_cast<std::uint16_t>(ParseUint(line.substr(4U)));
+                }
+                AssignPrefixed(line, "SUMMARY:", title);
             }
         }
     }
@@ -237,9 +238,9 @@ public:
                     (void)pim.AddNote(title.view(), body.view(), day);
                 }
                 active = false;
+                day = 0U;
                 title.clear();
                 body.clear();
-                day = 0U;
             }
             else if (!active && line.starts_with("# "))
             {
@@ -284,8 +285,7 @@ public:
                 continue;
             }
             const std::uint32_t due = ParseUint(line.substr(7U, sp1 - 7U));
-            const std::string_view title =
-                foundation::AsciiText::TrimWhitespace(line.substr(sp1 + 1U));
+            const auto title = foundation::AsciiText::TrimWhitespace(line.substr(sp1 + 1U));
             if (const auto id = pim.AddTask(title, prio, due); id.has_value() && done)
             {
                 (void)pim.SetTaskCompleted(id.value(), true);
@@ -294,6 +294,21 @@ public:
     }
 
 private:
+    template <std::size_t Cap>
+    static void AssignPrefixed(std::string_view line, std::string_view prefix,
+                               foundation::StaticString<Cap>& out) noexcept
+    {
+        if (line.starts_with(prefix))
+        {
+            (void)out.assign(line.substr(prefix.size()));
+        }
+    }
+
+    [[nodiscard]] static foundation::Expected<std::size_t> BufTooSmall() noexcept
+    {
+        return foundation::unexpected(foundation::Status{foundation::StatusCode::BufferTooSmall});
+    }
+
     static bool Append(std::span<char> out, std::size_t& pos, std::string_view sv) noexcept
     {
         if (pos + sv.size() > out.size())
@@ -314,9 +329,8 @@ private:
     static std::string_view NextLine(std::string_view text, std::size_t& cursor) noexcept
     {
         const std::size_t end = text.find('\n', cursor);
-        const std::string_view line = (end == std::string_view::npos)
-                                          ? text.substr(cursor)
-                                          : text.substr(cursor, end - cursor);
+        const auto len = (end == std::string_view::npos) ? (text.size() - cursor) : (end - cursor);
+        const std::string_view line = text.substr(cursor, len);
         cursor = (end == std::string_view::npos) ? text.size() : (end + 1U);
         return foundation::AsciiText::TrimWhitespace(line);
     }
@@ -324,13 +338,9 @@ private:
     static std::uint32_t ParseUint(std::string_view s) noexcept
     {
         std::uint32_t val = 0U;
-        for (const char ch : s)
+        for (std::size_t i = 0U; i < s.size() && s[i] >= '0' && s[i] <= '9'; ++i)
         {
-            if (ch < '0' || ch > '9')
-            {
-                break;
-            }
-            val = val * 10U + static_cast<std::uint32_t>(ch - '0');
+            val = val * 10U + static_cast<std::uint32_t>(s[i] - '0');
         }
         return val;
     }

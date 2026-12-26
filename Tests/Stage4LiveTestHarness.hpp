@@ -206,6 +206,9 @@ struct AllServicePorts final : gbx::apps::mesh_communicator::IMeshLivePort,
     MemFs fs{};
     bool failTx{false};
     std::uint8_t lastBl{0U};
+    std::uint32_t lastMailId{0U};
+    std::array<StaticString<32U>, 2U> queuedMailSubjects{};
+    std::size_t queuedMailCount{0U};
 
     [[nodiscard]] Status TransmitWire(gbx::api::mesh_radio::MeshProtocolKind,
                                       std::span<const std::uint8_t>) noexcept override
@@ -228,8 +231,14 @@ struct AllServicePorts final : gbx::apps::mesh_communicator::IMeshLivePort,
         return Status::ok();
     }
     [[nodiscard]] bool HasMediaCache(std::uint64_t) const noexcept override { return true; }
-    [[nodiscard]] Status EnqueueOutbox(const gbx::apps::mail_client::QueuedMail&) noexcept override
+    [[nodiscard]] Status
+    EnqueueOutbox(const gbx::apps::mail_client::QueuedMail& m) noexcept override
     {
+        lastMailId = m.queueId;
+        if (queuedMailCount < queuedMailSubjects.size())
+        {
+            (void)queuedMailSubjects[queuedMailCount++].assign(m.subject.view());
+        }
         return Status::ok();
     }
     [[nodiscard]] Status RequestFeedRefresh(std::uint32_t) noexcept override

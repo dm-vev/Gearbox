@@ -69,7 +69,7 @@ public:
     [[nodiscard]] foundation::Expected<PromptSubmitResult>
     SubmitPrompt(std::string_view prompt, std::uint64_t nowMs) noexcept
     {
-        const auto res = m_model.SubmitUserPrompt(prompt, nowMs);
+        auto res = m_model.SubmitUserPrompt(prompt, nowMs);
         if (!res.has_value())
         {
             return res;
