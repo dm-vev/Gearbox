@@ -14,15 +14,14 @@ namespace
 // Single toggle for 80 MHz SPI2 pixel bursts on PLL_80M (falls back to 40 MHz when false or XTAL).
 constexpr bool kEnable80MhzPixelClock = true;
 
-constexpr u32 kSpi2Clock40MhzFromPll80 = (1u << regs::kSpiClkCntNShift) |
-                                         (0u << regs::kSpiClkCntHShift) |
-                                         (1u << regs::kSpiClkCntLShift);
-
+constexpr u32 kSpi2Clock20MhzFromPll80 = (3u << regs::kSpiClkCntNShift) |
+                                         (1u << regs::kSpiClkCntHShift) |
+                                         (3u << regs::kSpiClkCntLShift);
 [[nodiscard]] bool IsPllClockActive() noexcept
 {
 #if defined(__XTENSA__)
-    const u32 sysclk = regs::ReadReg(regs::kSystemSysclkConfReg);
-    return (sysclk & regs::kSystemSocClkSelMask) == (1u << regs::kSystemSocClkSelShift);
+    return (regs::ReadReg(regs::kSystemSysclkConfReg) & regs::kSystemSocClkSelMask) ==
+           (1u << regs::kSystemSocClkSelShift);
 #else
     return false;
 #endif
@@ -30,8 +29,7 @@ constexpr u32 kSpi2Clock40MhzFromPll80 = (1u << regs::kSpiClkCntNShift) |
 
 #if defined(__XTENSA__)
 constexpr u16 kDmaStripRows = 4u;
-constexpr usize kDmaStripMaxBytes =
-    static_cast<usize>(kDmaStripRows) * static_cast<usize>(kRecoveryDisplayWidth) * 2u;
+constexpr usize kDmaStripMaxBytes = static_cast<usize>(kDmaStripRows) * kRecoveryDisplayWidth * 2u;
 constexpr usize kDmaStripMaxWords = kDmaStripMaxBytes / sizeof(u32);
 constexpr usize kMaxDescsPerStrip = 1u;
 constexpr u32 kMaxDmaDescBytes = 4092u;
@@ -40,19 +38,14 @@ constexpr u32 kGdmaDescLenShift = 12u;
 constexpr u32 kGdmaDescSucEof = 1u << 30u;
 constexpr u32 kGdmaDescOwner = 1u << 31u;
 constexpr u32 kDmaWaitSpiSpins = 2000000u;
-
 struct alignas(4) GdmaDescriptor
 {
     u32 dw0;
     u32 buf;
     u32 next;
 };
-
-static_assert(sizeof(GdmaDescriptor) == 12u, "ESP32-S3 GDMA descriptor must be 12 bytes");
-static_assert((kMaxDescsPerStrip * kMaxDmaDescBytes) >= kDmaStripMaxBytes,
-              "Descriptor chain must cover a full 4-row RGB565 strip");
-
-// Static internal DRAM ping-pong strip buffers (2 * 4 * 320 * 2 = 5,120 bytes).
+static_assert(sizeof(GdmaDescriptor) == 12u, "GDMA descriptor must be 12 bytes");
+static_assert((kMaxDescsPerStrip * kMaxDmaDescBytes) >= kDmaStripMaxBytes, "Strip desc overflow");
 alignas(16) std::array<std::array<u32, kDmaStripMaxWords>, 2u> g_dmaStripBufs{};
 alignas(4) std::array<std::array<GdmaDescriptor, kMaxDescsPerStrip>, 2u> g_dmaDescs{};
 
@@ -92,36 +85,46 @@ void BuildDescriptors(GdmaDescriptor* descs, const u32* buffer, u32 totalBytes) 
 {
     const auto* bytePtr = reinterpret_cast<const u8*>(buffer);
     u32 offset = 0u;
-    usize idx = 0u;
-    while (offset < totalBytes && idx < kMaxDescsPerStrip)
+    for (usize idx = 0u; offset < totalBytes && idx < kMaxDescsPerStrip; ++idx)
     {
-        const u32 remaining = totalBytes - offset;
-        const u32 chunk = (remaining > kMaxDmaDescBytes) ? kMaxDmaDescBytes : remaining;
+        const u32 rem = totalBytes - offset;
+        const u32 chunk = (rem > kMaxDmaDescBytes) ? kMaxDmaDescBytes : rem;
         const bool isLast = (offset + chunk) >= totalBytes;
-        const u32 eofBit = isLast ? kGdmaDescSucEof : 0u;
-
         descs[idx].dw0 = (chunk & kGdmaDescLenMask) |
-                         ((chunk & kGdmaDescLenMask) << kGdmaDescLenShift) | eofBit |
-                         kGdmaDescOwner;
+                         ((chunk & kGdmaDescLenMask) << kGdmaDescLenShift) |
+                         (isLast ? kGdmaDescSucEof : 0u) | kGdmaDescOwner;
         descs[idx].buf = static_cast<u32>(reinterpret_cast<std::uintptr_t>(bytePtr + offset));
         descs[idx].next =
             isLast ? 0u : static_cast<u32>(reinterpret_cast<std::uintptr_t>(&descs[idx + 1u]));
-
         offset += chunk;
-        ++idx;
     }
 }
 
-void StartDmaStrip(const GdmaDescriptor* descHead, u32 stripBytes) noexcept
+void WaitGdmaParked() noexcept
+{
+    for (u32 s = 2000u;
+         s > 0u && (regs::ReadReg(regs::kGdmaOutLinkCh0Reg) & regs::kGdmaOutLinkPark) == 0u; --s)
+    {
+    }
+}
+
+void StartDmaStrip(const GdmaDescriptor* descHead, u32 stripBytes,
+                   DmaBlitDiagnostics& diag) noexcept
 {
     constexpr u32 kGdmaConf0 =
         regs::kGdmaOutEofMode | regs::kGdmaOutDscrBurstEn | regs::kGdmaOutDataBurstEn;
+    regs::WriteReg(regs::kGdmaOutLinkCh0Reg, regs::kGdmaOutLinkStop);
+    WaitGdmaParked();
     regs::WriteReg(regs::kGdmaOutConf0Ch0Reg, kGdmaConf0 | regs::kGdmaOutRst);
+    (void)regs::ReadReg(regs::kGdmaOutConf0Ch0Reg);
     regs::WriteReg(regs::kGdmaOutConf0Ch0Reg, kGdmaConf0);
+    (void)regs::ReadReg(regs::kGdmaOutConf0Ch0Reg);
     regs::WriteReg(regs::kGdmaOutIntClrCh0Reg, 0xFFFFFFFFu);
 
-    regs::WriteReg(regs::kSpi2DmaConfReg, regs::kSpiDmaAfifoRst | regs::kSpiBufAfifoRst);
+    regs::WriteReg(regs::kSpi2DmaConfReg, regs::kSpiDmaAfifoRst);
+    (void)regs::ReadReg(regs::kSpi2DmaConfReg);
     regs::WriteReg(regs::kSpi2DmaConfReg, regs::kSpiDmaTxEna);
+    (void)regs::ReadReg(regs::kSpi2DmaConfReg);
     regs::WriteReg(regs::kSpi2DmaIntClrReg, 0xFFFFFFFFu);
 
     regs::WriteReg(regs::kSpi2MsDlenReg, (stripBytes * 8u) - 1u);
@@ -132,10 +135,19 @@ void StartDmaStrip(const GdmaDescriptor* descHead, u32 stripBytes) noexcept
     regs::WriteReg(regs::kGdmaOutLinkCh0Reg, linkAddr | regs::kGdmaOutLinkStart);
 
     regs::WriteReg(regs::kSpi2CmdReg, regs::kSpiCmdUpdate);
-    for (u32 spins = 200000u;
-         spins > 0u && (regs::ReadReg(regs::kSpi2CmdReg) & regs::kSpiCmdUpdate) != 0u; --spins)
+    for (u32 s = 200000u; s > 0u && (regs::ReadReg(regs::kSpi2CmdReg) & regs::kSpiCmdUpdate) != 0u;
+         --s)
     {
     }
+    u32 pre = 0u;
+    while (pre < 1000u &&
+           (regs::ReadReg(regs::kGdmaOutFifoStatusCh0Reg) & regs::kGdmaOutFifoEmptyL3) != 0u)
+    {
+        ++pre;
+    }
+    diag.prefetchSpinsMax = (pre > diag.prefetchSpinsMax) ? pre : diag.prefetchSpinsMax;
+    diag.lastFifoStatus = regs::ReadReg(regs::kGdmaOutFifoStatusCh0Reg);
+    diag.lastDmaConf = regs::ReadReg(regs::kSpi2DmaConfReg);
     regs::WriteReg(regs::kSpi2CmdReg, regs::kSpiCmdUsr);
 }
 #endif
@@ -146,15 +158,13 @@ u64 DisplaySt7789::ReadSystimerUs() noexcept
 {
 #if defined(__XTENSA__)
     regs::WriteReg(regs::kSystimerUnit0OpReg, regs::kSystimerUnit0Update);
-    for (u32 spins = 1000u; spins > 0u && (regs::ReadReg(regs::kSystimerUnit0OpReg) &
-                                           regs::kSystimerUnit0ValueValid) == 0u;
-         --spins)
+    for (u32 s = 1000u; s > 0u && (regs::ReadReg(regs::kSystimerUnit0OpReg) &
+                                   regs::kSystimerUnit0ValueValid) == 0u;
+         --s)
     {
     }
-    const u32 hi = regs::ReadReg(regs::kSystimerUnit0ValueHiReg);
-    const u32 lo = regs::ReadReg(regs::kSystimerUnit0ValueLoReg);
-    const u64 ticks = (static_cast<u64>(hi) << 32u) | lo;
-    return ticks / 16u;
+    const u64 hi = regs::ReadReg(regs::kSystimerUnit0ValueHiReg);
+    return ((hi << 32u) | regs::ReadReg(regs::kSystimerUnit0ValueLoReg)) / 16u;
 #else
     return 0ULL;
 #endif
@@ -167,7 +177,7 @@ void DisplaySt7789::ConfigureSpi2Clock(bool highSpeedPixel) const noexcept
         regs::WriteReg(regs::kSpi2ClkGateReg, regs::kSpiClkGateEn | regs::kSpiClkGateMstActive |
                                                   regs::kSpiClkGateMstSelPll80M);
         const u32 clkDiv = (highSpeedPixel && kEnable80MhzPixelClock) ? regs::kSpiClockEquSysclk
-                                                                      : kSpi2Clock40MhzFromPll80;
+                                                                      : kSpi2Clock20MhzFromPll80;
         regs::WriteReg(regs::kSpi2ClockReg, clkDiv);
     }
     else
@@ -198,15 +208,25 @@ void DisplaySt7789::InitDma() noexcept
 #endif
 }
 
-void DisplaySt7789::WaitDmaStripComplete() const noexcept
+void DisplaySt7789::WaitDmaStripComplete() noexcept
 {
 #if defined(__XTENSA__)
-    for (u32 spins = kDmaWaitSpiSpins;
-         spins > 0u && ((regs::ReadReg(regs::kSpi2DmaIntRawReg) & regs::kSpiTransDoneInt) == 0u ||
-                        (regs::ReadReg(regs::kSpi2CmdReg) & regs::kSpiCmdUsr) != 0u);
-         --spins)
+    u32 spins = kDmaWaitSpiSpins;
+    while (spins > 0u && ((regs::ReadReg(regs::kSpi2DmaIntRawReg) & regs::kSpiTransDoneInt) == 0u ||
+                          (regs::ReadReg(regs::kSpi2CmdReg) & regs::kSpiCmdUsr) != 0u))
     {
+        --spins;
     }
+    if (spins == 0u)
+    {
+        ++m_dmaDiag.timeoutCount;
+    }
+    WaitGdmaParked();
+    m_dmaDiag.spiErrFlags |= regs::ReadReg(regs::kSpi2DmaIntRawReg) &
+                             (regs::kSpiDmaOutfifoEmptyErrInt | regs::kSpiDmaInfifoFullErrInt);
+    m_dmaDiag.gdmaErrFlags |=
+        regs::ReadReg(regs::kGdmaOutIntRawCh0Reg) &
+        (regs::kGdmaOutDscrErrInt | regs::kGdmaOutFifoOvfInt | regs::kGdmaOutFifoUdfInt);
     regs::WriteReg(regs::kSpi2DmaIntClrReg, regs::kSpiTransDoneInt);
 #endif
 }
@@ -218,49 +238,43 @@ bool DisplaySt7789::BlitRectDma(const u16* pixels, u16 x0, u16 y0, u16 x1, u16 y
     {
         return false;
     }
-
 #if defined(__XTENSA__)
-    // Align X bounds to even pixel width so byte count is always a multiple of 4.
+    m_dmaDiag = DmaBlitDiagnostics{};
     x0 = static_cast<u16>(x0 & ~1u);
     x1 = static_cast<u16>(x1 | 1u);
     const u16 rectWidth = static_cast<u16>((x1 - x0) + 1u);
-
     SetWindow(x0, y0, x1, y1);
-    SendCommand(0x2C); // RAMWR at 40 MHz command clock
-
+    SendCommand(0x2C); // RAMWR at 20 MHz command clock
     ConfigureSpi2Clock(true);
     HardwareBringup& hw = HardwareBringup::Instance();
     hw.WriteGpio(regs::kPinDisplayCs, false);
     hw.WriteGpio(regs::kPinDisplayDc, true);
-
     bool inFlight = false;
     u32 bufIdx = 0u;
     for (u16 stripY = y0; stripY <= y1; stripY = static_cast<u16>(stripY + kDmaStripRows))
     {
-        const u16 remainingRows = static_cast<u16>((y1 - stripY) + 1u);
-        const u16 stripRows = (remainingRows > kDmaStripRows) ? kDmaStripRows : remainingRows;
-        const u32 stripBytes = static_cast<u32>(stripRows) * rectWidth * 2u;
-
-        SwapRectStrip(pixels, x0, stripY, rectWidth, stripRows, g_dmaStripBufs[bufIdx].data());
-        BuildDescriptors(g_dmaDescs[bufIdx].data(), g_dmaStripBufs[bufIdx].data(), stripBytes);
-
+        const u16 rem = static_cast<u16>((y1 - stripY) + 1u);
+        const u16 rows = (rem > kDmaStripRows) ? kDmaStripRows : rem;
+        const u32 bytes = static_cast<u32>(rows) * rectWidth * 2u;
+        SwapRectStrip(pixels, x0, stripY, rectWidth, rows, g_dmaStripBufs[bufIdx].data());
+        BuildDescriptors(g_dmaDescs[bufIdx].data(), g_dmaStripBufs[bufIdx].data(), bytes);
         if (inFlight)
         {
             WaitDmaStripComplete();
         }
-        StartDmaStrip(g_dmaDescs[bufIdx].data(), stripBytes);
+        StartDmaStrip(g_dmaDescs[bufIdx].data(), bytes, m_dmaDiag);
         inFlight = true;
         bufIdx ^= 1u;
     }
-
     if (inFlight)
     {
         WaitDmaStripComplete();
     }
-
     hw.WriteGpio(regs::kPinDisplayCs, true);
     regs::WriteReg(regs::kSpi2DmaConfReg, regs::kSpiDmaAfifoRst | regs::kSpiBufAfifoRst);
+    (void)regs::ReadReg(regs::kSpi2DmaConfReg);
     regs::WriteReg(regs::kSpi2DmaConfReg, 0u);
+    (void)regs::ReadReg(regs::kSpi2DmaConfReg);
     ConfigureSpi2Clock(false);
     return true;
 #else
@@ -303,8 +317,7 @@ void DisplaySt7789::BlitBand(const u16* pixels, u16 x0, u16 yStart, u16 x1, u16 
         const u16* row = pixels + (static_cast<usize>(y) * kRecoveryDisplayWidth) + x0;
         for (usize col = 0; col < rectWidth;)
         {
-            const usize rem = rectWidth - col;
-            const usize chunk = (rem > 32u) ? 32u : rem;
+            const usize chunk = ((rectWidth - col) > 32u) ? 32u : (rectWidth - col);
             if (chunk != activeChunk)
             {
                 regs::WriteReg(regs::kSpi2MsDlenReg, static_cast<u32>((chunk * 16u) - 1u));
@@ -312,8 +325,7 @@ void DisplaySt7789::BlitBand(const u16* pixels, u16 x0, u16 yStart, u16 x1, u16 
                 WaitSpiFlagClear(regs::kSpiCmdUpdate);
                 activeChunk = chunk;
             }
-            const usize words = chunk / 2u;
-            for (usize w = 0; w < words; ++w)
+            for (usize w = 0; w < (chunk / 2u); ++w)
             {
                 const u16 p0 = row[col + (w * 2u)];
                 const u16 p1 = row[col + (w * 2u) + 1u];

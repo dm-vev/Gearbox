@@ -31,13 +31,6 @@ void SetSpi2ClockEnabled(bool enabled) noexcept
                                                 regs::kSystemSpi2ClkEn);
 }
 
-void SetPinMaxDrive(u8 gpio) noexcept
-{
-    const u32 reg = regs::IoMuxRegForGpio(gpio);
-    regs::WriteReg(reg, (regs::ReadReg(reg) & ~regs::kIoMuxFunDrvMask) |
-                            (3u << regs::kIoMuxFunDrvShift));
-}
-
 [[nodiscard]] constexpr u8 ComputeGammaDuty(u8 percent) noexcept
 {
     const u32 duty = ((static_cast<u32>(percent) * 255u) + 50u) / 100u;
@@ -60,12 +53,10 @@ void DisplaySt7789::Init() noexcept
     hw.ConfigureGpioOutput(regs::kPinDisplayDc, false);
     hw.ConfigureGpioOutput(regs::kPinDisplayBacklight, false);
 
-    // Route SPI2 signals through GPIO matrix with 40 mA drive on SCK/MOSI for 40 MHz integrity.
+    // Route SPI2 signals through GPIO matrix using standard 20 mA drive (FUN_DRV=2).
     hw.ConfigureGpioOutput(regs::kPinSpiSck, false);
     hw.ConfigureGpioOutput(regs::kPinSpiMosi, false);
     hw.ConfigureGpioInputPullup(regs::kPinSpiMiso);
-    SetPinMaxDrive(regs::kPinSpiSck);
-    SetPinMaxDrive(regs::kPinSpiMosi);
     regs::WriteReg(regs::GpioFuncOutSelReg(regs::kPinSpiSck), regs::kSigFspiClkOut);
     regs::WriteReg(regs::GpioFuncOutSelReg(regs::kPinSpiMosi), regs::kSigFspiDOut);
     regs::WriteReg(regs::GpioFuncInSelReg(regs::kSigFspiQIn),
@@ -75,7 +66,7 @@ void DisplaySt7789::Init() noexcept
     regs::SetBits(regs::kSystemPeripRstEn0Reg, regs::kSystemSpi2Rst);
     regs::ClearBits(regs::kSystemPeripRstEn0Reg, regs::kSystemSpi2Rst);
 
-    // Configure SPI2 command clock (40 MHz from PLL_80M when active, else 40 MHz XTAL).
+    // Configure SPI2 command clock (20 MHz from PLL_80M when active, else XTAL).
     ConfigureSpi2Clock(false);
     regs::WriteReg(regs::kSpi2CtrlReg, 0);
     regs::WriteReg(regs::kSpi2UserReg, regs::kSpiUserUsrMosi);

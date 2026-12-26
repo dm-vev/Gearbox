@@ -76,8 +76,11 @@ struct Spi2LoraGuard
 
     ~Spi2LoraGuard() noexcept
     {
-        regs::WriteReg(regs::kSpi2ClkGateReg, savedClkGate);
+        regs::WriteReg(regs::kSpi2DmaConfReg, regs::kSpiBufAfifoRst);
+        (void)regs::ReadReg(regs::kSpi2DmaConfReg);
         regs::WriteReg(regs::kSpi2DmaConfReg, savedDmaConf);
+        (void)regs::ReadReg(regs::kSpi2DmaConfReg);
+        regs::WriteReg(regs::kSpi2ClkGateReg, savedClkGate);
         regs::WriteReg(regs::kSpi2ClockReg, savedClock);
         regs::WriteReg(regs::kSpi2UserReg, savedUser);
         SyncSpi2Config();

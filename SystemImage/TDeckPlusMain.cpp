@@ -30,11 +30,7 @@ namespace
 namespace bl = gbx::bootloader;
 namespace esp = gbx::bootloader::esp32s3;
 namespace pwr = gbx::environment::power_profile_service;
-using gbx::apps::desktop_shell::DesktopShell;
-using gbx::apps::desktop_shell::ShellInputEvent;
-using gbx::apps::desktop_shell::ShellKey;
-using gbx::apps::desktop_shell::ShellPowerTelemetry;
-using gbx::apps::desktop_shell::SystemAction;
+using namespace gbx::apps::desktop_shell;
 
 alignas(16) std::array<std::uint16_t, DesktopShell::kFramebufferPixels> g_framebuffer{};
 alignas(DesktopShell) std::array<std::uint8_t, sizeof(DesktopShell)> g_shellStorage{};
@@ -77,8 +73,8 @@ public:
         {
             m_hw.LogLine("[OS] Warning: PLL 240MHz setup failed");
         }
-        const bl::u32 psramBytes = esp::SocBringup::ProbeExternalPsramBytes();
-        m_hw.LogLine(psramBytes > 0U ? "[OS] External PSRAM online" : "[OS] PSRAM probe: 0 B");
+        m_hw.LogLine(esp::SocBringup::ProbeExternalPsramBytes() > 0U ? "[OS] External PSRAM online"
+                                                                     : "[OS] PSRAM probe: 0 B");
         if (g_cryptoAccel.Initialize().is_ok())
         {
             gbx::api::security::RegisterCryptoBackend(&g_cryptoBackend);
@@ -88,9 +84,14 @@ public:
         m_display.Init();
         m_hw.LogLine("[OS] Display init");
         m_input.Init(true);
-        const bool touchOk = m_touch.Init(m_input);
-        m_hw.LogLine(touchOk ? "[OS] Touch GT911 online" : "[OS] Touch GT911 not detected");
-        ConfirmActiveOtaSlot();
+        m_hw.LogLine(m_touch.Init(m_input) ? "[OS] Touch GT911 online"
+                                           : "[OS] Touch GT911 not detected");
+        bl::BootOtaMetadata ota{};
+        if (m_store.LoadOta(ota) && ota.confirm_active_slot().is_ok())
+        {
+            m_hw.LogLine(m_store.CommitOta(ota).is_ok() ? "[OS] OTA slot confirmed healthy"
+                                                        : "[OS] OTA confirm write failed");
+        }
 
         auto* shell = new (g_shellStorage.data()) DesktopShell();
         shell->SetSystemActionCallback(OnSystemAction, this);
@@ -98,20 +99,41 @@ public:
         shell->Render(std::span<std::uint16_t>{g_framebuffer.data(), g_framebuffer.size()});
         const bl::u32 t1 = m_hw.MonotonicMs();
         m_display.BlitRgb565(g_framebuffer.data());
-        bl::TextBuffer<64> log{"[OS] First frame ok (render="};
-        log.AppendUint(t1 - t0);
-        log.Append("ms, blit=");
-        log.AppendUint(m_hw.MonotonicMs() - t1);
-        log.Append("ms)");
-        m_hw.LogLine(log.View());
+        LogDmaDiag("[OS] First frame ok", m_hw.MonotonicMs() - t1, t1 - t0);
         m_periph.SetGpsBackupMode(true);
         m_periph.ConfigureLoraPowerMode(esp::LoraHardwarePowerMode::RxDutyCycle);
+        const auto p0 = esp::DisplaySt7789::ReadSystimerUs();
+        (void)m_display.BlitRectDma(g_framebuffer.data(), 0u, 0u, 79u, 31u);
+        LogDmaDiag("[OS] Partial blit us",
+                   static_cast<bl::u32>(esp::DisplaySt7789::ReadSystimerUs() - p0), 0u);
         m_lastInputMs = static_cast<std::uint64_t>(m_hw.MonotonicMs());
         m_hw.LogLine("[OS] Periph low-power ok; entering main loop");
         RunMainLoop(*shell);
     }
 
 private:
+    void LogDmaDiag(const char* prefix, bl::u32 blitVal, bl::u32 rMs) noexcept
+    {
+        const esp::DmaBlitDiagnostics& d = m_display.LastDmaDiagnostics();
+        bl::TextBuffer<128> log{prefix};
+        log.Append(rMs > 0u ? " (r=" : " (v=");
+        if (rMs > 0u)
+        {
+            log.AppendUint(rMs);
+            log.Append(",b=");
+        }
+        log.AppendUint(blitVal);
+        log.Append(",se=");
+        log.AppendHex(d.spiErrFlags, false, true, 1);
+        log.Append(",ge=");
+        log.AppendHex(d.gdmaErrFlags, false, true, 1);
+        log.Append(",pre=");
+        log.AppendUint(d.prefetchSpinsMax);
+        log.Append(",to=");
+        log.AppendUint(d.timeoutCount);
+        log.Append(")");
+        m_hw.LogLine(log.View());
+    }
     [[noreturn]] void RunMainLoop(DesktopShell& shell) noexcept
     {
         for (;;)
@@ -222,12 +244,8 @@ private:
         const bl::u32 rawBudget = static_cast<bl::u32>(target.inputPollIntervalMs);
         const bl::u32 budgetMs =
             (target.tier == pwr::PowerTier::Active && rawBudget > 8U) ? 8U : rawBudget;
-        for (bl::u32 elapsed = 0U; elapsed < budgetMs; ++elapsed)
+        for (bl::u32 i = 0U; i < budgetMs && !m_input.HasAnyTrackballActivity(); ++i)
         {
-            if (m_input.HasAnyTrackballActivity())
-            {
-                break;
-            }
             m_hw.DelayUs(1000U);
         }
     }
@@ -254,16 +272,6 @@ private:
         self->m_hw.Reboot();
     }
 
-    void ConfirmActiveOtaSlot() noexcept
-    {
-        bl::BootOtaMetadata ota{};
-        if (m_store.LoadOta(ota) && ota.confirm_active_slot().is_ok())
-        {
-            const bool ok = m_store.CommitOta(ota).is_ok();
-            m_hw.LogLine(ok ? "[OS] OTA slot confirmed healthy" : "[OS] OTA confirm write failed");
-        }
-    }
-
     bool PumpInputs(DesktopShell& shell, std::uint64_t nowMs) noexcept
     {
         bool any = false;
@@ -279,7 +287,17 @@ private:
         bl::u8 ascii = 0U;
         if (m_input.PollRawAscii(ascii))
         {
-            HandleRawAscii(shell, ascii, nowMs);
+            const ShellKey key = (ascii == 0x08U || ascii == 0x7FU)   ? ShellKey::Backspace
+                                 : (ascii == 0x0DU || ascii == 0x0AU) ? ShellKey::Enter
+                                 : (ascii == 0x1BU)                   ? ShellKey::Back
+                                 : (ascii == 0x09U)                   ? ShellKey::Tab
+                                 : (ascii >= 0x20U && ascii < 0x7FU)  ? ShellKey::Char
+                                                                      : ShellKey::None;
+            if (key != ShellKey::None)
+            {
+                const char ch = (key == ShellKey::Char) ? static_cast<char>(ascii) : '\0';
+                shell.HandleInput(ShellInputEvent{key, ch, true}, nowMs);
+            }
             any = true;
         }
         esp::TouchRawSample raw{};
@@ -293,22 +311,6 @@ private:
             any = true;
         }
         return any;
-    }
-
-    static void HandleRawAscii(DesktopShell& shell, bl::u8 ch, std::uint64_t nowMs) noexcept
-    {
-        const ShellKey key = (ch == 0x08U || ch == 0x7FU)   ? ShellKey::Backspace
-                             : (ch == 0x0DU || ch == 0x0AU) ? ShellKey::Enter
-                             : (ch == 0x1BU)                ? ShellKey::Back
-                             : (ch == 0x09U)                ? ShellKey::Tab
-                             : (ch >= 0x20U && ch < 0x7FU)  ? ShellKey::Char
-                                                            : ShellKey::None;
-        if (key != ShellKey::None)
-        {
-            shell.HandleInput(
-                ShellInputEvent{key, (key == ShellKey::Char) ? static_cast<char>(ch) : '\0', true},
-                nowMs);
-        }
     }
 
     esp::HardwareBringup& m_hw;

@@ -10,6 +10,16 @@ namespace gbx::bootloader::esp32s3
 
 class HardwareBringup;
 
+struct DmaBlitDiagnostics
+{
+    u32 spiErrFlags{0};
+    u32 gdmaErrFlags{0};
+    u32 lastFifoStatus{0};
+    u32 lastDmaConf{0};
+    u32 prefetchSpinsMax{0};
+    u32 timeoutCount{0};
+};
+
 class DisplaySt7789 final : public IBootDisplay
 {
 public:
@@ -34,6 +44,11 @@ public:
     [[nodiscard]] u16 LastBlitDirtyRows() const noexcept { return m_lastBlitDirtyRows; }
     [[nodiscard]] u32 LastBlitDurationUs() const noexcept { return m_lastBlitDurationUs; }
     [[nodiscard]] u32 LastBlitMs() const noexcept { return m_lastBlitDurationUs / 1000U; }
+    [[nodiscard]] const DmaBlitDiagnostics& LastDmaDiagnostics() const noexcept
+    {
+        return m_dmaDiag;
+    }
+    [[nodiscard]] static u64 ReadSystimerUs() noexcept;
     [[nodiscard]] bool IsDmaReady() const noexcept { return m_dmaReady; }
     [[nodiscard]] bool IsDmaActive() const noexcept { return m_dmaReady; }
     [[nodiscard]] bool IsSleeping() const noexcept { return m_sleeping; }
@@ -47,8 +62,7 @@ private:
     void BlitRect(const u16* pixels, u16 x0, u16 y0, u16 x1, u16 y1) noexcept;
     void BlitBand(const u16* pixels, u16 x0, u16 yStart, u16 x1, u16 yEnd) noexcept;
     [[nodiscard]] bool ScanRowTiles(const u16* row, u16 y, u16& colMin, u16& colMax) noexcept;
-    void WaitDmaStripComplete() const noexcept;
-    [[nodiscard]] static u64 ReadSystimerUs() noexcept;
+    void WaitDmaStripComplete() noexcept;
     [[nodiscard]] static u32 HashTileSegment(const u16* segment) noexcept;
     void SendSpiFrame(bool isData, const u8* data, usize len) noexcept;
     void SendCommand(u8 cmd) noexcept { SendSpiFrame(false, &cmd, 1); }
@@ -64,6 +78,7 @@ private:
     u8 m_backlightPercent{0};
     u16 m_lastBlitDirtyRows{0};
     u32 m_lastBlitDurationUs{0};
+    DmaBlitDiagnostics m_dmaDiag{};
     std::array<u32, static_cast<usize>(kRecoveryDisplayHeight) * kTileCols> m_tileHashes{};
 };
 
