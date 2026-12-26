@@ -15,6 +15,8 @@ inline constexpr u32 kSpi2User1Reg = kSpi2Base + 0x14;
 inline constexpr u32 kSpi2MsDlenReg = kSpi2Base + 0x1C;
 inline constexpr u32 kSpi2MiscReg = kSpi2Base + 0x20;
 inline constexpr u32 kSpi2DmaConfReg = kSpi2Base + 0x30;
+inline constexpr u32 kSpi2DmaIntClrReg = kSpi2Base + 0x38;
+inline constexpr u32 kSpi2DmaIntRawReg = kSpi2Base + 0x3C;
 inline constexpr u32 kSpi2W0Reg = kSpi2Base + 0x98;
 inline constexpr u32 kSpi2ClkGateReg = kSpi2Base + 0xE8;
 
@@ -34,6 +36,8 @@ inline constexpr u32 kSpiMiscAllCsDis = 0x3F;
 inline constexpr u32 kSpiDmaTxEna = 1u << 28;
 inline constexpr u32 kSpiDmaAfifoRst = 1u << 31;
 inline constexpr u32 kSpiBufAfifoRst = 1u << 30;
+inline constexpr u32 kSpiDmaOutfifoEmptyErrInt = 1u << 1;
+inline constexpr u32 kSpiTransDoneInt = 1u << 12;
 inline constexpr u32 kSpiClkGateEn = 1u << 0;
 inline constexpr u32 kSpiClkGateMstActive = 1u << 1;
 inline constexpr u32 kSpiClkGateMstSelPll80M = 1u << 2;

@@ -40,7 +40,6 @@ constexpr u32 kGdmaDescLenShift = 12u;
 constexpr u32 kGdmaDescSucEof = 1u << 30u;
 constexpr u32 kGdmaDescOwner = 1u << 31u;
 constexpr u32 kDmaWaitSpiSpins = 2000000u;
-constexpr u32 kDmaWaitEofSpins = 2000u;
 
 struct alignas(4) GdmaDescriptor
 {
@@ -115,12 +114,21 @@ void BuildDescriptors(GdmaDescriptor* descs, const u32* buffer, u32 totalBytes) 
 
 void StartDmaStrip(const GdmaDescriptor* descHead, u32 stripBytes) noexcept
 {
+    constexpr u32 kGdmaConf0 =
+        regs::kGdmaOutEofMode | regs::kGdmaOutDscrBurstEn | regs::kGdmaOutDataBurstEn;
+    regs::WriteReg(regs::kGdmaOutConf0Ch0Reg, kGdmaConf0 | regs::kGdmaOutRst);
+    regs::WriteReg(regs::kGdmaOutConf0Ch0Reg, kGdmaConf0);
     regs::WriteReg(regs::kGdmaOutIntClrCh0Reg, 0xFFFFFFFFu);
-    regs::WriteReg(regs::kSpi2MsDlenReg, (stripBytes * 8u) - 1u);
 
+    regs::WriteReg(regs::kSpi2DmaConfReg, regs::kSpiDmaAfifoRst | regs::kSpiBufAfifoRst);
+    regs::WriteReg(regs::kSpi2DmaConfReg, regs::kSpiDmaTxEna);
+    regs::WriteReg(regs::kSpi2DmaIntClrReg, 0xFFFFFFFFu);
+
+    regs::WriteReg(regs::kSpi2MsDlenReg, (stripBytes * 8u) - 1u);
     __asm__ volatile("memw" ::: "memory");
     const u32 linkAddr =
         static_cast<u32>(reinterpret_cast<std::uintptr_t>(descHead)) & regs::kGdmaOutLinkAddrMask;
+    regs::WriteReg(regs::kGdmaOutLinkCh0Reg, linkAddr);
     regs::WriteReg(regs::kGdmaOutLinkCh0Reg, linkAddr | regs::kGdmaOutLinkStart);
 
     regs::WriteReg(regs::kSpi2CmdReg, regs::kSpiCmdUpdate);
@@ -194,15 +202,12 @@ void DisplaySt7789::WaitDmaStripComplete() const noexcept
 {
 #if defined(__XTENSA__)
     for (u32 spins = kDmaWaitSpiSpins;
-         spins > 0u && (regs::ReadReg(regs::kSpi2CmdReg) & regs::kSpiCmdUsr) != 0u; --spins)
+         spins > 0u && ((regs::ReadReg(regs::kSpi2DmaIntRawReg) & regs::kSpiTransDoneInt) == 0u ||
+                        (regs::ReadReg(regs::kSpi2CmdReg) & regs::kSpiCmdUsr) != 0u);
+         --spins)
     {
     }
-    constexpr u32 kEofMask = regs::kGdmaOutEofInt | regs::kGdmaOutTotalEofInt;
-    for (u32 spins = kDmaWaitEofSpins;
-         spins > 0u && (regs::ReadReg(regs::kGdmaOutIntRawCh0Reg) & kEofMask) == 0u; --spins)
-    {
-    }
-    regs::WriteReg(regs::kGdmaOutIntClrCh0Reg, kEofMask | regs::kGdmaOutDoneInt);
+    regs::WriteReg(regs::kSpi2DmaIntClrReg, regs::kSpiTransDoneInt);
 #endif
 }
 
@@ -224,12 +229,6 @@ bool DisplaySt7789::BlitRectDma(const u16* pixels, u16 x0, u16 y0, u16 x1, u16 y
     SendCommand(0x2C); // RAMWR at 40 MHz command clock
 
     ConfigureSpi2Clock(true);
-    regs::WriteReg(regs::kGdmaOutLinkCh0Reg, regs::kGdmaOutLinkStop);
-    regs::WriteReg(regs::kGdmaOutConf0Ch0Reg, regs::kGdmaOutRst);
-    regs::WriteReg(regs::kGdmaOutConf0Ch0Reg,
-                   regs::kGdmaOutEofMode | regs::kGdmaOutDscrBurstEn | regs::kGdmaOutDataBurstEn);
-    regs::WriteReg(regs::kSpi2DmaConfReg, regs::kSpiDmaAfifoRst | regs::kSpiBufAfifoRst);
-    regs::WriteReg(regs::kSpi2DmaConfReg, regs::kSpiDmaTxEna);
     HardwareBringup& hw = HardwareBringup::Instance();
     hw.WriteGpio(regs::kPinDisplayCs, false);
     hw.WriteGpio(regs::kPinDisplayDc, true);
