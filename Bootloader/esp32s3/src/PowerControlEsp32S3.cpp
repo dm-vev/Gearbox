@@ -108,7 +108,7 @@ void PowerControlEsp32S3::SetSarAdcClockEnabled(bool enabled) noexcept
 bool PowerControlEsp32S3::SetCpuFrequency(CpuFreqProfileMhz profile) noexcept
 {
 #if defined(__XTENSA__)
-    if (!m_pllChecked)
+    if (!m_pllChecked || !m_pllAvailableAtBoot)
     {
         const u32 sysclk = r::ReadReg(r::kSystemSysclkConfReg);
         m_pllAvailableAtBoot = (sysclk & r::kSystemSocClkSelMask) == r::kSystemSocClkSelPll;

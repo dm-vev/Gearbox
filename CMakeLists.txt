@@ -376,6 +376,7 @@ target_link_libraries(GbxApiGraphics PUBLIC GbxFoundation GbxCoroutines GbxApiSy
 
 add_library(GbxApiInput STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Input/src/InputNormalizer.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Input/src/TouchGestureRecognizer.cpp"
 )
 target_include_directories(GbxApiInput PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Input/include"
@@ -620,6 +621,7 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/E72MenuViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/E72PopupViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShell.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTouch.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellBooksTabs.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellBooksView.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellCalcClockViews.cpp"
@@ -884,13 +886,19 @@ if(GEARBOX_TARGET STREQUAL "host")
   target_link_libraries(TestDesktopShell PRIVATE GbxApplications GbxHostSystemRuntime)
   add_test(NAME TestDesktopShell COMMAND TestDesktopShell)
 
+  add_executable(TestTouchGestures "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestTouchGestures.cpp")
+  target_link_libraries(TestTouchGestures PRIVATE GbxApiInput GbxApplications GbxHostSystemRuntime)
+  add_test(NAME TestTouchGestures COMMAND TestTouchGestures)
+
   add_executable(TestPowerAutonomy
     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestPowerAutonomy.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PowerControlEsp32S3.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/BatteryAdcEsp32S3.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PeripheralPowerEsp32S3.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789Dma.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/InputTDeck.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/TouchGt911.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/HardwareBringup.cpp"
   )
   target_include_directories(TestPowerAutonomy PRIVATE
@@ -922,7 +930,9 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringup.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/FlashStorage.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789Dma.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/InputTDeck.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/TouchGt911.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/EfuseSecurity.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/ImageChainloader.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/UsbFastbootDevice.cpp"

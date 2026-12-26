@@ -75,9 +75,8 @@ void DisplaySt7789::Init() noexcept
     regs::SetBits(regs::kSystemPeripRstEn0Reg, regs::kSystemSpi2Rst);
     regs::ClearBits(regs::kSystemPeripRstEn0Reg, regs::kSystemSpi2Rst);
 
-    // Clock SPI2 directly from 40 MHz XTAL (40 MHz SCLK).
-    regs::WriteReg(regs::kSpi2ClkGateReg, regs::kSpiClkGateEn | regs::kSpiClkGateMstActive);
-    regs::WriteReg(regs::kSpi2ClockReg, regs::kSpiClockEquSysclk);
+    // Configure SPI2 command clock (40 MHz from PLL_80M when active, else 40 MHz XTAL).
+    ConfigureSpi2Clock(false);
     regs::WriteReg(regs::kSpi2CtrlReg, 0);
     regs::WriteReg(regs::kSpi2UserReg, regs::kSpiUserUsrMosi);
     regs::WriteReg(regs::kSpi2User1Reg, 0);
@@ -87,12 +86,14 @@ void DisplaySt7789::Init() noexcept
     regs::WriteReg(regs::kSpi2CmdReg, regs::kSpiCmdUpdate);
     WaitSpiFlagClear(regs::kSpiCmdUpdate);
 
+    InitDma();
     SendPanelInitSequence(hw);
     m_sleeping = false;
     m_idle8Color = false;
     m_hasPrevFrame = false;
     m_lastBlitDirtyRows = 0;
-    m_rowHashes.fill(0);
+    m_lastBlitDurationUs = 0;
+    m_tileHashes.fill(0);
     m_initialized = true;
     SetBacklight(true);
 }
@@ -178,47 +179,24 @@ void DisplaySt7789::SendSpiFrame(bool isData, const u8* data, usize len) noexcep
     hw.WriteGpio(regs::kPinDisplayCs, true);
 }
 
-u32 DisplaySt7789::HashScanline(const u16* row) noexcept
+bool DisplaySt7789::ScanRowTiles(const u16* row, u16 y, u16& colMin, u16& colMax) noexcept
 {
-    u32 hash = 2166136261u;
-    for (usize x = 0; x < kRecoveryDisplayWidth; x += 2)
+    bool rowDirty = false;
+    colMin = kTileCols;
+    colMax = 0;
+    for (u16 col = 0; col < kTileCols; ++col)
     {
-        hash ^= static_cast<u32>(row[x]) | (static_cast<u32>(row[x + 1]) << 16);
-        hash *= 16777619u;
-    }
-    return hash;
-}
-
-void DisplaySt7789::BlitBand(const u16* pixels, u16 yStart, u16 yEnd) noexcept
-{
-    HardwareBringup& hw = HardwareBringup::Instance();
-    SetWindow(0, yStart, kRecoveryDisplayWidth - 1, yEnd);
-    SendCommand(0x2C); // RAMWR
-
-    hw.WriteGpio(regs::kPinDisplayCs, false);
-    hw.WriteGpio(regs::kPinDisplayDc, true);
-    constexpr usize kBurstPixels = 32;
-    regs::WriteReg(regs::kSpi2MsDlenReg, static_cast<u32>((kBurstPixels * 16) - 1));
-    regs::WriteReg(regs::kSpi2CmdReg, regs::kSpiCmdUpdate);
-    WaitSpiFlagClear(regs::kSpiCmdUpdate);
-
-    const usize startPixel = static_cast<usize>(yStart) * kRecoveryDisplayWidth;
-    const usize endPixel = static_cast<usize>(yEnd + 1) * kRecoveryDisplayWidth;
-    for (usize idx = startPixel; idx < endPixel; idx += kBurstPixels)
-    {
-        for (usize w = 0; w < 16; ++w)
+        const usize idx = (static_cast<usize>(y) * kTileCols) + col;
+        const u32 hash = HashTileSegment(row + (static_cast<usize>(col) * kTileColWidth));
+        if (hash != m_tileHashes[idx])
         {
-            const u16 p0 = pixels[idx + (w * 2)];
-            const u16 p1 = pixels[idx + (w * 2) + 1];
-            const u32 word = static_cast<u32>(p0 >> 8) | (static_cast<u32>(p0 & 0xFF) << 8) |
-                             (static_cast<u32>(p1 >> 8) << 16) |
-                             (static_cast<u32>(p1 & 0xFF) << 24);
-            regs::WriteReg(regs::kSpi2W0Reg + static_cast<u32>(w * 4), word);
+            m_tileHashes[idx] = hash;
+            rowDirty = true;
+            colMin = (col < colMin) ? col : colMin;
+            colMax = col;
         }
-        regs::WriteReg(regs::kSpi2CmdReg, regs::kSpiCmdUsr);
-        WaitSpiFlagClear(regs::kSpiCmdUsr);
     }
-    hw.WriteGpio(regs::kPinDisplayCs, true);
+    return rowDirty;
 }
 
 void DisplaySt7789::BlitRgb565(const u16* pixels) noexcept
@@ -226,53 +204,66 @@ void DisplaySt7789::BlitRgb565(const u16* pixels) noexcept
     if (!m_initialized || m_sleeping || pixels == nullptr)
     {
         m_lastBlitDirtyRows = 0;
+        m_lastBlitDurationUs = 0;
         return;
     }
+
+    const u64 startUs = ReadSystimerUs();
     if (!m_hasPrevFrame)
     {
         for (u16 y = 0; y < kRecoveryDisplayHeight; ++y)
         {
-            m_rowHashes[y] = HashScanline(pixels + (static_cast<usize>(y) * kRecoveryDisplayWidth));
+            u16 minCol = 0;
+            u16 maxCol = 0;
+            (void)ScanRowTiles(pixels + (static_cast<usize>(y) * kRecoveryDisplayWidth), y, minCol,
+                               maxCol);
         }
-        BlitBand(pixels, 0, kRecoveryDisplayHeight - 1);
+        BlitRect(pixels, 0, 0, kRecoveryDisplayWidth - 1, kRecoveryDisplayHeight - 1);
         m_lastBlitDirtyRows = kRecoveryDisplayHeight;
         m_hasPrevFrame = true;
+        const u64 endUs = ReadSystimerUs();
+        m_lastBlitDurationUs = (endUs >= startUs) ? static_cast<u32>(endUs - startUs) : 0u;
         return;
     }
 
     bool inBand = false;
     u16 bandStart = 0;
     u16 bandEnd = 0;
+    u16 bandColMin = kTileCols;
+    u16 bandColMax = 0;
     u16 cleanGap = 0;
     u16 dirtyRows = 0;
     for (u16 y = 0; y < kRecoveryDisplayHeight; ++y)
     {
-        const u32 hash = HashScanline(pixels + (static_cast<usize>(y) * kRecoveryDisplayWidth));
-        const bool dirty = (hash != m_rowHashes[y]);
-        m_rowHashes[y] = hash;
-        if (dirty)
+        u16 rowColMin = kTileCols;
+        u16 rowColMax = 0;
+        if (ScanRowTiles(pixels + (static_cast<usize>(y) * kRecoveryDisplayWidth), y, rowColMin,
+                         rowColMax))
         {
             ++dirtyRows;
-            if (!inBand)
-            {
-                inBand = true;
-                bandStart = y;
-            }
+            bandStart = inBand ? bandStart : y;
+            bandColMin = inBand ? ((rowColMin < bandColMin) ? rowColMin : bandColMin) : rowColMin;
+            bandColMax = inBand ? ((rowColMax > bandColMax) ? rowColMax : bandColMax) : rowColMax;
+            inBand = true;
             bandEnd = y;
             cleanGap = 0;
         }
-        else if (inBand && (++cleanGap > 2))
+        else if (inBand && (++cleanGap > 2u))
         {
-            BlitBand(pixels, bandStart, bandEnd);
+            BlitRect(pixels, static_cast<u16>(bandColMin * kTileColWidth), bandStart,
+                     static_cast<u16>(((bandColMax + 1u) * kTileColWidth) - 1u), bandEnd);
             inBand = false;
             cleanGap = 0;
         }
     }
     if (inBand)
     {
-        BlitBand(pixels, bandStart, bandEnd);
+        BlitRect(pixels, static_cast<u16>(bandColMin * kTileColWidth), bandStart,
+                 static_cast<u16>(((bandColMax + 1u) * kTileColWidth) - 1u), bandEnd);
     }
     m_lastBlitDirtyRows = dirtyRows;
+    const u64 endUs = ReadSystimerUs();
+    m_lastBlitDurationUs = (endUs >= startUs) ? static_cast<u32>(endUs - startUs) : 0u;
 }
 
 void DisplaySt7789::SetBacklightPercent(u8 percent) noexcept

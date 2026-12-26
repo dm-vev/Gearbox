@@ -95,9 +95,7 @@ void PopulateAwakeTier(PowerTargetState& state, const PowerGovernorInputs& input
     {
         state.tier = PowerTier::Active;
         const bool isSaver = (effective == PowerProfileKind::BatterySaver);
-        state.targetCpuFreqMhz = inputs.hasActiveAnimation
-                                     ? 240U
-                                     : (inputs.needsContinuousTick ? 160U : (isSaver ? 80U : 160U));
+        state.targetCpuFreqMhz = isSaver ? 160U : 240U;
         state.targetBacklightPercent = timings.backlightPercent;
         state.targetKeyboardBacklight = isSaver ? 0U : kActiveKeyboardBacklight;
         state.inputPollIntervalMs = inputs.hasActiveAnimation ? 4U : 15U;

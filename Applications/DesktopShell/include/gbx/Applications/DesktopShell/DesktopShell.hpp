@@ -9,6 +9,7 @@
 
 #include "gbx/Api/Graphics/Rectangle.hpp"
 #include "gbx/Api/Graphics/Rgb565Canvas.hpp"
+#include "gbx/Api/Input/TouchGestureRecognizer.hpp"
 #include "gbx/Api/UserInterface/StatusBarRenderer.hpp"
 #include "gbx/Api/UserInterface/ThemePalette.hpp"
 #include "gbx/Api/UserInterface/UiLayoutEngine.hpp"
@@ -109,12 +110,11 @@ struct ShellPowerTelemetry
     [[nodiscard]] bool operator==(const ShellPowerTelemetry&) const noexcept = default;
 };
 
-// Portable zero-heap 320x240 RGB565 desktop shell for Gearbox6 OS.
-// Uses a single static aligned storage buffer for the active application view model
-// so total footprint remains within 84 KiB on both Host and ESP32-S3 targets.
+// Portable zero-heap 320x240 RGB565 desktop shell (<= 84 KiB static storage).
 class DesktopShell
 {
 public:
+    friend struct TouchDispatch;
     using UiThemeMode = api::user_interface::UiThemeMode;
     using ThemePalette = api::user_interface::ThemePalette;
     using StatusBarState = api::user_interface::StatusBarState;
@@ -154,12 +154,13 @@ public:
     }
 
     void HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
+    void HandleTouchGesture(const api::input::TouchGestureEvent& gesture,
+                            std::uint64_t nowMs) noexcept;
     void Tick(std::uint64_t nowMs) noexcept;
     void Render(std::span<std::uint16_t> framebuffer320x240) noexcept;
     void OpenApp(ActiveAppId appId, std::uint64_t nowMs = 0ULL) noexcept;
     void OpenCatalogApp(std::string_view appId, std::uint64_t nowMs) noexcept;
     void ReturnHome() noexcept;
-
     void MarkDirty() noexcept { m_dirty = true; }
     [[nodiscard]] bool NeedsContinuousTick() const noexcept;
     [[nodiscard]] bool NeedsRender(std::uint64_t nowMs) const noexcept;

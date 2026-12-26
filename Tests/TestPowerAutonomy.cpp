@@ -126,7 +126,7 @@ void TestDisplayInputPeripheral() noexcept
     InputTDeck inp;
     inp.Init(true);
     inp.SetI2cPollIntervalMs(5U);
-    Expect(inp.I2cPollIntervalMs() == 15U, "I2C poll clamped min 15ms");
+    Expect(inp.I2cPollIntervalMs() == 8U, "I2C poll clamped min 8ms");
     inp.SetI2cPollIntervalMs(999U);
     Expect(inp.I2cPollIntervalMs() == 500U, "I2C poll clamped max 500ms");
     inp.SetKeyboardBacklight(120U);
@@ -215,7 +215,7 @@ void TestPowerGovernor() noexcept
     const PowerTargetState autoEco =
         gov.Evaluate(PowerGovernorInputs{402000ULL, 402000ULL, PowerProfileKind::Normal, false,
                                          false, false, false, 3600U, 10U, false});
-    Expect(autoEco.targetCpuFreqMhz == 80U && autoEco.targetBacklightPercent == 25U,
+    Expect(autoEco.targetCpuFreqMhz == 160U && autoEco.targetBacklightPercent == 25U,
            "auto-BatterySaver <= 15%");
 
     const PowerTargetState crit =

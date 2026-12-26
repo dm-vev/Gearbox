@@ -28,9 +28,29 @@ inline constexpr u32 kCpuPeriodSel240Mhz = 2U;
 inline constexpr u32 kPllFreqSel480Mhz = 1U << 2U;
 
 // SYSTEM_SYSCLK_CONF_REG bitfields (select PLL as SOC clock source).
+inline constexpr u32 kPreDivCntMask = 0x3FFU;
 inline constexpr u32 kSocClkSelShift = 10U;
 inline constexpr u32 kSocClkSelMask = 0x3U << kSocClkSelShift;
 inline constexpr u32 kSocClkSelPll = 1U << kSocClkSelShift;
+
+// Analog BBPLL / DIG_REG calibration registers and bitfields.
+inline constexpr u32 kI2cMstAnaConf0Reg = 0x6000E040U;
+inline constexpr u32 kAnaConfigReg = 0x6000E044U;
+inline constexpr u32 kRtcOptions0BbpllPdMask = (1U << 6U) | (1U << 8U) | (1U << 10U);
+inline constexpr u32 kAnaConfigBbpllPdBit = 1U << 17U;
+inline constexpr u32 kAnaConf0CalStopBit = 1U << 2U;
+inline constexpr u32 kAnaConf0CalStartBit = 1U << 3U;
+inline constexpr u32 kAnaConf0CalDoneBit = 1U << 24U;
+inline constexpr u32 kBbpllCalTimeoutSpins = 200000U;
+
+inline constexpr u8 kI2cBbpllBlock = 0x66U;
+inline constexpr u8 kI2cBbpllHostId = 1U;
+inline constexpr u8 kI2cDigRegBlock = 0x6DU;
+inline constexpr u8 kI2cDigRegHostId = 1U;
+inline constexpr u8 kDigRegExtRtcDreg = 4U;
+inline constexpr u8 kDigRegExtDigDreg = 6U;
+inline constexpr u32 kVoltageMinCode = 22U;
+inline constexpr u32 kVoltageMaxCode = 28U;
 
 // EXTMEM_DCACHE_CTRL_REG bitfields.
 inline constexpr u32 kExtmemDcacheEnable = 1U << 0U;
@@ -47,6 +67,82 @@ bool g_core1Booted = false;
 SocBringup::Core1EntryFn g_core1Entry = nullptr;
 u32 g_hostMockPsramBytes = 0U;
 
+#if defined(__XTENSA__)
+[[nodiscard]] constexpr u8 ClampVoltageCode(u8 currentCode) noexcept
+{
+    const u32 bumped = static_cast<u32>(currentCode) + 3U;
+    if (bumped < kVoltageMinCode)
+    {
+        return static_cast<u8>(kVoltageMinCode);
+    }
+    if (bumped > kVoltageMaxCode)
+    {
+        return static_cast<u8>(kVoltageMaxCode);
+    }
+    return static_cast<u8>(bumped);
+}
+
+void SelectCpu240MhzFromPll() noexcept
+{
+    u32 cpuPerConf = regs::ReadReg(kSystemCpuPerConfReg);
+    cpuPerConf &= ~(kCpuPeriodSelMask | kPllFreqSel480Mhz);
+    cpuPerConf |= kPllFreqSel480Mhz | kCpuPeriodSel240Mhz;
+    regs::WriteReg(kSystemCpuPerConfReg, cpuPerConf);
+}
+
+void BringupBbpll480Mhz() noexcept
+{
+    // 1. Power up BBPLL and internal analog I2C rails.
+    regs::ClearBits(regs::kRtcCntlOptions0Reg, kRtcOptions0BbpllPdMask);
+    regs::ClearBits(kAnaConfigReg, kAnaConfigBbpllPdBit);
+
+    // 2. Select 480 MHz PLL frequency mode.
+    regs::SetBits(kSystemCpuPerConfReg, kPllFreqSel480Mhz);
+
+    // 3. Start BBPLL calibration.
+    regs::ClearBits(kI2cMstAnaConf0Reg, kAnaConf0CalStopBit);
+    regs::SetBits(kI2cMstAnaConf0Reg, kAnaConf0CalStartBit);
+
+    // 4. Write verified 480 MHz / 40 MHz XTAL config to I2C_BBPLL (0x66, host 1).
+    rom_i2c_writeReg(kI2cBbpllBlock, kI2cBbpllHostId, 4U, 0x6BU);
+    rom_i2c_writeReg(kI2cBbpllBlock, kI2cBbpllHostId, 2U, 0x50U);
+    rom_i2c_writeReg(kI2cBbpllBlock, kI2cBbpllHostId, 3U, 8U);
+    rom_i2c_writeReg_Mask(kI2cBbpllBlock, kI2cBbpllHostId, 5U, 2U, 0U, 0U);
+    rom_i2c_writeReg_Mask(kI2cBbpllBlock, kI2cBbpllHostId, 5U, 6U, 4U, 0U);
+    rom_i2c_writeReg(kI2cBbpllBlock, kI2cBbpllHostId, 6U, 0x73U);
+    rom_i2c_writeReg_Mask(kI2cBbpllBlock, kI2cBbpllHostId, 9U, 1U, 0U, 3U);
+
+    // 5. Wait for BBPLL calibration lock, then stop calibration.
+    for (u32 spins = kBbpllCalTimeoutSpins; spins > 0U; --spins)
+    {
+        if ((regs::ReadReg(kI2cMstAnaConf0Reg) & kAnaConf0CalDoneBit) != 0U)
+        {
+            break;
+        }
+    }
+    ets_delay_us(10U);
+    regs::ClearBits(kI2cMstAnaConf0Reg, kAnaConf0CalStartBit);
+    regs::SetBits(kI2cMstAnaConf0Reg, kAnaConf0CalStopBit);
+
+    // 6. Raise RTC/DIG voltage safely for 240 MHz operation.
+    const u8 rtcCode = ClampVoltageCode(
+        rom_i2c_readReg_Mask(kI2cDigRegBlock, kI2cDigRegHostId, kDigRegExtRtcDreg, 4U, 0U));
+    const u8 digCode = ClampVoltageCode(
+        rom_i2c_readReg_Mask(kI2cDigRegBlock, kI2cDigRegHostId, kDigRegExtDigDreg, 4U, 0U));
+    rom_i2c_writeReg_Mask(kI2cDigRegBlock, kI2cDigRegHostId, kDigRegExtRtcDreg, 4U, 0U, rtcCode);
+    rom_i2c_writeReg_Mask(kI2cDigRegBlock, kI2cDigRegHostId, kDigRegExtDigDreg, 4U, 0U, digCode);
+    ets_delay_us(40U);
+
+    // 7-9. Flush UART0, set 240 MHz divider, and switch SOC_CLK_SEL to PLL.
+    uart_tx_wait_idle(0U);
+    SelectCpu240MhzFromPll();
+    u32 sysclk = regs::ReadReg(kSystemSysclkConfReg);
+    sysclk &= ~(kPreDivCntMask | kSocClkSelMask);
+    sysclk |= kSocClkSelPll;
+    regs::WriteReg(kSystemSysclkConfReg, sysclk);
+}
+#endif
+
 } // namespace
 
 bool SocBringup::ConfigureCpuPll240Mhz() noexcept
@@ -55,15 +151,12 @@ bool SocBringup::ConfigureCpuPll240Mhz() noexcept
     const u32 sysclkConf = regs::ReadReg(kSystemSysclkConfReg);
     if ((sysclkConf & kSocClkSelMask) != kSocClkSelPll)
     {
-        g_cpuFreqMhz = ets_get_cpu_frequency();
-        g_pllConfigured = false;
-        return true;
+        BringupBbpll480Mhz();
     }
-
-    u32 cpuPerConf = regs::ReadReg(kSystemCpuPerConfReg);
-    cpuPerConf &= ~(kCpuPeriodSelMask | kPllFreqSel480Mhz);
-    cpuPerConf |= kPllFreqSel480Mhz | kCpuPeriodSel240Mhz;
-    regs::WriteReg(kSystemCpuPerConfReg, cpuPerConf);
+    else
+    {
+        SelectCpu240MhzFromPll();
+    }
     ets_update_cpu_frequency(kTargetCpuFreqMhz);
 #endif
 

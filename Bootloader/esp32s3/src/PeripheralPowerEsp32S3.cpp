@@ -47,6 +47,47 @@ void SyncSpi2Config() noexcept
     WaitSpi2FlagClear(regs::kSpiCmdUpdate);
 }
 
+struct Spi2LoraGuard
+{
+    bool spi2WasEnabled{false};
+    u32 savedClkGate{0u};
+    u32 savedDmaConf{0u};
+    u32 savedClock{0u};
+    u32 savedUser{0u};
+
+    Spi2LoraGuard() noexcept
+    {
+        spi2WasEnabled =
+            (regs::ReadReg(regs::kSystemPeripClkEn0Reg) & regs::kSystemSpi2ClkEn) != 0u;
+        regs::SetBits(regs::kSystemPeripClkEn0Reg, regs::kSystemSpi2ClkEn);
+        savedClkGate = regs::ReadReg(regs::kSpi2ClkGateReg);
+        savedDmaConf = regs::ReadReg(regs::kSpi2DmaConfReg);
+        savedClock = regs::ReadReg(regs::kSpi2ClockReg);
+        savedUser = regs::ReadReg(regs::kSpi2UserReg);
+        regs::WriteReg(regs::kSpi2ClkGateReg, regs::kSpiClkGateEn | regs::kSpiClkGateMstActive);
+        regs::WriteReg(regs::kSpi2DmaConfReg, regs::kSpiDmaAfifoRst | regs::kSpiBufAfifoRst);
+        regs::WriteReg(regs::kSpi2DmaConfReg, 0u);
+        regs::WriteReg(regs::kSpi2ClockReg, kSpi2Clock4Mhz);
+        regs::WriteReg(regs::kSpi2CtrlReg, 0u);
+        regs::WriteReg(regs::kSpi2UserReg, regs::kSpiUserUsrMosi);
+        regs::WriteReg(regs::kSpi2MiscReg, regs::kSpiMiscAllCsDis);
+        SyncSpi2Config();
+    }
+
+    ~Spi2LoraGuard() noexcept
+    {
+        regs::WriteReg(regs::kSpi2ClkGateReg, savedClkGate);
+        regs::WriteReg(regs::kSpi2DmaConfReg, savedDmaConf);
+        regs::WriteReg(regs::kSpi2ClockReg, savedClock);
+        regs::WriteReg(regs::kSpi2UserReg, savedUser);
+        SyncSpi2Config();
+        if (!spi2WasEnabled)
+        {
+            regs::ClearBits(regs::kSystemPeripClkEn0Reg, regs::kSystemSpi2ClkEn);
+        }
+    }
+};
+
 } // namespace
 
 void PeripheralPowerEsp32S3::InitUart1GnssTx() noexcept
@@ -232,17 +273,7 @@ void PeripheralPowerEsp32S3::ConfigureLoraPowerMode(LoraHardwarePowerMode mode) 
     hw.ConfigureGpioOutput(regs::kPinLoraCs, true);
     hw.ConfigureGpioInputPullup(kPinLoraBusy);
 
-    const bool spi2WasEnabled =
-        (regs::ReadReg(regs::kSystemPeripClkEn0Reg) & regs::kSystemSpi2ClkEn) != 0u;
-    regs::SetBits(regs::kSystemPeripClkEn0Reg, regs::kSystemSpi2ClkEn);
-    const u32 savedClock = regs::ReadReg(regs::kSpi2ClockReg);
-    const u32 savedUser = regs::ReadReg(regs::kSpi2UserReg);
-    regs::WriteReg(regs::kSpi2ClkGateReg, regs::kSpiClkGateEn | regs::kSpiClkGateMstActive);
-    regs::WriteReg(regs::kSpi2ClockReg, kSpi2Clock4Mhz);
-    regs::WriteReg(regs::kSpi2CtrlReg, 0u);
-    regs::WriteReg(regs::kSpi2UserReg, regs::kSpiUserUsrMosi);
-    regs::WriteReg(regs::kSpi2MiscReg, regs::kSpiMiscAllCsDis);
-    SyncSpi2Config();
+    const Spi2LoraGuard spiGuard{};
 
     if (m_loraMode == LoraHardwarePowerMode::ColdSleep ||
         m_loraMode == LoraHardwarePowerMode::WarmSleep)
@@ -255,13 +286,6 @@ void PeripheralPowerEsp32S3::ConfigureLoraPowerMode(LoraHardwarePowerMode mode) 
 #if defined(__XTENSA__)
     if (hw.ReadGpio(kPinLoraBusy))
     {
-        regs::WriteReg(regs::kSpi2ClockReg, savedClock);
-        regs::WriteReg(regs::kSpi2UserReg, savedUser);
-        SyncSpi2Config();
-        if (!spi2WasEnabled)
-        {
-            regs::ClearBits(regs::kSystemPeripClkEn0Reg, regs::kSystemSpi2ClkEn);
-        }
         return;
     }
 #endif
@@ -293,13 +317,6 @@ void PeripheralPowerEsp32S3::ConfigureLoraPowerMode(LoraHardwarePowerMode mode) 
         WaitLoraBusy();
     }
 
-    regs::WriteReg(regs::kSpi2ClockReg, savedClock);
-    regs::WriteReg(regs::kSpi2UserReg, savedUser);
-    SyncSpi2Config();
-    if (!spi2WasEnabled)
-    {
-        regs::ClearBits(regs::kSystemPeripClkEn0Reg, regs::kSystemSpi2ClkEn);
-    }
     m_loraMode = mode;
 }
 

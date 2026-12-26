@@ -81,6 +81,11 @@ extern "C"
     u32 ets_get_cpu_frequency(void);
     void ets_update_cpu_frequency(u32 ticksPerUs);
 
+    // Internal Analog I2C Master (BBPLL & DIG_REG calibration)
+    u8 rom_i2c_readReg_Mask(u8 block, u8 hostId, u8 regAdd, u8 msb, u8 lsb);
+    void rom_i2c_writeReg(u8 block, u8 hostId, u8 regAdd, u8 data);
+    void rom_i2c_writeReg_Mask(u8 block, u8 hostId, u8 regAdd, u8 msb, u8 lsb, u8 data);
+
     // SPI1 flash
     void spi_flash_attach(u32 ishspi, bool legacy);
     RomSpiFlashResult esp_rom_spiflash_config_param(u32 deviceId, u32 chipSize, u32 blockSize,

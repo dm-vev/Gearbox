@@ -19,10 +19,13 @@ public:
     [[nodiscard]] BootInputEvent PollTrackball() noexcept;
     [[nodiscard]] bool PollRawAscii(u8& outChar) noexcept;
     [[nodiscard]] BootTrackballState ReadBootTrackball() noexcept override;
+    [[nodiscard]] bool I2cWriteBytes(u8 addr7, const u8* data, usize len) noexcept;
+    [[nodiscard]] bool I2cWriteRead(u8 addr7, const u8* tx, usize txLen, u8* rx,
+                                    usize rxLen) noexcept;
 
     void SetI2cPollIntervalMs(u32 intervalMs) noexcept
     {
-        m_i2cPollIntervalMs = (intervalMs < 15u) ? 15u : ((intervalMs > 500u) ? 500u : intervalMs);
+        m_i2cPollIntervalMs = (intervalMs < 8u) ? 8u : ((intervalMs > 500u) ? 500u : intervalMs);
     }
     void SetKeyboardBacklight(u8 level) noexcept;
     void SetI2cSuspended(bool suspended) noexcept;
@@ -44,7 +47,7 @@ private:
     bool m_i2cEnabled{false};
     bool m_i2cSuspended{false};
     u8 m_keyboardBacklightLevel{0};
-    u32 m_i2cPollIntervalMs{15};
+    u32 m_i2cPollIntervalMs{8};
     u32 m_lastI2cPollMs{0};
     std::array<bool, 4> m_prevHallLevels{};
     std::array<u32, 4> m_lastAxisPulseMs{};

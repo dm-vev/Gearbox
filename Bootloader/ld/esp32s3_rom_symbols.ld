@@ -21,6 +21,11 @@ PROVIDE( software_reset_cpu = 0x400006e4 );
 PROVIDE( ets_get_cpu_frequency = 0x40001a40 );
 PROVIDE( ets_update_cpu_frequency = 0x40001a4c );
 
+/* Internal Analog I2C Master (BBPLL & DIG_REG calibration) */
+PROVIDE( rom_i2c_readReg_Mask = 0x40005d54 );
+PROVIDE( rom_i2c_writeReg = 0x40005d60 );
+PROVIDE( rom_i2c_writeReg_Mask = 0x40005d6c );
+
 /* GPIO pad helpers */
 PROVIDE( gpio_pad_hold = 0x40001ad0 );
 PROVIDE( gpio_pad_input_disable = 0x40001adc );

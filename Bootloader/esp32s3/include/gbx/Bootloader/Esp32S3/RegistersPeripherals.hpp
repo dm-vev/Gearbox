@@ -31,11 +31,36 @@ inline constexpr u32 kSpiUserDoutDin = 1u << 0;
 inline constexpr u32 kSpiUserCkOutEdge = 1u << 9;
 inline constexpr u32 kSpiMiscCkIdleEdge = 1u << 29;
 inline constexpr u32 kSpiMiscAllCsDis = 0x3F;
+inline constexpr u32 kSpiDmaTxEna = 1u << 28;
 inline constexpr u32 kSpiDmaAfifoRst = 1u << 31;
 inline constexpr u32 kSpiBufAfifoRst = 1u << 30;
 inline constexpr u32 kSpiClkGateEn = 1u << 0;
 inline constexpr u32 kSpiClkGateMstActive = 1u << 1;
 inline constexpr u32 kSpiClkGateMstSelPll80M = 1u << 2;
+
+// --- GDMA (General DMA TX Channel 0 -> SPI2) ---
+inline constexpr u32 kGdmaBase = 0x6003F000u;
+inline constexpr u32 kSystemDmaClkEn = 1u << 6;
+inline constexpr u32 kSystemDmaRst = 1u << 6;
+inline constexpr u32 kGdmaOutConf0Ch0Reg = kGdmaBase + 0x60u;
+inline constexpr u32 kGdmaOutIntRawCh0Reg = kGdmaBase + 0x68u;
+inline constexpr u32 kGdmaOutIntClrCh0Reg = kGdmaBase + 0x74u;
+inline constexpr u32 kGdmaOutLinkCh0Reg = kGdmaBase + 0x80u;
+inline constexpr u32 kGdmaOutPeriSelCh0Reg = kGdmaBase + 0xA8u;
+inline constexpr u32 kGdmaMiscConfReg = kGdmaBase + 0x3C8u;
+
+inline constexpr u32 kGdmaOutRst = 1u << 0;
+inline constexpr u32 kGdmaOutEofMode = 1u << 3;
+inline constexpr u32 kGdmaOutDscrBurstEn = 1u << 4;
+inline constexpr u32 kGdmaOutDataBurstEn = 1u << 5;
+inline constexpr u32 kGdmaOutDoneInt = 1u << 0;
+inline constexpr u32 kGdmaOutEofInt = 1u << 1;
+inline constexpr u32 kGdmaOutTotalEofInt = 1u << 3;
+inline constexpr u32 kGdmaOutLinkAddrMask = 0xFFFFFu;
+inline constexpr u32 kGdmaOutLinkStop = 1u << 20;
+inline constexpr u32 kGdmaOutLinkStart = 1u << 21;
+inline constexpr u32 kGdmaPeriSelSpi2 = 0u;
+inline constexpr u32 kGdmaClkEn = 1u << 4;
 
 // --- I2C0 ---
 inline constexpr u32 kI2c0SclLowPeriodReg = kI2c0Base + 0x00;
