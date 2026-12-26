@@ -183,6 +183,13 @@ add_library(GbxHardwareRealizations STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiExtendedTable.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiPool.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiTable.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Spi2MmioPort.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Spi2BusArbiter.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3SdSpiDevice.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3SdSpiProtocol.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3FlashMemoryPort.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3FlashBlockDevice.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3RtcClock.cpp"
 )
 target_include_directories(GbxHardwareRealizations PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/include"
@@ -328,6 +335,15 @@ add_library(GbxKernelVfs STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/VirtualFileSystem/src/PathNormalizer.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/VirtualFileSystem/src/MountTable.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/VirtualFileSystem/src/VfsRouter.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/VirtualFileSystem/src/VfsRouterOps.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/VirtualFileSystem/src/LittleFsMetadata.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/VirtualFileSystem/src/LittleFsFileIo.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/VirtualFileSystem/src/LittleFsVolume.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/VirtualFileSystem/src/Fat32Format.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/VirtualFileSystem/src/Fat32LfnCodec.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/VirtualFileSystem/src/Fat32Directory.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/VirtualFileSystem/src/Fat32FileIo.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/VirtualFileSystem/src/Fat32FileSystem.cpp"
 )
 target_include_directories(GbxKernelVfs PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/VirtualFileSystem/include"
@@ -640,7 +656,12 @@ add_library(GbxEnvironment STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/PowerProfileService/src/PowerGovernor.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/PowerProfileService/src/PowerProfileManager.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/SettingsBrokerService/src/SettingsStore.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/SettingsBrokerService/src/PersistentSettingsRepository.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/SettingsBrokerService/src/PersistentSettingsCodec.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/SettingsBrokerService/src/WallClockManager.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/SettingsBrokerService/src/WallClockCodec.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/StorageMountService/src/StorageMountBroker.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/StorageMountService/src/StoragePersistenceCoordinator.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/AudioMixerService/src/AudioMixerEngine.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/NavigationService/src/NavigationBroker.cpp"
 )
@@ -1044,6 +1065,17 @@ if(GEARBOX_TARGET STREQUAL "host")
   )
   target_link_libraries(TestStage6CryptoFatLfn PRIVATE GbxBootloader GbxFoundation)
   add_test(NAME TestStage6CryptoFatLfn COMMAND TestStage6CryptoFatLfn)
+
+  add_executable(TestStage1StorageClock
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestStage1StorageClock.cpp"
+  )
+  target_link_libraries(TestStage1StorageClock PRIVATE
+    GbxHardwareRealizations
+    GbxKernelVfs
+    GbxEnvironment
+    GbxFoundation
+  )
+  add_test(NAME TestStage1StorageClock COMMAND TestStage1StorageClock)
 
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_FOUND)

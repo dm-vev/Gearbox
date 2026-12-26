@@ -49,6 +49,31 @@ public:
     [[nodiscard]] foundation::Status Unlink(std::string_view rawPath,
                                             const messaging::CallerIdentity& caller) noexcept;
 
+    [[nodiscard]] foundation::Status Mkdir(std::string_view rawPath,
+                                           const messaging::CallerIdentity& caller) noexcept;
+
+    [[nodiscard]] foundation::Status Rename(std::string_view oldRawPath,
+                                            std::string_view newRawPath,
+                                            const messaging::CallerIdentity& caller) noexcept;
+
+    [[nodiscard]] foundation::Expected<bool>
+    ReadDir(std::string_view rawPath, std::uint64_t cookie, GbxDirectoryEntry& outEntry,
+            const messaging::CallerIdentity& caller) noexcept;
+
+    [[nodiscard]] foundation::Status Sync(VfsDescriptor descriptor,
+                                          GbxProcessId callerProcessId) noexcept;
+
+    [[nodiscard]] foundation::Status SyncMount(std::string_view rawPath,
+                                               const messaging::CallerIdentity& caller) noexcept;
+
+    [[nodiscard]] foundation::Expected<VfsVolumeStats>
+    StatFs(std::string_view rawPath, const messaging::CallerIdentity& caller) noexcept;
+
+    // Crash-safe temp-file write + sync + atomic rename + volume sync.
+    [[nodiscard]] foundation::Status
+    WriteFileAtomic(std::string_view rawPath, std::span<const std::uint8_t> data,
+                    const messaging::CallerIdentity& caller) noexcept;
+
     std::size_t CloseAllForProcess(GbxProcessId exitingProcessId) noexcept;
 
     [[nodiscard]] std::size_t OpenDescriptorCount() const noexcept;
@@ -88,6 +113,7 @@ private:
     mutable foundation::SpinLock m_lock{};
     std::array<DescriptorSlot, kMaxOpenDescriptors> m_descriptors{};
     std::uint32_t m_nextGeneration{1U};
+    std::uint32_t m_nextAtomicTempSeq{1U};
 };
 
 } // namespace gbx::kernel::virtual_file_system
