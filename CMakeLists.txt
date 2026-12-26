@@ -124,7 +124,9 @@ add_library(GbxBootloader STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootControlBlock.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootMetadataStore.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootCrypto.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootEd25519.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootSha256.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootSha512.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootDecisionEngine.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/OtaUpdateManager.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/UsbMscBotProtocol.cpp"
@@ -952,6 +954,15 @@ if(GEARBOX_TARGET STREQUAL "host")
     GbxHostSystemRuntime
   )
   add_test(NAME TestStage6SecurityOta COMMAND TestStage6SecurityOta)
+
+  add_executable(TestStage6CryptoFatLfn
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestStage6CryptoFatLfn.cpp"
+  )
+  target_include_directories(TestStage6CryptoFatLfn PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/include"
+  )
+  target_link_libraries(TestStage6CryptoFatLfn PRIVATE GbxBootloader GbxFoundation)
+  add_test(NAME TestStage6CryptoFatLfn COMMAND TestStage6CryptoFatLfn)
 
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_FOUND)

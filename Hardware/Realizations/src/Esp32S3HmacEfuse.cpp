@@ -63,27 +63,19 @@ void WriteMessageBlock(const std::uint8_t* block) noexcept
                                                    std::uint32_t pollLimit) noexcept
 {
     std::size_t off = 0U;
+    bool sentIng = false;
     const std::uint64_t totalBits = (static_cast<std::uint64_t>(message.size()) + 64ULL) * 8ULL;
+    // Per ESP32-S3 TRM §21.3.3.2: every non-final 64 B block (including when message.size() is an
+    // exact multiple of 64 B and a trailing padding block follows) triggers SET_MESSAGE_ING.
     while (message.size() - off >= Esp32S3HmacEfuse::kBlockBytes)
     {
         WriteMessageBlock(message.data() + off);
         off += Esp32S3HmacEfuse::kBlockBytes;
-        const bool last = (off == message.size());
-        MmioWrite(last ? Esp32S3HmacRegs::kSetMessageOneReg : Esp32S3HmacRegs::kSetMessageIngReg,
-                  1U);
+        MmioWrite(Esp32S3HmacRegs::kSetMessageIngReg, 1U);
+        sentIng = true;
         if (!WaitNotBusy(pollLimit))
         {
             return foundation::StatusCode::TimedOut;
-        }
-        if (last)
-        {
-            std::array<std::uint8_t, Esp32S3HmacEfuse::kBlockBytes> pad{};
-            pad[0] = 0x80U;
-            foundation::write_big_endian_u64(pad.data() + 56U, totalBits);
-            WriteMessageBlock(pad.data());
-            MmioWrite(Esp32S3HmacRegs::kSetMessagePadReg, 1U);
-            return WaitNotBusy(pollLimit) ? foundation::Status::ok()
-                                          : foundation::Status{foundation::StatusCode::TimedOut};
         }
     }
     std::array<std::uint8_t, Esp32S3HmacEfuse::kBlockBytes> tail{};
@@ -97,6 +89,7 @@ void WriteMessageBlock(const std::uint8_t* block) noexcept
     {
         WriteMessageBlock(tail.data());
         MmioWrite(Esp32S3HmacRegs::kSetMessageIngReg, 1U);
+        sentIng = true;
         if (!WaitNotBusy(pollLimit))
         {
             return foundation::StatusCode::TimedOut;
@@ -105,7 +98,8 @@ void WriteMessageBlock(const std::uint8_t* block) noexcept
     }
     foundation::write_big_endian_u64(tail.data() + 56U, totalBits);
     WriteMessageBlock(tail.data());
-    MmioWrite(Esp32S3HmacRegs::kSetMessageEndReg, 1U);
+    MmioWrite(sentIng ? Esp32S3HmacRegs::kSetMessagePadReg : Esp32S3HmacRegs::kSetMessageOneReg,
+              1U);
     return WaitNotBusy(pollLimit) ? foundation::Status::ok()
                                   : foundation::Status{foundation::StatusCode::TimedOut};
 }

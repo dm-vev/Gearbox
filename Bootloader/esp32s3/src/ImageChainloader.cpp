@@ -2,6 +2,7 @@
 
 #include <cstring>
 
+#include "gbx/Bootloader/BootEd25519.hpp"
 #include "gbx/Bootloader/BootPartitionTable.hpp"
 #include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"
 #include "gbx/Bootloader/Esp32S3/Registers.hpp"
@@ -233,8 +234,10 @@ Status ImageChainloader::ValidateLockdownSignature(u32 partitionOffset, u32 part
     usize verifiedPayloadLen = 0U;
     Sha256Digest sha{};
     const u32 totalWithTrailer = payloadBytes + static_cast<u32>(kBootSignatureEnvelopeBytes);
+    const Ed25519VerifyFn activeVerifier =
+        (m_verifier != nullptr) ? m_verifier : &BootEd25519Verify;
     const SignatureCheckResult res = OtaUpdateManager::VerifyFlashedTrailer(
-        m_flash, partitionOffset, totalWithTrailer, bcb, m_verifier, verifiedPayloadLen, sha);
+        m_flash, partitionOffset, totalWithTrailer, bcb, activeVerifier, verifiedPayloadLen, sha);
     return (res == SignatureCheckResult::Verified) ? Status::ok()
                                                    : StatusCode::SignatureVerificationFailed;
 }

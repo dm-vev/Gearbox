@@ -1,4 +1,5 @@
 #include "RecoveryAppInternal.hpp"
+#include "gbx/Bootloader/BootEd25519.hpp"
 #include "gbx/Bootloader/Esp32S3/RecoverySdSpi.hpp"
 #include "gbx/Bootloader/Esp32S3/UsbMscBotDevice.hpp"
 #include "gbx/Bootloader/LockdownPolicy.hpp"
@@ -279,7 +280,7 @@ void RecoveryApp::ExecuteSdUpdate() noexcept
     OtaCommitResult result{};
     const Status st =
         ota.ApplyFromStream(&ReadSdOtaStream, &streamCtx, minVer + 1U, file.fileSizeBytes, minVer,
-                            m_renderState.bcb, nullptr, requireSig, result);
+                            m_renderState.bcb, &BootEd25519Verify, requireSig, result);
     if (st.is_ok())
     {
         m_renderState.sdUpdate.sha256_match = true;

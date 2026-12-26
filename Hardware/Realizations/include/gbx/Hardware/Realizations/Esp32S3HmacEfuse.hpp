@@ -62,7 +62,7 @@ struct Esp32S3HmacRegs
     static constexpr std::uint32_t kSystemPeripClkEn1Reg = 0x600C001CU;
     static constexpr std::uint32_t kSystemPeripRstEn1Reg = 0x600C0024U;
     static constexpr std::uint32_t kShaClkRstBit = 1U << 2U;
-    static constexpr std::uint32_t kHmacClkRstBit = 1U << 3U;
+    static constexpr std::uint32_t kHmacClkRstBit = 1U << 5U;
 
     static constexpr std::uint32_t kDefaultPollLimit = 100'000U;
 };
