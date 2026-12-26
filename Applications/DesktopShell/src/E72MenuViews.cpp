@@ -18,7 +18,6 @@ namespace
 {
 
 using api::graphics::e72::E72FontFace;
-using api::graphics::e72::E72IconId;
 using api::graphics::e72::E72IconSize;
 using api::user_interface::tree::kFlagAccent;
 using api::user_interface::tree::kFlagActive;

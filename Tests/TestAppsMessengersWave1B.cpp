@@ -1,3 +1,17 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Tests — Host ASan/UBSan Verification
+ * Module: GbxTests
+ * File:   TestAppsMessengersWave1B.cpp
+ *
+ * Unit tests for Wave 1B Mesh and Telegram messenger application models.
+ *
+ * Invariants:
+ *   - Freestanding C++20 (-fno-exceptions -fno-rtti); deterministic bounded memory.
+ */
+
 #include <array>
 #include <cstddef>
 #include <cstdint>

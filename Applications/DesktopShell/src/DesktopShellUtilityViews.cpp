@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellUtilityViews.cpp
+ * Utility desktop shell views for Calculator, Clock, Settings, and Diagnostics.
+ */
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
 #include <algorithm>
@@ -9,7 +17,6 @@ namespace gbx::apps::desktop_shell::views
 {
 namespace
 {
-
 using namespace api::user_interface::tree;
 using profiles::ProfileId;
 
@@ -202,7 +209,6 @@ void HandleControlPanelEnter(DesktopShell& shell) noexcept
         shell.ToggleLocale();
     }
 }
-
 } // namespace
 
 void HandleProfilesInput(DesktopShell& shell, const ShellInputEvent& ev,
@@ -341,5 +347,4 @@ void BuildUtilityViewNodes(const DesktopShell& shell, UiBuilder& b, NodeId body)
         return;
     }
 }
-
 } // namespace gbx::apps::desktop_shell::views

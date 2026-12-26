@@ -1,10 +1,11 @@
-#include <array>
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
-#include <span>
-#include <string_view>
-
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Tests — Host ASan/UBSan Verification
+ * Module: GbxTests
+ * File:   TestStage2XtensaDualCore.cpp
+ * Unit tests for dual-core Stage-2 boot handoff and cross-core synchronisation.
+ */
 #include "gbx/Foundation/StaticString.hpp"
 #include "gbx/Kernel/Abi/Core/CrashReport.h"
 #include "gbx/Kernel/Architecture/Isa/Xtensa/XtensaExceptionHandler.hpp"
@@ -14,10 +15,14 @@
 #include "gbx/Kernel/Core/MinidumpWriter.hpp"
 #include "gbx/Kernel/Messaging/IpcDispatcher.hpp"
 #include "gbx/Kernel/ProcessManagement/DualCoreRuntime.hpp"
-
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <span>
+#include <string_view>
 namespace
 {
-
 using namespace gbx::foundation;
 using namespace gbx::kernel::architecture::isa::xtensa;
 using namespace gbx::kernel::architecture::realizations::esp32s3;
@@ -424,7 +429,6 @@ void TestIpcDispatcher() noexcept
           dispatcher.Tick(MonotonicTime{200U}) == 1U &&
           dispatcher.CleanupProcess(sys.processId) > 0U);
 }
-
 } // namespace
 
 int main() noexcept

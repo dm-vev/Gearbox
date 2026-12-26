@@ -1,13 +1,18 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellPimView.cpp
+ * Pocket PIM desktop shell views for calendar, contacts, notes, and tasks.
+ */
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
-
-#include <algorithm>
-#include <array>
-#include <span>
-
 #include "gbx/Applications/PocketPim/PimNotebookModel.hpp"
 #include "gbx/Foundation/AsciiText.hpp"
 #include "gbx/Foundation/Format.hpp"
-
+#include <algorithm>
+#include <array>
+#include <span>
 namespace gbx::apps::desktop_shell::views
 {
 using sv = std::string_view;
@@ -43,20 +48,17 @@ struct PimState
     u8 day{4U}, cM{0U};
     bool optO{false}, wk{false}, det{false};
 };
-
 sz Step(sz c, K k, sz n) noexcept
 {
     const sz v = n ? std::min(c, n - 1U) : 0U;
     return !n ? 0U : (k == K::Up ? (v ? v - 1U : n - 1U) : (k == K::Down ? (v + 1U) % n : v));
 }
-
 sv FmtHm(std::span<char> d, sv pre, std::uint32_t m, sv suf = {}) noexcept
 {
     BW w{d};
     w.write(pre).write(m < 600U ? "0" : "").write_u64(m / 60U).write(m % 60U < 10U ? ":0" : ":");
     return w.write_u64(m % 60U).write(suf.empty() ? "" : " ").write(suf).view();
 }
-
 sz FilterC(const PimState& st, std::span<sz> out) noexcept
 {
     sz n = 0U;
@@ -279,7 +281,6 @@ void BuildCalendar(const PimState& st, UiBuilder& b, NodeId body) noexcept
     auto& gn = b.Tree().Node(b.AddNode(body, UiNodeKind::CalendarGrid, 0, UiSizeMode::Fill));
     gn.userData = &ov, gn.i0 = static_cast<std::int32_t>(cur);
 }
-
 } // namespace
 
 void InitPimView(DesktopShell& shell, std::uint64_t) noexcept
@@ -346,5 +347,4 @@ void BuildPimNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
                          : AddTabStrip(b, body, {"Day", "Week", "Notes", "Tasks"}, ti, true);
     t == 3U ? BuildCalendar(*st, b, body) : BuildNotesTasks(*st, b, body, t == 2U);
 }
-
 } // namespace gbx::apps::desktop_shell::views

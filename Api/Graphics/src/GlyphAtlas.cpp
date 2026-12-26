@@ -1,3 +1,17 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — World1 Public API
+ * Module: GbxApiGraphics
+ * File:   GlyphAtlas.cpp
+ *
+ * Glyph metric lookup and bitmap blit routines for packed UI font tables.
+ *
+ * Invariants:
+ *   - Freestanding C++20 (-fno-exceptions -fno-rtti); deterministic bounded memory.
+ */
+
 #include "gbx/Api/Graphics/GlyphAtlas.hpp"
 
 #include <cstddef>

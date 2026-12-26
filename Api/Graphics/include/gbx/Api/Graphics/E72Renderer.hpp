@@ -1,3 +1,17 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — World1 Public API
+ * Module: GbxApiGraphics
+ * File:   E72Renderer.hpp
+ *
+ * Immediate-mode themed 2D UI renderer operating over an RGB565 canvas.
+ *
+ * Invariants:
+ *   - Freestanding C++20 (-fno-exceptions -fno-rtti); deterministic bounded memory.
+ */
+
 #pragma once
 
 #include <cstdint>
@@ -12,6 +26,7 @@
 namespace gbx::api::graphics::e72
 {
 
+/// @brief Pre-baked icon resolution slot stored in read-only flash tables.
 enum class E72IconSize : std::uint8_t
 {
     S44 = 0U,
@@ -20,6 +35,7 @@ enum class E72IconSize : std::uint8_t
     S24 = 3U,
 };
 
+/// @brief Horizontal text anchor alignment relative to the supplied x coordinate.
 enum class E72TextAlign : std::uint8_t
 {
     Start = 0U,
@@ -27,8 +43,8 @@ enum class E72TextAlign : std::uint8_t
     End = 2U,
 };
 
-// Zero-heap Nokia E72 Symbian S60v3 FP2 rasterizer backed by DROM-baked assets.
-// All coordinates are pixel-exact on a 320x240 RGB565 canvas.
+/// @brief Zero-heap themed 2D rasteriser backed by flash-resident glyph and icon assets.
+///        All coordinates are pixel-exact on a 320x240 RGB565 canvas.
 class E72Renderer final
 {
 public:

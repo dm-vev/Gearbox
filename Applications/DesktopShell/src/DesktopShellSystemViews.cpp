@@ -1,17 +1,21 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellSystemViews.cpp
+ * System desktop shell views for File Manager and VT100 Terminal.
+ */
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
-
-#include <algorithm>
-#include <array>
-
 #include "gbx/Applications/FileManager/FileBrowserModel.hpp"
 #include "gbx/Applications/Terminal/Vt100TerminalCore.hpp"
 #include "gbx/Foundation/Format.hpp"
-
+#include <algorithm>
+#include <array>
 namespace gbx::apps::desktop_shell::views
 {
 namespace
 {
-
 using namespace api::user_interface::tree;
 
 struct DriveRootSpec
@@ -222,7 +226,6 @@ void HandleFilePopupKey(DesktopShell& shell, FilesViewState& st, const ShellInpu
     : (ev.key == ShellKey::Enter) ? ApplyFilePopupAction(shell, st)
                                   : static_cast<void>(0);
 }
-
 } // namespace
 
 void InitFilesView(DesktopShell& shell, std::uint64_t) noexcept
@@ -344,5 +347,4 @@ void BuildTerminalNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) no
         pn.i0 = static_cast<std::int32_t>(rows);
     }
 }
-
 } // namespace gbx::apps::desktop_shell::views

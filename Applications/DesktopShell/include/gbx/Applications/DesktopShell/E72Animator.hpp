@@ -1,3 +1,17 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   E72Animator.hpp
+ *
+ * Fixed-point UI animation state for focus slides, popups, and transitions.
+ *
+ * Invariants:
+ *   - Freestanding C++20 (-fno-exceptions -fno-rtti); deterministic bounded memory.
+ */
+
 #pragma once
 
 #include <cstdint>
@@ -5,6 +19,7 @@
 namespace gbx::apps::desktop_shell::e72_ui
 {
 
+/// @brief Compact screen-space rectangle used for animated focus interpolation.
 struct AnimRect
 {
     std::int16_t x{0};
@@ -13,8 +28,7 @@ struct AnimRect
     std::int16_t h{0};
 };
 
-// Fixed-point 30 FPS Symbian S60v3 FP2 Kastor Theme Effects state.
-// Total size is < 100 bytes so DesktopShell stays well under 84 KiB.
+/// @brief Fixed-point 30 FPS theme-transition animator kept under 100 bytes.
 class E72Animator final
 {
 public:
@@ -25,9 +39,11 @@ public:
     static constexpr std::uint32_t kFolderDurationMs = 160U;
     static constexpr std::uint32_t kSwirlPeriodMs = 1200U;
 
+    /// @brief Enables or disables transition animations (jumps straight to target when disabled).
     void SetEnabled(bool enabled) noexcept { m_enabled = enabled; }
     [[nodiscard]] bool Enabled() const noexcept { return m_enabled; }
 
+    /// @brief Advances all active transitions to @p nowMs and retires finished animations.
     void Tick(std::uint64_t nowMs) noexcept;
 
     void StartMenuOpen(std::uint64_t nowMs) noexcept;
