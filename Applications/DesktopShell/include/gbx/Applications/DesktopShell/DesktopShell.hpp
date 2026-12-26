@@ -11,6 +11,9 @@
 #include "gbx/Api/Graphics/Rgb565Canvas.hpp"
 #include "gbx/Api/UserInterface/StatusBarRenderer.hpp"
 #include "gbx/Api/UserInterface/ThemePalette.hpp"
+#include "gbx/Applications/DesktopShell/E72Animator.hpp"
+#include "gbx/Applications/DesktopShell/E72Chrome.hpp"
+#include "gbx/Applications/DesktopShell/E72State.hpp"
 #include "gbx/Applications/Launcher/LauncherModel.hpp"
 #include "gbx/Applications/Profiles/ProfileSwitcherModel.hpp"
 #include "gbx/Foundation/StaticString.hpp"
@@ -54,6 +57,7 @@ enum class ShellViewMode : std::uint8_t
     UniversalSearch = 1U,
     ActiveApp = 2U,
     TaskSwitcher = 3U,
+    MainMenu = 4U,
 };
 
 enum class MenuModalKind : std::uint8_t
@@ -134,6 +138,9 @@ public:
     void SetThemeMode(api::user_interface::UiThemeMode mode) noexcept
     {
         m_theme = api::user_interface::ThemePalette::ForMode(mode);
+        m_e72Theme = (mode == api::user_interface::UiThemeMode::DaylightHighContrast)
+                         ? e72_ui::E72ThemeId::SilverWhite
+                         : e72_ui::E72ThemeId::ZodiumGraphite;
     }
     void ToggleTheme() noexcept
     {
@@ -157,6 +164,33 @@ public:
         SyncStatusBar(m_lastNowMs);
     }
 
+    void SetE72Theme(e72_ui::E72ThemeId id) noexcept
+    {
+        m_e72Theme = id;
+        m_theme = api::user_interface::ThemePalette::ForMode(
+            id == e72_ui::E72ThemeId::SilverWhite
+                ? api::user_interface::UiThemeMode::DaylightHighContrast
+                : api::user_interface::UiThemeMode::ObsidianNight);
+    }
+    void CycleE72Theme() noexcept
+    {
+        const auto next = static_cast<std::uint8_t>(m_e72Theme) + 1U;
+        SetE72Theme(static_cast<e72_ui::E72ThemeId>(next % 3U));
+    }
+    [[nodiscard]] e72_ui::E72ThemeId E72Theme() const noexcept { return m_e72Theme; }
+    [[nodiscard]] e72_ui::E72HomeMode HomeMode() const noexcept { return m_homeMode; }
+    void SetHomeMode(e72_ui::E72HomeMode mode, std::uint64_t nowMs = 0ULL) noexcept;
+    [[nodiscard]] e72_ui::E72MenuStyle MenuStyle() const noexcept { return m_menuStyle; }
+    void ToggleMenuStyle() noexcept
+    {
+        m_menuStyle = (m_menuStyle == e72_ui::E72MenuStyle::Grid) ? e72_ui::E72MenuStyle::List
+                                                                  : e72_ui::E72MenuStyle::Grid;
+    }
+    [[nodiscard]] e72_ui::E72FolderId ActiveFolder() const noexcept { return m_activeFolder; }
+    void OpenMainMenu(std::uint64_t nowMs = 0ULL) noexcept;
+    [[nodiscard]] bool ThemeEffectsEnabled() const noexcept { return m_animator.Enabled(); }
+    void SetThemeEffectsEnabled(bool enabled) noexcept { m_animator.SetEnabled(enabled); }
+    [[nodiscard]] bool IsAnimating() const noexcept { return m_animator.IsAnimating(); }
     [[nodiscard]] ShellViewMode ViewMode() const noexcept { return m_viewMode; }
     [[nodiscard]] MenuModalKind ActiveModal() const noexcept { return m_modalKind; }
     [[nodiscard]] std::size_t HomeSelection() const noexcept { return m_homeCursor; }
@@ -243,15 +277,20 @@ public:
 
 private:
     void HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
+    void HandleMenuInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
     void HandleModalInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
     void HandleTaskInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
     void HandleSearchInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
     void RenderChrome(api::graphics::Rgb565Canvas& canvas) const noexcept;
     void RenderHomeGrid(api::graphics::Rgb565Canvas& canvas) const noexcept;
+    void RenderMainMenu(api::graphics::Rgb565Canvas& canvas) const noexcept;
     void RenderTaskSwitcher(api::graphics::Rgb565Canvas& canvas) const noexcept;
     void RenderModalOverlay(api::graphics::Rgb565Canvas& canvas) const noexcept;
     void RenderUniversalSearch(api::graphics::Rgb565Canvas& canvas) const noexcept;
     void RecordRecentApp(ActiveAppId appId) noexcept;
+    void ActivateMenuSlot(std::size_t index, std::uint64_t nowMs) noexcept;
+    void RenderStandbyContent(api::graphics::Rgb565Canvas& canvas, e72_ui::E72HomeMode mode,
+                              std::int32_t offsetX) const noexcept;
 
     launcher::LauncherModel m_launcher{};
     profiles::ProfileSwitcherModel m_profiles{};
@@ -259,9 +298,15 @@ private:
     api::user_interface::StatusBarState m_statusBar{};
     foundation::StaticString<kMaxSearchQueryBytes> m_searchQuery{};
     std::size_t m_searchCursor{0U};
-    std::size_t m_homeCursor{0U};
+    std::size_t m_homeCursor{4U};
+    std::size_t m_standbyFocus{0U};
     std::size_t m_taskCursor{0U};
     std::size_t m_modalCursor{0U};
+    e72_ui::E72Animator m_animator{};
+    e72_ui::E72ThemeId m_e72Theme{e72_ui::E72ThemeId::ZodiumGraphite};
+    e72_ui::E72HomeMode m_homeMode{e72_ui::E72HomeMode::Business};
+    e72_ui::E72MenuStyle m_menuStyle{e72_ui::E72MenuStyle::Grid};
+    e72_ui::E72FolderId m_activeFolder{e72_ui::E72FolderId::Root};
     MenuModalKind m_modalKind{MenuModalKind::None};
     std::array<ActiveAppId, 4U> m_recentApps{ActiveAppId::TelegramCommunicator,
                                              ActiveAppId::OfflineMaps, ActiveAppId::PocketPim,

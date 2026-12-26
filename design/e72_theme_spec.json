@@ -1,0 +1,678 @@
+{
+  "display": {
+    "width": 320,
+    "height": 240,
+    "format": "RGB565",
+    "locales": [
+      "en",
+      "ru"
+    ]
+  },
+  "themes": {
+    "zodium_graphite": {
+      "name": "Zodium Graphite",
+      "rgb888": {
+        "base": "#3D3D3B",
+        "metal": "#595957",
+        "sheen": "#646563",
+        "ink": "#FFFFFF",
+        "dots": "#E3E3E2",
+        "rim": "#29282B",
+        "slot": "#484647",
+        "value": "#706970",
+        "accent": "#497CB0",
+        "top": "#FFFFFF",
+        "bottom": "#ECE8EE",
+        "selected": "#000000",
+        "inner": "#FFFAFF",
+        "paper": "#FCFBFD",
+        "popup": "#C6BFC7"
+      },
+      "rgb565": {
+        "base": "0x39E7",
+        "metal": "0x5ACA",
+        "sheen": "0x632C",
+        "ink": "0xFFFF",
+        "dots": "0xE71C",
+        "rim": "0x2945",
+        "slot": "0x4A28",
+        "value": "0x734E",
+        "accent": "0x4BF6",
+        "top": "0xFFFF",
+        "bottom": "0xEF5D",
+        "selected": "0x0000",
+        "inner": "0xFFDF",
+        "paper": "0xFFDF",
+        "popup": "0xC5F8"
+      }
+    },
+    "topaz_brown": {
+      "name": "Topaz Brown",
+      "rgb888": {
+        "base": "#38251F",
+        "metal": "#765442",
+        "sheen": "#94755D",
+        "ink": "#FFF9EE",
+        "dots": "#F0DED0",
+        "rim": "#2C1713",
+        "slot": "#54392E",
+        "value": "#805D4C",
+        "accent": "#94542B",
+        "top": "#FFFFFF",
+        "bottom": "#ECE8EE",
+        "selected": "#000000",
+        "inner": "#FFFAFF",
+        "paper": "#FCFBFD",
+        "popup": "#C6BFC7"
+      },
+      "rgb565": {
+        "base": "0x3923",
+        "metal": "0x72A8",
+        "sheen": "0x93AB",
+        "ink": "0xFFDD",
+        "dots": "0xF6FA",
+        "rim": "0x28A2",
+        "slot": "0x51C5",
+        "value": "0x82E9",
+        "accent": "0x92A5",
+        "top": "0xFFFF",
+        "bottom": "0xEF5D",
+        "selected": "0x0000",
+        "inner": "0xFFDF",
+        "paper": "0xFFDF",
+        "popup": "0xC5F8"
+      }
+    },
+    "silver_white": {
+      "name": "Silver White",
+      "rgb888": {
+        "base": "#B8B8BD",
+        "metal": "#EDEDF1",
+        "sheen": "#FFFFFF",
+        "ink": "#24252B",
+        "dots": "#59585F",
+        "rim": "#75737D",
+        "slot": "#D4D4DC",
+        "value": "#DDDCE3",
+        "accent": "#476990",
+        "top": "#FFFFFF",
+        "bottom": "#ECE8EE",
+        "selected": "#000000",
+        "inner": "#FFFAFF",
+        "paper": "#FCFBFD",
+        "popup": "#C6BFC7"
+      },
+      "rgb565": {
+        "base": "0xBDD7",
+        "metal": "0xEF7E",
+        "sheen": "0xFFFF",
+        "ink": "0x2125",
+        "dots": "0x5ACB",
+        "rim": "0x738F",
+        "slot": "0xD6BB",
+        "value": "0xDEFC",
+        "accent": "0x4352",
+        "top": "0xFFFF",
+        "bottom": "0xEF5D",
+        "selected": "0x0000",
+        "inner": "0xFFDF",
+        "paper": "0xFFDF",
+        "popup": "0xC5F8"
+      }
+    }
+  },
+  "icons": [
+    "calendar",
+    "contacts",
+    "log",
+    "mesh",
+    "internet",
+    "telegram",
+    "messaging",
+    "media",
+    "store",
+    "aichat",
+    "office",
+    "email",
+    "control_panel",
+    "help",
+    "terminal",
+    "games",
+    "files",
+    "notes",
+    "reader",
+    "rss",
+    "security",
+    "profiles",
+    "clock",
+    "maps",
+    "music",
+    "swirl_badge",
+    "voicemail_pill",
+    "wifi_off",
+    "chat_icon",
+    "search_glass",
+    "folder",
+    "calc"
+  ],
+  "iconSizes": [36, 32, 24, 16],
+  "menu": [
+    {
+      "id": "calendar",
+      "en": "Calendar",
+      "ru": "Календарь",
+      "screen": "calendar"
+    },
+    {
+      "id": "contacts",
+      "en": "Contacts",
+      "ru": "Контакты",
+      "screen": "contacts"
+    },
+    {
+      "id": "mesh",
+      "en": "Mesh",
+      "ru": "Сеть",
+      "screen": "mesh",
+      "classic": {
+        "id": "log",
+        "en": "Log",
+        "ru": "Журнал"
+      }
+    },
+    {
+      "id": "telegram",
+      "en": "Telegram",
+      "ru": "Телеграм",
+      "screen": "telegram",
+      "classic": {
+        "id": "internet",
+        "en": "Internet",
+        "ru": "Интернет"
+      }
+    },
+    {
+      "id": "messaging",
+      "en": "Messaging",
+      "ru": "Сообщения",
+      "screen": "messaging"
+    },
+    {
+      "id": "media",
+      "en": "Media",
+      "ru": "Медиа",
+      "screen": "media"
+    },
+    {
+      "id": "aichat",
+      "en": "AI Assist",
+      "ru": "Ассистент",
+      "screen": "aichat",
+      "classic": {
+        "id": "store",
+        "en": "Store",
+        "ru": "Магазин"
+      }
+    },
+    {
+      "id": "office",
+      "en": "Office",
+      "ru": "Офис",
+      "screen": "office_folder"
+    },
+    {
+      "id": "email",
+      "en": "Email",
+      "ru": "Почта",
+      "screen": "email_inbox"
+    },
+    {
+      "id": "control_panel",
+      "en": "Ctrl. panel",
+      "ru": "Пан. упр.",
+      "screen": "control_panel"
+    },
+    {
+      "id": "terminal",
+      "en": "Terminal",
+      "ru": "Терминал",
+      "screen": "terminal",
+      "classic": {
+        "id": "help",
+        "en": "Help",
+        "ru": "Справка"
+      }
+    },
+    {
+      "id": "games",
+      "en": "Applications",
+      "ru": "Приложения",
+      "screen": "games_folder"
+    }
+  ],
+  "folders": {
+    "office_folder": [
+      {
+        "icon": "files",
+        "id": "files",
+        "en": "Files",
+        "ru": "Файлы"
+      },
+      {
+        "icon": "notes",
+        "id": "notes",
+        "en": "Notes",
+        "ru": "Заметки"
+      },
+      {
+        "icon": "reader",
+        "id": "reader",
+        "en": "Reader",
+        "ru": "Чтение"
+      },
+      {
+        "icon": "rss",
+        "id": "rss",
+        "en": "RSS",
+        "ru": "RSS"
+      },
+      {
+        "icon": "calc",
+        "id": "calc",
+        "en": "Calculator",
+        "ru": "Кальк."
+      },
+      {
+        "icon": "calc",
+        "id": "converter",
+        "en": "Converter",
+        "ru": "Конвертер"
+      }
+    ],
+    "control_panel": [
+      {
+        "icon": "profiles",
+        "id": "profiles",
+        "en": "Profiles",
+        "ru": "Режимы"
+      },
+      {
+        "icon": "folder",
+        "id": "themes",
+        "en": "Themes",
+        "ru": "Темы"
+      },
+      {
+        "icon": "swirl_badge",
+        "id": "effects",
+        "en": "Theme effects",
+        "ru": "Эффекты"
+      },
+      {
+        "icon": "contacts",
+        "id": "language",
+        "en": "Language",
+        "ru": "Язык"
+      },
+      {
+        "icon": "security",
+        "id": "security",
+        "en": "Security • 2FA",
+        "ru": "Защита • 2FA"
+      },
+      {
+        "icon": "control_panel",
+        "id": "recovery",
+        "en": "Fastboot / Recovery",
+        "ru": "Загрузка"
+      }
+    ],
+    "games_folder": [
+      {
+        "icon": "folder",
+        "id": "emulators",
+        "en": "Emulators",
+        "ru": "Эмуляторы"
+      },
+      {
+        "icon": "games",
+        "id": "arcade",
+        "en": "Arcade",
+        "ru": "Аркада"
+      },
+      {
+        "icon": "terminal",
+        "id": "roguelike",
+        "en": "Roguelike",
+        "ru": "Рогалик"
+      }
+    ],
+    "emulators": [
+      {
+        "icon": "games",
+        "id": "gb",
+        "en": "GB",
+        "ru": "GB"
+      },
+      {
+        "icon": "games",
+        "id": "nes",
+        "en": "NES",
+        "ru": "NES"
+      },
+      {
+        "icon": "games",
+        "id": "chip-8",
+        "en": "CHIP-8",
+        "ru": "CHIP-8"
+      },
+      {
+        "icon": "games",
+        "id": "z3",
+        "en": "Z3",
+        "ru": "Z3"
+      }
+    ],
+    "media": [
+      {
+        "icon": "music",
+        "id": "music",
+        "en": "Music player",
+        "ru": "Музыка"
+      },
+      {
+        "icon": "media",
+        "id": "equalizer",
+        "en": "Equaliser",
+        "ru": "Эквалайзер"
+      },
+      {
+        "icon": "maps",
+        "id": "maps",
+        "en": "Maps",
+        "ru": "Карты"
+      },
+      {
+        "icon": "clock",
+        "id": "clock",
+        "en": "Clock",
+        "ru": "Часы"
+      },
+      {
+        "icon": "search_glass",
+        "id": "search",
+        "en": "Search",
+        "ru": "Поиск"
+      },
+      {
+        "icon": "media",
+        "id": "gallery",
+        "en": "Gallery",
+        "ru": "Галерея"
+      },
+      {
+        "icon": "internet",
+        "id": "browser",
+        "en": "Web",
+        "ru": "Интернет"
+      }
+    ]
+  },
+  "screens": {
+    "standby_business": "Active standby|Рабочий режим",
+    "standby_personal": "Personal|Личный режим",
+    "standby_basic": "Basic home|Обычный режим",
+    "menu_grid": "Menu|Меню",
+    "menu_list": "Menu list|Список",
+    "options_popup": "Options|Функции",
+    "task_switcher": "Open applications|Открытые прил.",
+    "contacts": "Contacts|Контакты",
+    "messaging": "Text message|Сообщение",
+    "email_inbox": "Google Mail|Почта",
+    "telegram": "Telegram|Телеграм",
+    "mesh": "LoRa Mesh|Сеть LoRa",
+    "aichat": "AI Assist|Ассистент",
+    "calendar": "Day|День",
+    "calendar_week": "Week|Неделя",
+    "calendar_agenda": "Agenda|Повестка",
+    "clock": "Clock|Часы",
+    "maps": "Maps|Карты",
+    "maps_popup": "Map options|Меню карты",
+    "music": "Music library|Фонотека",
+    "equalizer": "Equaliser|Эквалайзер",
+    "terminal": "Terminal|Терминал",
+    "search": "Search|Поиск",
+    "settings": "Settings|Настройки",
+    "control_panel": "Ctrl. panel|Панель упр.",
+    "office_folder": "Office|Офис",
+    "games_folder": "Applications|Приложения",
+    "media": "Media|Медиа",
+    "emulators": "Emulators|Эмуляторы",
+    "calc": "Calculator|Калькулятор",
+    "converter": "Converter|Конвертер",
+    "email_compose": "New e-mail|Новое письмо",
+    "contact_detail": "Contacts • Search|Контакты • Поиск",
+    "menu_classic": "E72 grid|Сетка E72",
+    "list_classic": "E72 list|Список E72",
+    "files": "File manager|Дисп. файлов",
+    "notes": "Notes|Заметки",
+    "reader": "Reader|Чтение",
+    "rss": "RSS feeds|Каналы RSS",
+    "security": "Security|Защита",
+    "profiles": "Profiles|Режимы",
+    "recovery": "Fastboot / Recovery|Загрузка",
+    "arcade": "Arcade|Аркада",
+    "roguelike": "Roguelike|Рогалик",
+    "gb": "Game Boy",
+    "nes": "NES",
+    "chip-8": "CHIP-8",
+    "z3": "Z3",
+    "talking": "Talking theme|Озвучивание",
+    "standby_classic": "E72 standby|Ожидание E72",
+    "gallery": "Gallery|Галерея",
+    "browser": "Web|Интернет",
+    "browser_toolbar": "Browser toolbar|Панель браузера",
+    "maps_route": "Route|Маршрут",
+    "maps_view": "Map view|Вид карты"
+  },
+  "layout": {
+    "status": [0, 0, 320, 23],
+    "title": [32, 17],
+    "dateRight": [272, 17],
+    "battery": [301, 8, 5, 8],
+    "bars": [313, 1, 5, 2, 3, 7],
+    "softkeys": [0, 216, 320, 24],
+    "softAnchors": [2, 214, 318, 236],
+    "clock": [3, 26, 58, 57],
+    "shortcuts": [76, 24, 39, 35, 6],
+    "rows": [65, 62, 254, 23, 5],
+    "separators": [61, 84, 107, 130, 153],
+    "pill": [234, 196, 76, 23],
+    "grid": [0, 24, 80, 62, 4, 3],
+    "gridCard": [1, 1, 78, 64],
+    "gridIcon": [18, 1, 44, 44],
+    "gridLabel": [40, 59],
+    "running": [3, 11],
+    "list": [2, 27, 307, 36, 5],
+    "listCard": [0, 0, 307, 36],
+    "listIcon": [36, 2, 32, 32],
+    "listText": [101, 25],
+    "scrollbar": [311, 27, 6, 183],
+    "compact": [2, 28, 307, 30, 6],
+    "search": [0, 189, 320, 30],
+    "settings": [2, 27, 307, 61, 3],
+    "popup": [76, 55, 197, 155],
+    "switcher": [22, 62, 276, 113],
+    "sms": [3, 98, 304, 24, 6],
+    "inbox": [0, 48, 311, 69, 3],
+    "compose": [35, 44, 257, 26],
+    "chat": [3, 27, 305, 28],
+    "editor": [4, 175, 312, 40],
+    "day": [38, 21, 282, 34],
+    "week": [38, 40, 277, 34],
+    "weekCols": [38, 66, 93, 121, 150, 260, 288, 315],
+    "agenda": [0, 21, 320, 22],
+    "zoom": [304, 40, 13, 161],
+    "scale": [2, 228, 317, 9],
+    "shell": [0, 23, 320, 193],
+    "calc": [4, 29, 255, 126],
+    "converter": [1, 88, 309, 31],
+    "leaf": [2, 28, 307, 36, 5],
+    "document": [0, 23, 320, 168],
+    "talking": [1, 27, 318, 46, 4],
+    "music": [2, 28, 307, 30, 6],
+    "mapTitle": [0, 0, 320, 36],
+    "clockDetail": [8, 33, 58, 57],
+    "clockText": [83, 51, 23],
+    "searchRows": [44, 93, 117, 141, 165],
+    "gridLabelOffsets": [0, 2, 5],
+    "gridCardOffsets": [0, 0, 3],
+    "gridIconOffsets": [0, 2, 4],
+    "avatar": [262, 67, 50, 51],
+    "gallery": [73, 26, 174, 130],
+    "browser": [0, 21, 320, 198],
+    "toolbar": [69, 117, 233, 35],
+    "compass": [3, 177, 44, 44],
+    "gridOpticalOffsets": [
+      [0, -1],
+      [0, -1],
+      [-1, -1],
+      [-3, 1],
+      [0, 0],
+      [1, 0],
+      [-2, 0],
+      [-4, 2],
+      [0, 2],
+      [-1, 2],
+      [-2, 2],
+      [-2, 3]
+    ],
+    "gridSelectedBaselineMax": 59,
+    "listPitch": 36,
+    "listRowHeight": 36,
+    "inboxScroll": [313, 49, 5, 169],
+    "contactScroll": [311, 27, 6, 152],
+    "taskCell": [30, 90, 61, 79, 66],
+    "popupRow": [80, 61, 178, 23, 6],
+    "statusTint": "#ffffff08",
+    "softInnerClock": 209,
+    "mapMarker": [160, 120],
+    "pillIcon": [261, 197, 22],
+    "gridActivity": [57, -1, 16, 16, 3],
+    "dateHeaders": [48, 117, 186],
+    "standbyText": [91, 80, 23],
+    "compactText": [36, 51, 30],
+    "settingsValue": [130, 61, 175, 21, 61],
+    "chatBaselines": [76, 98, 131, 153],
+    "messageLines": [98, 122, 146, 170, 194, 218],
+    "selection": {
+      "radius": 4,
+      "rimPx": 1,
+      "innerPx": 1,
+      "stops": [
+        "#FFFFFF",
+        "#F9F6FC",
+        "#FFFCFF",
+        "#F2EEF5",
+        "#ECE8EE"
+      ]
+    },
+    "wallpaper": {
+      "axis": [64, 274, 222, -43],
+      "stops": [0, 0.72, 1]
+    }
+  },
+  "fonts": {
+    "family": "\"DejaVu Sans\", Arial, sans-serif",
+    "title": [16, 400, 0.83],
+    "date": [16, 200, 0.9],
+    "soft": [16, 400, 0.79],
+    "time": [14, 400, 0.88],
+    "grid": [14, 400, 0.74],
+    "standby": [16, 200, 0.87],
+    "row": [17, 400, 0.91],
+    "body": [16, 400, 0.87],
+    "small": [13, 400, 0.86],
+    "mono": [14, 400, 1],
+    "selected": [14, 700, 0.68]
+  },
+  "animations": {
+    "fps": 30,
+    "tickMs": 33,
+    "menu": {
+      "durationMs": 180,
+      "easing": "outCubic",
+      "from": {
+        "spread": 0.18,
+        "scale": 0.32,
+        "alpha": 0
+      },
+      "to": {
+        "spread": 1,
+        "scale": 1,
+        "alpha": 1
+      },
+      "origin": [160, 117],
+      "reverse": "time",
+      "opacity": "single layer per icon"
+    },
+    "focus": {
+      "durationMs": 110,
+      "easing": "outCubic",
+      "from": "previous rect",
+      "to": "current rect"
+    },
+    "popup": {
+      "durationMs": 140,
+      "easing": "outQuad",
+      "from": [0, 164, 0],
+      "to": [0, 0, 1]
+    },
+    "mode": {
+      "durationMs": 180,
+      "easing": "inOutCubic",
+      "from": [0, 320],
+      "to": [-320, 0]
+    },
+    "folder": {
+      "durationMs": 160,
+      "easing": "outCubic",
+      "from": [0.24, 0],
+      "to": [1, 1],
+      "origin": "focused cell center"
+    },
+    "swirl": {
+      "durationMs": 1200,
+      "easing": "linear",
+      "from": 0,
+      "to": 360,
+      "loop": true,
+      "frames": 36
+    }
+  },
+  "shortcuts": {
+    "business": [
+      "messaging",
+      "clock",
+      "maps",
+      "notes",
+      "internet",
+      "switch"
+    ],
+    "personal": [
+      "music",
+      "messaging",
+      "maps",
+      "games",
+      "telegram",
+      "switch"
+    ],
+    "rows": [
+      "email",
+      "messaging",
+      "calendar",
+      "chat_icon",
+      "wifi_off"
+    ]
+  }
+}

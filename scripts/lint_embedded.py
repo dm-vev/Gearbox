@@ -62,7 +62,9 @@ FROZEN_ABI_FILES = {
     "Bootloader/include/gbx/Bootloader/BootPartitionTable.hpp",
     "Bootloader/include/gbx/Bootloader/RecoveryAssets.hpp",
     "Bootloader/esp32s3/include/gbx/Bootloader/Esp32S3/RomApi.hpp",
-    "Api/Graphics/include/gbx/Api/Graphics/DeckUiFontsData.hpp",
+    "Api/Graphics/include/gbx/Api/Graphics/E72FontsData.hpp",
+    "Api/Graphics/include/gbx/Api/Graphics/E72IconsData.hpp",
+    "Api/Graphics/include/gbx/Api/Graphics/E72ThemesData.hpp",
 }
 ENTRY_MAIN_FILES = {
     "Stage2Main.cpp",

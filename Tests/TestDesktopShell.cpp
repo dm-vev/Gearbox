@@ -150,50 +150,61 @@ bool TestUniversalSearch() noexcept
 bool TestHomeHotkeysTasksMenu() noexcept
 {
     ResetShell();
-    PressKey(ShellKey::Char, 'm', 3000ULL);
-    if (!Expect(g_shell.CurrentApp() == ActiveAppId::MeshCommunicator, "Hotkey M opens Mesh"))
+    g_shell.SetThemeEffectsEnabled(true);
+    g_shell.SetE72Theme(gbx::apps::desktop_shell::e72_ui::E72ThemeId::TopazBrown);
+    const std::uint32_t crcTopaz = RenderCrc();
+    g_shell.SetE72Theme(gbx::apps::desktop_shell::e72_ui::E72ThemeId::ZodiumGraphite);
+    const std::uint32_t crcGraphite = RenderCrc();
+    if (!Expect(crcTopaz != crcGraphite, "Topaz Brown differs from Zodium Graphite"))
     {
         return false;
     }
-    PressKey(ShellKey::Back, '\0', 3050ULL);
-    PressKey(ShellKey::Char, 'k', 3100ULL);
-    if (!Expect(g_shell.CurrentApp() == ActiveAppId::SecurityVault, "Hotkey K opens Vault"))
+    PressKey(ShellKey::Tab, '\0', 2900ULL);
+    if (!Expect(g_shell.HomeMode() == gbx::apps::desktop_shell::e72_ui::E72HomeMode::Personal,
+                "Tab switches Business -> Personal mode"))
     {
         return false;
     }
-    PressKey(ShellKey::Back, '\0', 3150ULL);
-    PressKey(ShellKey::Back, '\0', 3200ULL);
+    g_shell.Tick(3150ULL);
+    PressKey(ShellKey::Menu, '\0', 3200ULL);
+    if (!Expect(g_shell.ViewMode() == ShellViewMode::MainMenu, "Menu opens E72 Main Menu"))
+    {
+        return false;
+    }
+    g_shell.Tick(3260ULL);
+    const std::uint32_t crcAnimMid = RenderCrc();
+    g_shell.Tick(3500ULL);
+    const std::uint32_t crcMenuSettled = RenderCrc();
+    if (!Expect(crcAnimMid != crcMenuSettled, "30 FPS Kastor burst animation changes frame"))
+    {
+        return false;
+    }
+    PressKey(ShellKey::Tab, '\0', 3520ULL);
+    const std::uint32_t crcList = RenderCrc();
+    if (!Expect(g_shell.MenuStyle() == gbx::apps::desktop_shell::e72_ui::E72MenuStyle::List &&
+                    crcList != crcMenuSettled,
+                "Tab toggles Grid -> List view"))
+    {
+        return false;
+    }
+    PressKey(ShellKey::Tab, '\0', 3540ULL);
+    PressKey(ShellKey::Back, '\0', 3560ULL);
+    PressKey(ShellKey::Char, ' ', 3600ULL);
+    const std::uint32_t crcPopup = RenderCrc();
+    if (!Expect(g_shell.ActiveModal() == gbx::apps::desktop_shell::MenuModalKind::MainMenu &&
+                    crcPopup != 0U,
+                "Space opens E72 Options popup"))
+    {
+        return false;
+    }
+    PressKey(ShellKey::Back, '\0', 3620ULL);
+    PressKey(ShellKey::Back, '\0', 3640ULL);
     if (!Expect(g_shell.ViewMode() == ShellViewMode::TaskSwitcher, "Back on Home opens Tasks"))
     {
         return false;
     }
-    const std::uint32_t crcTasks = RenderCrc();
-    PressKey(ShellKey::Right, '\0', 3250ULL);
-    const std::uint32_t crcTasksMoved = RenderCrc();
-    if (!Expect(crcTasks != crcTasksMoved, "Task Switcher Right moves focus"))
-    {
-        return false;
-    }
-    PressKey(ShellKey::Enter, '\0', 3300ULL);
-    if (!Expect(g_shell.CurrentApp() == ActiveAppId::MeshCommunicator,
-                "Tasks Switcher Enter switches to recent Mesh"))
-    {
-        return false;
-    }
-    PressKey(ShellKey::Back, '\0', 3350ULL);
-    PressKey(ShellKey::Menu, '\0', 3400ULL);
-    const std::uint32_t crcMenu = RenderCrc();
-    PressKey(ShellKey::Down, '\0', 3410ULL);
-    PressKey(ShellKey::Down, '\0', 3420ULL);
-    PressKey(ShellKey::Enter, '\0', 3430ULL);
-    const std::uint32_t crcMore = RenderCrc();
-    if (!Expect(crcMore != crcMenu && crcMore != 0U, "More Apps modal rendered"))
-    {
-        return false;
-    }
-    PressKey(ShellKey::Enter, '\0', 3440ULL);
-    return Expect(g_shell.CurrentApp() == ActiveAppId::RssReader,
-                  "More Apps Enter launches RSS Reader");
+    PressKey(ShellKey::Enter, '\0', 3660ULL);
+    return Expect(g_shell.ViewMode() == ShellViewMode::ActiveApp, "Task Switcher opens app");
 }
 
 bool TestShellFastboot() noexcept

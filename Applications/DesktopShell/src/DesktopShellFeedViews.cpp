@@ -142,7 +142,7 @@ void RenderMesh(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
             .write_u64(mesh->SwitchCount())
             .write(" ACK:")
             .write_u64(mesh->PendingAckCount());
-        DrawClippedText(canvas, {8, 46, 304U, 11U}, hw.view(), t.m_accentLink);
+        DrawClippedText(canvas, {8, 34, 304U, 16U}, hw.view(), t.m_accentLink);
         for (std::size_t i = 0U; i < mesh->ThreadCount() && i < 3U; ++i)
         {
             const auto* th = mesh->ThreadAt(i);

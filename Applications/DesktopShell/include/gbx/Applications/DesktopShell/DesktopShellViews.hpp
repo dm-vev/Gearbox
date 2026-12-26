@@ -7,12 +7,12 @@
 #include <string_view>
 
 #include "gbx/Api/Graphics/ColorRgb565.hpp"
-#include "gbx/Api/Graphics/DeckUiFont.hpp"
+#include "gbx/Api/Graphics/E72Renderer.hpp"
 #include "gbx/Api/Graphics/Rectangle.hpp"
 #include "gbx/Api/Graphics/Rgb565Canvas.hpp"
 #include "gbx/Api/UserInterface/ThemePalette.hpp"
-#include "gbx/Applications/DesktopShell/DeckUiArt.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
+#include "gbx/Applications/DesktopShell/E72Chrome.hpp"
 #include "gbx/Foundation/Format.hpp"
 
 namespace gbx::apps::desktop_shell::views
@@ -75,56 +75,69 @@ inline void DrawClippedText(api::graphics::Rgb565Canvas& canvas,
 {
     const auto prev = canvas.ClipRect();
     canvas.SetClipRect(prev.intersection(box));
-    static_cast<void>(api::graphics::DeckUiFont::DrawText(
-        canvas, box.x + offsetX, box.y + offsetY - 3, textUtf8, color,
-        api::graphics::DeckFontFace::Regular12, box.width));
+    static_cast<void>(api::graphics::e72::E72Renderer::DrawText(
+        canvas, box.x + offsetX, box.y + offsetY + 10, textUtf8, color,
+        api::graphics::e72::E72FontFace::Grid12, box.width));
     canvas.SetClipRect(prev);
 }
 
 inline void DrawFocusRow(api::graphics::Rgb565Canvas& canvas, const api::graphics::Rectangle& row,
                          std::string_view titleUtf8, std::string_view rightMetaUtf8, bool selected,
-                         const api::user_interface::ThemePalette& theme) noexcept
+                         const api::user_interface::ThemePalette& /*theme*/) noexcept
 {
-    const bool night = (theme.m_mode == api::user_interface::UiThemeMode::ObsidianNight);
+    const auto& th = api::graphics::e72::kE72Themes[0];
     if (selected)
     {
-        art::DrawFocusBevel(canvas, row.x, row.y, row.width, row.height, night);
+        e72_ui::DrawE72SelectionCard(canvas, row.x, row.y, row.width, row.height, th);
     }
     else
     {
-        canvas.DrawHLine(row.x, row.y + row.height - 1, row.width, theme.m_divider);
+        e72_ui::DrawE72DottedHLine(canvas, row.x, row.x + row.width, row.y + row.height - 1,
+                                   api::graphics::e72::E72Renderer::C565(th.dots));
     }
-    const auto fg = selected ? art::Hex(0xFFFFFFU) : theme.m_textPrimary;
-    const auto metaFg = selected ? art::Hex(0xFFFFFFU) : theme.m_accentLink;
-    const std::int32_t ty = row.y + (static_cast<std::int32_t>(row.height) - 16) / 2;
-    const std::int32_t rw =
-        api::graphics::DeckUiFont::MeasureWidth(rightMetaUtf8, api::graphics::DeckFontFace::Mono11);
-    static_cast<void>(api::graphics::DeckUiFont::DrawText(
-        canvas, row.x + 8, ty, titleUtf8, fg, api::graphics::DeckFontFace::Bold12,
-        static_cast<std::int32_t>(row.width) - rw - 20));
-    api::graphics::DeckUiFont::DrawTextRight(canvas, row.x + row.width - 7, ty + 1, rightMetaUtf8,
-                                             metaFg, api::graphics::DeckFontFace::Mono11, 120);
+    const auto fg = selected ? api::graphics::e72::E72Renderer::C565(0x0000U)
+                             : api::graphics::e72::E72Renderer::C565(th.ink);
+    const std::int32_t baseY = row.y + static_cast<std::int32_t>(row.height) / 2 + 5;
+    const std::int32_t rw = api::graphics::e72::E72Renderer::MeasureText(
+        rightMetaUtf8, api::graphics::e72::E72FontFace::Small11);
+    static_cast<void>(api::graphics::e72::E72Renderer::DrawText(
+        canvas, row.x + 8, baseY, titleUtf8, fg, api::graphics::e72::E72FontFace::Title14,
+        static_cast<std::int32_t>(row.width) - rw - 18));
+    api::graphics::e72::E72Renderer::DrawTextRight(canvas, row.x + row.width - 7, baseY,
+                                                   rightMetaUtf8, fg,
+                                                   api::graphics::e72::E72FontFace::Small11, 120);
 }
 
 inline void DrawInputLine(api::graphics::Rgb565Canvas& canvas, const api::graphics::Rectangle& box,
                           std::string_view prompt, std::string_view text,
-                          const api::user_interface::ThemePalette& theme) noexcept
+                          const api::user_interface::ThemePalette& /*theme*/) noexcept
 {
-    canvas.FillRect(box, theme.m_chromeBackground);
-    canvas.StrokeRect(box, theme.m_accentLink);
+    api::graphics::e72::E72Renderer::FillRect(canvas, box.x, box.y, box.width, box.height,
+                                              api::graphics::e72::E72Renderer::C565(0xFFFFU));
+    api::graphics::e72::E72Renderer::StrokeRoundRect(
+        canvas, box.x, box.y, box.width, box.height, 2,
+        api::graphics::e72::E72Renderer::C565(0x2945U));
     std::array<char, 96U> line{};
     foundation::BufferWriter w{line};
     w.write(prompt).write(text).write("_");
-    static_cast<void>(api::graphics::DeckUiFont::DrawText(
-        canvas, box.x + 6, box.y + 2, w.view(), art::Hex(0xFFFFFFU),
-        api::graphics::DeckFontFace::Mono11, box.width - 12));
+    static_cast<void>(api::graphics::e72::E72Renderer::DrawText(
+        canvas, box.x + 6, box.y + box.height / 2 + 5, w.view(),
+        api::graphics::e72::E72Renderer::C565(0x0000U), api::graphics::e72::E72FontFace::Mono12,
+        box.width - 12));
 }
 
 inline void DrawSoftKeys(api::graphics::Rgb565Canvas& canvas, std::string_view leftText,
                          std::string_view centerText, std::string_view rightText,
                          const api::user_interface::ThemePalette& /*theme*/) noexcept
 {
-    art::DrawDeckCommandBar(canvas, leftText, centerText, rightText);
+    using api::graphics::e72::E72FontFace;
+    using api::graphics::e72::E72Renderer;
+    E72Renderer::FillRect(canvas, 0, 219, 320, 21, E72Renderer::C565(0x2104U));
+    const auto ink = E72Renderer::C565(0xFFFFU);
+    static_cast<void>(
+        E72Renderer::DrawText(canvas, 4, 234, leftText, ink, E72FontFace::Small11, 104));
+    E72Renderer::DrawTextCentered(canvas, 160, 234, centerText, ink, E72FontFace::Small11, 108);
+    E72Renderer::DrawTextRight(canvas, 316, 234, rightText, ink, E72FontFace::Small11, 104);
 }
 
 inline void DrawProgressBar(api::graphics::Rgb565Canvas& canvas,
