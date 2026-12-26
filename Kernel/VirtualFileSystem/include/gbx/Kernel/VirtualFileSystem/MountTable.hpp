@@ -26,6 +26,14 @@ struct VfsStatInfo
     GbxNodeAttributeFlags attributeFlags{GBX_NODE_ATTR_FLAG_NONE};
 };
 
+struct VfsVolumeStats
+{
+    std::uint64_t totalBytes{0ULL};
+    std::uint64_t freeBytes{0ULL};
+    std::uint32_t blockSizeBytes{512U};
+    GbxMediaGeneration mediaGeneration{GBX_MEDIA_GENERATION_NONE};
+};
+
 // Lightweight backend contract dispatched by VfsRouter for mounted trees.
 class IVfsMountBackend
 {
@@ -49,6 +57,39 @@ public:
     Stat(std::string_view relativePath) noexcept = 0;
 
     [[nodiscard]] virtual foundation::Status Unlink(std::string_view relativePath) noexcept = 0;
+
+    [[nodiscard]] virtual foundation::Status Mkdir(std::string_view /*relativePath*/) noexcept
+    {
+        return foundation::StatusCode::NotSupported;
+    }
+
+    [[nodiscard]] virtual foundation::Status Rename(std::string_view /*oldRelativePath*/,
+                                                    std::string_view /*newRelativePath*/) noexcept
+    {
+        return foundation::StatusCode::NotSupported;
+    }
+
+    [[nodiscard]] virtual foundation::Expected<bool>
+    ReadDir(std::string_view /*relativePath*/, std::uint64_t /*cookie*/,
+            GbxDirectoryEntry& /*outEntry*/) noexcept
+    {
+        return foundation::unexpected(foundation::Status{foundation::StatusCode::NotSupported});
+    }
+
+    [[nodiscard]] virtual foundation::Status Sync(std::uint64_t /*backendHandle*/) noexcept
+    {
+        return foundation::Status::ok();
+    }
+
+    [[nodiscard]] virtual foundation::Status SyncVolume() noexcept
+    {
+        return foundation::Status::ok();
+    }
+
+    [[nodiscard]] virtual foundation::Expected<VfsVolumeStats> StatFs() noexcept
+    {
+        return foundation::unexpected(foundation::Status{foundation::StatusCode::NotSupported});
+    }
 };
 
 struct MountOptions
