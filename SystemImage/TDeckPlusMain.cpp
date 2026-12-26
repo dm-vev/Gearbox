@@ -126,25 +126,22 @@ private:
         shell->SetSystemActionCallback(&TDeckOsRunner::OnSystemAction, this);
         const auto theme = m_storageClock.Settings().Theme();
         if (theme.has_value() && theme.value() == "daylight")
+        {
             shell->SetThemeMode(DesktopShell::UiThemeMode::DaylightHighContrast);
+        }
         const auto lang = m_storageClock.Settings().Language();
         if (lang.has_value() && lang.value() == "ru")
+        {
             shell->SetLocale(DesktopShell::Locale::Russian);
+        }
         shell->Render(m_psram->FramebufferPixels());
-        ArbitratedBlit(reinterpret_cast<const bl::u16*>(m_psram->framebuffer.data()));
+        detail::ArbitratedDisplayBlit(
+            m_storageClock, m_display,
+            reinterpret_cast<const bl::u16*>(m_psram->framebuffer.data()));
         m_firstFrameOk = (m_display.LastDmaDiagnostics().timeoutCount == 0U);
         m_periph.SetGpsBackupMode(true);
         m_periph.ConfigureLoraPowerMode(esp::LoraHardwarePowerMode::RxDutyCycle);
         return shell;
-    }
-
-    void ArbitratedBlit(const bl::u16* pixels) noexcept
-    {
-        const auto lease =
-            m_storageClock.Arbiter().AcquireBus(m_storageClock.Spi2Slots().displaySlot);
-        m_display.BlitRgb565(pixels);
-        if (lease.has_value())
-            (void)m_storageClock.Arbiter().ReleaseBus(lease.value().ticketId);
     }
 
     TDeckLiveServices* InitServices() noexcept
@@ -224,7 +221,9 @@ private:
         if (!target.displaySleep && shell.NeedsRender(nowMs))
         {
             shell.Render(m_psram->FramebufferPixels());
-            ArbitratedBlit(reinterpret_cast<const bl::u16*>(m_psram->framebuffer.data()));
+            detail::ArbitratedDisplayBlit(
+                m_storageClock, m_display,
+                reinterpret_cast<const bl::u16*>(m_psram->framebuffer.data()));
         }
     }
 
@@ -233,7 +232,9 @@ private:
     {
         const esp::CpuFreqProfileMhz cpu = detail::MapCpuFreq(t.targetCpuFreqMhz);
         if (m_power.CurrentFrequency() != cpu)
+        {
             (void)m_power.SetCpuFrequency(cpu);
+        }
         if (t.displaySleep && !m_display.IsSleeping())
         {
             m_display.EnterSleep();
@@ -249,10 +250,14 @@ private:
             shell.MarkDirty();
         }
         if (!t.displaySleep && m_display.BacklightPercent() != t.targetBacklightPercent)
+        {
             m_display.SetBacklightPercent(t.targetBacklightPercent);
+        }
         const esp::LoraHardwarePowerMode lora = detail::MapLoraMode(t.loraMode);
         if (m_periph.LoraPowerMode() != lora)
+        {
             m_periph.ConfigureLoraPowerMode(lora);
+        }
         const auto remTenths = static_cast<std::uint16_t>(t.estimatedRemainingMinutes / 6U);
         shell.SetPowerTelemetry({br.voltageMv, t.targetCpuFreqMhz, t.estimatedCurrentMa, remTenths,
                                  static_cast<std::uint8_t>(t.tier), t.targetBacklightPercent,
