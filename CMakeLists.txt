@@ -1288,14 +1288,132 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage"
   )
 
-  add_executable(gbx_sample_app.gbx
-    "${CMAKE_CURRENT_SOURCE_DIR}/Applications/World1Entry/GbxAppStub.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Applications/World1Entry/GbxWorld1Entry.cpp"
+  include("${CMAKE_CURRENT_SOURCE_DIR}/Applications/World1Entry/GbxAppBuildHelper.cmake")
+
+  set(_gbx_world1_inc_dirs
+    "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/Foundation/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/Coroutines/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/System/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Ipc/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Storage/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Input/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Application/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Power/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Navigation/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Media/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/HardwareIo/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Companion/include"
   )
-  target_link_options(gbx_sample_app.gbx PRIVATE
-    -nostdlib -nostartfiles "-L${GBX_LD_DIR}" "-T${GBX_LD_DIR}/esp32s3_world1_gbx.ld"
+
+  # Isolated PIC support objects compiled solely into standalone World1 .gbx apps
+  # (never linked into gbx_tdeck_os.elf, preserving 0 B kernel DRAM/Flash overhead).
+  add_library(GbxWorld1Support OBJECT
+    "${CMAKE_CURRENT_SOURCE_DIR}/Applications/World1Entry/GbxWorld1Runtime.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/Foundation/src/PlatformFoundationRuntime.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/Foundation/src/Crc32.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/Foundation/src/BinaryWriter.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/Foundation/src/BinaryReader.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/Foundation/src/AsciiText.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/Foundation/src/CheckpointEnvelope.cpp"
+  )
+  target_include_directories(GbxWorld1Support PRIVATE ${_gbx_world1_inc_dirs})
+  target_compile_definitions(GbxWorld1Support PRIVATE GEARBOX_TARGET_ESP32S3=1)
+  target_compile_options(GbxWorld1Support PRIVATE
+    -std=c++20 -Os -fno-exceptions -fno-rtti -fPIC -fvisibility=hidden
+    -ffunction-sections -fdata-sections -Wall -Wextra -Werror -Wpedantic -Wshadow
+  )
+  set_source_files_properties(
+    "${CMAKE_CURRENT_SOURCE_DIR}/Applications/World1Entry/GbxWorld1Runtime.cpp"
+    PROPERTIES COMPILE_OPTIONS "-fno-tree-loop-distribute-patterns;-fno-builtin"
+  )
+
+  add_library(GbxWorld1SecurityStorage OBJECT
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/Aes256Cipher.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/CryptoBackendHook.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/EntropyMonitor.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/HmacEngine.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/Sha1Engine.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/Sha256Engine.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Storage/src/StorageRuntime.cpp"
+  )
+  target_include_directories(GbxWorld1SecurityStorage PRIVATE ${_gbx_world1_inc_dirs})
+  target_compile_definitions(GbxWorld1SecurityStorage PRIVATE GEARBOX_TARGET_ESP32S3=1)
+  target_compile_options(GbxWorld1SecurityStorage PRIVATE
+    -std=c++20 -Os -fno-exceptions -fno-rtti -fPIC -fvisibility=hidden
+    -ffunction-sections -fdata-sections -Wall -Wextra -Werror -Wpedantic -Wshadow
+  )
+
+  add_library(GbxWorld1MeshRadio OBJECT
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/AckTracker.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/DuplicateFilter.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/MeshChannelCoreCrypto.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/MeshChannelCrypto.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/MeshCoreCodec.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/MeshNodeDirectory.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/MeshtasticCodec.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/MeshtasticProtoCodec.cpp"
+  )
+  target_include_directories(GbxWorld1MeshRadio PRIVATE ${_gbx_world1_inc_dirs})
+  target_compile_definitions(GbxWorld1MeshRadio PRIVATE GEARBOX_TARGET_ESP32S3=1)
+  target_compile_options(GbxWorld1MeshRadio PRIVATE
+    -std=c++20 -Os -fno-exceptions -fno-rtti -fPIC -fvisibility=hidden
+    -ffunction-sections -fdata-sections -Wall -Wextra -Werror -Wpedantic -Wshadow
+  )
+
+  gbx_add_world1_app(gbx_sample_app
+    SOURCES
+      "${CMAKE_CURRENT_SOURCE_DIR}/Applications/World1Entry/GbxAppStub.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Applications/World1Entry/GbxWorld1Entry.cpp"
+    LIBS gcc
   )
   list(APPEND GBX_ESP32S3_BINS "$<TARGET_FILE:gbx_sample_app.gbx>")
+
+  set(GBX_ESP32S3_APP_BINS "")
+  function(gbx_register_standalone_app target_name app_dir)
+    file(GLOB _app_srcs CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Applications/${app_dir}/src/*.cpp")
+    gbx_add_world1_app("${target_name}"
+      MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/Applications/${app_dir}/manifest.json"
+      SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/Applications/World1Entry/GbxWorld1AppEntry.cpp"
+        ${_app_srcs}
+        $<TARGET_OBJECTS:GbxWorld1Support>
+      INCLUDE_DIRS
+        ${_gbx_world1_inc_dirs}
+        "${CMAKE_CURRENT_SOURCE_DIR}/Applications/${app_dir}/include"
+      LIBS ${ARGN} gcc
+    )
+    list(APPEND GBX_ESP32S3_APP_BINS "$<TARGET_FILE:${target_name}.gbx>")
+    set(GBX_ESP32S3_APP_BINS "${GBX_ESP32S3_APP_BINS}" PARENT_SCOPE)
+  endfunction()
+
+  gbx_register_standalone_app(gbx_app_ai_assistant AiAssistant)
+  gbx_register_standalone_app(gbx_app_book_reader BookReader)
+  gbx_register_standalone_app(gbx_app_emulators Emulators)
+  gbx_register_standalone_app(gbx_app_file_manager FileManager)
+  gbx_register_standalone_app(gbx_app_launcher Launcher)
+  gbx_register_standalone_app(gbx_app_mail_client MailClient)
+  gbx_register_standalone_app(gbx_app_media_player MediaPlayer)
+  gbx_register_standalone_app(gbx_app_mesh_communicator MeshCommunicator
+    $<TARGET_OBJECTS:GbxWorld1MeshRadio>
+    $<TARGET_OBJECTS:GbxWorld1SecurityStorage>)
+  gbx_register_standalone_app(gbx_app_native_games NativeGames)
+  gbx_register_standalone_app(gbx_app_offline_maps OfflineMaps)
+  gbx_register_standalone_app(gbx_app_pocket_pim PocketPim)
+  gbx_register_standalone_app(gbx_app_profiles Profiles)
+  gbx_register_standalone_app(gbx_app_roguelike Roguelike)
+  gbx_register_standalone_app(gbx_app_rss_reader RssReader)
+  gbx_register_standalone_app(gbx_app_security_vault SecurityVault
+    $<TARGET_OBJECTS:GbxWorld1SecurityStorage>)
+  gbx_register_standalone_app(gbx_app_shell Shell)
+  gbx_register_standalone_app(gbx_app_telegram_communicator TelegramCommunicator)
+  gbx_register_standalone_app(gbx_app_terminal Terminal)
+
+  add_custom_target(gbx_esp32s3_apps ALL DEPENDS ${GBX_ESP32S3_APP_BINS})
 
   add_custom_command(
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gbx_boot_meta.bin"
@@ -1306,5 +1424,5 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
   )
   list(APPEND GBX_ESP32S3_BINS "${CMAKE_CURRENT_BINARY_DIR}/gbx_boot_meta.bin")
 
-  add_custom_target(gbx_esp32s3_images ALL DEPENDS ${GBX_ESP32S3_BINS})
+  add_custom_target(gbx_esp32s3_images ALL DEPENDS ${GBX_ESP32S3_BINS} gbx_esp32s3_apps)
 endif()

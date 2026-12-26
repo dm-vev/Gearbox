@@ -34,17 +34,33 @@ SECTIONS
     _gbx_rodata_start = ABSOLUTE(.);
     *(.rodata .rodata.* .gnu.linkonce.r.*)
     *(.srodata .srodata.*)
+    *(.got.loc)
     . = ALIGN(16);
     _gbx_rodata_end = ABSOLUTE(.);
   } > drom0_0_seg
 
+  .hash     : { *(.hash) } > drom0_0_seg
+  .dynsym   : { *(.dynsym) } > drom0_0_seg
+  .dynstr   : { *(.dynstr) } > drom0_0_seg
+  .rela.dyn : { *(.rela.dyn .rela.*) } > drom0_0_seg
+  .rela.plt : { *(.rela.plt) } > drom0_0_seg
+
   .gbx.data : ALIGN(16)
   {
     _gbx_data_start = ABSOLUTE(.);
+    *(.data.rel.ro.local* .gnu.linkonce.d.rel.ro.local.*)
+    *(.data.rel.ro .data.rel.ro.* .gnu.linkonce.d.rel.ro.*)
+    *(.got.plt)
+    *(.got)
     *(.data .data.* .gnu.linkonce.d.*)
     *(.sdata .sdata.* .sdata2 .sdata2.*)
     . = ALIGN(16);
     _gbx_data_end = ABSOLUTE(.);
+  } > world1_ram
+
+  .dynamic : ALIGN(4)
+  {
+    *(.dynamic)
   } > world1_ram
 
   .gbx.bss (NOLOAD) : ALIGN(8)
@@ -55,6 +71,10 @@ SECTIONS
     . = ALIGN(8);
     _gbx_bss_end = ABSOLUTE(.);
   } > world1_ram
+
+  .xt.lit  0 : { *(.xt.lit .xt.lit.* .gnu.linkonce.p.*) }
+  .xt.insn 0 : { *(.xt.insn .gnu.linkonce.x.*) }
+  .xt.prop 0 : { *(.xt.prop .xt.prop.* .gnu.linkonce.prop.*) }
 
   /DISCARD/ :
   {

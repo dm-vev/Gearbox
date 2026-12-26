@@ -83,7 +83,7 @@ GBX_REALIZATION_IRAM_FN int RomSpiFlashOpSafe(RomFlashOp op, std::uint32_t addrO
 } // namespace
 
 Esp32S3FlashBlockDevice::Esp32S3FlashBlockDevice(INorFlashPort* port,
-                                                 FlashCoreParkHooks parkHooks) noexcept
+                                                 const FlashCoreParkHooks& parkHooks) noexcept
     : m_port(port)
     , m_parkHooks(parkHooks)
 {

@@ -106,12 +106,14 @@ struct SecurePinBuffer
 
     bool append_char(char ch) noexcept
     {
-        if (m_length >= kCapacity)
+        const std::size_t idx = m_length;
+        if (idx + 1U >= m_bytes.size())
         {
             return false;
         }
-        m_bytes[m_length++] = ch;
-        m_bytes[m_length] = '\0';
+        m_bytes[idx] = ch;
+        m_bytes[idx + 1U] = '\0';
+        m_length = static_cast<std::uint8_t>(idx + 1U);
         return true;
     }
 
