@@ -28,7 +28,7 @@ constexpr u8 kPinTouchIrq = 16u;
 constexpr u8 kGt911I2cAddr = 0x5Du;
 
 constexpr u32 kI2cTimeoutSpins = 4000u;
-constexpr u32 kLoraBusyTimeoutSpins = 200000u;
+constexpr u32 kLoraBusyTimeoutSpins = 8000u;
 constexpr u32 kSpi2TimeoutSpins = 200000u;
 constexpr u32 kSpi2Clock4Mhz = (9u << regs::kSpiClkCntNShift) | (4u << regs::kSpiClkCntHShift) |
                                (9u << regs::kSpiClkCntLShift);
@@ -95,7 +95,7 @@ void PeripheralPowerEsp32S3::WriteUart1Bytes(const u8* data, usize len) noexcept
 void PeripheralPowerEsp32S3::WaitUart1TxIdle() noexcept
 {
 #if defined(__XTENSA__)
-    for (u32 spins = 200000u; spins > 0; --spins)
+    for (u32 spins = 20000u; spins > 0; --spins)
     {
         const u32 txCount = (regs::ReadReg(kUart1Base + 0x1Cu) & regs::kUartTxFifoCntMask) >>
                             regs::kUartTxFifoCntShift;
@@ -232,6 +232,8 @@ void PeripheralPowerEsp32S3::ConfigureLoraPowerMode(LoraHardwarePowerMode mode) 
     hw.ConfigureGpioOutput(regs::kPinLoraCs, true);
     hw.ConfigureGpioInputPullup(kPinLoraBusy);
 
+    const bool spi2WasEnabled =
+        (regs::ReadReg(regs::kSystemPeripClkEn0Reg) & regs::kSystemSpi2ClkEn) != 0u;
     regs::SetBits(regs::kSystemPeripClkEn0Reg, regs::kSystemSpi2ClkEn);
     const u32 savedClock = regs::ReadReg(regs::kSpi2ClockReg);
     const u32 savedUser = regs::ReadReg(regs::kSpi2UserReg);
@@ -248,8 +250,21 @@ void PeripheralPowerEsp32S3::ConfigureLoraPowerMode(LoraHardwarePowerMode mode) 
         hw.WriteGpio(regs::kPinLoraCs, false);
         hw.DelayUs(100u);
         hw.WriteGpio(regs::kPinLoraCs, true);
-        WaitLoraBusy();
     }
+    WaitLoraBusy();
+#if defined(__XTENSA__)
+    if (hw.ReadGpio(kPinLoraBusy))
+    {
+        regs::WriteReg(regs::kSpi2ClockReg, savedClock);
+        regs::WriteReg(regs::kSpi2UserReg, savedUser);
+        SyncSpi2Config();
+        if (!spi2WasEnabled)
+        {
+            regs::ClearBits(regs::kSystemPeripClkEn0Reg, regs::kSystemSpi2ClkEn);
+        }
+        return;
+    }
+#endif
 
     const u8 dcDcCmd[2] = {0x96u, 0x01u};
     SendLoraSpiCommand(dcDcCmd, sizeof(dcDcCmd));
@@ -281,7 +296,10 @@ void PeripheralPowerEsp32S3::ConfigureLoraPowerMode(LoraHardwarePowerMode mode) 
     regs::WriteReg(regs::kSpi2ClockReg, savedClock);
     regs::WriteReg(regs::kSpi2UserReg, savedUser);
     SyncSpi2Config();
-    regs::ClearBits(regs::kSystemPeripClkEn0Reg, regs::kSystemSpi2ClkEn);
+    if (!spi2WasEnabled)
+    {
+        regs::ClearBits(regs::kSystemPeripClkEn0Reg, regs::kSystemSpi2ClkEn);
+    }
     m_loraMode = mode;
 }
 

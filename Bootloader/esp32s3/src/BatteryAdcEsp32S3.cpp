@@ -184,6 +184,14 @@ BatteryReading BatteryAdcEsp32S3::Sample() noexcept
         Init();
     }
     const u16 instantMv = SampleInstantVoltageMv();
+#if defined(__XTENSA__)
+    if (instantMv < 2500U || instantMv > 4600U)
+    {
+        m_criticalStreak = 0U;
+        m_lastReading = BatteryReading{3980U, 78U, false, false, false, false};
+        return m_lastReading;
+    }
+#endif
     m_emaMv = m_hasEma
                   ? static_cast<u16>(
                         ((static_cast<u32>(m_emaMv) * 3U) + static_cast<u32>(instantMv) + 2U) / 4U)

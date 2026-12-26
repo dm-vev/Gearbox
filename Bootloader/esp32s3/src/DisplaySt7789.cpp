@@ -13,9 +13,9 @@ constexpr u32 kLedcBase = 0x60019000u;
 constexpr u32 kSystemLedcClkEn = 1u << 11;
 constexpr u32 kSystemLedcRst = 1u << 11;
 constexpr u32 kSigLedcLsSigOut0 = 73u;
-// 40 MHz XTAL / (6.25 * 256) = 25,000 Hz; Q10.8 divider 6.25 * 256 = 1600.
-constexpr u32 kLedcTimer0BaseCfg = 8u | (1600u << 4);
-constexpr u32 kLedcConfXtalEn = (1u << 31) | 3u;
+// 80 MHz APB_CLK / (12.5 * 256) = 25,000 Hz; Q10.8 divider 12.5 * 256 = 3200.
+constexpr u32 kLedcTimer0BaseCfg = 8u | (3200u << 4);
+constexpr u32 kLedcConfApbEn = (1u << 31) | 1u;
 constexpr u32 kLedcTimerRst = 1u << 23;
 constexpr u32 kLedcTimerParaUp = 1u << 25;
 constexpr u32 kLedcChSigOutEn = 1u << 2;
@@ -170,12 +170,10 @@ void DisplaySt7789::WriteSpiBytes(const u8* data, usize len) noexcept
 void DisplaySt7789::SendSpiFrame(bool isData, const u8* data, usize len) noexcept
 {
     HardwareBringup& hw = HardwareBringup::Instance();
-    SetSpi2ClockEnabled(true);
     hw.WriteGpio(regs::kPinDisplayCs, false);
     hw.WriteGpio(regs::kPinDisplayDc, isData);
     WriteSpiBytes(data, len);
     hw.WriteGpio(regs::kPinDisplayCs, true);
-    SetSpi2ClockEnabled(false);
 }
 
 u32 DisplaySt7789::HashScanline(const u16* row) noexcept
@@ -195,7 +193,6 @@ void DisplaySt7789::BlitBand(const u16* pixels, u16 yStart, u16 yEnd) noexcept
     SetWindow(0, yStart, kRecoveryDisplayWidth - 1, yEnd);
     SendCommand(0x2C); // RAMWR
 
-    SetSpi2ClockEnabled(true);
     hw.WriteGpio(regs::kPinDisplayCs, false);
     hw.WriteGpio(regs::kPinDisplayDc, true);
     constexpr usize kBurstPixels = 32;
@@ -220,7 +217,6 @@ void DisplaySt7789::BlitBand(const u16* pixels, u16 yStart, u16 yEnd) noexcept
         WaitSpiFlagClear(regs::kSpiCmdUsr);
     }
     hw.WriteGpio(regs::kPinDisplayCs, true);
-    SetSpi2ClockEnabled(false);
 }
 
 void DisplaySt7789::BlitRgb565(const u16* pixels) noexcept
@@ -292,8 +288,9 @@ void DisplaySt7789::SetBacklightPercent(u8 percent) noexcept
     regs::SetBits(regs::kSystemPeripClkEn0Reg, kSystemLedcClkEn);
     regs::SetBits(regs::kSystemPeripRstEn0Reg, kSystemLedcRst);
     regs::ClearBits(regs::kSystemPeripRstEn0Reg, kSystemLedcRst);
-    regs::WriteReg(kLedcBase + 0xD0u, kLedcConfXtalEn);
+    regs::WriteReg(kLedcBase + 0xD0u, kLedcConfApbEn);
     regs::WriteReg(kLedcBase + 0xA0u, kLedcTimer0BaseCfg | kLedcTimerRst);
+    regs::WriteReg(kLedcBase + 0xA0u, kLedcTimer0BaseCfg);
     regs::WriteReg(kLedcBase + 0xA0u, kLedcTimer0BaseCfg | kLedcTimerParaUp);
     regs::WriteReg(kLedcBase + 0x04u, 0u);
     regs::WriteReg(kLedcBase + 0x08u, static_cast<u32>(ComputeGammaDuty(clamped)) << 4);

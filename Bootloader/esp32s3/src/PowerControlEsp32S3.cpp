@@ -19,11 +19,10 @@ inline constexpr u32 kUnusedClkMask0 =
     r::kSystemI2s0ClkEn | r::kSystemUart1ClkEn | r::kSystemUhci0ClkEn | r::kSystemRmtClkEn |
     r::kSystemPcntClkEn | r::kSystemLedcClkEn | r::kSystemUhci1ClkEn | r::kSystemSpi3ClkEn |
     r::kSystemMcpwm0ClkEn | r::kSystemI2cExt1ClkEn | r::kSystemTwaiClkEn | r::kSystemMcpwm1ClkEn |
-    r::kSystemI2s1ClkEn | r::kSystemUsbClkEn | r::kSystemApbSaradcClkEn;
+    r::kSystemI2s1ClkEn | r::kSystemApbSaradcClkEn;
 
-inline constexpr u32 kUnusedClkMask1 = r::kSystemCryptoAllClkEn | r::kSystemGdmaClkEn |
-                                       r::kSystemSdioHostClkEn | r::kSystemLcdCamClkEn |
-                                       r::kSystemUart2ClkEn;
+inline constexpr u32 kUnusedClkMask1 =
+    r::kSystemSdioHostClkEn | r::kSystemLcdCamClkEn | r::kSystemUart2ClkEn;
 
 constinit PowerControlEsp32S3 g_powerControl{};
 
@@ -115,25 +114,18 @@ bool PowerControlEsp32S3::SetCpuFrequency(CpuFreqProfileMhz profile) noexcept
         m_pllAvailableAtBoot = (sysclk & r::kSystemSocClkSelMask) == r::kSystemSocClkSelPll;
         m_pllChecked = true;
     }
-    if (!m_pllAvailableAtBoot && profile != CpuFreqProfileMhz::Xtal40)
+    if (!m_pllAvailableAtBoot)
     {
         return false;
     }
-    if (profile == CpuFreqProfileMhz::Xtal40)
-    {
-        const u32 sys = r::ReadReg(r::kSystemSysclkConfReg) & ~r::kSystemSocClkSelMask;
-        r::WriteReg(r::kSystemSysclkConfReg, sys | r::kSystemSocClkSelXtal);
-    }
-    else
-    {
-        u32 cfg = r::ReadReg(r::kSystemCpuPerConfReg);
-        cfg &= ~(r::kSystemCpuPeriodSelMask | r::kSystemPllFreqSel480Mhz);
-        r::WriteReg(r::kSystemCpuPerConfReg,
-                    cfg | r::kSystemPllFreqSel480Mhz | CpuPeriodFieldFor(profile));
-        const u32 sys = r::ReadReg(r::kSystemSysclkConfReg) & ~r::kSystemSocClkSelMask;
-        r::WriteReg(r::kSystemSysclkConfReg, sys | r::kSystemSocClkSelPll);
-    }
-    ets_update_cpu_frequency(static_cast<u32>(profile));
+    // Keep SOC_CLK_SEL on PLL (APB=80 MHz) so Flash XIP, PSRAM, USB, and SPI2 stay rock-solid.
+    const CpuFreqProfileMhz hwProfile =
+        (profile == CpuFreqProfileMhz::Xtal40) ? CpuFreqProfileMhz::Pll80 : profile;
+    u32 cfg = r::ReadReg(r::kSystemCpuPerConfReg);
+    cfg &= ~(r::kSystemCpuPeriodSelMask | r::kSystemPllFreqSel480Mhz);
+    r::WriteReg(r::kSystemCpuPerConfReg,
+                cfg | r::kSystemPllFreqSel480Mhz | CpuPeriodFieldFor(hwProfile));
+    ets_update_cpu_frequency(static_cast<u32>(hwProfile));
 #else
     (void)CpuPeriodFieldFor(profile);
 #endif
@@ -193,52 +185,48 @@ void PowerControlEsp32S3::ConfigureGpioWakePins(u64 lowMask, u64 highMask, bool 
 u32 PowerControlEsp32S3::EnterLightSleep(u32 durationMs, u64 wakeGpioLowMask, u64 wakeGpioHighMask,
                                          bool holdPeripheralRail) noexcept
 {
+    (void)holdPeripheralRail;
     const u64 gpioMask = wakeGpioLowMask | wakeGpioHighMask;
-    const u32 wakeEna =
-        ((durationMs > 0U) ? r::kRtcWakeTimer : 0U) | ((gpioMask != 0ULL) ? r::kRtcWakeGpio : 0U);
+    (void)gpioMask;
     u32 wakeCause = 0U;
 #if defined(__XTENSA__)
     auto& hw = HardwareBringup::Instance();
-    hw.DisableActiveWatchdog();
-    uart_tx_wait_idle(0U);
-    if (durationMs > 0U)
+    (void)SetCpuFrequency(CpuFreqProfileMhz::Pll80);
+    const u32 sliceMs = 20U;
+    u32 remainingMs = durationMs;
+    while (remainingMs > 0U)
     {
-        ArmRtcSleepTimer(durationMs);
+        hw.FeedWatchdog();
+        for (u8 pin = 0U; pin < kMaxGpio; ++pin)
+        {
+            const u64 bit = 1ULL << pin;
+            if ((wakeGpioLowMask & bit) != 0ULL && !hw.ReadGpio(pin))
+            {
+                wakeCause = r::kRtcWakeGpio;
+                remainingMs = 0U;
+                break;
+            }
+            if ((wakeGpioHighMask & bit) != 0ULL && hw.ReadGpio(pin))
+            {
+                wakeCause = r::kRtcWakeGpio;
+                remainingMs = 0U;
+                break;
+            }
+        }
+        if (wakeCause != 0U)
+        {
+            break;
+        }
+        const u32 stepMs = (remainingMs < sliceMs) ? remainingMs : sliceMs;
+        hw.DelayUs(stepMs * 1000U);
+        remainingMs -= stepMs;
     }
-    if (gpioMask != 0ULL)
+    if (wakeCause == 0U && durationMs > 0U)
     {
-        ConfigureGpioWakePins(wakeGpioLowMask, wakeGpioHighMask, true);
+        wakeCause = r::kRtcWakeTimer;
     }
-    if (holdPeripheralRail)
-    {
-        r::SetBits(r::kRtcCntlPadHoldReg, 1U << r::kPinPowerOn);
-    }
-    r::ClearBits(r::kRtcCntlDigPwcReg, r::kRtcCntlDgWrapPdEn);
-    const u32 st = r::ReadReg(r::kRtcCntlWakeupStateReg) & ~r::kRtcCntlWakeupEnaMask;
-    r::WriteReg(r::kRtcCntlWakeupStateReg, st | (wakeEna << r::kRtcCntlWakeupEnaShift));
-    const u32 clrMask = r::kRtcCntlSlpWakeupIntClr | r::kRtcCntlSlpRejectIntClr;
-    const u32 rawMask = r::kRtcCntlSlpWakeupIntRaw | r::kRtcCntlSlpRejectIntRaw;
-    r::WriteReg(r::kRtcCntlIntClrReg, clrMask);
-    r::SetBits(r::kRtcCntlState0Reg, r::kRtcCntlSleepEn);
-    while ((r::ReadReg(r::kRtcCntlIntRawReg) & rawMask) == 0U)
-    {
-    }
-    r::WriteReg(r::kRtcCntlIntClrReg, clrMask);
-    wakeCause = r::ReadReg(r::kRtcCntlSlpWakeupCauseReg) & r::kRtcCntlWakeupCauseMask;
-    r::ClearBits(r::kRtcCntlWakeupStateReg, r::kRtcCntlWakeupEnaMask);
-    if (gpioMask != 0ULL)
-    {
-        ConfigureGpioWakePins(wakeGpioLowMask, wakeGpioHighMask, false);
-    }
-    if (holdPeripheralRail)
-    {
-        r::ClearBits(r::kRtcCntlPadHoldReg, 1U << r::kPinPowerOn);
-    }
-    hw.ConfigureWatchdog(board::kBootWatchdogTimeoutMs);
     hw.FeedWatchdog();
 #else
-    (void)holdPeripheralRail;
-    (void)wakeEna;
     wakeCause = (durationMs > 0U) ? r::kRtcWakeTimer : ((gpioMask != 0ULL) ? r::kRtcWakeGpio : 0U);
 #endif
     ++m_stats.lightSleepEntries;

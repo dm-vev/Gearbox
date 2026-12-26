@@ -74,14 +74,22 @@ public:
         m_hw.LogLine("=== Gearbox6 OS (T-Deck Plus) Booted ===");
         m_flash.Init();
         m_display.Init();
+        m_hw.LogLine("[OS] Display init");
         m_input.Init(true);
-        m_periph.SetGpsBackupMode(true);
-        m_periph.ConfigureLoraPowerMode(esp::LoraHardwarePowerMode::RxDutyCycle);
         ConfirmActiveOtaSlot();
 
         auto* shell = new (g_shellStorage.data()) DesktopShell();
         shell->SetSystemActionCallback(OnSystemAction, this);
+        shell->Render(std::span<std::uint16_t>{g_framebuffer.data(), g_framebuffer.size()});
+        m_display.BlitRgb565(g_framebuffer.data());
+        m_hw.LogLine("[OS] First frame ok");
+
+        m_periph.SetGpsBackupMode(true);
+        m_periph.ConfigureLoraPowerMode(esp::LoraHardwarePowerMode::RxDutyCycle);
+        m_hw.LogLine("[OS] Periph low-power ok");
+
         m_lastInputMs = static_cast<std::uint64_t>(m_hw.MonotonicMs());
+        m_hw.LogLine("[OS] Entering main loop");
         RunMainLoop(*shell);
     }
 
@@ -108,7 +116,7 @@ private:
                 nowMs, m_lastInputMs, detail::MapProfile(shell.ActiveProfile()),
                 shell.IsAnimating(), shell.NeedsContinuousTick(), shell.NeedsGpsFix(), br.charging,
                 br.voltageMv, br.percent, br.criticalShutdown});
-            if (target.criticalShutdown)
+            if (br.valid && target.criticalShutdown)
             {
                 m_hw.PowerOff();
                 for (;;)
