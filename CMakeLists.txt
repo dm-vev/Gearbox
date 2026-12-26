@@ -1115,6 +1115,12 @@ if(GEARBOX_TARGET STREQUAL "host")
   add_test(NAME TestStage3Comms COMMAND TestStage3Comms)
 
   add_test(NAME SimulatorHeadlessSmoke COMMAND gbx_sim --headless --smoke-test)
+
+  add_executable(TestStage4AppsLiveWiring
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestStage4AppsLiveWiring.cpp"
+  )
+  target_link_libraries(TestStage4AppsLiveWiring PRIVATE GbxApplications GbxFoundation)
+  add_test(NAME TestStage4AppsLiveWiring COMMAND TestStage4AppsLiveWiring)
 elseif(GEARBOX_TARGET STREQUAL "esp32s3")
   enable_language(ASM)
   target_sources(GbxKernelArchitecture PRIVATE
