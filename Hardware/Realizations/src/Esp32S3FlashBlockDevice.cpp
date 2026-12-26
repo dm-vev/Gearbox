@@ -43,66 +43,49 @@ extern "C"
     void Cache_Invalidate_DCache_All(void);
 }
 
-inline std::uint32_t DisableIrqsIram() noexcept
+enum class RomFlashOp : std::uint8_t
+{
+    Read = 0U,
+    Write = 1U,
+    Erase = 2U,
+};
+
+GBX_REALIZATION_IRAM_FN int RomSpiFlashOpSafe(RomFlashOp op, std::uint32_t addrOrSector, void* buf,
+                                              std::int32_t len) noexcept
 {
     std::uint32_t prevPs = 0U;
     __asm__ volatile("rsil %0, 15" : "=a"(prevPs) : : "memory");
-    return prevPs;
-}
-
-inline void RestoreIrqsIram(std::uint32_t prevPs) noexcept
-{
+    Cache_WriteBack_All();
+    const std::uint32_t icacheAuto = rom_Cache_Suspend_ICache();
+    const std::uint32_t dcacheAuto = rom_Cache_Suspend_DCache();
+    int rc = 0;
+    if (op == RomFlashOp::Erase)
+    {
+        rc = esp_rom_spiflash_erase_sector(addrOrSector);
+        Cache_Invalidate_DCache_All();
+    }
+    else if (op == RomFlashOp::Write)
+    {
+        rc = esp_rom_spiflash_write(addrOrSector, static_cast<const std::uint32_t*>(buf), len);
+        Cache_Invalidate_DCache_All();
+    }
+    else
+    {
+        rc = esp_rom_spiflash_read(addrOrSector, static_cast<std::uint32_t*>(buf), len);
+    }
+    Cache_Resume_DCache(dcacheAuto);
+    Cache_Resume_ICache(icacheAuto);
     __asm__ volatile("wsr.ps %0; rsync" : : "a"(prevPs) : "memory");
-}
-
-GBX_REALIZATION_IRAM_FN int RomSpiFlashEraseSafe(std::uint32_t sectorNum) noexcept
-{
-    const std::uint32_t prevPs = DisableIrqsIram();
-    Cache_WriteBack_All();
-    const std::uint32_t icacheAuto = rom_Cache_Suspend_ICache();
-    const std::uint32_t dcacheAuto = rom_Cache_Suspend_DCache();
-    const int rc = esp_rom_spiflash_erase_sector(sectorNum);
-    Cache_Invalidate_DCache_All();
-    Cache_Resume_DCache(dcacheAuto);
-    Cache_Resume_ICache(icacheAuto);
-    RestoreIrqsIram(prevPs);
-    return rc;
-}
-
-GBX_REALIZATION_IRAM_FN int RomSpiFlashReadSafe(std::uint32_t srcAddr, std::uint32_t* dst,
-                                                std::int32_t len) noexcept
-{
-    const std::uint32_t prevPs = DisableIrqsIram();
-    Cache_WriteBack_All();
-    const std::uint32_t icacheAuto = rom_Cache_Suspend_ICache();
-    const std::uint32_t dcacheAuto = rom_Cache_Suspend_DCache();
-    const int rc = esp_rom_spiflash_read(srcAddr, dst, len);
-    Cache_Resume_DCache(dcacheAuto);
-    Cache_Resume_ICache(icacheAuto);
-    RestoreIrqsIram(prevPs);
-    return rc;
-}
-
-GBX_REALIZATION_IRAM_FN int RomSpiFlashWriteSafe(std::uint32_t dstAddr, const std::uint32_t* src,
-                                                 std::int32_t len) noexcept
-{
-    const std::uint32_t prevPs = DisableIrqsIram();
-    Cache_WriteBack_All();
-    const std::uint32_t icacheAuto = rom_Cache_Suspend_ICache();
-    const std::uint32_t dcacheAuto = rom_Cache_Suspend_DCache();
-    const int rc = esp_rom_spiflash_write(dstAddr, src, len);
-    Cache_Invalidate_DCache_All();
-    Cache_Resume_DCache(dcacheAuto);
-    Cache_Resume_ICache(icacheAuto);
-    RestoreIrqsIram(prevPs);
     return rc;
 }
 #endif
 
 } // namespace
 
-Esp32S3FlashBlockDevice::Esp32S3FlashBlockDevice(INorFlashPort* port) noexcept
+Esp32S3FlashBlockDevice::Esp32S3FlashBlockDevice(INorFlashPort* port,
+                                                 FlashCoreParkHooks parkHooks) noexcept
     : m_port(port)
+    , m_parkHooks(parkHooks)
 {
 }
 
@@ -243,6 +226,11 @@ Status Esp32S3FlashBlockDevice::erase_blocks(std::uint64_t firstBlock,
     for (std::size_t i = 0U; i < blockCount; ++i)
     {
         const std::uint32_t sec = static_cast<std::uint32_t>(firstBlock + i);
+        const ScopedFlashPeerCorePark parkGuard{m_parkHooks};
+        if (!parkGuard.ParkStatus().is_ok())
+        {
+            return parkGuard.ParkStatus();
+        }
         if (m_port != nullptr)
         {
             if (const Status st = m_port->EraseSector(sec); !st.is_ok())
@@ -253,7 +241,9 @@ Status Esp32S3FlashBlockDevice::erase_blocks(std::uint64_t firstBlock,
         else
         {
 #if defined(GEARBOX_TARGET_ESP32S3)
-            if (RomSpiFlashEraseSafe((kDefaultPartitionOffset / kDefaultSectorBytes) + sec) != 0)
+            if (RomSpiFlashOpSafe(RomFlashOp::Erase,
+                                  (kDefaultPartitionOffset / kDefaultSectorBytes) + sec, nullptr,
+                                  0) != 0)
             {
                 return StatusCode::InputOutputError;
             }
@@ -275,6 +265,11 @@ Status Esp32S3FlashBlockDevice::flush() noexcept
 Status Esp32S3FlashBlockDevice::ReadRaw(std::uint32_t offsetBytes,
                                         std::span<std::uint8_t> dst) noexcept
 {
+    const ScopedFlashPeerCorePark parkGuard{m_parkHooks};
+    if (!parkGuard.ParkStatus().is_ok())
+    {
+        return parkGuard.ParkStatus();
+    }
     if (m_port != nullptr)
     {
         return m_port->ReadBytes(offsetBytes, dst);
@@ -285,9 +280,8 @@ Status Esp32S3FlashBlockDevice::ReadRaw(std::uint32_t offsetBytes,
     {
         return StatusCode::InvalidArgument;
     }
-    return (RomSpiFlashReadSafe(kDefaultPartitionOffset + offsetBytes,
-                                reinterpret_cast<std::uint32_t*>(dst.data()),
-                                static_cast<std::int32_t>(dst.size())) == 0)
+    return (RomSpiFlashOpSafe(RomFlashOp::Read, kDefaultPartitionOffset + offsetBytes, dst.data(),
+                              static_cast<std::int32_t>(dst.size())) == 0)
                ? Status::ok()
                : Status{StatusCode::InputOutputError};
 #else
@@ -300,6 +294,11 @@ Status Esp32S3FlashBlockDevice::ReadRaw(std::uint32_t offsetBytes,
 Status Esp32S3FlashBlockDevice::ProgramRaw(std::uint32_t offsetBytes,
                                            std::span<const std::uint8_t> src) noexcept
 {
+    const ScopedFlashPeerCorePark parkGuard{m_parkHooks};
+    if (!parkGuard.ParkStatus().is_ok())
+    {
+        return parkGuard.ParkStatus();
+    }
     if (m_port != nullptr)
     {
         return m_port->ProgramBytes(offsetBytes, src);
@@ -310,9 +309,9 @@ Status Esp32S3FlashBlockDevice::ProgramRaw(std::uint32_t offsetBytes,
     {
         return StatusCode::InvalidArgument;
     }
-    return (RomSpiFlashWriteSafe(kDefaultPartitionOffset + offsetBytes,
-                                 reinterpret_cast<const std::uint32_t*>(src.data()),
-                                 static_cast<std::int32_t>(src.size())) == 0)
+    return (RomSpiFlashOpSafe(RomFlashOp::Write, kDefaultPartitionOffset + offsetBytes,
+                              const_cast<std::uint8_t*>(src.data()),
+                              static_cast<std::int32_t>(src.size())) == 0)
                ? Status::ok()
                : Status{StatusCode::InputOutputError};
 #else

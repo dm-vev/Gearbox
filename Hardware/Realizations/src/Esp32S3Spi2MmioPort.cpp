@@ -286,6 +286,11 @@ Status Esp32S3Spi2MmioPort::TransferBytes(std::span<const std::uint8_t> txBytes,
             MmioWrite(kSpi2W0Reg + static_cast<std::uint32_t>(w * 4U), words[w]);
         }
         MmioWrite(kSpi2MsDlenReg, static_cast<std::uint32_t>((chunk * 8U) - 1U));
+        MmioWrite(kSpi2CmdReg, kSpiCmdUpdate);
+        if (!PollSpiFlagClear(kSpiCmdUpdate, m_pollLimit))
+        {
+            return StatusCode::TimedOut;
+        }
         MmioWrite(kSpi2CmdReg, kSpiCmdUsr);
         if (!PollSpiFlagClear(kSpiCmdUsr, m_pollLimit))
         {

@@ -208,6 +208,10 @@ Status LittleFsVolume::Rename(std::string_view oldRelativePath,
     const std::size_t dstIdx = FindEntryIndex(next, newView);
     if (dstIdx < kMaxEntries)
     {
+        if (next.entries[dstIdx].nodeType == GBX_NODE_DIRECTORY)
+        {
+            return StatusCode::IsDirectory;
+        }
         next.entries[dstIdx] = FileRecord{};
     }
     next.entries[srcIdx].path = newBuf;

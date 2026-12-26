@@ -19,6 +19,7 @@
 
 #include "gbx/Environment/SettingsBrokerService/WallClockManager.hpp"
 #include "gbx/Environment/StorageMountService/StoragePersistenceCoordinator.hpp"
+#include "gbx/Hardware/Realizations/Esp32S3FlashBlockDevice.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3RtcClock.hpp"
 #include "gbx/Kernel/VirtualFileSystem/VfsRouter.hpp"
 
@@ -184,5 +185,49 @@ private:
     kernel::virtual_file_system::VfsRouter& m_router;
     kernel::messaging::CallerIdentity m_caller;
 };
+
+struct MockFlashCorePark
+{
+    std::uint32_t parkCalls{0U};
+    std::uint32_t resumeCalls{0U};
+    bool rejectPark{false};
+
+    [[nodiscard]] static foundation::Status Park(void* ctx) noexcept
+    {
+        auto* self = static_cast<MockFlashCorePark*>(ctx);
+        ++self->parkCalls;
+        return self->rejectPark ? foundation::Status{foundation::StatusCode::TimedOut}
+                                : foundation::Status::ok();
+    }
+
+    static void Resume(void* ctx) noexcept { ++static_cast<MockFlashCorePark*>(ctx)->resumeCalls; }
+
+    [[nodiscard]] hardware::realizations::FlashCoreParkHooks Hooks() noexcept
+    {
+        return hardware::realizations::FlashCoreParkHooks{Park, Resume, this};
+    }
+};
+
+inline void AddVfsRule(GbxCapabilityProfile& profile, std::string_view prefix) noexcept
+{
+    GbxCapabilityRule& rule = profile.rules[profile.rule_count++];
+    rule.kind = GBX_SCOPE_VFS_PATH_PREFIX;
+    rule.access_flags = GBX_CAP_SCOPE_ACCESS_READ | GBX_CAP_SCOPE_ACCESS_WRITE;
+    rule.pattern_length = static_cast<std::uint16_t>(prefix.size());
+    std::memcpy(rule.pattern, prefix.data(), prefix.size());
+    rule.pattern[prefix.size()] = '\0';
+}
+
+[[nodiscard]] inline kernel::messaging::CallerIdentity MakeSystemVfsCaller() noexcept
+{
+    kernel::messaging::CallerIdentity id{};
+    id.processId = 1U;
+    id.securityDomainId = GBX_SECURITY_DOMAIN_SYSTEM;
+    id.capabilities.struct_size = sizeof(GbxCapabilityProfile);
+    id.capabilities.mask = GBX_CAP_VFS_READ | GBX_CAP_VFS_WRITE;
+    AddVfsRule(id.capabilities, "/flash");
+    AddVfsRule(id.capabilities, "/sd");
+    return id;
+}
 
 } // namespace gbx::stage1_test

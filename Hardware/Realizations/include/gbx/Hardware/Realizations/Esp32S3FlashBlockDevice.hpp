@@ -87,6 +87,51 @@ private:
     std::uint64_t m_eraseOps{0ULL};
 };
 
+// Optional dual-core peer parking callbacks invoked around SPI1 NOR flash
+// reads, writes, and erases so Core 1 stays parked in IRAM while caches suspend.
+struct FlashCoreParkHooks
+{
+    using ParkFn = foundation::Status (*)(void* context) noexcept;
+    using ResumeFn = void (*)(void* context) noexcept;
+
+    ParkFn parkPeerCore{nullptr};
+    ResumeFn resumePeerCore{nullptr};
+    void* context{nullptr};
+};
+
+// RAII scope invoking `FlashCoreParkHooks` around an individual NOR flash op.
+class ScopedFlashPeerCorePark
+{
+public:
+    explicit ScopedFlashPeerCorePark(const FlashCoreParkHooks& hooks) noexcept
+        : m_hooks(hooks)
+    {
+        if (m_hooks.parkPeerCore != nullptr)
+        {
+            m_status = m_hooks.parkPeerCore(m_hooks.context);
+            m_parked = m_status.is_ok();
+        }
+    }
+
+    ~ScopedFlashPeerCorePark() noexcept
+    {
+        if (m_parked && m_hooks.resumePeerCore != nullptr)
+        {
+            m_hooks.resumePeerCore(m_hooks.context);
+        }
+    }
+
+    ScopedFlashPeerCorePark(const ScopedFlashPeerCorePark&) = delete;
+    ScopedFlashPeerCorePark& operator=(const ScopedFlashPeerCorePark&) = delete;
+
+    [[nodiscard]] foundation::Status ParkStatus() const noexcept { return m_status; }
+
+private:
+    FlashCoreParkHooks m_hooks{};
+    foundation::Status m_status{foundation::Status::ok()};
+    bool m_parked{false};
+};
+
 // Layer 1 Internal SPI NOR Flash block storage device (default: LittleFS partition 0x520000, 2
 // MiB).
 class Esp32S3FlashBlockDevice final : public abstract::IBlockStorageDevice
@@ -96,7 +141,11 @@ public:
     static constexpr std::uint32_t kDefaultPartitionBytes = 2U * 1024U * 1024U;
     static constexpr std::uint32_t kDefaultSectorBytes = 4096U;
 
-    explicit Esp32S3FlashBlockDevice(INorFlashPort* port = nullptr) noexcept;
+    explicit Esp32S3FlashBlockDevice(INorFlashPort* port = nullptr,
+                                     FlashCoreParkHooks parkHooks = {}) noexcept;
+
+    void SetCoreParkHooks(FlashCoreParkHooks hooks) noexcept { m_parkHooks = hooks; }
+    [[nodiscard]] FlashCoreParkHooks CoreParkHooks() const noexcept { return m_parkHooks; }
 
     [[nodiscard]] std::string_view component_name() const noexcept override
     {
@@ -143,6 +192,7 @@ public:
 
 private:
     INorFlashPort* m_port{nullptr};
+    FlashCoreParkHooks m_parkHooks{};
     abstract::BlockStorageGeometry m_geometry{kDefaultSectorBytes, 0ULL, false, false, 1U, 1U};
     abstract::BlockStorageStatistics m_stats{};
     abstract::HardwarePowerState m_powerState{abstract::HardwarePowerState::PoweredOff};

@@ -69,26 +69,21 @@ Esp32S3Spi2BusArbiter::RegisterClient(const Spi2ClientConfig& config) noexcept
 
 Expected<Spi2DefaultDeviceSlots> Esp32S3Spi2BusArbiter::RegisterDefaultDevices() noexcept
 {
-    const auto disp = RegisterClient(Spi2ClientConfig{
-        "display", Esp32S3Spi2Pins::kDisplayCsGpio, Esp32S3Spi2Pins::kDisplayDefaultHz, 0U,
-        abstract::SpiBusClientPriority::NormalDisplay, true, true, false});
-    const auto sd =
-        disp.has_value()
-            ? RegisterClient(Spi2ClientConfig{
-                  "microsd", Esp32S3Spi2Pins::kMicroSdCsGpio, Esp32S3Spi2Pins::kSdTransferHz, 0U,
-                  abstract::SpiBusClientPriority::BackgroundStorage, true, false, true})
-            : Expected<std::uint8_t>{foundation::unexpected(disp.error())};
-    const auto radio =
-        sd.has_value()
-            ? RegisterClient(Spi2ClientConfig{
-                  "lora", Esp32S3Spi2Pins::kRadioCsGpio, Esp32S3Spi2Pins::kRadioDefaultHz, 0U,
-                  abstract::SpiBusClientPriority::RealtimeRadioIrq, true, false, false})
-            : Expected<std::uint8_t>{foundation::unexpected(sd.error())};
-    if (!radio.has_value())
-    {
-        return foundation::unexpected(radio.error());
-    }
-    return Spi2DefaultDeviceSlots{disp.value(), sd.value(), radio.value()};
+    using Prio = abstract::SpiBusClientPriority;
+    const auto d = RegisterClient({"display", Esp32S3Spi2Pins::kDisplayCsGpio,
+                                   Esp32S3Spi2Pins::kDisplayDefaultHz, 0U, Prio::NormalDisplay,
+                                   true, true, false});
+    const auto s = d.has_value() ? RegisterClient({"microsd", Esp32S3Spi2Pins::kMicroSdCsGpio,
+                                                   Esp32S3Spi2Pins::kSdTransferHz, 0U,
+                                                   Prio::BackgroundStorage, true, false, true})
+                                 : d;
+    const auto r = s.has_value() ? RegisterClient({"lora", Esp32S3Spi2Pins::kRadioCsGpio,
+                                                   Esp32S3Spi2Pins::kRadioDefaultHz, 0U,
+                                                   Prio::RealtimeRadioIrq, true, false, false})
+                                 : s;
+    return r.has_value() ? Expected<Spi2DefaultDeviceSlots>{Spi2DefaultDeviceSlots{
+                               d.value(), s.value(), r.value()}}
+                         : Expected<Spi2DefaultDeviceSlots>{foundation::unexpected(r.error())};
 }
 
 Status Esp32S3Spi2BusArbiter::SetClientClockHz(std::uint8_t clientSlot,
@@ -127,8 +122,12 @@ Expected<std::uint32_t> Esp32S3Spi2BusArbiter::EnqueueRequest(std::uint8_t clien
             Status{!m_busInitialized ? StatusCode::InvalidState : StatusCode::InvalidArgument});
     }
     const auto enq = m_queue.Enqueue(clientSlot, false);
-    return enq.has_value() ? Expected<std::uint32_t>{enq.value().ticketId}
-                           : Expected<std::uint32_t>{foundation::unexpected(enq.error())};
+    if (enq.has_value())
+    {
+        TrackPendingLocked(enq.value());
+        return enq.value().ticketId;
+    }
+    return foundation::unexpected(enq.error());
 }
 
 Expected<Spi2BusLease> Esp32S3Spi2BusArbiter::GrantNextLease() noexcept
@@ -139,14 +138,23 @@ Expected<Spi2BusLease> Esp32S3Spi2BusArbiter::GrantNextLease() noexcept
         return foundation::unexpected(Status{StatusCode::InvalidState});
     }
     const auto grant = m_queue.GrantNext();
-    return grant.has_value() ? ActivateTicketLocked(grant.value())
-                             : Expected<Spi2BusLease>{foundation::unexpected(grant.error())};
+    if (!grant.has_value())
+    {
+        return foundation::unexpected(grant.error());
+    }
+    UntrackPendingLocked(grant.value().ticketId, true, grant.value().enqueueSequence);
+    return ActivateTicketLocked(grant.value());
 }
 
 Status Esp32S3Spi2BusArbiter::CancelRequest(std::uint32_t ticketId) noexcept
 {
     ScopedInterruptLock guard(m_lock);
-    return m_queue.CancelTicket(ticketId);
+    const Status st = m_queue.CancelTicket(ticketId);
+    if (st.is_ok())
+    {
+        UntrackPendingLocked(ticketId, false);
+    }
+    return st;
 }
 
 Expected<Spi2BusLease> Esp32S3Spi2BusArbiter::AcquireBus(std::uint8_t clientSlot,
@@ -163,22 +171,20 @@ Expected<Spi2BusLease> Esp32S3Spi2BusArbiter::AcquireBus(std::uint8_t clientSlot
     {
         {
             ScopedInterruptLock guard(m_lock);
-            if (!m_queue.HasActiveClient())
+            if (!m_queue.HasActiveClient() && IsNextGrantTicketLocked(myTicketId))
             {
                 if (const auto grant = m_queue.GrantNext(); grant.has_value())
                 {
-                    if (grant.value().ticketId == myTicketId)
-                    {
-                        return ActivateTicketLocked(grant.value());
-                    }
-                    (void)m_queue.ReleaseActive(grant.value().ticketId);
-                    (void)m_queue.Enqueue(grant.value().clientSlot, false);
+                    UntrackPendingLocked(grant.value().ticketId, true,
+                                         grant.value().enqueueSequence);
+                    return ActivateTicketLocked(grant.value());
                 }
             }
             const std::uint64_t nowUs = m_port.CurrentTimeUs();
             if (timeoutUs == 0U || (nowUs >= startUs && (nowUs - startUs) >= timeoutUs))
             {
                 (void)m_queue.CancelTicket(myTicketId);
+                UntrackPendingLocked(myTicketId, false);
                 return foundation::unexpected(Status{StatusCode::TimedOut});
             }
         }
@@ -259,24 +265,6 @@ Status Esp32S3Spi2BusArbiter::PulseUnselectedDummyBytes(std::uint32_t ticketId,
     return st.is_ok() ? m_port.SetChipSelectAsserted(rec.config.chipSelectGpio, true,
                                                      rec.config.csActiveLow)
                       : st;
-}
-
-bool Esp32S3Spi2BusArbiter::ShouldYield() const noexcept
-{
-    ScopedInterruptLock guard(m_lock);
-    return m_queue.ShouldActiveYield();
-}
-
-Status Esp32S3Spi2BusArbiter::DeassertAllChipSelects() noexcept
-{
-    ScopedInterruptLock guard(m_lock);
-    return DeassertAllChipSelectsLocked();
-}
-
-controllers::SpiArbiterSnapshot Esp32S3Spi2BusArbiter::Snapshot() const noexcept
-{
-    ScopedInterruptLock guard(m_lock);
-    return m_queue.Snapshot();
 }
 
 Expected<Spi2BusLease>

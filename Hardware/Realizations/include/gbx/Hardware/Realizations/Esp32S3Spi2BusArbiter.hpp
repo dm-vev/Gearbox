@@ -225,9 +225,21 @@ public:
                                                                std::size_t byteCount,
                                                                std::uint32_t clockHz) noexcept;
 
-    [[nodiscard]] bool ShouldYield() const noexcept;
-    [[nodiscard]] foundation::Status DeassertAllChipSelects() noexcept;
-    [[nodiscard]] controllers::SpiArbiterSnapshot Snapshot() const noexcept;
+    [[nodiscard]] bool ShouldYield() const noexcept
+    {
+        const foundation::ScopedInterruptLock guard(m_lock);
+        return m_queue.ShouldActiveYield();
+    }
+    [[nodiscard]] foundation::Status DeassertAllChipSelects() noexcept
+    {
+        const foundation::ScopedInterruptLock guard(m_lock);
+        return DeassertAllChipSelectsLocked();
+    }
+    [[nodiscard]] controllers::SpiArbiterSnapshot Snapshot() const noexcept
+    {
+        const foundation::ScopedInterruptLock guard(m_lock);
+        return m_queue.Snapshot();
+    }
     [[nodiscard]] std::uint32_t ActiveBusClockHz() const noexcept { return m_activeClockHz; }
     [[nodiscard]] std::uint8_t ActiveBusSpiMode() const noexcept { return m_activeSpiMode; }
     [[nodiscard]] std::uint64_t TotalClockSwitches() const noexcept { return m_clockSwitchCount; }
@@ -240,6 +252,77 @@ private:
         bool registered{false};
     };
 
+    struct PendingMirror
+    {
+        controllers::SpiTransferTicket ticket{};
+        bool occupied{false};
+    };
+
+    [[nodiscard]] bool IsNextGrantTicketLocked(std::uint32_t ticketId) const noexcept
+    {
+        const std::uint32_t lim = m_queue.StarvationLimit();
+        std::size_t bestIdx = m_pendingMirror.size();
+        for (std::size_t i = 0U; i < m_pendingMirror.size(); ++i)
+        {
+            if (!m_pendingMirror[i].occupied)
+            {
+                continue;
+            }
+            if (bestIdx >= m_pendingMirror.size())
+            {
+                bestIdx = i;
+                continue;
+            }
+            const auto& c = m_pendingMirror[i].ticket;
+            const auto& b = m_pendingMirror[bestIdx].ticket;
+            const bool cs = c.skippedCount >= lim;
+            const bool bs = b.skippedCount >= lim;
+            const bool better = (cs != bs)
+                                    ? cs
+                                    : (cs ? (c.skippedCount > b.skippedCount ||
+                                             (c.skippedCount == b.skippedCount &&
+                                              c.enqueueSequence < b.enqueueSequence))
+                                          : (static_cast<std::uint8_t>(c.effectivePriority) >
+                                                 static_cast<std::uint8_t>(b.effectivePriority) ||
+                                             (c.effectivePriority == b.effectivePriority &&
+                                              c.enqueueSequence < b.enqueueSequence)));
+            if (better)
+            {
+                bestIdx = i;
+            }
+        }
+        return bestIdx < m_pendingMirror.size() &&
+               m_pendingMirror[bestIdx].ticket.ticketId == ticketId;
+    }
+
+    void TrackPendingLocked(const controllers::SpiTransferTicket& ticket) noexcept
+    {
+        for (PendingMirror& e : m_pendingMirror)
+        {
+            if (!e.occupied)
+            {
+                e = PendingMirror{ticket, true};
+                return;
+            }
+        }
+    }
+
+    void UntrackPendingLocked(std::uint32_t ticketId, bool recordSkip,
+                              std::uint64_t grantedSeq = 0ULL) noexcept
+    {
+        for (PendingMirror& e : m_pendingMirror)
+        {
+            if (e.occupied && e.ticket.ticketId == ticketId)
+            {
+                e.occupied = false;
+            }
+            else if (recordSkip && e.occupied && e.ticket.enqueueSequence < grantedSeq)
+            {
+                ++e.ticket.skippedCount;
+            }
+        }
+    }
+
     [[nodiscard]] foundation::Expected<Spi2BusLease>
     ActivateTicketLocked(const controllers::SpiTransferTicket& ticket) noexcept;
     [[nodiscard]] foundation::Status ApplyClientHardwareConfigLocked(std::uint8_t slot) noexcept;
@@ -250,6 +333,7 @@ private:
     mutable foundation::InterruptSafeSpinLock m_lock{};
     controllers::SpiArbiterQueue m_queue;
     std::array<ClientRecord, controllers::SpiArbiterQueue::kMaxClients> m_clients{};
+    std::array<PendingMirror, controllers::SpiArbiterQueue::kMaxPendingRequests> m_pendingMirror{};
     std::size_t m_clientCount{0U};
     std::uint32_t m_activeTicketId{0U};
     std::uint8_t m_activeSlot{controllers::SpiArbiterQueue::kInvalidSlot};

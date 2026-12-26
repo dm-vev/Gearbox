@@ -57,28 +57,6 @@ void Check(bool cond, const char* expr, int line) noexcept
 
 #define CHECK(expr) Check((expr), #expr, __LINE__)
 
-void AddVfsRule(GbxCapabilityProfile& profile, std::string_view prefix) noexcept
-{
-    GbxCapabilityRule& rule = profile.rules[profile.rule_count++];
-    rule.kind = GBX_SCOPE_VFS_PATH_PREFIX;
-    rule.access_flags = GBX_CAP_SCOPE_ACCESS_READ | GBX_CAP_SCOPE_ACCESS_WRITE;
-    rule.pattern_length = static_cast<std::uint16_t>(prefix.size());
-    std::memcpy(rule.pattern, prefix.data(), prefix.size());
-    rule.pattern[prefix.size()] = '\0';
-}
-
-CallerIdentity MakeSystemVfsCaller() noexcept
-{
-    CallerIdentity id{};
-    id.processId = 1U;
-    id.securityDomainId = GBX_SECURITY_DOMAIN_SYSTEM;
-    id.capabilities.struct_size = sizeof(GbxCapabilityProfile);
-    id.capabilities.mask = GBX_CAP_VFS_READ | GBX_CAP_VFS_WRITE;
-    AddVfsRule(id.capabilities, "/flash");
-    AddVfsRule(id.capabilities, "/sd");
-    return id;
-}
-
 bool ReadCardDetectFromPort(void* ctx) noexcept
 {
     return static_cast<const VirtualSdhcSpiPort*>(ctx)->m_cardInserted;
@@ -124,6 +102,14 @@ void TestSpi2BusArbiter() noexcept
     CHECK(next2.has_value() && next2.value().clientSlot == slots.displaySlot);
     CHECK(port.m_lastClockHz == Esp32S3Spi2Pins::kDisplayDefaultHz && port.m_lastSpiMode == 3U);
     CHECK(arbiter.ReleaseBus(next2.value().ticketId).is_ok() && !port.m_csOverlapDetected);
+
+    // Multi-ticket contention: waiting AcquireBus MUST preserve pending ticket IDs intact!
+    const auto pendingRadio = arbiter.EnqueueRequest(slots.radioSlot);
+    CHECK(pendingRadio.has_value());
+    CHECK(arbiter.AcquireBus(slots.storageSlot, 500U).error().code() == StatusCode::TimedOut);
+    const auto radioGrant = arbiter.GrantNextLease();
+    CHECK(radioGrant.has_value() && radioGrant.value().ticketId == pendingRadio.value());
+    CHECK(arbiter.ReleaseBus(radioGrant.value().ticketId).is_ok());
 }
 
 void TestSdSpiFat32LfnEject() noexcept
@@ -268,6 +254,18 @@ void TestLittleFsPowerLossWearLeveling() noexcept
     const auto rd2 = lfsRec2.Read(hVer2.value(), 0ULL, rx2);
     CHECK(rd2.has_value() && rd2.value() == v1.size() && rx2 == v1 &&
           lfsRec2.Close(hVer2.value()).is_ok());
+    CHECK(lfsRec2.Mkdir("/keepdir").is_ok() &&
+          lfsRec2.Rename("/config.bin", "/keepdir").code() == StatusCode::IsDirectory);
+
+    MockFlashCorePark corePark{};
+    flashDev.SetCoreParkHooks(corePark.Hooks());
+    std::array<std::uint8_t, 4096U> secBuf{};
+    CHECK(flashDev.read_blocks(0U, 1U, secBuf).is_ok() && corePark.parkCalls == 1U &&
+          corePark.resumeCalls == 1U);
+    corePark.rejectPark = true;
+    CHECK(flashDev.erase_blocks(0U, 1U).code() == StatusCode::TimedOut &&
+          corePark.resumeCalls == 1U);
+    flashDev.SetCoreParkHooks({});
 }
 
 void VerifyRebootPersistence(Esp32S3FlashBlockDevice& flashDev, Esp32S3SdSpiDevice& sdDev,
