@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Libraries (Foundation)
+ * Module: GbxFoundation
+ * File:   PathView.hpp
+ *
+ * Pure lexical UTF-8 path inspector, normalizer, and component splitter with
+ * forward-slash (`/`) semantics. Zero heap allocation, zero filesystem I/O.
+ */
+
 #pragma once
 
 #include <array>

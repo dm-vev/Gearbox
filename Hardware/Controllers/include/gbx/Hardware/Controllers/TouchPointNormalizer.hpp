@@ -1,3 +1,23 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Hardware Controllers
+ * Module: GbxHardwareControllers
+ * File:   TouchPointNormalizer.hpp
+ *
+ * Multi-touch coordinate calibration (axis swap, flip, scale, clamp) and
+ * per-pointer lifecycle phase tracking (`Began`, `Moved`, `Stationary`, `Ended`)
+ * for capacitive touch panels.
+ *
+ * Invariants:
+ *   - Fixed tracking table bounded by `abstract::kMaxTouchContacts`; zero heap.
+ *   - Coordinates are clamped strictly to `[0, displayWidth - 1] x [0, displayHeight - 1]`.
+ *
+ * Concurrency:
+ *   - Caller-serialized frame processing; no internal locking.
+ */
+
 #pragma once
 
 #include <array>
@@ -12,50 +32,59 @@
 namespace gbx::hardware::controllers
 {
 
-// Coordinate transform and contact phase tracking settings for capacitive touch glass.
+/// @brief Coordinate transform and contact phase tracking settings for capacitive touch glass.
 struct TouchCalibrationConfig
 {
-    std::uint16_t rawMaxX{320U};
-    std::uint16_t rawMaxY{240U};
-    std::uint16_t displayWidth{320U};
-    std::uint16_t displayHeight{240U};
-    bool swapAxes{false};
-    bool flipX{false};
-    bool flipY{false};
-    bool scaleToDisplay{false};
-    std::uint16_t stationaryTolerancePx{1U};
+    std::uint16_t rawMaxX{320U};             ///< Sensor horizontal resolution before scaling.
+    std::uint16_t rawMaxY{240U};             ///< Sensor vertical resolution before scaling.
+    std::uint16_t displayWidth{320U};        ///< Target display width in pixels.
+    std::uint16_t displayHeight{240U};       ///< Target display height in pixels.
+    bool swapAxes{false};                    ///< Swap raw X/Y axes (portrait-to-landscape).
+    bool flipX{false};                       ///< Mirror resulting X coordinate.
+    bool flipY{false};                       ///< Mirror resulting Y coordinate.
+    bool scaleToDisplay{false};              ///< Scale raw range linearly to display extent.
+    std::uint16_t stationaryTolerancePx{1U}; ///< Dead-zone radius for `Stationary` phase.
 };
 
-// Display-space touch coordinates clamped to [0, width-1] x [0, height-1].
+/// @brief Display-space touch coordinates clamped to `[0, width-1] x [0, height-1]`.
 struct NormalizedTouchCoords
 {
-    std::uint16_t x{0U};
-    std::uint16_t y{0U};
+    std::uint16_t x{0U}; ///< Normalized horizontal pixel coordinate.
+    std::uint16_t y{0U}; ///< Normalized vertical pixel coordinate.
 };
 
-// Normalizes raw multi-touch coordinates to landscape 320x240 display space with
-// axis swap/flip/clamp and tracks per-pointer contact lifecycle phases.
+/// @brief Normalizes raw multi-touch coordinates and tracks contact lifecycle phases.
 class TouchPointNormalizer
 {
 public:
     static constexpr std::uint16_t kDefaultDisplayWidth = 320U;
     static constexpr std::uint16_t kDefaultDisplayHeight = 240U;
 
+    /// @brief Constructs a normalizer using `config`.
     explicit TouchPointNormalizer(const TouchCalibrationConfig& config = {}) noexcept;
 
+    /// @brief Validates and installs a new calibration configuration, resetting tracking.
     [[nodiscard]] foundation::Status Configure(const TouchCalibrationConfig& config) noexcept;
+
+    /// @brief Returns the active calibration settings.
     [[nodiscard]] TouchCalibrationConfig Config() const noexcept;
 
+    /// @brief Applies swap/scale/clamp/flip to a single raw sensor coordinate pair.
     [[nodiscard]] foundation::Expected<NormalizedTouchCoords>
     NormalizePoint(std::uint16_t rawX, std::uint16_t rawY) const noexcept;
 
-    // Transforms a full frame of raw contacts and appends Ended events for pointers
-    // that were active in the prior frame but are absent or released in this frame.
+    /// @brief Transforms a full frame of raw contacts and appends `Ended` events for lifts.
+    /// @param rawContacts   Input raw touch contacts from controller read.
+    /// @param outNormalized Output buffer receiving active and newly ended contacts.
+    /// @return Number of normalized events written, or error if output span is too small.
     [[nodiscard]] foundation::Expected<std::size_t>
     ProcessFrame(std::span<const abstract::RawTouchPoint> rawContacts,
                  std::span<abstract::RawTouchPoint> outNormalized) noexcept;
 
+    /// @brief Returns the number of contacts currently held down.
     [[nodiscard]] std::size_t ActiveContactCount() const noexcept;
+
+    /// @brief Clears all tracked contact state.
     void Reset() noexcept;
 
 private:

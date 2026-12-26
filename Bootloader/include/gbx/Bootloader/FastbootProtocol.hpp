@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   FastbootProtocol.hpp
+ *
+ * Portable Fastboot USB bulk protocol server, UI progress snapshot, and
+ * staging-buffer command state machine. Uses caller-provided staging memory
+ * and platform interfaces with zero dynamic allocation; single-threaded poll
+ * model (not ISR-safe).
+ */
 #pragma once
 
 #include "gbx/Bootloader/BootControlBlock.hpp"
@@ -20,6 +33,7 @@ inline constexpr u16 kFastbootBulkMaxPacket = 64;
 
 inline constexpr usize kFastbootMaxCommandBytes = 64;
 
+/// High-level Fastboot command currently in progress for UI display.
 enum class FastbootOperationKind : u8
 {
     None = 0,
@@ -36,6 +50,7 @@ enum class FastbootOperationKind : u8
     Reboot = 11,
 };
 
+/// Verification or write pipeline step status rendered in Fastboot flashing UI.
 enum class FastbootStepState : u8
 {
     Pending = 0,
@@ -45,6 +60,7 @@ enum class FastbootStepState : u8
     Skipped = 4,
 };
 
+/// Deferred reboot or power transition requested by host Fastboot command.
 enum class FastbootPendingReboot : u8
 {
     None = 0,
@@ -54,6 +70,7 @@ enum class FastbootPendingReboot : u8
     PowerOff = 4,
 };
 
+/// Read-only snapshot of Fastboot transport and flashing progress for the UI.
 struct FastbootUiState
 {
     bool connected{false};
@@ -76,6 +93,7 @@ struct FastbootUiState
     char targetOffsetHex[16]{};
 };
 
+/// Single-threaded Fastboot command and binary download state machine.
 class FastbootServer
 {
 public:

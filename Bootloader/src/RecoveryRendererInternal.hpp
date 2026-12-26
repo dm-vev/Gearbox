@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   RecoveryRendererInternal.hpp
+ *
+ * Internal formatting and label helpers shared across RecoveryRenderer
+ * translation units. Not part of the public Bootloader header surface.
+ */
 #pragma once
 
 #include "gbx/Bootloader/RecoveryRenderer.hpp"

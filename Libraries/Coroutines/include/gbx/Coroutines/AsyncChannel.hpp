@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Libraries (Coroutines)
+ * Module: GbxCoroutines
+ * File:   AsyncChannel.hpp
+ *
+ * Bounded fixed-capacity MPMC coroutine channel with inline manual-lifetime ring storage
+ * and zero-heap intrusive sender/receiver waiter queues. Supports move-only and
+ * non-default-constructible types; SpinLock-protected (task-context safe, not ISR-safe).
+ */
+
 #pragma once
 
 #include <coroutine>
@@ -18,9 +31,8 @@ namespace gbx::coroutines {
 struct AsyncChannelSenderTag {};
 struct AsyncChannelReceiverTag {};
 
-// Bounded fixed-capacity MPMC coroutine channel (`co_await send`, `co_await receive`, `close`).
-// Uses manual-lifetime inline ring storage (supports move-only, non-default-constructible types)
-// and zero-heap intrusive sender/receiver waiter queues.
+/// @brief Bounded fixed-capacity MPMC coroutine channel (`co_await send`, `co_await receive`, `close`).
+/// Uses manual-lifetime inline ring storage and zero-heap intrusive waiter queues.
 template <typename ElementType, std::size_t Capacity>
 class AsyncChannel {
   static_assert(Capacity > 0, "AsyncChannel Capacity must be >= 1");
@@ -45,6 +57,7 @@ class AsyncChannel {
     bool queued{false};
   };
 
+  /// @brief Awaitable returned by `send()`, suspending until queued or directly handed off.
   class SendAwaitable {
    public:
     SendAwaitable(AsyncChannel& target_channel, ElementType&& item_to_send,
@@ -76,6 +89,7 @@ class AsyncChannel {
     SendWaiterNode waiter_{};
   };
 
+  /// @brief Awaitable returned by `receive()`, suspending until an item arrives or channel closes.
   class ReceiveAwaitable {
    public:
     explicit ReceiveAwaitable(AsyncChannel& target_channel,
@@ -152,6 +166,7 @@ class AsyncChannel {
     return try_send(std::move(copy));
   }
 
+  /// @brief Attempts a non-blocking send, returning QueueFull or PeerClosed on failure.
   [[nodiscard]] foundation::Status try_send(ElementType&& item_value) noexcept {
     ReceiveWaiterNode* waiting_receiver = nullptr;
     {
@@ -178,6 +193,7 @@ class AsyncChannel {
     return foundation::Status::ok();
   }
 
+  /// @brief Attempts a non-blocking receive, returning QueueEmpty or PeerClosed when drained.
   [[nodiscard]] foundation::Expected<ElementType> try_receive() noexcept {
     SendWaiterNode* waiting_sender = nullptr;
     foundation::Optional<ElementType> extracted{};
@@ -224,8 +240,7 @@ class AsyncChannel {
     return ReceiveAwaitable{*this, affinity_executor};
   }
 
-  // Closes the channel permanently: buffered items remain readable until drained,
-  // while all blocked senders and empty-channel receivers wake immediately with PeerClosed.
+  /// @brief Closes permanently; buffered items stay readable while waiters wake with PeerClosed.
   void close() noexcept {
     foundation::IntrusiveList<SendWaiterNode, AsyncChannelSenderTag> aborted_senders{};
     foundation::IntrusiveList<ReceiveWaiterNode, AsyncChannelReceiverTag> aborted_receivers{};

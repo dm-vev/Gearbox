@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   FastbootCommands.cpp
+ *
+ * Fastboot erase, set_active, RAM boot, and OEM unlock/lock/wipe handlers.
+ * Enforces LockdownGuard policy and physical confirmation before unlocking.
+ */
 #include "gbx/Bootloader/FastbootProtocol.hpp"
 
 #include <cstring>
@@ -296,6 +307,7 @@ void FastbootServer::ConfirmPhysicalUnlock() noexcept
         return;
     }
 
+    // Require a valid metadata commit before clearing unlock UI state.
     if (!m_store.CommitControlBlock(bcb).is_ok())
     {
         FailOperation("metadata commit failed");
@@ -319,6 +331,7 @@ void FastbootServer::CancelPhysicalUnlock() noexcept
         UnlockFlowState flow;
         flow.Begin(bcb);
         flow.Cancel(bcb);
+        // Require a valid metadata commit before clearing unlock UI state.
         if (!m_store.CommitControlBlock(bcb).is_ok())
         {
             m_actions.LogLine("[Fastboot] Warning: failed to commit unlock cancel");

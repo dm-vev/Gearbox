@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Devices (Host Simulator)
+ * Module: GbxDeviceHostSimulator
+ * File:   VirtualSdStorageDevice.cpp
+ *
+ * Implementation of the virtual SD card block adapter delegating sector I/O to
+ * an injectable `IBlockStorageBackend` while tracking media generation and stats.
+ */
+
 #include "gbx/Devices/HostSimulatorDevice/VirtualSdStorageDevice.hpp"
 
 namespace gbx::devices::host_simulator

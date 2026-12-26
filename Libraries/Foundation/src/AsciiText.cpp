@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Libraries (Foundation)
+ * Module: GbxFoundation
+ * File:   AsciiText.cpp
+ *
+ * Implementation of freestanding ASCII case folding, case-insensitive
+ * matching/search, and whitespace trimming helpers.
+ */
+
 #include "gbx/Foundation/AsciiText.hpp"
 
 #include <cstddef>

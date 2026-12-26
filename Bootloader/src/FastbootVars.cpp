@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   FastbootVars.cpp
+ *
+ * Fastboot `getvar:` query resolver, `getvar:all` enumerator, partition table
+ * lookup helpers, and human-readable signature policy error messages.
+ */
 #include "gbx/Bootloader/FastbootProtocol.hpp"
 
 #include <cstring>
@@ -161,6 +172,7 @@ bool FastbootServer::LookupVar(const char* name, TextBuffer<48>& outVal) noexcep
         bcb = BootMetadataStore::DefaultControlBlock();
     }
 
+    // Derive lock/secure flags from both BCB policy and hardware fuses so status cannot spoof.
     const LockdownEvaluation eval = LockdownGuard::Evaluate(m_security.ReadSnapshot(), bcb);
     if (key.Equals("unlocked"))
     {

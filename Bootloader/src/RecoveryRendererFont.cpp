@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   RecoveryRendererFont.cpp
+ *
+ * Shared UI formatting helpers and clipped RGB565 Canvas primitives including
+ * rectangle fills, icons, mascot blitting, UTF-8 decoding, and bitmap text.
+ */
 #include "RecoveryRendererInternal.hpp"
 #include "gbx/Bootloader/RecoveryAssets.hpp"
 
@@ -248,6 +259,7 @@ u32 Canvas::DecodeUtf8(const char*& p) noexcept
 
 const assets::BitmapGlyph* Canvas::FindGlyph(const assets::BitmapFont& font, u32 codepoint) noexcept
 {
+    // Fast-path ASCII lookups; linear-scan extra glyphs only for non-ASCII codepoints.
     if (codepoint >= 32 && codepoint <= 126)
     {
         return &font.ascii[codepoint - 32];

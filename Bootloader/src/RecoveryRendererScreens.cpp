@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   RecoveryRendererScreens.cpp
+ *
+ * Secondary Recovery UI screens: wipe progress, microSD OTA update,
+ * A/B slot manager, crash minidump/boot log viewer, and security lockdown.
+ */
 #include "gbx/Bootloader/RecoveryRenderer.hpp"
 
 #include "RecoveryRendererInternal.hpp"
@@ -52,6 +63,7 @@ void RecoveryRenderer::RenderWipeProgress(const RecoveryRenderState& state) noex
     barLabel.Append(" sectors");
 
     i32 pct = 0;
+    // Widen numerator to u64 to prevent overflow when totalSectors is large.
     if (wipe.totalSectors > 0)
     {
         pct = static_cast<i32>((u64(wipe.doneSectors) * 100) / wipe.totalSectors);

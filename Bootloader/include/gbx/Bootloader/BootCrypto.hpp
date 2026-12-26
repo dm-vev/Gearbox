@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   BootCrypto.hpp
+ *
+ * Freestanding SHA-256 hasher, boot image trailer signature envelope, and
+ * Ed25519 verification policy interface. Uses zero heap allocation; callers
+ * inject the platform Ed25519 verifier hook to avoid hidden trust assumptions.
+ */
 #pragma once
 
 #include <array>
@@ -19,10 +31,12 @@ inline constexpr usize kBootSignatureEnvelopeBytes = 116;
 
 using Sha256Digest = std::array<u8, kSha256DigestBytes>;
 
+/// Function pointer hook for Ed25519 signature verification over a digest.
 using Ed25519VerifyFn = bool (*)(const u8 pubkey[kEd25519PublicKeyBytes], const u8* message,
                                  usize messageLen,
                                  const u8 signature[kEd25519SignatureBytes]) noexcept;
 
+/// Streaming SHA-256 digest calculator requiring zero heap allocation.
 class Sha256
 {
 public:
@@ -44,7 +58,7 @@ private:
     usize m_bufferLen{0};
 };
 
-// Trailer envelope appended after a raw ESP32-S3 payload so offset 0 stays a valid ROM image.
+/// Trailer envelope appended after a raw firmware payload so offset 0 stays a valid ROM image.
 struct BootImageSignatureEnvelope
 {
     u32 magic{kBootSignatureMagic};
@@ -61,6 +75,7 @@ struct BootImageSignatureEnvelope
     bool VerifyCrc32() const noexcept;
 };
 
+/// Outcome codes for boot image trailer and Ed25519 policy verification.
 enum class SignatureCheckResult : u8
 {
     Verified = 0,
@@ -83,8 +98,8 @@ bool DigestEquals(const Sha256Digest& a, const Sha256Digest& b) noexcept;
 bool VerifyPayloadDigest(const u8* payload, usize payloadLen, const Sha256Digest& expected,
                          Sha256Digest* outActual = nullptr) noexcept;
 
-// Verifies the trailer envelope digest and delegates Ed25519 verification to the injected hook.
-// When `verifier` is null, returns `VerifierUnavailable` instead of assuming a signature passed.
+/// Verifies the trailer envelope digest and delegates Ed25519 verification to the injected hook.
+/// When `verifier` is null, returns `VerifierUnavailable` instead of assuming a signature passed.
 SignatureCheckResult VerifySignaturePolicy(const u8* imageWithTrailer, usize totalLen,
                                            const BootControlBlock& bcb, Ed25519VerifyFn verifier,
                                            usize* outPayloadLen, Sha256Digest* outSha256) noexcept;

@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   BootControlBlock.cpp
+ *
+ * Explicit little-endian serialization codecs and CRC32 integrity routines for
+ * BootOtaMetadata, BootControlBlock, and BootEventLog. Avoids host struct
+ * padding or endianness assumptions across flash reads/writes.
+ */
 #include "BootMetadataCodec.hpp"
 
 #include <cstring>
@@ -125,6 +137,7 @@ bool DeserializeControlBlock(const std::array<u8, sizeof(BootControlBlock)>& raw
     parsed.reserved0 = foundation::read_little_endian_u32(raw.data() + 36);
 
     std::memcpy(parsed.last_process_name, raw.data() + 40, sizeof(parsed.last_process_name));
+    // Force NUL-termination so corrupt flash bytes cannot overrun UI formatters.
     parsed.last_process_name[sizeof(parsed.last_process_name) - 1] = '\0';
     std::memcpy(parsed.ed25519_owner_pubkey.data(), raw.data() + 64,
                 parsed.ed25519_owner_pubkey.size());

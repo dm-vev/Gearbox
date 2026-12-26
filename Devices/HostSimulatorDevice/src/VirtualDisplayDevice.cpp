@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Devices (Host Simulator)
+ * Module: GbxDeviceHostSimulator
+ * File:   VirtualDisplayDevice.cpp
+ *
+ * Implementation of the 320x240 RGB565 virtual display framebuffer, bounds
+ * validation, dirty-rect union tracking, RGB888 GRAM readback, and CRC-32 hash.
+ */
+
 #include "gbx/Devices/HostSimulatorDevice/VirtualDisplayDevice.hpp"
 
 #include "gbx/Foundation/ByteOrder.hpp"

@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   BootTypes.hpp
+ *
+ * Freestanding scalar aliases, fixed-capacity TextBuffer<N>, and small
+ * zero-allocation string/hex parsing helpers shared across GbxBootloader.
+ * All operations are bounds-checked and always NUL-terminate outputs.
+ */
 #pragma once
 
 #include <cstddef>
@@ -14,6 +26,7 @@ using u64 = std::uint64_t;
 using i32 = std::int32_t;
 using usize = std::size_t;
 
+/// Fixed-capacity stack string buffer that never allocates and always NUL-terminates.
 template <usize Capacity> class TextBuffer
 {
 public:
@@ -200,6 +213,7 @@ private:
     usize m_length{0};
 };
 
+/// Parses up to 8 ASCII hex digits into `out`; rejects empty or non-hex strings.
 inline bool ParseHexU32(const char* text, u32& out) noexcept
 {
     if (!text || text[0] == '\0')
@@ -245,6 +259,7 @@ inline bool ParseHexU32(const char* text, u32& out) noexcept
     return digits > 0;
 }
 
+/// Copies a NUL-terminated string into `dst`, truncating cleanly within `dstCap`.
 inline void CopyString(char* dst, usize dstCap, const char* src) noexcept
 {
     if (!dst || dstCap == 0)
@@ -265,6 +280,7 @@ inline void CopyString(char* dst, usize dstCap, const char* src) noexcept
     dst[i] = '\0';
 }
 
+/// Copies a string_view into `dst`, truncating cleanly within `dstCap`.
 inline void CopyString(char* dst, usize dstCap, std::string_view src) noexcept
 {
     if (!dst || dstCap == 0)

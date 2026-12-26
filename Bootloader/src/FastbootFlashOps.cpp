@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   FastbootFlashOps.cpp
+ *
+ * Fastboot flash pipeline: staged SHA-256 check, signature policy enforcement,
+ * sector-aligned flash write, readback verification, and OTA metadata commit.
+ */
 #include "gbx/Bootloader/FastbootProtocol.hpp"
 
 #include <array>
@@ -198,6 +209,7 @@ bool FastbootServer::WriteStagedImage(const BootPartitionEntry& part, usize writ
             chunk.fill(0xFF);
             std::memcpy(chunk.data(), m_staging + srcOffset, take);
 
+            // Pad partial trailing write to 4-byte flash programming alignment.
             const usize writeBytes =
                 (take < chunk.size() && (take % 4) != 0) ? ((take + 3) & ~usize{3}) : take;
 

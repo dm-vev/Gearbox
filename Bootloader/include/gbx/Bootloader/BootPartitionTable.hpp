@@ -1,3 +1,10 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project | Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader | File: BootPartitionTable.hpp
+ *
+ * Canonical 16 MB Flash partition table and A/B OTA metadata ABI contracts.
+ */
 #pragma once
 
 #include <array>

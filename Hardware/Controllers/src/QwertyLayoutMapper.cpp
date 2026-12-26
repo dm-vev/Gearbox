@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Hardware Controllers
+ * Module: GbxHardwareControllers
+ * File:   QwertyLayoutMapper.cpp
+ *
+ * Implementation of the table-driven 35-key QWERTY/JCUKEN/Phonetic keyboard
+ * layout mapper with Shift/Alt/Sym layer resolution and UTF-8 encoding.
+ */
+
 #include "gbx/Hardware/Controllers/QwertyLayoutMapper.hpp"
 
 #include "gbx/Foundation/AsciiText.hpp"

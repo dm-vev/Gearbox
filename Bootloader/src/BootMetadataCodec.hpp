@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   BootMetadataCodec.hpp
+ *
+ * Internal declarations for deterministic little-endian flash codecs shared
+ * between BootControlBlock.cpp and BootMetadataStore.cpp.
+ */
 #pragma once
 
 #include <array>

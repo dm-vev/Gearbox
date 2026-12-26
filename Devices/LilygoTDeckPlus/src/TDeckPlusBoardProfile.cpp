@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Devices (Board Profile)
+ * Module: GbxDeviceLilygoTDeckPlus
+ * File:   TDeckPlusBoardProfile.cpp
+ *
+ * Implementation of the immutable LilyGO T-Deck Plus board profile, wake-pin
+ * polarity descriptor, and CRC-32-checked binary hardware summary encoder.
+ */
+
 #include "gbx/Devices/LilygoTDeckPlus/TDeckPlusBoardProfile.hpp"
 
 #include <array>
@@ -13,7 +25,7 @@ namespace
 
 constexpr TDeckPlusPinTable kPins{};
 constexpr TDeckPlusCapabilities kCapabilities{};
-constexpr std::uint32_t kBoardMagic = 0x54444B50U; // "TDKP"
+constexpr std::uint32_t kBoardMagic = 0x54444B50U; // ASCII "TDKP" magic tag.
 
 } // namespace
 
@@ -41,9 +53,10 @@ hardware::controllers::WakePinMapping TDeckPlusBoardProfile::BuildWakePinMapping
 {
     hardware::controllers::WakePinMapping map{};
     map.radioDio1Gpio = kPins.loraDio1IrqGpio;
-    map.keyboardIrqGpio = kUnmappedGpio;
+    map.keyboardIrqGpio = kUnmappedGpio; // I2C keyboard has no dedicated wake IRQ line.
     map.trackballClickGpio = kPins.trackballClickGpio;
     map.touchIrqGpio = kPins.touchIrqGpio;
+    // SX1262 DIO1 asserts active-high; button and GT911 INT assert active-low.
     map.radioDio1ActiveHigh = true;
     map.keyboardIrqActiveHigh = false;
     map.trackballClickActiveHigh = false;
@@ -59,6 +72,7 @@ TDeckPlusBoardProfile::EncodeSummary(std::span<std::uint8_t> destination) noexce
         return foundation::Status{foundation::StatusCode::BufferTooSmall};
     }
 
+    // Encode deterministic little-endian summary fields for boot telemetry and CRC checks.
     foundation::BinaryWriter writer{destination};
     const bool ok = writer.WriteU32(kBoardMagic).is_ok() &&
                     writer.WriteU32(kProfileSchemaVersion).is_ok() &&

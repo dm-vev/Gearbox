@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Libraries (Coroutines)
+ * Module: GbxCoroutines
+ * File:   Task.hpp
+ *
+ * Allocation-free C++20 coroutine `Task<T>` with symmetric transfer,
+ * structured cancellation propagation, and deterministic static frame lifetime.
+ */
+
 #pragma once
 
 #include <coroutine>

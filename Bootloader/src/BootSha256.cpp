@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   BootSha256.cpp
+ *
+ * Freestanding FIPS 180-4 SHA-256 streaming implementation using fixed stack
+ * buffers and explicit big-endian word decoding. Zero dynamic allocation.
+ */
 #include "gbx/Bootloader/BootCrypto.hpp"
 
 #include <cstring>
@@ -149,6 +160,7 @@ void Sha256::Finalize(u8 outDigest[kSha256DigestBytes]) noexcept
 {
     m_buffer[m_bufferLen++] = 0x80;
 
+    // If the 0x80 terminator pushes past byte 56, flush an extra padded block for the bit length.
     if (m_bufferLen > 56)
     {
         std::memset(m_buffer.data() + m_bufferLen, 0, kSha256BlockBytes - m_bufferLen);

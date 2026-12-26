@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Libraries (Memory Management)
+ * Module: GbxMemoryManagement
+ * File:   TlsfBitMath.hpp
+ *
+ * O(1) Two-Level Segregated Fit (TLSF) bucket mapping, overflow-safe address
+ * and size alignment helpers, and bitmap search primitives.
+ *
+ * Invariants:
+ *   - Pure `constexpr` helpers; zero heap allocation, zero mutable state.
+ *   - Power-of-two alignment checks prevent wrap-around UB in `AlignUp*`.
+ */
+
 #pragma once
 
 #include <bit>
@@ -8,19 +24,21 @@
 namespace gbx::memory::detail
 {
 
-inline constexpr std::size_t kTlsfFirstLevelCount = 24U;
-inline constexpr std::size_t kTlsfSecondLevelLog2 = 4U;
+inline constexpr std::size_t kTlsfFirstLevelCount = 24U; ///< Coarse power-of-two size classes.
+inline constexpr std::size_t kTlsfSecondLevelLog2 = 4U;  ///< 16 linear subdivisions per FL class.
 inline constexpr std::size_t kTlsfSecondLevelCount = std::size_t{1} << kTlsfSecondLevelLog2;
-inline constexpr std::size_t kTlsfMinAlignment = 8U;
-inline constexpr std::size_t kTlsfLinearTierLimit = 128U;
-inline constexpr std::size_t kTlsfFirstLevelShift = 6U;
+inline constexpr std::size_t kTlsfMinAlignment = 8U;      ///< Minimum returned payload alignment.
+inline constexpr std::size_t kTlsfLinearTierLimit = 128U; ///< Linear FL=0 tier ceiling (bytes).
+inline constexpr std::size_t kTlsfFirstLevelShift = 6U;   ///< MSB offset mapping size to FL.
 
+/// @brief Two-level `(firstLevel, secondLevel)` free-list bucket coordinates.
 struct TlsfBucketIndex
 {
-    std::size_t firstLevel{0U};
-    std::size_t secondLevel{0U};
+    std::size_t firstLevel{0U};  ///< Coarse logarithmic class index.
+    std::size_t secondLevel{0U}; ///< Fine linear subdivision index.
 };
 
+/// @brief Returns true iff `value` is a non-zero power of two.
 [[nodiscard]] constexpr bool IsPowerOfTwo(std::size_t value) noexcept
 {
     return value != 0U && (value & (value - 1U)) == 0U;

@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Devices (Host Simulator)
+ * Module: GbxDeviceHostSimulator
+ * File:   VirtualTouchDevice.cpp
+ *
+ * Implementation of the virtual multi-touch capacitive panel queue and wake
+ * gesture latch for host simulator pointer testing.
+ */
+
 #include "gbx/Devices/HostSimulatorDevice/VirtualTouchDevice.hpp"
 #include "gbx/Devices/HostSimulatorDevice/VirtualDisplayDevice.hpp"
 

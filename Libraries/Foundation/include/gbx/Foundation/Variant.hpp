@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Libraries (Foundation)
+ * Module: GbxFoundation
+ * File:   Variant.hpp
+ *
+ * Freestanding, exception-free tagged union (`Variant<Types...>`) with
+ * `Monostate`, inline aligned storage, visitation, and zero heap allocation.
+ */
+
 #pragma once
 
 #include <algorithm>

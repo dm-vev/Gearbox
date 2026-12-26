@@ -1,3 +1,23 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Libraries (Coroutines)
+ * Module: GbxCoroutines
+ * File:   ActorMailbox.hpp
+ *
+ * Bounded fixed-capacity, interrupt-safe spin-guarded FIFO mailbox supporting
+ * move-only message types via manual-lifetime inline storage.
+ *
+ * Invariants:
+ *   - Static capacity `Capacity >= 1`; zero dynamic heap allocation.
+ *   - Full sends increment `m_droppedCount` and return `StatusCode::QueueFull`.
+ *   - Destructor destroys all remaining live elements inside `m_slots`.
+ *
+ * Concurrency:
+ *   - Guarded by `foundation::InterruptSafeSpinLock`; safe across threads/ISRs.
+ */
+
 #pragma once
 
 #include <array>
@@ -14,8 +34,9 @@
 namespace gbx::coroutines
 {
 
-// Bounded fixed-capacity spin-guarded mailbox supporting move-only message types.
-// Uses manual-lifetime inline storage with zero dynamic heap allocation.
+/// @brief Bounded fixed-capacity spin-guarded mailbox supporting move-only messages.
+///
+/// Uses manual-lifetime aligned inline storage with zero dynamic heap allocation.
 template <typename MessageType, std::size_t Capacity> class ActorMailbox
 {
     static_assert(Capacity > 0U, "ActorMailbox Capacity must be >= 1");
@@ -28,21 +49,26 @@ public:
     ActorMailbox(ActorMailbox&&) = delete;
     ActorMailbox& operator=(ActorMailbox&&) = delete;
 
+    /// @brief Destroys all buffered messages remaining in the mailbox.
     ~ActorMailbox() noexcept { Reset(); }
 
+    /// @brief Returns the compile-time maximum number of queued messages.
     [[nodiscard]] static constexpr std::size_t MaxCapacity() noexcept { return Capacity; }
 
+    /// @brief Attempts to copy-enqueue `message` without blocking.
     [[nodiscard]] foundation::Status TrySend(const MessageType& message) noexcept
         requires(std::is_copy_constructible_v<MessageType>)
     {
         return EmplaceMessage(message);
     }
 
+    /// @brief Attempts to move-enqueue `message` without blocking.
     [[nodiscard]] foundation::Status TrySend(MessageType&& message) noexcept
     {
         return EmplaceMessage(std::move(message));
     }
 
+    /// @brief Dequeues the oldest message by value, or returns `QueueEmpty`/`PeerClosed`.
     [[nodiscard]] foundation::Expected<MessageType> TryReceive() noexcept
     {
         foundation::ScopedInterruptLock guard(m_lock);

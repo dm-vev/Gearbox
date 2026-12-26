@@ -1,3 +1,23 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Libraries (Memory Management)
+ * Module: GbxMemoryManagement
+ * File:   TlsfBlockHeader.hpp
+ *
+ * Intrusive physical/free-list block header operations, pool formatting,
+ * O(1) bucket insertion/removal, and integrity verification for TLSF arenas.
+ *
+ * Invariants:
+ *   - Low 2 bits of `size_and_flags` encode block-free and prev-physical-free.
+ *   - Every formatted pool terminates with a permanently-allocated sentinel
+ *     header so coalescing never walks past pool bounds.
+ *
+ * Concurrency:
+ *   - Callers must hold the enclosing `TlsfAllocator` lock.
+ */
+
 #pragma once
 
 #include <array>
@@ -10,14 +30,15 @@
 namespace gbx::memory::detail
 {
 
-inline constexpr std::size_t kBlockFreeBit = std::size_t{1} << 0U;
-inline constexpr std::size_t kPrevPhysicalFreeBit = std::size_t{1} << 1U;
+inline constexpr std::size_t kBlockFreeBit = std::size_t{1} << 0U;        ///< Block is free.
+inline constexpr std::size_t kPrevPhysicalFreeBit = std::size_t{1} << 1U; ///< Predecessor free.
 inline constexpr std::size_t kFlagBitsMask = kBlockFreeBit | kPrevPhysicalFreeBit;
-inline constexpr std::size_t kSizeMask = ~kFlagBitsMask;
+inline constexpr std::size_t kSizeMask = ~kFlagBitsMask; ///< Mask stripping header flag bits.
 
 template <typename BlockNode>
 using BucketTable = std::array<std::array<BlockNode*, kTlsfSecondLevelCount>, kTlsfFirstLevelCount>;
 
+/// @brief Stateless header manipulation and invariant-checking ops for TLSF blocks.
 template <typename BlockNode> struct TlsfBlockOps
 {
     static_assert(std::is_standard_layout_v<BlockNode>, "BlockNode must have standard layout");

@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   RecoveryMenuActions.cpp
+ *
+ * Input event handling and action dispatch for RecoveryMenu. Maps directional
+ * trackball/key navigation, submenu entry, confirmation, and back transitions
+ * while gating destructive actions behind explicit selection.
+ */
 #include "gbx/Bootloader/RecoveryMenuModel.hpp"
 
 #include "gbx/Bootloader/LockdownPolicy.hpp"
@@ -283,6 +295,7 @@ RecoveryActionRequest RecoveryMenu::HandleBack() noexcept
         return req;
     }
 
+    // Back cancels a pending unlock confirmation before exiting the screen.
     if (m_screen == RecoveryScreenId::SecurityLockdown && m_pendingUnlockConfirm)
     {
         m_pendingUnlockConfirm = false;

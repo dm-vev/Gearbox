@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Hardware Abstract
+ * Module: GbxHardwareAbstract
+ * File:   Buses.hpp
+ *
+ * Abstract peripheral bus and pin contracts: GPIO, PWM, ADC, SPI, I2C, I2S,
+ * UART, and display command/pixel transport. Zero heap allocation; interrupt
+ * callbacks execute in ISR context unless otherwise documented.
+ */
 #pragma once
 
 #include <cstddef>
@@ -11,9 +23,7 @@
 
 namespace gbx::hardware::abstract {
 
-// ============================================================================
 // 1. GPIO Pin Contract (Pulls, Drive Strength, Edge IRQ, RTC Sleep Hold)
-// ============================================================================
 
 enum class GpioDirection : std::uint8_t {
   DisabledHighZ = 0,
@@ -81,9 +91,7 @@ class IGpioPin {
   [[nodiscard]] virtual foundation::Status set_sleep_hold(bool hold_enabled) noexcept = 0;
 };
 
-// ============================================================================
 // 2. PWM & Calibrated ADC Channel Contracts
-// ============================================================================
 
 struct PwmChannelConfiguration {
   std::uint32_t frequency_hz{20'000U};
@@ -129,9 +137,7 @@ class IAdcChannel {
   read_calibrated_millivolts() noexcept = 0;
 };
 
-// ============================================================================
 // 3. SPI Master Bus & Scoped Arbitrated SPI Device Channel Contracts
-// ============================================================================
 
 enum class SpiClockPolarity : std::uint8_t {
   IdleLow_Cpol0 = 0,
@@ -255,9 +261,7 @@ class ISpiDeviceChannel {
       std::size_t byte_count, std::uint32_t clock_hz) noexcept = 0;
 };
 
-// ============================================================================
 // 4. I2C Master Bus (9-Clock Hang Recovery + Probe) & I2C Device Channel
-// ============================================================================
 
 struct I2cBusDiagnostics {
   std::uint32_t configured_clock_hz{400'000U};
@@ -325,9 +329,7 @@ class II2cDeviceChannel {
       std::uint16_t reg, std::span<std::uint8_t> out_bytes) noexcept = 0;
 };
 
-// ============================================================================
 // 5. I2S Full-Duplex DMA Ring Bus Contract
-// ============================================================================
 
 enum class I2sSlotLayout : std::uint8_t {
   MonoLeft = 0,
@@ -386,9 +388,7 @@ class II2sBus : public IHardwareComponent {
   virtual void reset_xrun_counters() noexcept = 0;
 };
 
-// ============================================================================
 // 6. UART Channel Contract (Framing, Flow Control, Break, RX-FIFO Timeout)
-// ============================================================================
 
 enum class UartParityMode : std::uint8_t {
   None = 0,
@@ -454,9 +454,7 @@ class IUartChannel {
   [[nodiscard]] virtual UartChannelStatus channel_status() const noexcept = 0;
 };
 
-// ============================================================================
 // 7. Display Command & Pixel Transport Bus Contract
-// ============================================================================
 
 using DisplayBusAsyncCallback = void (*)(void* context, foundation::Status status) noexcept;
 

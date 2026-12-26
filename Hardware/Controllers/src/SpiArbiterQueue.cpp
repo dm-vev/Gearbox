@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Hardware Controllers
+ * Module: GbxHardwareControllers
+ * File:   SpiArbiterQueue.cpp
+ *
+ * Implementation of the priority-inheriting SPI bus arbiter queue, starvation
+ * promotion selector, and single-chip-select ownership tracking.
+ */
+
 #include "gbx/Hardware/Controllers/SpiArbiterQueue.hpp"
 
 #include "gbx/Foundation/AsciiText.hpp"
