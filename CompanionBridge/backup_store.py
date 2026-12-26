@@ -201,16 +201,31 @@ class BackupStore:
         self, snapshot_id: int, chunk_index: int, total_chunks: int, plaintext_bytes: int, envelope: bytes
     ) -> tuple[str, bool, bool]:
         """Store a wire BackupChunk envelope and finalize manifest once all chunks arrive."""
+        if total_chunks < 1 or chunk_index < 0 or chunk_index >= total_chunks:
+            raise BackupStoreError(f"invalid chunk index {chunk_index}/{total_chunks}")
+        bucket = self._pending_wire_chunks.get(snapshot_id)
+        if bucket:
+            expected_total = next(iter(bucket.values()))[0]
+            if expected_total != total_chunks:
+                raise BackupIntegrityError(
+                    f"snapshot {snapshot_id} total_chunks mismatch: got {total_chunks}, expected {expected_total}"
+                )
         plaintext = decrypt_envelope(self._master_key, envelope)
         if len(plaintext) != plaintext_bytes:
             raise BackupIntegrityError(
                 f"plaintext length mismatch: got {len(plaintext)}, expected {plaintext_bytes}"
             )
-        digest, stored_new = self.put_chunk_envelope(envelope)
+        digest = hashlib.sha256(plaintext).hexdigest()
+        path = self.chunk_path(digest)
+        if path.is_file():
+            stored_new = False
+        else:
+            _atomic_write_bytes(path, envelope)
+            stored_new = True
         bucket = self._pending_wire_chunks.setdefault(snapshot_id, {})
         bucket[chunk_index] = (total_chunks, digest)
         completed = False
-        if len(bucket) == total_chunks:
+        if len(bucket) == total_chunks and all(i in bucket for i in range(total_chunks)):
             hashes = [bucket[i][1] for i in range(total_chunks)]
             full_data = b"".join(self.get_chunk_plaintext(h) for h in hashes)
             manifest = SnapshotManifest(
@@ -318,3 +333,19 @@ class BackupStore:
             except ValueError:
                 continue
         return sorted(ids)
+
+    def stats(self) -> dict[str, int]:
+        chunk_count = 0
+        chunk_bytes = 0
+        for path in self._chunks_dir.rglob("*.gbk"):
+            try:
+                chunk_bytes += path.stat().st_size
+                chunk_count += 1
+            except OSError:
+                continue
+        return {
+            "snapshots": len(self.list_snapshots()),
+            "chunks": chunk_count,
+            "stored_bytes": chunk_bytes,
+            "pending_uploads": len(self._pending_wire_chunks),
+        }

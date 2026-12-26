@@ -54,6 +54,29 @@ Optional Zstandard payload compression (`zstd_level 0..9`, shared preset diction
 
 ---
 
-## 4. Implementation Status
+## 4. Production Deployment & Verification
 
-This directory is currently a protocol & deployment slice skeleton synced with `Api/Companion/*`. Full Go/Rust server implementation is tracked under feature **`M3-03`** in [`state/feature_list.json`](../state/feature_list.json).
+`gearbox-bridge` is a live Python 3.12 asyncio TLS 1.3 server with zero external runtime dependencies beyond Pillow (optional for JPEG/PNG/WebP/GIF transcoding).
+
+### Environment Variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `GBX_HOST` / `GBX_PORT` | `127.0.0.1` / `8443` | TLS 1.3 binary frame listener |
+| `GBX_CERT_PATH` / `GBX_KEY_PATH` | (required to serve) | Server PEM certificate & private key |
+| `GBX_CA_CERT_PATH` | (optional) | Enable strict mTLS client certificate verification |
+| `GBX_AUTH_TOKEN` | (required unless `--allow-unauthenticated`) | Constant-time bearer token for `HELLO` |
+| `GBX_BACKUP_KEY` | dev ephemeral fallback | Master key for HMAC-SHA256 CTR backup vault |
+| `GBX_DATA_DIR` | `./bridge_data` | Persistent storage for chunks, manifests, Mail/RSS/Telegram state |
+| `GBX_HEALTH_HOST` / `GBX_HEALTH_PORT` | `127.0.0.1` / `0` (disabled) | Optional HTTP `/healthz` JSON probe endpoint |
+| `GBX_TG_BOT_TOKEN` | (optional, loopback if unset) | Live Telegram Bot API adapter |
+| `GBX_MAIL_IMAP_HOST`, `GBX_MAIL_USER`, `GBX_MAIL_PASSWORD` | (optional, loopback if unset) | Live IMAP4_SSL + SMTP (465/587) mail relay |
+| `GBX_AI_API_URL`, `GBX_AI_API_KEY`, `GBX_AI_MODEL` | (optional, offline mock if unset) | OpenAI-compatible SSE streaming LLM gateway |
+
+### Local Verification & Live Probe
+
+```bash
+python3 CompanionBridge/gearbox_bridge.py --selftest
+python3 CompanionBridge/test_bridge_e2e.py
+python3 CompanionBridge/gearbox_bridge.py --probe --host 127.0.0.1 --port 8443 --cert /opt/gearbox-bridge/certs/server.crt --token "$GBX_AUTH_TOKEN"
+```

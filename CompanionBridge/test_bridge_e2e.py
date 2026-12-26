@@ -25,6 +25,8 @@ from bridge_framing import (
     BackupChunk,
     MessageType,
     decode_ai_chunk,
+    decode_mail_digest,
+    decode_rss_item,
     decode_telegram_digest,
     encode_ai_chunk,
     encode_backup_chunk,
@@ -33,8 +35,25 @@ from bridge_framing import (
 )
 from cbor_codec import CborError, dumps as cbor_dumps, loads as cbor_loads
 from gearbox_bridge import BridgeServerConfig, CompanionBridgeServer, run_selftest
+from mail_relay import (
+    FLAG_HAS_ATTACHMENT,
+    ImapSmtpMailRelay,
+    LoopbackMailRelay,
+    html_to_plain_text,
+    parse_rfc822_to_digest,
+    validate_imap_folder,
+)
 from media_transcoder import transcode_to_rgb565
+from rss_fetcher import (
+    RssFetcherError,
+    RssFetcherService,
+    _SafeRedirectHandler,
+    parse_feed_xml,
+    validate_feed_url,
+)
+from telegram_gateway import BotApiTelegramGateway, MAX_MEDIA_BYTES
 import io
+import urllib.request
 
 try:
     from PIL import Image
@@ -202,6 +221,137 @@ class CompanionBridgeE2ETest(unittest.TestCase):
             with self.assertRaises(BackupIntegrityError):
                 store.restore_snapshot(1)
 
+    def test_mail_html_rfc822_and_persistence(self) -> None:
+        self.assertEqual(
+            html_to_plain_text("<html><head><style>p{color:red}</style></head><body><p>Hello</p><script>bad()</script><div>World</div></body></html>"),
+            "Hello World",
+        )
+        raw_email = (
+            b"From: =?utf-8?B?0JDQu9C40YHQsA==?= <alice@example.org>\r\n"
+            b"Subject: Field Report\r\n"
+            b"Date: Tue, 24 Dec 2024 12:00:00 +0000\r\n"
+            b"MIME-Version: 1.0\r\n"
+            b"Content-Type: multipart/mixed; boundary=\"B1\"\r\n\r\n"
+            b"--B1\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"
+            b"<p>Battery <b>92%</b> &amp; GPS lock.</p>\r\n"
+            b"--B1\r\nContent-Type: application/octet-stream\r\n"
+            b"Content-Disposition: attachment; filename=\"log.bin\"\r\n\r\n"
+            b"DATA\r\n--B1--\r\n"
+        )
+        digest = parse_rfc822_to_digest(1, 50, raw_email)
+        self.assertIn("Алиса", digest.sender)
+        self.assertEqual(digest.subject, "Field Report")
+        self.assertEqual(digest.snippet, "Battery 92% & GPS lock.")
+        self.assertTrue(bool(digest.flags & FLAG_HAS_ATTACHMENT))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "mail_state.json"
+            relay1 = LoopbackMailRelay(state_path=state)
+            r1 = relay1.send_mail(1, "ops@example.org", "Test", "Body", client_msg_id="m-1")
+            r2 = relay1.send_mail(1, "ops@example.org", "Test", "Body", client_msg_id="m-1")
+            self.assertEqual(r1, r2)
+            relay1.ingest_raw_rfc822(1, raw_email)
+
+            relay2 = LoopbackMailRelay(state_path=state)
+            self.assertEqual(relay2.send_mail(1, "ops@example.org", "Test", "Body", client_msg_id="m-1"), r1)
+            pulled = relay2.pull_digests(1, since_uid=99)
+            self.assertTrue(any(d.subject == "Field Report" for d in pulled))
+
+    def test_rss_atom_opml_and_ssrf_guard(self) -> None:
+        rss_xml = (
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b"<rss version=\"2.0\"><channel><title>Radio Weekly</title>"
+            b"<item><title>LoRa Range</title><link>https://example.org/lora</link>"
+            b"<guid>g1</guid><description>&lt;p&gt;15 km line of sight.&lt;/p&gt;</description>"
+            b"<pubDate>Tue, 24 Dec 2024 10:00:00 GMT</pubDate></item></channel></rss>"
+        )
+        title, items = parse_feed_xml(7, rss_xml)
+        self.assertEqual(title, "Radio Weekly")
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].summary, "15 km line of sight.")
+
+        atom_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<feed xmlns="http://www.w3.org/2005/Atom"><title>Atom Feed</title>'
+            "<entry><id>e1</id><title>Привет</title>"
+            '<link rel="alternate" href="https://example.org/ru"/>'
+            "<updated>2024-12-24T11:00:00Z</updated>"
+            "<summary>Тест Atom 1.0</summary></entry></feed>"
+        ).encode("utf-8")
+        atitle, aitems = parse_feed_xml(8, atom_xml)
+        self.assertEqual(atitle, "Atom Feed")
+        self.assertEqual(aitems[0].title, "Привет")
+        self.assertEqual(aitems[0].url, "https://example.org/ru")
+
+        with self.assertRaises(RssFetcherError):
+            validate_feed_url("file:///etc/passwd")
+        with self.assertRaises(RssFetcherError):
+            validate_feed_url("http://127.0.0.1/feed.xml", allow_private_hosts=False)
+        with self.assertRaises(RssFetcherError):
+            validate_feed_url("http://100.64.0.1/feed.xml", allow_private_hosts=False)
+        with self.assertRaises(RssFetcherError):
+            validate_feed_url("http://[::ffff:127.0.0.1]/feed.xml", allow_private_hosts=False)
+        with self.assertRaises(RssFetcherError):
+            validate_feed_url("http://169.254.169.254/latest/meta-data/", allow_private_hosts=False)
+
+        # Redirect handler must reject SSRF redirect targets and excessive hops
+        handler = _SafeRedirectHandler(allow_private_hosts=False, max_hops=2)
+        dummy_req = urllib.request.Request("https://example.org/feed.xml")
+        with self.assertRaises(RssFetcherError):
+            handler.redirect_request(dummy_req, None, 302, "Found", {}, "http://127.0.0.1:8444/healthz")
+        handler_hops = _SafeRedirectHandler(allow_private_hosts=True, max_hops=1)
+        handler_hops.redirect_request(dummy_req, None, 302, "Found", {}, "http://127.0.0.1/a")
+        with self.assertRaises(RssFetcherError):
+            handler_hops.redirect_request(dummy_req, None, 302, "Found", {}, "http://127.0.0.1/b")
+
+        # IMAP folder injection guards
+        self.assertEqual(validate_imap_folder("INBOX"), "INBOX")
+        for bad_folder in ("", "INBOX\r\nLOGOUT", "INBOX\x00", 'INBOX"', "A" * 129):
+            with self.assertRaises(ValueError):
+                validate_imap_folder(bad_folder)
+        imap_relay = ImapSmtpMailRelay("imap.example.org", 993, "smtp.example.org", 465, "u", "p")
+        with self.assertRaises(ValueError):
+            imap_relay.pull_digests(1, folder="INBOX\r\nEXAMINE secret")
+
+        # Telegram Bot API media size cap (must raise before buffering unbounded bytes)
+        gw = BotApiTelegramGateway("dummy-token", base_url="http://127.0.0.1:1")
+        gw._media_file_ids[(1, 1)] = "fid-oversize"
+
+        class _OversizeResp:
+            def __enter__(self) -> "_OversizeResp":
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+            def read(self, n: int = -1) -> bytes:
+                assert n == MAX_MEDIA_BYTES + 1
+                return b"\x00" * (MAX_MEDIA_BYTES + 1)
+
+        gw._api_call = lambda method, params=None: {"file_path": "photos/big.jpg"}  # type: ignore[method-assign]
+        orig_urlopen = urllib.request.urlopen
+        try:
+            urllib.request.urlopen = lambda url, timeout=10.0: _OversizeResp()  # type: ignore[assignment]
+            with self.assertRaises(RuntimeError):
+                gw.fetch_media_preview(1, 1)
+        finally:
+            urllib.request.urlopen = orig_urlopen  # type: ignore[assignment]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            svc = RssFetcherService(Path(tmp) / "rss_state.json", seed_default_data=False)
+            opml = (
+                '<?xml version="1.0"?><opml version="2.0"><body>'
+                '<outline text="Tech"><outline title="Kernel" xmlUrl="https://example.org/k.xml"/></outline>'
+                "</body></opml>"
+            )
+            self.assertEqual(svc.import_opml(opml), 1)
+            exported = svc.export_opml()
+            self.assertIn("https://example.org/k.xml", exported)
+            fid = svc.list_feeds()[0].feed_id
+            self.assertEqual(svc.ingest_feed_xml(fid, rss_xml), 1)
+            svc2 = RssFetcherService(Path(tmp) / "rss_state.json", seed_default_data=False)
+            self.assertEqual(len(svc2.pull_items(fid)), 1)
+
     def test_tls13_server_end_to_end(self) -> None:
         asyncio.run(self._run_tls13_scenarios())
 
@@ -223,6 +373,8 @@ class CompanionBridgeE2ETest(unittest.TestCase):
                 auth_token="secret-gbx-token",
                 data_dir=str(tmp_path / "backups"),
                 max_ai_tokens=12,
+                health_host="127.0.0.1",
+                health_port=0,
             )
             server = CompanionBridgeServer(cfg, ai_proxy=ai_proxy, backup_store=store)
             await server.start()
@@ -351,6 +503,56 @@ class CompanionBridgeE2ETest(unittest.TestCase):
                 await write_frame(w, MessageType.OUTBOX_PUSH, 14, b"\xbf\xff")
                 bad_cbor = cbor_loads((await read_frame(r)).payload)
                 self.assertFalse(bad_cbor["ok"])
+
+                # Mail digest pull & idempotent send over TLS 1.3
+                await write_frame(w, MessageType.MAIL_DIGEST, 15, cbor_dumps({"account_id": 1, "since_uid": 0}))
+                mail_digests = []
+                while True:
+                    f = await read_frame(r)
+                    if f.msg_type == MessageType.OUTBOX_ACK:
+                        self.assertTrue(cbor_loads(f.payload)["ok"])
+                        break
+                    self.assertEqual(f.msg_type, MessageType.MAIL_DIGEST)
+                    mail_digests.append(decode_mail_digest(f.payload))
+                self.assertGreaterEqual(len(mail_digests), 2)
+
+                await write_frame(
+                    w,
+                    MessageType.OUTBOX_PUSH,
+                    16,
+                    cbor_dumps({"op": "mail_send", "account_id": 1, "to": "ops@gearbox6.local", "subject": "Ping", "body": "OK", "client_msg_id": "mail-1"}),
+                )
+                mail_ack = cbor_loads((await read_frame(r)).payload)
+                self.assertTrue(mail_ack["ok"] and mail_ack["receipt"]["client_msg_id"] == "mail-1")
+
+                # RSS item pull & feed management over TLS 1.3
+                await write_frame(w, MessageType.RSS_ITEM, 17, cbor_dumps({"limit": 8}))
+                rss_items = []
+                while True:
+                    f = await read_frame(r)
+                    if f.msg_type == MessageType.OUTBOX_ACK:
+                        self.assertTrue(cbor_loads(f.payload)["ok"])
+                        break
+                    self.assertEqual(f.msg_type, MessageType.RSS_ITEM)
+                    rss_items.append(decode_rss_item(f.payload))
+                self.assertGreaterEqual(len(rss_items), 2)
+
+                await write_frame(w, MessageType.OUTBOX_PUSH, 18, cbor_dumps({"op": "rss_export_opml"}))
+                opml_ack = cbor_loads((await read_frame(r)).payload)
+                self.assertTrue(opml_ack["ok"] and "<opml" in opml_ack["opml_xml"])
+
+                # Bridge health over CBOR & live HTTP /healthz endpoint
+                await write_frame(w, MessageType.OUTBOX_PUSH, 19, cbor_dumps({"op": "bridge_health"}))
+                health_cbor = cbor_loads((await read_frame(r)).payload)
+                self.assertTrue(health_cbor["ok"] and health_cbor["status"] == "healthy")
+                self.assertTrue(bool(health_cbor["spki_sha256_pin"]))
+
+                self.assertIsNotNone(server.bound_health_port)
+                http_raw = await asyncio.to_thread(
+                    lambda: urllib.request.urlopen(f"http://127.0.0.1:{server.bound_health_port}/healthz", timeout=3).read()
+                )
+                http_health = json.loads(http_raw.decode("utf-8"))
+                self.assertTrue(http_health["ok"] and http_health["tls_port"] == server.bound_port)
 
                 w.close()
                 await w.wait_closed()

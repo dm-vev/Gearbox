@@ -168,6 +168,19 @@ class AiProxyService:
     def budgets(self) -> TokenBudgetTracker:
         return self._budgets
 
+    def list_models(self) -> list[dict[str, object]]:
+        if isinstance(self._provider, OpenAiSseProvider):
+            return [{"id": self._provider._default_model, "provider": "openai_sse", "streaming": True}]
+        return [{"id": "gbx-offline-mock", "provider": "mock", "streaming": True}]
+
+    def status(self) -> dict[str, object]:
+        mode = "openai_sse" if isinstance(self._provider, OpenAiSseProvider) else "mock"
+        return {
+            "mode": mode,
+            "max_tokens_per_session": self._budgets.limit,
+            "models": [m["id"] for m in self.list_models()],
+        }
+
     def stream_completion(
         self, session_id: str, request_id: int, prompt: str, model: str = ""
     ) -> list[AiChunk]:

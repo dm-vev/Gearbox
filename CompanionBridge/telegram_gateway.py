@@ -11,6 +11,8 @@ from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
 import json
 import os
+from pathlib import Path
+import secrets
 import time
 from typing import Any
 import urllib.parse
@@ -20,6 +22,18 @@ from bridge_framing import TelegramDigest
 
 FLAG_OUTGOING = 1 << 0
 FLAG_EDITED = 1 << 1
+MAX_MEDIA_BYTES = 8 * 1024 * 1024
+
+
+def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}.{secrets.token_hex(4)}")
+    try:
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
 
 
 @dataclass(frozen=True)
@@ -78,6 +92,10 @@ class TelegramGateway(ABC):
     def fetch_media_preview(self, dialog_id: int, message_id: int) -> MediaPreviewBlob:
         raise NotImplementedError
 
+    @abstractmethod
+    def status(self) -> dict[str, Any]:
+        raise NotImplementedError
+
 
 def _make_sample_ppm(width: int = 16, height: int = 12) -> bytes:
     header = f"P6\n{width} {height}\n255\n".encode("ascii")
@@ -89,17 +107,47 @@ def _make_sample_ppm(width: int = 16, height: int = 12) -> bytes:
 
 
 class LoopbackTelegramGateway(TelegramGateway):
-    """Deterministic in-memory Telegram backend for tests and offline operation."""
+    """Deterministic in-memory (optionally disk-backed) Telegram backend."""
 
-    def __init__(self, seed_default_data: bool = True) -> None:
+    def __init__(self, seed_default_data: bool = True, state_path: str | Path | None = None) -> None:
+        self._state_path = Path(state_path) if state_path is not None else None
         self._folders: list[TelegramFolderInfo] = []
         self._dialogs: dict[int, TelegramDialogInfo] = {}
         self._digests: list[TelegramDigest] = []
         self._media: dict[tuple[int, int], MediaPreviewBlob] = {}
         self._next_msg_id = 100
         self._sent_receipts: dict[str, SendReceipt] = {}
-        if seed_default_data:
+        if self._state_path is not None and self._state_path.is_file():
+            self._load_state()
+        elif seed_default_data:
             self._seed_defaults()
+            self._save_state()
+
+    def _load_state(self) -> None:
+        if self._state_path is None or not self._state_path.is_file():
+            return
+        try:
+            raw = json.loads(self._state_path.read_text(encoding="utf-8"))
+            self._folders = [TelegramFolderInfo(**f) for f in raw.get("folders", [])]
+            self._dialogs = {int(d["dialog_id"]): TelegramDialogInfo(**d) for d in raw.get("dialogs", [])}
+            self._digests = [TelegramDigest(**m) for m in raw.get("digests", [])]
+            self._next_msg_id = int(raw.get("next_msg_id", 100))
+            self._sent_receipts = {k: SendReceipt(**v) for k, v in raw.get("sent_receipts", {}).items()}
+            self._media[(1001, 2)] = MediaPreviewBlob(1001, 2, "ppm", _make_sample_ppm())
+        except (OSError, ValueError, TypeError, KeyError):
+            self._seed_defaults()
+
+    def _save_state(self) -> None:
+        if self._state_path is None:
+            return
+        payload = {
+            "next_msg_id": self._next_msg_id,
+            "folders": [asdict(f) for f in self._folders],
+            "dialogs": [asdict(d) for d in self._dialogs.values()],
+            "digests": [asdict(m) for m in self._digests],
+            "sent_receipts": {k: asdict(v) for k, v in self._sent_receipts.items()},
+        }
+        _atomic_write_json(self._state_path, payload)
 
     def _seed_defaults(self) -> None:
         self._folders = [
@@ -170,6 +218,7 @@ class LoopbackTelegramGateway(TelegramGateway):
         receipt = SendReceipt(True, dialog_id, msg_id, client_msg_id or f"local-{msg_id}", now_sec)
         if client_msg_id:
             self._sent_receipts[client_msg_id] = receipt
+        self._save_state()
         return receipt
 
     def fetch_media_preview(self, dialog_id: int, message_id: int) -> MediaPreviewBlob:
@@ -181,20 +230,58 @@ class LoopbackTelegramGateway(TelegramGateway):
     def list_receipts(self) -> list[dict[str, Any]]:
         return [asdict(r) for r in self._sent_receipts.values()]
 
+    def status(self) -> dict[str, Any]:
+        return {
+            "mode": "loopback",
+            "dialogs": len(self._dialogs),
+            "digests": len(self._digests),
+            "sent_receipts": len(self._sent_receipts),
+        }
+
 
 class BotApiTelegramGateway(TelegramGateway):
     """Live Telegram Bot API HTTPS adapter using stdlib urllib."""
 
-    def __init__(self, bot_token: str, base_url: str = "https://api.telegram.org", timeout_sec: float = 10.0) -> None:
+    def __init__(
+        self,
+        bot_token: str,
+        base_url: str = "https://api.telegram.org",
+        timeout_sec: float = 10.0,
+        state_path: str | Path | None = None,
+    ) -> None:
         if not bot_token:
             raise ValueError("GBX_TG_BOT_TOKEN must be non-empty")
         self._bot_token = bot_token
         self._base_url = base_url.rstrip("/")
         self._timeout_sec = timeout_sec
+        self._state_path = Path(state_path) if state_path is not None else None
         self._dialogs: dict[int, TelegramDialogInfo] = {}
         self._digests: list[TelegramDigest] = []
         self._media_file_ids: dict[tuple[int, int], str] = {}
+        self._sent_receipts: dict[str, SendReceipt] = {}
         self._last_update_id = 0
+        self._load_receipts()
+
+    def _load_receipts(self) -> None:
+        if self._state_path is None or not self._state_path.is_file():
+            return
+        try:
+            raw = json.loads(self._state_path.read_text(encoding="utf-8"))
+            self._sent_receipts = {k: SendReceipt(**v) for k, v in raw.get("sent_receipts", {}).items()}
+            self._last_update_id = int(raw.get("last_update_id", 0))
+        except (OSError, ValueError, TypeError, KeyError):
+            self._sent_receipts = {}
+
+    def _save_receipts(self) -> None:
+        if self._state_path is None:
+            return
+        _atomic_write_json(
+            self._state_path,
+            {
+                "last_update_id": self._last_update_id,
+                "sent_receipts": {k: asdict(v) for k, v in self._sent_receipts.items()},
+            },
+        )
 
     def _api_call(self, method: str, params: dict[str, Any] | None = None) -> Any:
         url = f"{self._base_url}/bot{self._bot_token}/{method}"
@@ -246,10 +333,18 @@ class BotApiTelegramGateway(TelegramGateway):
         return items[: max(0, min(limit, 64))]
 
     def send_message(self, dialog_id: int, text: str, client_msg_id: str = "") -> SendReceipt:
+        if client_msg_id and client_msg_id in self._sent_receipts:
+            return self._sent_receipts[client_msg_id]
+        if not text:
+            raise ValueError("message text must not be empty")
         res = self._api_call("sendMessage", {"chat_id": dialog_id, "text": text})
         msg_id = int(res.get("message_id", 0))
         ts = int(res.get("date", int(time.time())))
-        return SendReceipt(True, dialog_id, msg_id, client_msg_id or f"tg-{msg_id}", ts)
+        receipt = SendReceipt(True, dialog_id, msg_id, client_msg_id or f"tg-{msg_id}", ts)
+        if client_msg_id:
+            self._sent_receipts[client_msg_id] = receipt
+            self._save_receipts()
+        return receipt
 
     def fetch_media_preview(self, dialog_id: int, message_id: int) -> MediaPreviewBlob:
         file_id = self._media_file_ids.get((dialog_id, message_id))
@@ -259,8 +354,18 @@ class BotApiTelegramGateway(TelegramGateway):
         file_path = urllib.parse.quote(str(info["file_path"]))
         dl_url = f"{self._base_url}/file/bot{self._bot_token}/{file_path}"
         with urllib.request.urlopen(dl_url, timeout=self._timeout_sec) as resp:
-            raw = resp.read()
+            raw = resp.read(MAX_MEDIA_BYTES + 1)
+        if len(raw) > MAX_MEDIA_BYTES:
+            raise RuntimeError(f"Telegram media exceeds {MAX_MEDIA_BYTES} byte limit")
         return MediaPreviewBlob(dialog_id, message_id, _sniff_media_format(raw), raw)
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "mode": "bot_api",
+            "dialogs": len(self._dialogs),
+            "digests": len(self._digests),
+            "sent_receipts": len(self._sent_receipts),
+        }
 
 
 def _sniff_media_format(data: bytes) -> str:
@@ -275,10 +380,11 @@ def _sniff_media_format(data: bytes) -> str:
     return "unknown"
 
 
-def create_telegram_gateway() -> TelegramGateway:
+def create_telegram_gateway(data_dir: str | Path | None = None) -> TelegramGateway:
     """Create live Bot API gateway when GBX_TG_BOT_TOKEN is set, else loopback."""
+    state_path = (Path(data_dir) / "telegram_state.json") if data_dir is not None else None
     token = os.environ.get("GBX_TG_BOT_TOKEN", "").strip()
     if token:
         base_url = os.environ.get("GBX_TG_API_BASE", "https://api.telegram.org").strip()
-        return BotApiTelegramGateway(token, base_url=base_url)
-    return LoopbackTelegramGateway()
+        return BotApiTelegramGateway(token, base_url=base_url, state_path=state_path)
+    return LoopbackTelegramGateway(state_path=state_path)
