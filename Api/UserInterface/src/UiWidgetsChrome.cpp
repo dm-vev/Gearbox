@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <array>
 
+#include "gbx/Api/UserInterface/UiFastRender.hpp"
+#include "gbx/Foundation/Format.hpp"
+
 namespace gbx::api::user_interface::tree::detail
 {
 namespace
@@ -14,14 +17,6 @@ using F = graphics::e72::E72FontFace;
 using R = graphics::e72::E72Renderer;
 using A = graphics::e72::E72TextAlign;
 using graphics::e72::E72ThemePalette;
-
-constexpr std::uint16_t Pack565(std::int32_t r, std::int32_t g, std::int32_t b) noexcept
-{
-    const auto cr = static_cast<std::uint16_t>(std::clamp<std::int32_t>(r, 0, 255));
-    const auto cg = static_cast<std::uint16_t>(std::clamp<std::int32_t>(g, 0, 255));
-    const auto cb = static_cast<std::uint16_t>(std::clamp<std::int32_t>(b, 0, 255));
-    return static_cast<std::uint16_t>(((cr >> 3U) << 11U) | ((cg >> 2U) << 5U) | (cb >> 3U));
-}
 
 constexpr std::array<std::int8_t, 16U> kSinQ7{0,  13,  27,  40,  52,  64,  75,  86,
                                               95, 104, 111, 117, 122, 125, 127, 127};
@@ -112,7 +107,30 @@ void PaintStatusHeader(const UiTree& tree, const UiNode& node, Rgb565Canvas& can
     {
         DrawWifiArcs(canvas, 282, 14, th.isLight ? ink : R::C565(0xE71CU));
     }
+    const auto extras = static_cast<std::uint32_t>(node.i2);
+    if ((extras & 0x400U) != 0U)
+    {
+        R::StrokeRoundRect(canvas, 260, 6, 6, 5, 2, ink);
+        R::FillRect(canvas, 259, 10, 8, 7, ink);
+    }
+    else if ((extras & 0xFFU) > 0U && rightDate.empty())
+    {
+        std::array<char, 8U> ubuf{};
+        foundation::BufferWriter uw{ubuf};
+        const std::uint32_t u = extras & 0xFFU;
+        (u > 99U) ? (void)uw.write("99+") : (void)uw.write_u64(u);
+        DrawBevelBox(canvas, 254, 5, 18, 13, 6, R::C565(0xF9A6U), R::C565(0xB882U),
+                     R::C565(0x6041U));
+        R::DrawTextVertCentered(canvas, 263, 5, 13, uw.view(), R::C565(0xFFFFU), F::Small13, 16,
+                                A::Center);
+    }
     DrawBatteryWidget(canvas, node.i1, th.isLight ? ink : R::C565(0xE73DU), th.isLight);
+    if ((extras & 0x200U) != 0U)
+    {
+        R::DrawLine(canvas, 304, 7, 300, 11, R::C565(0xFFE0U), 1);
+        R::DrawLine(canvas, 300, 11, 305, 11, R::C565(0xFFE0U), 1);
+        R::DrawLine(canvas, 305, 11, 301, 15, R::C565(0xFFE0U), 1);
+    }
 }
 
 void PaintSoftKeyBar(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
@@ -202,42 +220,7 @@ const E72ThemePalette& PaletteFor(E72ThemeId id) noexcept
 
 void DrawWallpaper(Rgb565Canvas& canvas, E72ThemeId themeId) noexcept
 {
-    static bool s_lutReady = false;
-    static E72ThemeId s_cachedTheme = E72ThemeId::ZodiumGraphite;
-    static std::array<std::uint16_t, 257U> s_lut{};
-    if (!s_lutReady || s_cachedTheme != themeId)
-    {
-        const auto& th = PaletteFor(themeId);
-        for (std::int32_t t = 0; t <= 256; ++t)
-        {
-            const std::int32_t k = (t <= 184) ? ((t * 256) / 184) : (((t - 184) * 256) / 72);
-            const std::uint8_t* a = (t <= 184) ? th.baseRgb : th.metalRgb;
-            const std::uint8_t* b = (t <= 184) ? th.metalRgb : th.sheenRgb;
-            s_lut[static_cast<std::size_t>(t)] =
-                Pack565(a[0] + (((b[0] - a[0]) * k) >> 8), a[1] + (((b[1] - a[1]) * k) >> 8),
-                        a[2] + (((b[2] - a[2]) * k) >> 8));
-        }
-        s_cachedTheme = themeId;
-        s_lutReady = true;
-    }
-    // Exact diagonal metallic gradient (64,274)->(222,-43) stepped in Q16 with 0 divisions.
-    constexpr std::int64_t kDx = 222 - 64, kDy = -43 - 274, kLenSq = kDx * kDx + kDy * kDy;
-    constexpr std::int32_t kStepX = static_cast<std::int32_t>((kDx << 24) / kLenSq);
-    constexpr std::int32_t kStepY = static_cast<std::int32_t>((kDy * (1LL << 24)) / kLenSq);
-    std::int32_t rowQ16 = static_cast<std::int32_t>((((-64 * kDx) + (-274 * kDy)) << 24) / kLenSq);
-    for (std::int32_t y = 0; y < 240; ++y)
-    {
-        auto row = canvas.MutableRowPixels(static_cast<std::uint16_t>(y));
-        std::int32_t tQ16 = rowQ16;
-        for (std::int32_t x = 0; x < 320; ++x)
-        {
-            const std::int32_t idx =
-                std::clamp<std::int32_t>((tQ16 >> 16) + (((x ^ y) & 3) - 1), 0, 256);
-            row[static_cast<std::size_t>(x)] = s_lut[static_cast<std::size_t>(idx)];
-            tQ16 += kStepX;
-        }
-        rowQ16 += kStepY;
-    }
+    WallpaperCache::Instance().Blit(canvas, themeId, canvas.ClipRect());
 }
 
 void DrawSelectionCard(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y, std::int32_t w,

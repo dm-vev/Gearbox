@@ -117,6 +117,8 @@ public:
     UiRenderPipeline() = delete;
 
     static void Render(const UiTree& tree, graphics::Rgb565Canvas& canvas) noexcept;
+    static void RenderRegion(const UiTree& tree, graphics::Rgb565Canvas& canvas,
+                             const graphics::Rectangle& dirtyRect) noexcept;
 };
 
 namespace detail

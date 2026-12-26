@@ -1,36 +1,85 @@
-#include "gbx/Environment/InputMethodService/ImeRouter.hpp"
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Operating System Environment (World1)
+ * Module: GbxEnvironment (InputMethodService)
+ * File:   ImeRouter.cpp
+ *
+ * Core modifier state machine (3-state sticky + lock + chord), layout selection,
+ * and auto-repeat timing for `ImeRouter`.
+ */
 
-#include "gbx/Foundation/Utf8.hpp"
+#include "gbx/Environment/InputMethodService/ImeRouter.hpp"
 
 namespace gbx::environment::input_method_service
 {
 
-ImeRouter::ImeRouter(api::input::KeyboardLayoutId initialLayout) noexcept
+ImeRouter::ImeRouter(api::input::KeyboardLayoutId initialLayout,
+                     api::input::KeyboardLayoutId russianLayout) noexcept
     : m_activeLayout(initialLayout)
+    , m_russianLayout(api::input::KeyboardLayout::is_russian(russianLayout)
+                          ? russianLayout
+                          : api::input::KeyboardLayoutId::RussianJcuken)
 {
+    if (api::input::KeyboardLayout::is_russian(initialLayout))
+    {
+        m_russianLayout = initialLayout;
+    }
 }
 
 void ImeRouter::Reset() noexcept
 {
     m_symHeld = false;
+    m_altHeld = false;
     m_shiftLeftHeld = false;
     m_shiftRightHeld = false;
-    m_symSticky = false;
-    m_shiftSticky = false;
+    m_symChordUsed = false;
+    m_altChordUsed = false;
+    m_shiftChordUsed = false;
+    m_symSticky = StickyMode::Off;
+    m_altSticky = StickyMode::Off;
+    m_shiftSticky = StickyMode::Off;
+    m_repeatKey = api::input::PhysicalKeyCode::None;
+    m_repeatExternalMods = {};
+    m_nextRepeatMs = 0ULL;
 }
 
 void ImeRouter::SetLayout(api::input::KeyboardLayoutId layout) noexcept
 {
-    m_activeLayout = (layout == api::input::KeyboardLayoutId::EnglishQwerty)
-                         ? api::input::KeyboardLayoutId::EnglishQwerty
-                         : api::input::KeyboardLayoutId::RussianJcuken;
+    m_activeLayout = layout;
+    if (api::input::KeyboardLayout::is_russian(layout))
+    {
+        m_russianLayout = layout;
+    }
+}
+
+void ImeRouter::SetRussianLayout(api::input::KeyboardLayoutId russianLayout) noexcept
+{
+    if (!api::input::KeyboardLayout::is_russian(russianLayout))
+    {
+        return;
+    }
+    m_russianLayout = russianLayout;
+    if (api::input::KeyboardLayout::is_russian(m_activeLayout))
+    {
+        m_activeLayout = russianLayout;
+    }
+}
+
+void ImeRouter::CycleRussianLayout() noexcept
+{
+    const auto next = (m_russianLayout == api::input::KeyboardLayoutId::RussianJcuken)
+                          ? api::input::KeyboardLayoutId::RussianPhonetic
+                          : api::input::KeyboardLayoutId::RussianJcuken;
+    SetRussianLayout(next);
 }
 
 void ImeRouter::ToggleLayout() noexcept
 {
-    m_activeLayout = (m_activeLayout == api::input::KeyboardLayoutId::EnglishQwerty)
-                         ? api::input::KeyboardLayoutId::RussianJcuken
-                         : api::input::KeyboardLayoutId::EnglishQwerty;
+    m_activeLayout = api::input::KeyboardLayout::is_russian(m_activeLayout)
+                         ? api::input::KeyboardLayoutId::EnglishQwerty
+                         : m_russianLayout;
 }
 
 std::string_view ImeRouter::LocaleBadge() const noexcept
@@ -38,113 +87,194 @@ std::string_view ImeRouter::LocaleBadge() const noexcept
     return api::input::KeyboardLayout::short_badge(m_activeLayout);
 }
 
+std::string_view ImeRouter::ModifierBadge() const noexcept
+{
+    return EffectiveModifiers().indicator_badge();
+}
+
+api::input::KeyModifiers ImeRouter::EffectiveModifiers() const noexcept
+{
+    api::input::KeyModifiers mods{};
+    if (m_shiftLeftHeld || m_shiftRightHeld || m_shiftSticky == StickyMode::OneShot)
+    {
+        mods.set(api::input::KeyModifierFlag::Shift);
+    }
+    if (m_shiftSticky == StickyMode::Locked)
+    {
+        mods.set(api::input::KeyModifierFlag::ShiftLocked);
+    }
+    if (m_altHeld || m_altSticky == StickyMode::OneShot)
+    {
+        mods.set(api::input::KeyModifierFlag::Alt);
+    }
+    if (m_altSticky == StickyMode::Locked)
+    {
+        mods.set(api::input::KeyModifierFlag::AltLocked);
+    }
+    if (m_symHeld || m_symSticky == StickyMode::OneShot)
+    {
+        mods.set(api::input::KeyModifierFlag::Sym);
+    }
+    if (m_symSticky == StickyMode::Locked)
+    {
+        mods.set(api::input::KeyModifierFlag::SymLocked);
+    }
+    return mods;
+}
+
+ImeRouter::StickyMode ImeRouter::AdvanceSticky(StickyMode current) noexcept
+{
+    if (current == StickyMode::Off)
+    {
+        return StickyMode::OneShot;
+    }
+    return (current == StickyMode::OneShot) ? StickyMode::Locked : StickyMode::Off;
+}
+
+void ImeRouter::HandleModifierKey(api::input::PhysicalKeyCode key, bool pressed,
+                                  ImeRouteResult& out) noexcept
+{
+    using Key = api::input::PhysicalKeyCode;
+    if (key == Key::Sym)
+    {
+        if (pressed)
+        {
+            m_symHeld = true;
+            m_symChordUsed = false;
+        }
+        else if (m_symHeld)
+        {
+            m_symHeld = false;
+            if (!m_symChordUsed)
+            {
+                m_symSticky = AdvanceSticky(m_symSticky);
+            }
+        }
+    }
+    else if (key == Key::Alt)
+    {
+        if (pressed)
+        {
+            m_altHeld = true;
+            m_altChordUsed = false;
+        }
+        else if (m_altHeld)
+        {
+            m_altHeld = false;
+            if (!m_altChordUsed)
+            {
+                m_altSticky = AdvanceSticky(m_altSticky);
+            }
+        }
+    }
+    else if (key == Key::ShiftLeft || key == Key::ShiftRight)
+    {
+        const bool wasAnyHeld = m_shiftLeftHeld || m_shiftRightHeld;
+        (key == Key::ShiftLeft) ? (m_shiftLeftHeld = pressed) : (m_shiftRightHeld = pressed);
+        if (pressed && !wasAnyHeld)
+        {
+            m_shiftChordUsed = false;
+        }
+        else if (!pressed && wasAnyHeld && !m_shiftLeftHeld && !m_shiftRightHeld &&
+                 !m_shiftChordUsed)
+        {
+            m_shiftSticky = AdvanceSticky(m_shiftSticky);
+        }
+    }
+    out.m_effectiveModifiers = EffectiveModifiers();
+    out.m_symPending = IsSymPending();
+}
+
+void ImeRouter::MarkHeldModifiersUsed() noexcept
+{
+    if (m_symHeld)
+    {
+        m_symChordUsed = true;
+    }
+    if (m_altHeld)
+    {
+        m_altChordUsed = true;
+    }
+    if (m_shiftLeftHeld || m_shiftRightHeld)
+    {
+        m_shiftChordUsed = true;
+    }
+}
+
+void ImeRouter::ConsumeOneShotModifiers() noexcept
+{
+    if (!m_symHeld && m_symSticky == StickyMode::OneShot)
+    {
+        m_symSticky = StickyMode::Off;
+    }
+    if (!m_altHeld && m_altSticky == StickyMode::OneShot)
+    {
+        m_altSticky = StickyMode::Off;
+    }
+    if (!m_shiftLeftHeld && !m_shiftRightHeld && m_shiftSticky == StickyMode::OneShot)
+    {
+        m_shiftSticky = StickyMode::Off;
+    }
+}
+
 ImeRouteResult ImeRouter::ProcessKey(api::input::PhysicalKeyCode key, bool pressed,
                                      api::input::KeyModifiers externalMods) noexcept
 {
+    return ProcessKeyAt(key, pressed, 0ULL, externalMods);
+}
+
+ImeRouteResult ImeRouter::ProcessKeyAt(api::input::PhysicalKeyCode key, bool pressed,
+                                       std::uint64_t nowMs,
+                                       api::input::KeyModifiers externalMods) noexcept
+{
+    using Key = api::input::PhysicalKeyCode;
     ImeRouteResult result{};
     result.m_activeLayout = m_activeLayout;
 
-    if (key == api::input::PhysicalKeyCode::Sym)
+    if (key == Key::Sym || key == Key::Alt || key == Key::ShiftLeft || key == Key::ShiftRight)
     {
-        m_symHeld = pressed;
-        if (pressed)
-        {
-            m_symSticky = !m_symSticky;
-        }
-        result.m_symPending = m_symSticky || m_symHeld;
+        HandleModifierKey(key, pressed, result);
         return result;
     }
-
-    if (key == api::input::PhysicalKeyCode::ShiftLeft ||
-        key == api::input::PhysicalKeyCode::ShiftRight)
-    {
-        if (key == api::input::PhysicalKeyCode::ShiftLeft)
-        {
-            m_shiftLeftHeld = pressed;
-        }
-        else
-        {
-            m_shiftRightHeld = pressed;
-        }
-        if (pressed)
-        {
-            m_shiftSticky = !m_shiftSticky;
-        }
-        result.m_symPending = m_symSticky || m_symHeld;
-        return result;
-    }
-
     if (!pressed)
     {
-        result.m_symPending = m_symSticky || m_symHeld;
+        if (m_repeatKey == key)
+        {
+            m_repeatKey = Key::None;
+        }
+        result.m_effectiveModifiers = EffectiveModifiers() | externalMods;
+        result.m_symPending = IsSymPending();
         return result;
     }
 
-    const bool symActive = m_symHeld || m_symSticky || externalMods.is_sym_active();
-    const bool shiftActive =
-        m_shiftLeftHeld || m_shiftRightHeld || m_shiftSticky || externalMods.is_shift_active();
-    const bool altActive = externalMods.is_alt_active();
-
-    if (key == api::input::PhysicalKeyCode::Space && symActive)
+    MarkHeldModifiersUsed();
+    const api::input::KeyModifiers mods = EffectiveModifiers() | externalMods;
+    if (api::input::allows_key_repeat(key) && nowMs > 0ULL && !mods.is_sym_active())
     {
-        ToggleLayout();
-        m_symSticky = false;
-        result.m_activeLayout = m_activeLayout;
-        result.m_layoutToggled = true;
+        m_repeatKey = key;
+        m_repeatExternalMods = externalMods;
+        m_nextRepeatMs = nowMs + kRepeatDelayMs;
+    }
+    else
+    {
+        m_repeatKey = Key::None;
+    }
+    return TranslateActionKey(key, mods, false);
+}
+
+ImeRouteResult ImeRouter::PollRepeat(std::uint64_t nowMs) noexcept
+{
+    ImeRouteResult result{};
+    result.m_activeLayout = m_activeLayout;
+    result.m_effectiveModifiers = EffectiveModifiers();
+    result.m_symPending = IsSymPending();
+    if (m_repeatKey == api::input::PhysicalKeyCode::None ||
+        !api::input::allows_key_repeat(m_repeatKey) || nowMs < m_nextRepeatMs)
+    {
         return result;
     }
-
-    const char32_t cp = TranslateKey(key, shiftActive, symActive, altActive);
-    if (symActive)
-    {
-        m_symSticky = false;
-    }
-    if (shiftActive)
-    {
-        m_shiftSticky = false;
-    }
-
-    if (cp != 0U)
-    {
-        EncodeUtf8(cp, result);
-    }
-    result.m_symPending = m_symSticky || m_symHeld;
-    return result;
-}
-
-char32_t ImeRouter::TranslateKey(api::input::PhysicalKeyCode key, bool shiftActive, bool symActive,
-                                 bool altActive) const noexcept
-{
-    if (altActive)
-    {
-        const char32_t altChar = api::input::KeyboardLayout::map_alt_symbol(key);
-        if (altChar != 0U)
-        {
-            return altChar;
-        }
-    }
-    if (symActive && api::input::KeyboardLayout::is_russian(m_activeLayout))
-    {
-        const char32_t overflow =
-            api::input::KeyboardLayout::map_sym_cyrillic_overflow(m_activeLayout, key, shiftActive);
-        if (overflow != 0U)
-        {
-            return overflow;
-        }
-    }
-    return api::input::KeyboardLayout::map_base_codepoint(m_activeLayout, key, shiftActive);
-}
-
-void ImeRouter::EncodeUtf8(char32_t codepoint, ImeRouteResult& out) noexcept
-{
-    char encoded[4]{};
-    const std::uint8_t length = foundation::utf8::encode_one(codepoint, encoded);
-    if (length > 0U)
-    {
-        (void)out.m_utf8.assign(std::string_view{encoded, length});
-        out.m_codepoint = codepoint;
-        out.m_emittedText = true;
-    }
+    m_nextRepeatMs = nowMs + kRepeatIntervalMs;
+    return TranslateActionKey(m_repeatKey, EffectiveModifiers() | m_repeatExternalMods, true);
 }
 
 } // namespace gbx::environment::input_method_service

@@ -277,7 +277,7 @@ public:
 
     void AddStatusHeader(NodeId parent, std::string_view title, std::string_view rightDate,
                          std::string_view radioLabel, bool offline, std::uint8_t sigBars,
-                         std::uint8_t batPercent) noexcept
+                         std::uint8_t batPercent, std::int32_t statusExtras = 0) noexcept
     {
         const NodeId id = AddNode(parent, UiNodeKind::StatusHeader, 24, UiSizeMode::Fixed);
         if (id == kInvalidNode)
@@ -290,6 +290,7 @@ public:
         n.text2 = m_tree.InternText(radioLabel);
         n.i0 = sigBars;
         n.i1 = batPercent;
+        n.i2 = statusExtras;
         if (offline)
         {
             n.flags |= kFlagOffline;

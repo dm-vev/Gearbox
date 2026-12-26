@@ -17,7 +17,7 @@ using R = graphics::e72::E72Renderer;
 using A = graphics::e72::E72TextAlign;
 
 void FillMountainRidge(Rgb565Canvas& canvas, std::int32_t ox, std::int32_t oy,
-                       const std::int8_t* vx, const std::int8_t* vy, std::size_t n,
+                       const std::int16_t* vx, const std::int16_t* vy, std::size_t n,
                        std::int32_t baseY, ColorRgb565 col) noexcept
 {
     for (std::size_t i = 0U; i + 1U < n; ++i)
@@ -45,10 +45,10 @@ void DrawAlbumArt(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y) noexcept
     R::FillRoundGradV(canvas, x, y + 22, 88, 20, 0, R::C565(0x75B7U), R::C565(0xFE50U));
     R::FillRoundGradV(canvas, x, y + 42, 88, 15, 0, R::C565(0xFE50U), R::C565(0xFB89U));
     R::FillRoundRect(canvas, x + 42, y + 18, 28, 28, 14, R::C565(0xFF97U));
-    static constexpr std::int8_t kFarX[7]{0, 15, 34, 42, 54, 75, 87};
-    static constexpr std::int8_t kFarY[7]{37, 27, 44, 39, 46, 30, 39};
-    static constexpr std::int8_t kNearX[7]{0, 16, 24, 46, 66, 70, 87};
-    static constexpr std::int8_t kNearY[7]{25, 38, 36, 51, 43, 44, 28};
+    static constexpr std::int16_t kFarX[7]{0, 15, 34, 42, 54, 75, 87};
+    static constexpr std::int16_t kFarY[7]{37, 27, 44, 39, 46, 30, 39};
+    static constexpr std::int16_t kNearX[7]{0, 16, 24, 46, 66, 70, 87};
+    static constexpr std::int16_t kNearY[7]{25, 38, 36, 51, 43, 44, 28};
     FillMountainRidge(canvas, x, y, kFarX, kFarY, 7U, 56, R::C565(0xA2CCU));
     FillMountainRidge(canvas, x, y, kNearX, kNearY, 7U, 57, R::C565(0x41ECU));
     R::FillRoundGradV(canvas, x, y + 55, 88, 17, 0, R::C565(0xFDEEU), R::C565(0xBB90U));
@@ -69,7 +69,7 @@ void DrawAlbumArt(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y) noexcept
         R::FillRect(canvas, x, y + 71 + (r * 17) / 22, 16 + r * 2, 1, dark);
         R::FillRect(canvas, x + 88 - (r * 38) / 22, y + 66 + r, (r * 38) / 22, 1, dark);
     }
-    static constexpr std::int8_t kPines[5][3]{
+    static constexpr std::int16_t kPines[5][3]{
         {5, 23, 37}, {14, 32, 25}, {22, 40, 16}, {75, 35, 22}, {83, 24, 34}};
     for (const auto& p : kPines)
     {

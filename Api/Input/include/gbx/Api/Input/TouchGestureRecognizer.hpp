@@ -65,6 +65,7 @@ private:
     bool m_active{false};
     bool m_longPressFired{false};
     bool m_dragged{false};
+    bool m_draggedVertical{false};
     bool m_hasLastTap{false};
     std::int16_t m_startX{0};
     std::int16_t m_startY{0};

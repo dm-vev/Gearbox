@@ -1,0 +1,207 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellRender.cpp
+ *
+ * Declarative UiTree scene construction, automatic Select/Cancel SoftKeyBar
+ * switching whenever any popup or modal is open, and RGB565 frame rendering.
+ */
+
+#include "gbx/Applications/DesktopShell/DesktopShell.hpp"
+
+#include <array>
+
+#include "gbx/Api/Graphics/Rgb565Canvas.hpp"
+#include "gbx/Api/UserInterface/UiLayoutEngine.hpp"
+#include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
+#include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
+#include "gbx/Foundation/Format.hpp"
+
+namespace gbx::apps::desktop_shell
+{
+namespace
+{
+
+using api::graphics::Rgb565Canvas;
+using namespace api::user_interface::tree;
+
+UiTree g_uiTree{};
+
+struct SoftKeySpec
+{
+    std::string_view left{};
+    std::string_view center{};
+    std::string_view right{};
+    bool dark{false};
+    bool shift{false};
+};
+
+void FormatClock(std::uint8_t hour, std::uint8_t minute, bool ru24h,
+                 std::span<char, 16U> out) noexcept
+{
+    foundation::BufferWriter w{out};
+    const std::uint8_t h =
+        ru24h ? hour : ((hour % 12U == 0U) ? 12U : static_cast<std::uint8_t>(hour % 12U));
+    if (ru24h && h < 10U)
+    {
+        w.write("0");
+    }
+    w.write_u64(h).write(minute < 10U ? ":0" : ":").write_u64(minute);
+    if (!ru24h)
+    {
+        w.write(hour >= 12U ? " pm" : " am");
+    }
+}
+
+SoftKeySpec ResolveSoftKeys(const DesktopShell& sh, std::string_view clk) noexcept
+{
+    if (sh.ActiveModal() != MenuModalKind::None)
+    {
+        return {sh.Tr("Select", "Выбрать"), clk, sh.Tr("Cancel", "Отмена"), true, false};
+    }
+    const auto vm = sh.ViewMode();
+    if (vm == ShellViewMode::LockScreen)
+    {
+        return {sh.Tr("Unlock", "Открыть"), clk, sh.Tr("Clear", "Очист."), true, false};
+    }
+    if (vm == ShellViewMode::OobeWizard)
+    {
+        return {sh.Tr("Next", "Далее"), clk, sh.Tr("Back", "Назад"), true, false};
+    }
+    if (vm == ShellViewMode::HomeGrid)
+    {
+        return {sh.Tr("Menu", "Меню"), clk, sh.Tr("Camera", "Камера"), false, true};
+    }
+    if (vm == ShellViewMode::TaskSwitcher)
+    {
+        return {sh.Tr("Select", "Выбрать"), "", sh.Tr("Cancel", "Отмена"), true, false};
+    }
+    if (vm == ShellViewMode::MainMenu || vm == ShellViewMode::UniversalSearch)
+    {
+        return {sh.Tr("Options", "Функции"), clk, sh.Tr("Exit", "Выйти"),
+                vm == ShellViewMode::UniversalSearch, vm == ShellViewMode::MainMenu};
+    }
+    const ActiveAppId app = sh.CurrentApp();
+    const bool dark = (app == ActiveAppId::MailClient || app == ActiveAppId::PocketPim ||
+                       app == ActiveAppId::BookReader || app == ActiveAppId::RssReader);
+    return {sh.Tr("Options", "Функции"), clk, sh.Tr("Back", "Назад"), dark, false};
+}
+
+// Guarantees every open PopupMenu (shell modal OR app-level Options popup) automatically switches
+// the SoftKeyBar to dark Select / Cancel per Astra Symbian S60v3 UX spec.
+void ApplyPopupSoftKeyOverride(UiTree& tree, bool russian) noexcept
+{
+    bool hasPopup = false;
+    NodeId softBar = kInvalidNode;
+    for (std::size_t i = 0U; i < tree.NodeCount(); ++i)
+    {
+        const auto kind = tree.Node(static_cast<NodeId>(i)).kind;
+        if (kind == UiNodeKind::PopupMenu)
+        {
+            hasPopup = true;
+        }
+        else if (kind == UiNodeKind::SoftKeyBar)
+        {
+            softBar = static_cast<NodeId>(i);
+        }
+    }
+    if (hasPopup && softBar != kInvalidNode)
+    {
+        auto& bar = tree.Node(softBar);
+        bar.flags |= kFlagDarkBg;
+        bar.text0 = tree.InternText(russian ? "Выбрать" : "Select");
+        bar.text2 = tree.InternText(russian ? "Отмена" : "Cancel");
+    }
+}
+
+void BuildSceneBody(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
+{
+    const auto vm = sh.ViewMode();
+    if (vm == ShellViewMode::LockScreen)
+    {
+        sh.BuildLockScreenNodes(b, body);
+    }
+    else if (vm == ShellViewMode::OobeWizard)
+    {
+        sh.BuildOobeNodes(b, body);
+    }
+    else if (vm == ShellViewMode::HomeGrid)
+    {
+        sh.BuildHomeNodes(b, body);
+    }
+    else if (vm == ShellViewMode::MainMenu || vm == ShellViewMode::TaskSwitcher)
+    {
+        sh.BuildMainMenuNodes(b, body);
+    }
+    else if (vm == ShellViewMode::UniversalSearch)
+    {
+        sh.BuildSearchNodes(b, body);
+    }
+    else
+    {
+        views::IsCoreApp(sh.CurrentApp()) ? views::BuildCoreViewNodes(sh, b, body)
+                                          : views::BuildPocketViewNodes(sh, b, body);
+    }
+}
+
+} // namespace
+
+const api::user_interface::tree::UiTree& DesktopShell::LastUiTree() noexcept
+{
+    return g_uiTree;
+}
+
+void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
+{
+    if (framebuffer320x240.size() < kFramebufferPixels)
+    {
+        return;
+    }
+    g_uiTree.Reset();
+    UiBuilder b{g_uiTree, m_e72Theme};
+    const NodeId screen = b.BeginScreen();
+    std::array<char, 16U> clkBuf{};
+    FormatClock(m_statusBar.m_hour, m_statusBar.m_minute, IsRussian(), clkBuf);
+    const std::string_view clk{clkBuf.data()};
+    const bool flight = (m_profiles.ActiveProfile() == profiles::ProfileId::Airplane);
+    const std::string_view rightDate =
+        (m_viewMode == ShellViewMode::HomeGrid) ? Tr("Fri 27/11/2009", "Пт 27.11.2009") : "";
+    const std::int32_t statusExtras =
+        static_cast<std::int32_t>(m_statusBar.m_unreadCount & 0xFFU) |
+        ((m_statusBar.m_wifiMode == api::user_interface::StatusWifiMode::Connected) ? 0x100 : 0) |
+        (m_charging ? 0x200 : 0) | ((m_viewMode == ShellViewMode::LockScreen) ? 0x400 : 0);
+
+    b.AddStatusHeader(screen, ActiveTitle(), rightDate, "LoRa", flight, flight ? 0U : 4U,
+                      m_batteryPercent, statusExtras);
+    const NodeId body = b.AddNode(screen, UiNodeKind::VStack, 0, UiSizeMode::Fill);
+    BuildSceneBody(*this, b, body);
+
+    const SoftKeySpec sk = ResolveSoftKeys(*this, clk);
+    b.AddSoftKeyBar(screen, sk.left, sk.center, sk.right, sk.dark, sk.shift);
+    if (m_viewMode == ShellViewMode::TaskSwitcher)
+    {
+        BuildTaskSwitcherNodes(b, screen);
+    }
+    if (m_modalKind == MenuModalKind::PowerMenu)
+    {
+        BuildPowerMenuNodes(b, screen);
+    }
+    else if (m_modalKind != MenuModalKind::None)
+    {
+        BuildModalNodes(b, screen);
+    }
+
+    ApplyPopupSoftKeyOverride(g_uiTree, IsRussian());
+    UiLayoutEngine::ComputeLayout(g_uiTree, {0, 0, kDisplayWidth, kDisplayHeight});
+    Rgb565Canvas canvas{framebuffer320x240, kDisplayWidth, kDisplayHeight};
+    UiRenderPipeline::Render(g_uiTree, canvas);
+    m_dirty = false;
+    m_lastRenderedMinute = m_lastNowMs / 60000ULL;
+    m_lastRealtimeRenderMs = m_lastNowMs;
+    ++m_frameCounter;
+}
+
+} // namespace gbx::apps::desktop_shell

@@ -19,6 +19,7 @@ void TouchGestureRecognizer::Reset() noexcept
     m_active = false;
     m_longPressFired = false;
     m_dragged = false;
+    m_draggedVertical = false;
     m_hasLastTap = false;
     m_startX = 0;
     m_startY = 0;
@@ -40,6 +41,7 @@ TouchGestureEvent TouchGestureRecognizer::Update(const TouchPointSample& sample)
             m_active = true;
             m_longPressFired = false;
             m_dragged = false;
+            m_draggedVertical = false;
             m_startX = sample.x;
             m_startY = sample.y;
             m_dragAnchorX = sample.x;
@@ -64,6 +66,10 @@ TouchGestureEvent TouchGestureRecognizer::Update(const TouchPointSample& sample)
             if (AbsI32(adx) >= kDragStepPx || AbsI32(ady) >= kDragStepPx)
             {
                 m_dragged = true;
+                if (AbsI32(ady) >= AbsI32(adx))
+                {
+                    m_draggedVertical = true;
+                }
                 m_dragAnchorX = sample.x;
                 m_dragAnchorY = sample.y;
                 return TouchGestureEvent{TouchGestureKind::DragStep,
@@ -131,6 +137,10 @@ TouchGestureEvent TouchGestureRecognizer::ClassifyRelease(const TouchPointSample
     if (absDx >= kSwipeThresholdPx || absDy >= kSwipeThresholdPx)
     {
         m_hasLastTap = false;
+        if (absDy > absDx && m_draggedVertical)
+        {
+            return TouchGestureEvent{};
+        }
         const TouchGestureKind kind =
             (absDx >= absDy)
                 ? ((dx > 0) ? TouchGestureKind::SwipeRight : TouchGestureKind::SwipeLeft)
