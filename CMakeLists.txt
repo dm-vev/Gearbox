@@ -190,6 +190,17 @@ add_library(GbxHardwareRealizations STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3FlashMemoryPort.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3FlashBlockDevice.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3RtcClock.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3I2sAudioDriver.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3I2sAudioRx.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3I2sRegs.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3GnssProtocol.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3GnssSentences.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3GnssUartDriver.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/UsbMassStorageBot.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/UsbMassStorageIo.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/UsbCdcSerial.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3UsbModeController.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3UsbPhy.cpp"
 )
 target_include_directories(GbxHardwareRealizations PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/include"
@@ -663,7 +674,16 @@ add_library(GbxEnvironment STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/StorageMountService/src/StorageMountBroker.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/StorageMountService/src/StoragePersistenceCoordinator.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/AudioMixerService/src/AudioMixerEngine.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/AudioMixerService/src/WavCodec.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/AudioMixerService/src/FlacSubframe.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/AudioMixerService/src/FlacDecoder.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/AudioMixerService/src/Mp3StreamDecoder.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/AudioMixerService/src/ToneSynthesizer.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/AudioMixerService/src/VoiceRecorderEngine.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/NavigationService/src/NavigationBroker.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/NavigationService/src/GnssStreamBridge.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/NavigationService/src/GpxTrackLogger.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/NavigationService/src/GbtTileReader.cpp"
 )
 target_include_directories(GbxEnvironment PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/AudioMixerService/include"
@@ -1076,6 +1096,17 @@ if(GEARBOX_TARGET STREQUAL "host")
     GbxFoundation
   )
   add_test(NAME TestStage1StorageClock COMMAND TestStage1StorageClock)
+
+  add_executable(TestStage4Peripherals
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestStage4Peripherals.cpp"
+  )
+  target_link_libraries(TestStage4Peripherals PRIVATE
+    GbxHardwareRealizations
+    GbxEnvironment
+    GbxApiUserInterface
+    GbxFoundation
+  )
+  add_test(NAME TestStage4Peripherals COMMAND TestStage4Peripherals)
 
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_FOUND)
