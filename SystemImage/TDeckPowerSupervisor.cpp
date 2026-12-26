@@ -1,0 +1,116 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  System Image — LilyGO T-Deck Plus Integration
+ * Module: gbx_tdeck_os
+ * File:   TDeckPowerSupervisor.cpp
+ *
+ * Implementation of WakeLock-gated RTC Light Sleep, 3.30 V battery pre-cutoff
+ * filesystem sync, and delayed A/B OTA slot confirmation.
+ */
+
+#include "TDeckPowerSupervisor.hpp"
+
+#include "gbx/Bootloader/Esp32S3/RegistersPower.hpp"
+
+namespace gbx::system_image
+{
+namespace
+{
+
+namespace esp = gbx::bootloader::esp32s3;
+
+} // namespace
+
+TDeckPowerSupervisor::TDeckPowerSupervisor(esp::PowerControlEsp32S3& power,
+                                           esp::BatteryAdcEsp32S3& battery,
+                                           bootloader::BootMetadataStore& bootStore,
+                                           TDeckStorageClock& storageClock) noexcept
+    : m_power(power)
+    , m_battery(battery)
+    , m_bootStore(bootStore)
+    , m_storageClock(storageClock)
+{
+}
+
+void TDeckPowerSupervisor::Initialize() noexcept
+{
+    m_battery.SetPreCutoffSyncCallback(&TDeckPowerSupervisor::HookPreCutoffSync, this);
+}
+
+void TDeckPowerSupervisor::SetWakeLock(WakeLockFlag flag, bool held) noexcept
+{
+    const auto bit = static_cast<std::uint32_t>(flag);
+    if (held)
+    {
+        m_wakeLockMask |= bit;
+    }
+    else
+    {
+        m_wakeLockMask &= ~bit;
+    }
+}
+
+bool TDeckPowerSupervisor::TryConfirmActiveOtaSlot(const OtaHealthGates& gates) noexcept
+{
+    if (m_otaConfirmed || !gates.ReadyToConfirm(kOtaConfirmMinUptimeMs))
+    {
+        return false;
+    }
+    bootloader::BootOtaMetadata ota{};
+    if (!m_bootStore.LoadOta(ota))
+    {
+        return false;
+    }
+    if (!ota.confirm_active_slot().is_ok())
+    {
+        m_otaConfirmed = true; // Already confirmed healthy; avoid repeated flash writes.
+        return false;
+    }
+    if (!m_bootStore.CommitOta(ota).is_ok())
+    {
+        return false;
+    }
+    m_otaConfirmed = true;
+    return true;
+}
+
+environment::power_profile_service::PowerTargetState TDeckPowerSupervisor::Evaluate(
+    const environment::power_profile_service::PowerGovernorInputs& inputs) noexcept
+{
+    return m_governor.Evaluate(inputs);
+}
+
+std::uint32_t TDeckPowerSupervisor::TryEnterLightSleep(
+    const environment::power_profile_service::PowerTargetState& target) noexcept
+{
+    if (!target.enterLightSleep || target.lightSleepSliceMs == 0U)
+    {
+        return 0U;
+    }
+    if (IsSleepInhibited())
+    {
+        ++m_lightSleepInhibited;
+        return 0U;
+    }
+    // Keep RTC wake timer aligned with the earliest alarm or calendar reminder deadline.
+    (void)m_storageClock.SyncWakeTimer();
+
+    const std::uint64_t lowMask =
+        (1ULL << esp::regs::kPinTrackballClick) | (1ULL << esp::regs::kPinTouchIrq);
+    const std::uint64_t highMask = 1ULL << esp::regs::kPinLoraDio1;
+    const bool holdRail =
+        (target.tier != environment::power_profile_service::PowerTier::DeepStandby);
+    ++m_lightSleepAttempts;
+    return m_power.EnterLightSleep(target.lightSleepSliceMs, lowMask, highMask, holdRail);
+}
+
+void TDeckPowerSupervisor::HookPreCutoffSync(void* ctx) noexcept
+{
+    auto* self = static_cast<TDeckPowerSupervisor*>(ctx);
+    ++self->m_preCutoffFlushes;
+    (void)self->m_storageClock.SyncAllMounted();
+}
+
+} // namespace gbx::system_image

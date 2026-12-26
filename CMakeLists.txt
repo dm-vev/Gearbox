@@ -1156,6 +1156,37 @@ if(GEARBOX_TARGET STREQUAL "host")
   )
   target_link_libraries(TestStage4AppsLiveWiring PRIVATE GbxApplications GbxFoundation)
   add_test(NAME TestStage4AppsLiveWiring COMMAND TestStage4AppsLiveWiring)
+
+  add_executable(TestWave3IntegrationSoak
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestWave3IntegrationSoak.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelRuntime.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelHooks.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckStorageClock.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckStorageAdapters.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckLiveServices.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckServiceHelpers.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckPowerSupervisor.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringup.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringupExtMem.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PowerControlEsp32S3.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/BatteryAdcEsp32S3.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/BatteryCalibrationEsp32S3.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/HardwareBringup.cpp"
+  )
+  target_include_directories(TestWave3IntegrationSoak PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/include"
+  )
+  target_link_libraries(TestWave3IntegrationSoak PRIVATE
+    GbxKernelCore
+    GbxDeviceLilygoTDeckPlus
+    GbxApplications
+    GbxEnvironment
+    GbxHardwareRealizations
+    GbxBootloader
+    GbxHostSystemRuntime
+  )
+  add_test(NAME TestWave3IntegrationSoak COMMAND TestWave3IntegrationSoak)
 elseif(GEARBOX_TARGET STREQUAL "esp32s3")
   enable_language(ASM)
   target_sources(GbxKernelArchitecture PRIVATE
@@ -1238,9 +1269,24 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
   gbx_add_esp32s3_image(gbx_tdeck_os
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckPlusMain.cpp"
     "esp32s3_kernel.ld"
+    GbxKernelCore
+    GbxDeviceLilygoTDeckPlus
     GbxApplications
     GbxEnvironment
     GbxHardwareRealizations)
+  target_sources(gbx_tdeck_os.elf PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckCore1Trampoline.S"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelRuntime.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelHooks.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckStorageClock.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckStorageAdapters.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckLiveServices.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckServiceHelpers.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckPowerSupervisor.cpp"
+  )
+  target_include_directories(gbx_tdeck_os.elf PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage"
+  )
 
   add_executable(gbx_sample_app.gbx
     "${CMAKE_CURRENT_SOURCE_DIR}/Applications/World1Entry/GbxAppStub.cpp"
