@@ -41,10 +41,22 @@ constexpr std::array<std::string_view, 5U> kPowerItemsRu{
 
 std::array<std::string_view, 5U> g_powerMenuLabels{};
 
-void ScrubPinField(foundation::StaticString<8U>& pin) noexcept
+void ScrubPinField(SecurePinBuffer& pin) noexcept
 {
-    pin.clear();
-    std::atomic_signal_fence(std::memory_order_seq_cst);
+    pin.Scrub();
+}
+
+[[nodiscard]] bool ConstantTimePinEqual(std::string_view a, std::string_view b) noexcept
+{
+    const std::size_t maxLen = std::max(a.size(), b.size());
+    std::uint8_t diff = static_cast<std::uint8_t>(a.size() ^ b.size());
+    for (std::size_t i = 0U; i < maxLen; ++i)
+    {
+        const auto ca = (i < a.size()) ? static_cast<std::uint8_t>(a[i]) : 0U;
+        const auto cb = (i < b.size()) ? static_cast<std::uint8_t>(b[i]) : 0U;
+        diff = static_cast<std::uint8_t>(diff | static_cast<std::uint8_t>(ca ^ cb));
+    }
+    return diff == 0U;
 }
 
 } // namespace
@@ -55,9 +67,8 @@ void DesktopShell::LockScreen(std::uint64_t nowMs) noexcept
     m_viewMode = ShellViewMode::LockScreen;
     ScrubPinField(m_security.m_lock.m_enteredPin);
     m_security.m_lock.m_keypadFocus = 0U;
-    m_security.m_lock.m_lastErrorWrongPin = false;
+    m_security.m_lock.m_lastErrorWrongPin = m_security.m_lock.m_pocketFirstKeySeen = false;
     m_security.m_lock.m_pocketGuardArmed = m_security.m_lock.m_pocketGuardEnabled;
-    m_security.m_lock.m_pocketFirstKeySeen = false;
     api::user_interface::ClipboardBuffer::scrub_zero();
     m_lastNowMs = nowMs;
     m_dirty = true;
@@ -92,7 +103,10 @@ PinAttemptOutcome DesktopShell::SubmitLockPin(std::string_view pin, std::uint64_
     {
         return PinAttemptOutcome::BackoffActive;
     }
-    if (!lk.m_panicPin.empty() && pin == lk.m_panicPin.view())
+    const bool hasPanic = !lk.m_panicPin.empty();
+    const bool isPanic = hasPanic && ConstantTimePinEqual(pin, lk.m_panicPin.view());
+    const bool isUnlock = ConstantTimePinEqual(pin, lk.m_unlockPin.view());
+    if (isPanic)
     {
         ScrubPinField(lk.m_enteredPin);
         api::user_interface::ClipboardBuffer::scrub_zero();
@@ -101,7 +115,7 @@ PinAttemptOutcome DesktopShell::SubmitLockPin(std::string_view pin, std::uint64_
         RequestSystemAction(SystemAction::PanicWipe);
         return PinAttemptOutcome::PanicTriggered;
     }
-    if (pin == lk.m_unlockPin.view())
+    if (isUnlock)
     {
         ScrubPinField(lk.m_enteredPin);
         lk.m_failedAttempts = 0U;
@@ -149,32 +163,35 @@ void DesktopShell::HandleLockScreenInput(const ShellInputEvent& ev, std::uint64_
     {
         return;
     }
+    if (ev.key == ShellKey::Menu)
+    {
+        (void)SubmitLockPin(lk.m_enteredPin.view(), nowMs);
+        return;
+    }
     if (ev.key == ShellKey::Char && ev.ascii >= '0' && ev.ascii <= '9')
     {
-        if (lk.m_enteredPin.size() < 8U)
-        {
-            (void)lk.m_enteredPin.append_char(ev.ascii);
-            lk.m_lastErrorWrongPin = false;
-        }
+        lk.m_lastErrorWrongPin =
+            lk.m_enteredPin.append_char(ev.ascii) ? false : lk.m_lastErrorWrongPin;
         return;
     }
     if (ev.key == ShellKey::Backspace || ev.key == ShellKey::Back)
     {
-        const auto v = lk.m_enteredPin.view();
-        if (!v.empty())
+        if (lk.m_enteredPin.m_length > 0U)
         {
-            (void)lk.m_enteredPin.assign(v.substr(0U, v.size() - 1U));
+            volatile char* slot = &lk.m_enteredPin.m_bytes[--lk.m_enteredPin.m_length];
+            *slot = '\0';
+            std::atomic_signal_fence(std::memory_order_seq_cst);
         }
         return;
     }
     if (ev.key == ShellKey::Left || ev.key == ShellKey::Right || ev.key == ShellKey::Up ||
         ev.key == ShellKey::Down)
     {
-        const std::int32_t delta =
+        const std::int32_t d =
             (ev.key == ShellKey::Left)
                 ? -1
                 : ((ev.key == ShellKey::Right) ? 1 : ((ev.key == ShellKey::Up) ? -3 : 3));
-        lk.m_keypadFocus = static_cast<std::uint8_t>((lk.m_keypadFocus + 12 + delta) % 12);
+        lk.m_keypadFocus = static_cast<std::uint8_t>((lk.m_keypadFocus + 12 + d) % 12);
         return;
     }
     if (ev.key == ShellKey::Enter)
@@ -182,19 +199,17 @@ void DesktopShell::HandleLockScreenInput(const ShellInputEvent& ev, std::uint64_
         if (lk.m_keypadFocus == 9U)
         {
             ScrubPinField(lk.m_enteredPin);
-            return;
         }
-        if (lk.m_keypadFocus == 11U)
+        else if (lk.m_keypadFocus == 11U)
         {
             (void)SubmitLockPin(lk.m_enteredPin.view(), nowMs);
-            return;
         }
-        const char digit =
-            (lk.m_keypadFocus == 10U) ? '0' : static_cast<char>('1' + lk.m_keypadFocus);
-        if (lk.m_enteredPin.size() < 8U)
+        else
         {
-            (void)lk.m_enteredPin.append_char(digit);
-            lk.m_lastErrorWrongPin = false;
+            const char dig =
+                (lk.m_keypadFocus == 10U) ? '0' : static_cast<char>('1' + lk.m_keypadFocus);
+            lk.m_lastErrorWrongPin =
+                lk.m_enteredPin.append_char(dig) ? false : lk.m_lastErrorWrongPin;
         }
     }
 }
@@ -204,12 +219,9 @@ void DesktopShell::BuildLockScreenNodes(UiBuilder& b, NodeId body) const noexcep
     const auto& lk = m_security.m_lock;
     auto& tr = b.Tree();
     const NodeId top = b.AddNode(body, UiNodeKind::VStack, 58, UiSizeMode::Fixed);
-    tr.Node(top).padX = 8;
-    tr.Node(top).padY = 4;
-
+    tr.Node(top).padX = 8, tr.Node(top).padY = 4;
     const NodeId title = b.AddNode(top, UiNodeKind::Label, 20, UiSizeMode::Fixed);
-    tr.Node(title).font = E72FontFace::Row17;
-    tr.Node(title).align = E72TextAlign::Center;
+    tr.Node(title).font = E72FontFace::Row17, tr.Node(title).align = E72TextAlign::Center;
     b.SetTexts(title, lk.m_pocketGuardArmed
                           ? Tr("Pocket Guard Active", "Защита в кармане")
                           : Tr("Device Locked — Enter PIN", "Устройство заблокировано"));
@@ -258,20 +270,15 @@ void DesktopShell::BuildLockScreenNodes(UiBuilder& b, NodeId body) const noexcep
     for (std::size_t row = 0U; row < 4U; ++row)
     {
         const NodeId h = b.AddNode(body, UiNodeKind::HStack, 30, UiSizeMode::Fixed);
-        tr.Node(h).padX = 24;
-        tr.Node(h).gap = 6;
+        tr.Node(h).padX = 24, tr.Node(h).gap = 6;
         for (std::size_t col = 0U; col < 3U; ++col)
         {
             const std::size_t idx = row * 3U + col;
             const NodeId cell = b.AddNode(h, UiNodeKind::ListRow, 28, UiSizeMode::Fixed);
             auto& cn = tr.Node(cell);
-            cn.font = E72FontFace::Bold14;
-            cn.i0 = 0;
-            cn.i1 = 0;
-            if (idx == lk.m_keypadFocus)
-            {
-                cn.flags |= kFlagSelected;
-            }
+            cn.font = E72FontFace::Bold14, cn.i0 = 0, cn.i1 = 0,
+            cn.i2 = static_cast<std::int32_t>(idx);
+            cn.flags |= (idx == lk.m_keypadFocus) ? kFlagSelected : kFlagNone;
             b.SetTexts(cell, kPinKeys[idx]);
         }
     }
@@ -298,25 +305,24 @@ void DesktopShell::HandlePowerMenuInput(const ShellInputEvent& ev, std::uint64_t
     }
     const auto pick = static_cast<PowerMenuItem>(m_security.m_powerCursor % kCount);
     m_modalKind = MenuModalKind::None;
-    switch (pick)
+    if (pick == PowerMenuItem::Sleep)
     {
-    case PowerMenuItem::Sleep:
         m_security.m_sleepRequested = true;
         RequestSystemAction(SystemAction::EnterSleep);
-        break;
-    case PowerMenuItem::Lock:
+    }
+    else if (pick == PowerMenuItem::Lock)
+    {
         LockScreen(nowMs);
-        break;
-    case PowerMenuItem::Reboot:
+    }
+    else if (pick == PowerMenuItem::Reboot)
+    {
         m_security.m_rebootRequested = true;
         RequestSystemAction(SystemAction::RebootNormal);
-        break;
-    case PowerMenuItem::Recovery:
-        RequestSystemAction(SystemAction::RebootRecovery);
-        break;
-    case PowerMenuItem::Shutdown:
-        RequestSystemAction(SystemAction::PowerOff);
-        break;
+    }
+    else
+    {
+        RequestSystemAction(pick == PowerMenuItem::Recovery ? SystemAction::RebootRecovery
+                                                            : SystemAction::PowerOff);
     }
 }
 

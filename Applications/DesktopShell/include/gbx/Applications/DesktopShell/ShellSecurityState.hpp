@@ -17,6 +17,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
@@ -71,11 +72,63 @@ enum class PinAttemptOutcome : std::uint8_t
     PanicTriggered = 3U,
 };
 
+/// @brief Fixed 8-digit PIN buffer whose full backing array is volatile-zeroed on Scrub().
+struct SecurePinBuffer
+{
+    static constexpr std::size_t kCapacity = 8U;
+
+    std::array<char, kCapacity + 1U> m_bytes{};
+    std::uint8_t m_length{0U};
+
+    void Scrub() noexcept
+    {
+        volatile char* p = m_bytes.data();
+        for (std::size_t i = 0U; i < m_bytes.size(); ++i)
+        {
+            p[i] = '\0';
+        }
+        m_length = 0U;
+        std::atomic_signal_fence(std::memory_order_seq_cst);
+    }
+
+    bool assign(std::string_view text) noexcept
+    {
+        Scrub();
+        for (const char ch : text)
+        {
+            if (!append_char(ch))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool append_char(char ch) noexcept
+    {
+        if (m_length >= kCapacity)
+        {
+            return false;
+        }
+        m_bytes[m_length++] = ch;
+        m_bytes[m_length] = '\0';
+        return true;
+    }
+
+    [[nodiscard]] std::string_view view() const noexcept { return {m_bytes.data(), m_length}; }
+    [[nodiscard]] std::size_t size() const noexcept { return m_length; }
+    [[nodiscard]] bool empty() const noexcept { return m_length == 0U; }
+    [[nodiscard]] const std::array<char, kCapacity + 1U>& RawBytes() const noexcept
+    {
+        return m_bytes;
+    }
+};
+
 struct LockScreenState
 {
     foundation::StaticString<8U> m_unlockPin{"1234"};
     foundation::StaticString<8U> m_panicPin{"9119"};
-    foundation::StaticString<8U> m_enteredPin{};
+    SecurePinBuffer m_enteredPin{};
     std::uint8_t m_failedAttempts{0U};
     std::uint8_t m_keypadFocus{0U};
     std::uint64_t m_lockoutUntilMs{0ULL};

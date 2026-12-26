@@ -293,8 +293,71 @@ bool TestTelegramScrollAppTouch() noexcept
     const std::uint32_t crcThreadUp = RenderCrc();
     g_shell.HandleInput(ShellInputEvent{ShellKey::Down, '\0', true}, 5050ULL);
     const std::uint32_t crcThreadDn = RenderCrc();
-    return Expect(crcThread0 != crcList0 && crcThreadUp != crcThread0 && crcThreadDn == crcThread0,
-                  "Telegram UiTree tap opens thread and Up/Down scrolls messages");
+    g_shell.HandleInput(ShellInputEvent{ShellKey::Char, 'h', true}, 5060ULL);
+    g_shell.HandleInput(ShellInputEvent{ShellKey::Char, 'i', true}, 5070ULL);
+    const std::uint32_t crcWithDraft = RenderCrc();
+    g_shell.HandleTouchGesture({TouchGestureKind::Tap, 120, 110, 120, 110, 0, 0}, 5080ULL);
+    g_shell.HandleTouchGesture({TouchGestureKind::Tap, 120, 198, 120, 198, 0, 0}, 5090ULL);
+    return Expect(crcThread0 != crcList0 && crcThreadUp != crcThread0 &&
+                      crcThreadDn == crcThread0 && RenderCrc() == crcWithDraft,
+                  "Telegram thread scrolls and non-row taps do not fire stray Enter");
+}
+
+void SendTap(std::int16_t x, std::int16_t y, std::uint64_t ms) noexcept
+{
+    g_shell.HandleTouchGesture({TouchGestureKind::Tap, x, y, x, y, 0, 0}, ms);
+}
+
+bool TestTouchKeypadTabStripScrub() noexcept
+{
+    g_shell.ReturnHome();
+    g_shell.ConfigurePins("1234", "9119");
+    g_shell.SetPocketGuardEnabled(false);
+    g_shell.LockScreen(50000ULL);
+    (void)RenderCrc();
+    const auto tapCell = [](std::int32_t cellIdx, std::uint64_t ms) noexcept
+    {
+        const auto& tr = DesktopShell::LastUiTree();
+        for (std::size_t i = 0U; i < tr.NodeCount(); ++i)
+        {
+            if (const auto& n = tr.Node(static_cast<NodeId>(i));
+                n.kind == UiNodeKind::ListRow && n.i2 == cellIdx)
+            {
+                return SendTap(static_cast<std::int16_t>(n.x + n.w / 2),
+                               static_cast<std::int16_t>(n.y + n.h / 2), ms);
+            }
+        }
+    };
+    tapCell(0, 50010ULL), tapCell(1, 50020ULL), tapCell(4, 50030ULL), tapCell(9, 50040ULL);
+    bool allZero = true;
+    for (const char c : g_shell.Security().m_lock.m_enteredPin.RawBytes())
+    {
+        allZero = allZero && (c == '\0');
+    }
+    tapCell(0, 50050ULL), tapCell(1, 50060ULL), tapCell(2, 50070ULL), tapCell(3, 50080ULL),
+        tapCell(11, 50090ULL);
+    const bool keypadUnlocked = !g_shell.IsLocked();
+    g_shell.LockScreen(50200ULL);
+    (void)RenderCrc();
+    tapCell(0, 50210ULL), tapCell(1, 50220ULL), tapCell(2, 50230ULL), tapCell(3, 50240ULL);
+    SendTap(40, 228, 50260ULL);
+    if (!Expect(allZero && keypadUnlocked && !g_shell.IsLocked(),
+                "LockScreen touch keypad, Unlock softkey, and volatile PIN scrub"))
+    {
+        return false;
+    }
+    g_shell.OpenApp(ActiveAppId::SecurityVault, 51000ULL);
+    (void)RenderCrc(), SendTap(270, 34, 51010ULL);
+    const bool vaultTab2 = (g_shell.ActiveSubTab() == 2U);
+    g_shell.OpenApp(ActiveAppId::TelegramCommunicator, 51100ULL);
+    const std::uint32_t tgTab0 = RenderCrc();
+    SendTap(270, 34, 51110ULL);
+    const std::uint32_t tgTab2 = RenderCrc();
+    g_shell.OpenApp(ActiveAppId::MailClient, 51200ULL);
+    const std::uint32_t mailTab0 = RenderCrc();
+    SendTap(200, 34, 51210ULL);
+    return Expect(vaultTab2 && tgTab2 != tgTab0 && RenderCrc() != mailTab0,
+                  "TabStrip touch tap switches tabs in SecurityVault, Telegram, Mail");
 }
 
 bool TestLockScreenBackoffPanic() noexcept
@@ -378,7 +441,7 @@ int main()
 {
     if (!TestImeLayoutsLayers() || !TestImeRepeatBacklight() || !TestFastRenderDirtyRects() ||
         !TestUiGestureRouterTouch() || !TestTelegramScrollAppTouch() ||
-        !TestLockScreenBackoffPanic() || !TestPowerMenuOobe())
+        !TestTouchKeypadTabStripScrub() || !TestLockScreenBackoffPanic() || !TestPowerMenuOobe())
     {
         return 1;
     }

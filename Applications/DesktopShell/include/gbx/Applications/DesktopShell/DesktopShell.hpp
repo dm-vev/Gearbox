@@ -256,6 +256,8 @@ private:
     void HandleTaskInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
     void HandleSearchInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
     void HandleLockScreenInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
+    void HandleLockScreenTap(const api::user_interface::tree::UiHitResult& hit,
+                             std::uint64_t nowMs) noexcept;
     void HandlePowerMenuInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
     void HandleOobeInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
     bool HandleTreeTouchOverlay(const api::input::TouchGestureEvent& gesture,
