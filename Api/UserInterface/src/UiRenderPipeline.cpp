@@ -66,6 +66,13 @@ void PaintNode(const UiTree& tree, NodeId id, graphics::Rgb565Canvas& canvas) no
     case UiNodeKind::PixelViewport:
         detail::PaintAppNode(tree, node, canvas);
         break;
+    case UiNodeKind::TabStrip:
+    case UiNodeKind::ActionStrip:
+    case UiNodeKind::InfoRow:
+    case UiNodeKind::EqMeter:
+    case UiNodeKind::KeypadGrid:
+        detail::PaintExtraNode(tree, node, canvas);
+        break;
     case UiNodeKind::VStack:
     case UiNodeKind::HStack:
     case UiNodeKind::Overlay:

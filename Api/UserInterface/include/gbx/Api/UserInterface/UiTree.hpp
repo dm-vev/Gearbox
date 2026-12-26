@@ -59,6 +59,11 @@ enum class UiNodeKind : std::uint8_t
     TaskCarousel = 32U,
     PixelViewport = 33U,
     SelectionCard = 34U,
+    TabStrip = 35U,
+    ActionStrip = 36U,
+    InfoRow = 37U,
+    EqMeter = 38U,
+    KeypadGrid = 39U,
 };
 
 enum class UiSizeMode : std::uint8_t

@@ -64,16 +64,16 @@ constexpr std::array<MenuSlot, 6U> kOfficeFolder{{
      0},
     {E72IconId::Rss, "RSS Reader", "RSS-ридер", ActiveAppId::RssReader, E72FolderId::Root, false, 0,
      0},
-    {E72IconId::Calc, "Calculator", "Калькул.", ActiveAppId::PocketPim, E72FolderId::Root, false, 0,
-     0},
-    {E72IconId::Folder, "Converter", "Конвертер", ActiveAppId::PocketPim, E72FolderId::Root, false,
+    {E72IconId::Calc, "Calculator", "Калькул.", ActiveAppId::Calculator, E72FolderId::Root, false,
+     0, 0},
+    {E72IconId::Folder, "Converter", "Конвертер", ActiveAppId::Calculator, E72FolderId::Root, false,
      0, 0},
 }};
 
 constexpr std::array<MenuSlot, 4U> kMediaFolder{{
     {E72IconId::Music, "Music", "Музыка", ActiveAppId::MediaPlayer, E72FolderId::Root, false, 0, 0},
     {E72IconId::Maps, "Maps", "Карты", ActiveAppId::OfflineMaps, E72FolderId::Root, false, 0, 0},
-    {E72IconId::Clock, "Clock", "Часы", ActiveAppId::PocketPim, E72FolderId::Root, false, 0, 0},
+    {E72IconId::Clock, "Clock", "Часы", ActiveAppId::Clock, E72FolderId::Root, false, 0, 0},
     {E72IconId::SearchGlass, "Search", "Поиск", ActiveAppId::None, E72FolderId::Root, false, 0, 0},
 }};
 
@@ -170,6 +170,10 @@ void DesktopShell::ActivateMenuSlot(std::size_t index, std::uint64_t nowMs) noex
     if (slot.app != ActiveAppId::None)
     {
         OpenApp(slot.app, nowMs);
+        const bool officeSub =
+            (m_activeFolder == E72FolderId::Office && (index == 1U || index == 5U));
+        m_activeSubTab =
+            (m_activeFolder == E72FolderId::Root && index == 0U) ? 3U : (officeSub ? 1U : 0U);
         return;
     }
     if (slot.folder != E72FolderId::Root)

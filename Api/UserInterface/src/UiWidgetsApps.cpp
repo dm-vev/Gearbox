@@ -28,7 +28,9 @@ void PaintSettingRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canva
         DrawDottedLine(canvas, node.x + 4, node.x + node.w - 4, node.y + node.h - 1,
                        E72Renderer::C565(th.dots));
     }
-    const ColorRgb565 titleCol = sel ? E72Renderer::C565(0x0000U) : E72Renderer::C565(th.ink);
+    const ColorRgb565 titleCol = (sel || (node.flags & kFlagDarkBg) != 0U)
+                                     ? E72Renderer::C565(0x0000U)
+                                     : E72Renderer::C565(th.ink);
     if (node.h <= 40)
     {
         const std::int32_t pillW = std::min<std::int32_t>(118, node.w / 2 - 8);
@@ -125,10 +127,10 @@ void PaintChatRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
         return;
     }
     E72Renderer::DrawTextVertCentered(canvas, node.x + 8, node.y + 2, 16, tree.TextOf(node.text0),
-                                      E72Renderer::C565(0xB6DAU), E72FontFace::Bold14, node.w - 72);
+                                      E72Renderer::C565(0xB6DAU), E72FontFace::Bold14, node.w - 92);
     E72Renderer::DrawTextVertCentered(canvas, node.x + node.w - 8, node.y + 2, 16,
                                       tree.TextOf(node.text1), E72Renderer::C565(th.dots),
-                                      E72FontFace::Small13, 56, E72TextAlign::End);
+                                      E72FontFace::Small13, 78, E72TextAlign::End);
     E72Renderer::DrawTextVertCentered(canvas, node.x + 8, node.y + 18, 18, tree.TextOf(node.text2),
                                       E72Renderer::C565(th.ink), E72FontFace::Title16, node.w - 16);
     DrawDottedLine(canvas, node.x + 6, node.x + node.w - 6, node.y + node.h - 1,

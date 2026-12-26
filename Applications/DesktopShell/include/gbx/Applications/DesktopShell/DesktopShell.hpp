@@ -89,6 +89,8 @@ enum class ActiveAppId : std::uint8_t
     Emulators = 15U,
     MeshCommunicator = 16U,
     TelegramCommunicator = 17U,
+    Calculator = 18U,
+    Clock = 19U,
 };
 
 using SystemActionFn = void (*)(void* ctx, SystemAction action) noexcept;

@@ -6,8 +6,10 @@
 #include <cstdint>
 #include <string_view>
 
+#include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 #include "gbx/Api/UserInterface/UiTree.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
+#include "gbx/Foundation/StaticString.hpp"
 
 namespace gbx::apps::desktop_shell::views
 {
@@ -26,7 +28,7 @@ struct AppUiEntry
     std::string_view ru;
 };
 
-inline constexpr std::array<AppUiEntry, 18U> kApps{{
+inline constexpr std::array<AppUiEntry, 20U> kApps{{
     {"gbx.shell", ActiveAppId::Shell, 0U, "Shell", "Консоль"},
     {"gbx.files", ActiveAppId::FileManager, 0U, "Files", "Файлы"},
     {"gbx.profiles", ActiveAppId::Profiles, 0U, "Profiles", "Профили"},
@@ -44,8 +46,26 @@ inline constexpr std::array<AppUiEntry, 18U> kApps{{
     {"gbx.vault", ActiveAppId::SecurityVault, 0U, "Vault 2FA", "Сейф 2FA"},
     {"gbx.maps", ActiveAppId::OfflineMaps, 0U, "Maps", "Карты"},
     {"gbx.music", ActiveAppId::MediaPlayer, 0U, "Music", "Музыка"},
+    {"gbx.calc", ActiveAppId::Calculator, 0U, "Calculator", "Калькулятор"},
+    {"gbx.clock", ActiveAppId::Clock, 0U, "Clock", "Часы"},
     {"", ActiveAppId::Emulators, 0U, "Emulators", "Эмуляторы"},
 }};
+
+// Single shared zero-heap scratch buffer in .bss (only one app renders at a time).
+struct ViewScratch
+{
+    std::array<foundation::StaticString<54U>, 12U> lines{};
+    std::array<std::string_view, 12U> lineViews{};
+    std::array<foundation::StaticString<40U>, 8U> labels{};
+    api::user_interface::tree::TabStripData tabs{};
+    api::user_interface::tree::ActionStripData actions{};
+    api::user_interface::tree::MapOverlayData mapOverlay{};
+    api::user_interface::tree::CalendarOverlayData calOverlay{};
+    api::user_interface::tree::KeypadData keypad{};
+    api::user_interface::tree::EqMeterData eq{};
+};
+
+[[nodiscard]] ViewScratch& SharedScratch() noexcept;
 
 [[nodiscard]] inline bool IsCoreApp(ActiveAppId app) noexcept
 {
@@ -91,6 +111,71 @@ inline bool EditLineInput(char* buf, std::size_t cap, std::size_t& len,
     return false;
 }
 
+inline void AddTabStrip(UiBuilder& b, NodeId parent, std::initializer_list<std::string_view> labels,
+                        std::uint8_t active, bool darkBg = false) noexcept
+{
+    auto& sc = SharedScratch();
+    sc.tabs = {};
+    sc.tabs.active = active;
+    for (const auto lbl : labels)
+    {
+        if (sc.tabs.count < sc.tabs.labels.size())
+        {
+            sc.tabs.labels[sc.tabs.count++] = lbl;
+        }
+    }
+    const NodeId id = b.AddNode(parent, UiNodeKind::TabStrip, 22, UiSizeMode::Fixed);
+    if (id != api::user_interface::tree::kInvalidNode)
+    {
+        auto& n = b.Tree().Node(id);
+        n.userData = &sc.tabs;
+        if (darkBg)
+        {
+            n.flags |= api::user_interface::tree::kFlagDarkBg;
+        }
+    }
+}
+
+inline void AddActionStrip(UiBuilder& b, NodeId parent,
+                           std::initializer_list<std::string_view> chips,
+                           std::int8_t active = -1) noexcept
+{
+    auto& sc = SharedScratch();
+    sc.actions = {};
+    sc.actions.active = active;
+    for (const auto ch : chips)
+    {
+        if (sc.actions.count < sc.actions.chips.size())
+        {
+            sc.actions.chips[sc.actions.count++] = ch;
+        }
+    }
+    const NodeId id = b.AddNode(parent, UiNodeKind::ActionStrip, 20, UiSizeMode::Fixed);
+    if (id != api::user_interface::tree::kInvalidNode)
+    {
+        b.Tree().Node(id).userData = &sc.actions;
+    }
+}
+
+inline void AddInfoRow(UiBuilder& b, NodeId parent, std::string_view key, std::string_view val,
+                       bool selected = false, bool darkText = false) noexcept
+{
+    const NodeId id = b.AddNode(parent, UiNodeKind::InfoRow, 24, UiSizeMode::Fixed);
+    if (id != api::user_interface::tree::kInvalidNode)
+    {
+        auto& n = b.Tree().Node(id);
+        if (selected)
+        {
+            n.flags |= api::user_interface::tree::kFlagSelected;
+        }
+        if (darkText)
+        {
+            n.flags |= api::user_interface::tree::kFlagDarkBg;
+        }
+        b.SetTexts(id, key, val);
+    }
+}
+
 inline void AddDetailPaper(UiBuilder& b, NodeId parent, std::string_view title,
                            std::string_view meta, std::string_view body) noexcept
 {
@@ -98,20 +183,20 @@ inline void AddDetailPaper(UiBuilder& b, NodeId parent, std::string_view title,
     auto& pn = b.Tree().Node(paper);
     pn.padX = 8;
     pn.padY = 6;
-    pn.gap = 4;
-    const NodeId tNode = b.AddNode(paper, UiNodeKind::Label, 22, UiSizeMode::Fixed);
+    pn.gap = 3;
+    const NodeId tNode = b.AddNode(paper, UiNodeKind::Label, 20, UiSizeMode::Fixed);
     b.SetTexts(tNode, title);
     b.Tree().Node(tNode).font = api::graphics::e72::E72FontFace::Bold14;
     b.Tree().Node(tNode).flags |= api::user_interface::tree::kFlagDarkBg;
     if (!meta.empty())
     {
-        const NodeId mNode = b.AddNode(paper, UiNodeKind::Label, 16, UiSizeMode::Fixed);
+        const NodeId mNode = b.AddNode(paper, UiNodeKind::Label, 15, UiSizeMode::Fixed);
         b.SetTexts(mNode, meta);
         b.Tree().Node(mNode).font = api::graphics::e72::E72FontFace::Small13;
         b.Tree().Node(mNode).customColor = 0x4208U;
     }
-    const NodeId div = b.AddNode(paper, UiNodeKind::DottedDivider, 2, UiSizeMode::Fixed);
-    b.Tree().Node(div).wMode = UiSizeMode::Fill;
+    b.Tree().Node(b.AddNode(paper, UiNodeKind::DottedDivider, 2, UiSizeMode::Fixed)).wMode =
+        UiSizeMode::Fill;
     std::int32_t rowCount = 0;
     for (std::size_t p = 0U; p < body.size() && rowCount < 6; p += 46U, ++rowCount)
     {
@@ -126,15 +211,35 @@ void InitCoreView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) n
 void HandleCoreInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
 void TickCoreView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
 void BuildCoreViewNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
+
+void InitFilesView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
+void HandleFilesInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
 void BuildFilesNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
+void HandleProfilesInput(DesktopShell& shell, const ShellInputEvent& ev,
+                         std::uint64_t nowMs) noexcept;
 void BuildProfilesNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
 void BuildTerminalNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
 
 void InitFeedView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) noexcept;
 void HandleFeedInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
-void HandleMeshInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
 void BuildFeedViewNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
+
+void InitMailView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
+void HandleMailInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
+void BuildMailNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
+
+void InitRssAiView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) noexcept;
+void HandleRssAiInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
+void BuildRssNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
+void BuildAiNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
+
+void InitTelegramView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
+void HandleTelegramInput(DesktopShell& shell, const ShellInputEvent& ev,
+                         std::uint64_t nowMs) noexcept;
 void BuildTelegramNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
+
+void InitMeshView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
+void HandleMeshInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
 void BuildMeshNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
 
 void InitPocketView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) noexcept;
@@ -148,9 +253,34 @@ void HandleUtilityInput(DesktopShell& shell, const ShellInputEvent& ev,
                         std::uint64_t nowMs) noexcept;
 void TickUtilityView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
 void BuildUtilityViewNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
-void BuildVaultNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
+
+void InitMapsView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
+void HandleMapsInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
 void BuildMapsNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
+
+void InitMediaView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
+void HandleMediaInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
+void TickMediaView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
 void BuildMediaNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
+
+void InitBooksView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
+void HandleBooksInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
+void BuildBooksNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
+
+void InitPimView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
+void HandlePimInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
+void BuildPimNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
+
+void InitCalcClockView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) noexcept;
+void HandleCalcClockInput(DesktopShell& shell, const ShellInputEvent& ev,
+                          std::uint64_t nowMs) noexcept;
+void TickCalcClockView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
+void BuildCalcClockNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
+
+void InitVaultView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
+void HandleVaultInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
+void TickVaultView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
+void BuildVaultNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
 
 void InitEmulatorView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
 void HandleEmulatorInput(DesktopShell& shell, const ShellInputEvent& ev,

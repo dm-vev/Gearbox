@@ -93,6 +93,10 @@ std::array<TaskEntry, 4U> g_taskEntries{};
         return E72IconId::Files;
     case ActiveAppId::SecurityVault:
         return E72IconId::Security;
+    case ActiveAppId::Calculator:
+        return E72IconId::Calc;
+    case ActiveAppId::Clock:
+        return E72IconId::Clock;
     default:
         return E72IconId::Games;
     }
@@ -111,6 +115,14 @@ std::array<TaskEntry, 4U> g_taskEntries{};
     if (app == ActiveAppId::PocketPim)
     {
         return ru ? "Календарь" : "Calendar";
+    }
+    if (app == ActiveAppId::Calculator)
+    {
+        return ru ? "Калькул." : "Calc";
+    }
+    if (app == ActiveAppId::Clock)
+    {
+        return ru ? "Часы" : "Clock";
     }
     for (const auto& entry : views::kApps)
     {

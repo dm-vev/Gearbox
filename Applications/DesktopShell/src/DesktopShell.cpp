@@ -100,6 +100,14 @@ std::string_view DesktopShell::ActiveTitle() const noexcept
     {
         return Tr("LoRa Mesh", "LoRa Mesh");
     }
+    if (m_activeApp == ActiveAppId::Calculator)
+    {
+        return Tr("Calculator", "Калькулятор");
+    }
+    if (m_activeApp == ActiveAppId::Clock)
+    {
+        return Tr("Clock", "Часы");
+    }
     for (const auto& entry : views::kApps)
     {
         if (entry.app == m_activeApp && entry.subTab == m_activeSubTab)
@@ -297,7 +305,7 @@ void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
                                       : views::BuildPocketViewNodes(*this, b, body);
         const bool dark =
             (m_activeApp == ActiveAppId::MailClient || m_activeApp == ActiveAppId::PocketPim ||
-             m_activeApp == ActiveAppId::BookReader);
+             m_activeApp == ActiveAppId::BookReader || m_activeApp == ActiveAppId::RssReader);
         b.AddSoftKeyBar(screen, Tr("Options", "Функции"), clk, Tr("Back", "Назад"), dark, false);
     }
 
