@@ -1,3 +1,17 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellMediaTabs.cpp
+ *
+ * Tab rendering routines for Media Player library, queue, and equaliser views.
+ *
+ * Invariants:
+ *   - Freestanding C++20 (-fno-exceptions -fno-rtti); deterministic bounded memory.
+ */
+
 #include "DesktopShellMediaState.hpp"
 
 #include <algorithm>

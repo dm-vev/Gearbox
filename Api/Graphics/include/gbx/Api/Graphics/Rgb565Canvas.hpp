@@ -1,3 +1,17 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — World1 Public API
+ * Module: GbxApiGraphics
+ * File:   Rgb565Canvas.hpp
+ *
+ * Clipped software RGB565 drawing canvas supporting shapes, blends, and blits.
+ *
+ * Invariants:
+ *   - Freestanding C++20 (-fno-exceptions -fno-rtti); deterministic bounded memory.
+ */
+
 #pragma once
 
 #include <cstdint>
@@ -9,8 +23,8 @@
 namespace gbx::api::graphics
 {
 
-// Non-owning clipped 16-bit RGB565 framebuffer canvas with dirty-rect union tracking
-// and IEEE CRC-32 hashing via gbx::foundation::Crc32.
+/// @brief Non-owning clipped 16-bit RGB565 framebuffer canvas with dirty-rect union
+///        tracking and IEEE CRC-32 hashing via `gbx::foundation::Crc32`.
 class Rgb565Canvas
 {
 public:

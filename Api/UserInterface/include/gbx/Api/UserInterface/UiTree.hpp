@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 2 — World1 Public API
+ * Module: GbxApiUserInterface
+ * File:   UiTree.hpp
+ * Fixed-arena declarative UI tree builder and node pool for embedded shells.
+ */
 #pragma once
 
 #include <array>

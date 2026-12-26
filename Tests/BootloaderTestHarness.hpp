@@ -1,3 +1,17 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Tests — Host ASan/UBSan Verification
+ * Module: GbxTests
+ * File:   BootloaderTestHarness.hpp
+ *
+ * In-memory mock flash, clock, and platform harness for Stage-2 bootloader tests.
+ *
+ * Invariants:
+ *   - Freestanding C++20 (-fno-exceptions -fno-rtti); deterministic bounded memory.
+ */
+
 #pragma once
 
 #include <array>

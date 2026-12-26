@@ -1,3 +1,17 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — World1 Public API
+ * Module: GbxApiUserInterface
+ * File:   Container.hpp
+ *
+ * Hierarchical widget container managing child bounds, layout, and event routing.
+ *
+ * Invariants:
+ *   - Freestanding C++20 (-fno-exceptions -fno-rtti); deterministic bounded memory.
+ */
+
 #pragma once
 
 #include <array>

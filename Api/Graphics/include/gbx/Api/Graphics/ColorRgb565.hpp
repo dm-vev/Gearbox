@@ -1,3 +1,17 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — World1 Public API
+ * Module: GbxApiGraphics
+ * File:   ColorRgb565.hpp
+ *
+ * RGB565 colour packing, unpacking, blending, and interpolation helpers.
+ *
+ * Invariants:
+ *   - Freestanding C++20 (-fno-exceptions -fno-rtti); deterministic bounded memory.
+ */
+
 #pragma once
 
 #include <compare>

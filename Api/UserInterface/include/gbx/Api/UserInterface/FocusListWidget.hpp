@@ -1,3 +1,17 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — World1 Public API
+ * Module: GbxApiUserInterface
+ * File:   FocusListWidget.hpp
+ *
+ * Focus-driven scrollable list widget for compact embedded displays.
+ *
+ * Invariants:
+ *   - Freestanding C++20 (-fno-exceptions -fno-rtti); deterministic bounded memory.
+ */
+
 #pragma once
 
 #include <array>
@@ -13,6 +27,7 @@
 namespace gbx::api::user_interface
 {
 
+/// @brief Fixed-capacity display row entry stored inside `FocusListWidget`.
 struct FocusListItem
 {
     foundation::StaticString<47U> m_title{};
@@ -21,8 +36,8 @@ struct FocusListItem
     std::uint16_t m_unreadCount{0U};
 };
 
-// Fixed-capacity scrollable list widget with blue focus gradient/glint cursor,
-// unread pill badge, 3px scrollbar, and trackball edge-scrolling per DESIGN_SYSTEM.md §2 & §3.
+/// @brief Fixed-capacity scrollable list widget with focus gradient cursor, unread pill,
+///        and 3 px scrollbar per DESIGN_SYSTEM.md §2 & §3.
 class FocusListWidget
 {
 public:

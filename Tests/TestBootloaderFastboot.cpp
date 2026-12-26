@@ -1,3 +1,17 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Tests — Host ASan/UBSan Verification
+ * Module: GbxTests
+ * File:   TestBootloaderFastboot.cpp
+ *
+ * Unit tests for bootloader USB fastboot protocol framing and flash updates.
+ *
+ * Invariants:
+ *   - Freestanding C++20 (-fno-exceptions -fno-rtti); deterministic bounded memory.
+ */
+
 #include <array>
 #include <cstdio>
 #include <cstring>

@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Tests — Host ASan/UBSan Verification
+ * Module: GbxTests
+ * File:   TestDesktopShell.cpp
+ * Integration tests for DesktopShell navigation, launcher, and view rendering.
+ */
 #include <array>
 #include <cstdint>
 #include <cstdio>

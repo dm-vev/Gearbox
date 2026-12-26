@@ -1,15 +1,20 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   E72HomeViews.cpp
+ * Desktop shell home screen rendering across Business, Personal, and Basic modes.
+ */
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
-
+#include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include <algorithm>
 #include <array>
-
-#include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
 namespace gbx::apps::desktop_shell
 {
 namespace
 {
-
 using api::graphics::e72::E72IconId;
 using api::user_interface::tree::kFlagSelected;
 using api::user_interface::tree::kFlagUseLightText;
@@ -153,7 +158,6 @@ std::array<TaskEntry, 4U> g_taskEntries{};
     const auto& rows = (mode == E72HomeMode::Business) ? kBizRows : kPersRows;
     return rows[std::min(focus - 6U, rows.size() - 1U)].app;
 }
-
 } // namespace
 
 void DesktopShell::SetHomeMode(E72HomeMode mode, std::uint64_t nowMs) noexcept
@@ -343,5 +347,4 @@ void DesktopShell::HandleTaskInput(const ShellInputEvent& ev, std::uint64_t nowM
         return;
     }
 }
-
 } // namespace gbx::apps::desktop_shell

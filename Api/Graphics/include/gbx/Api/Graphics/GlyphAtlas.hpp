@@ -1,3 +1,17 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — World1 Public API
+ * Module: GbxApiGraphics
+ * File:   GlyphAtlas.hpp
+ *
+ * In-memory glyph lookup and rasterisation atlas for embedded UI fonts.
+ *
+ * Invariants:
+ *   - Freestanding C++20 (-fno-exceptions -fno-rtti); deterministic bounded memory.
+ */
+
 #pragma once
 
 #include <array>
@@ -11,6 +25,7 @@
 namespace gbx::api::graphics
 {
 
+/// @brief Horizontal alignment mode for `GlyphAtlas::DrawTextAligned`.
 enum class GlyphAlign : std::uint8_t
 {
     Left = 0U,
@@ -18,15 +33,14 @@ enum class GlyphAlign : std::uint8_t
     Right = 2U,
 };
 
-// 5x7 monochrome bitmap glyph (bit 4 is leftmost pixel, bit 0 is rightmost pixel).
+/// @brief 5x7 monochrome bitmap glyph (bit 4 is leftmost pixel, bit 0 is rightmost).
 struct GlyphBitmap
 {
     std::array<std::uint8_t, 7U> rows{};
 };
 
-// Compact crisp 5x7 bitmap glyph rasterizer supporting ASCII, full Russian Cyrillic
-// (A-Ya, a-ya, Yo/yo), key communicator symbols, and replacement box fallback via
-// gbx::foundation::utf8.
+/// @brief Compact crisp 5x7 bitmap glyph rasteriser supporting ASCII, Russian Cyrillic,
+///        common symbols, and replacement box fallback via `gbx::foundation::utf8`.
 class GlyphAtlas
 {
 public:

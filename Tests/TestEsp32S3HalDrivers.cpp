@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Tests — Host ASan/UBSan Verification
+ * Module: GbxTests
+ * File:   TestEsp32S3HalDrivers.cpp
+ * Host-side contract tests for MCU HAL driver registers and error handling.
+ */
 #include <array>
 #include <cassert>
 #include <cstddef>

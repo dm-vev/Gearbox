@@ -1,3 +1,17 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — World1 Public API
+ * Module: GbxApiUserInterface
+ * File:   ThemePalette.hpp
+ *
+ * Semantic RGB565 colour palette definitions for system UI themes.
+ *
+ * Invariants:
+ *   - Freestanding C++20 (-fno-exceptions -fno-rtti); deterministic bounded memory.
+ */
+
 #pragma once
 
 #include <cstdint>
@@ -7,13 +21,14 @@
 namespace gbx::api::user_interface
 {
 
+/// @brief Active system UI polarity mode.
 enum class UiThemeMode : std::uint8_t
 {
     ObsidianNight = 0U,
     DaylightHighContrast = 1U,
 };
 
-// Exact DESIGN_SYSTEM.md §2 & §3 320x240 RGB565 palette and layout token set.
+/// @brief DESIGN_SYSTEM.md §2 & §3 320x240 RGB565 palette and layout token set.
 class ThemePalette
 {
 public:

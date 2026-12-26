@@ -1,22 +1,25 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 2 — World1 Public API
+ * Module: GbxApiGraphics
+ * File:   E72Renderer.cpp
+ * Implementation of themed UI cards, chrome, dividers, and icon rendering.
+ */
 #include "gbx/Api/Graphics/E72Renderer.hpp"
-
 #include <algorithm>
 #include <array>
-
 namespace gbx::api::graphics::e72
 {
 namespace
 {
-
 constexpr std::int32_t kMaxIconSide = 44;
 using IconIndices = std::array<std::uint8_t, kMaxIconSide * kMaxIconSide>;
-
 constexpr std::array<std::int16_t, 36U> kSinDeg10Q8{
     0,    44,   88,   128,  165,  196,  222,  241,  252,  256,  252,  241,
     222,  196,  165,  128,  88,   44,   0,    -44,  -88,  -128, -165, -196,
     -222, -241, -252, -256, -252, -241, -222, -196, -165, -128, -88,  -44,
 };
-
 [[nodiscard]] const E72SpriteSlice& SelectSlice(E72IconId id, E72IconSize sizeSlot) noexcept
 {
     const auto idx = std::min<std::size_t>(static_cast<std::size_t>(id),
@@ -29,7 +32,6 @@ constexpr std::array<std::int16_t, 36U> kSinDeg10Q8{
     const E72SpriteSlice& fallback = (sizeSlot == E72IconSize::S32) ? rec.s16 : rec.s32;
     return (primary.dataLength > 0U) ? primary : fallback;
 }
-
 [[nodiscard]] std::int32_t CornerInset(std::int32_t row, std::int32_t h,
                                        std::int32_t radius) noexcept
 {
@@ -114,7 +116,6 @@ void WriteSpritePixel(std::uint16_t& dstPx, const E72SpriteSlice& sl, std::uint8
                                                E72Renderer::C565(pc.rgb565), eff)
                                 .raw();
 }
-
 } // namespace
 
 ColorRgb565 E72Renderer::Blend(ColorRgb565 dst, ColorRgb565 src, std::uint8_t alpha) noexcept
@@ -346,5 +347,4 @@ void E72Renderer::DrawIconRotated(Rgb565Canvas& canvas, E72IconId id, E72IconSiz
         }
     }
 }
-
 } // namespace gbx::api::graphics::e72

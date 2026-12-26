@@ -1,3 +1,17 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — World1 Public API
+ * Module: GbxApiUserInterface
+ * File:   StatusBarRenderer.hpp
+ *
+ * Renderer for the persistent top status bar across themed UI views.
+ *
+ * Invariants:
+ *   - Freestanding C++20 (-fno-exceptions -fno-rtti); deterministic bounded memory.
+ */
+
 #pragma once
 
 #include <cstdint>
@@ -11,6 +25,7 @@
 namespace gbx::api::user_interface
 {
 
+/// @brief Active radio protocol badge shown in the top-left status bar slot.
 enum class StatusRadioMode : std::uint8_t
 {
     Off = 0U,
@@ -18,6 +33,7 @@ enum class StatusRadioMode : std::uint8_t
     Meshtastic = 2U,
 };
 
+/// @brief Wi-Fi link indicator state shown in the status bar.
 enum class StatusWifiMode : std::uint8_t
 {
     Sleeping = 0U,
@@ -25,6 +41,7 @@ enum class StatusWifiMode : std::uint8_t
     Error = 2U,
 };
 
+/// @brief Snapshot of all status-bar indicators compared across frames for partial redraws.
 struct StatusBarState
 {
     StatusRadioMode m_radioMode{StatusRadioMode::MeshCore};
