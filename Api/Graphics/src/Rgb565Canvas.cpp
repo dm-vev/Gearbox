@@ -309,10 +309,23 @@ std::span<std::uint16_t> Rgb565Canvas::MutableRowPixels(std::uint16_t y) noexcep
 void Rgb565Canvas::FillRowSpanUnchecked(std::int32_t xStart, std::int32_t xEnd, std::int32_t y,
                                         std::uint16_t rawColor) noexcept
 {
-    auto row = MutableRowPixels(static_cast<std::uint16_t>(y));
-    for (std::int32_t x = xStart; x < xEnd; ++x)
+    if (xStart >= xEnd)
     {
-        row[static_cast<std::size_t>(x)] = rawColor;
+        return;
+    }
+    auto row = MutableRowPixels(static_cast<std::uint16_t>(y));
+    std::size_t x = static_cast<std::size_t>(xStart);
+    const std::size_t end = static_cast<std::size_t>(xEnd);
+    for (; (end - x) >= 4U; x += 4U)
+    {
+        row[x] = rawColor;
+        row[x + 1U] = rawColor;
+        row[x + 2U] = rawColor;
+        row[x + 3U] = rawColor;
+    }
+    for (; x < end; ++x)
+    {
+        row[x] = rawColor;
     }
 }
 

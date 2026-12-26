@@ -12,339 +12,308 @@ namespace
 
 using graphics::ColorRgb565;
 using graphics::Rgb565Canvas;
-using graphics::e72::E72FontFace;
-using graphics::e72::E72Renderer;
-using graphics::e72::E72TextAlign;
+using F = graphics::e72::E72FontFace;
+using R = graphics::e72::E72Renderer;
+using A = graphics::e72::E72TextAlign;
 
-constexpr std::uint8_t kSegMask[10]{0x3FU, 0x06U, 0x5BU, 0x4FU, 0x66U,
-                                    0x6DU, 0x7DU, 0x07U, 0x7FU, 0x6FU};
-
-void DrawSevenSegDigit(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y, char ch,
-                       ColorRgb565 col) noexcept
+void FillMountainRidge(Rgb565Canvas& canvas, std::int32_t ox, std::int32_t oy,
+                       const std::int8_t* vx, const std::int8_t* vy, std::size_t n,
+                       std::int32_t baseY, ColorRgb565 col) noexcept
 {
-    if (ch == '.')
+    for (std::size_t i = 0U; i + 1U < n; ++i)
     {
-        E72Renderer::FillRect(canvas, x, y + 23, 3, 3, col);
-        return;
-    }
-    if (ch < '0' || ch > '9')
-    {
-        return;
-    }
-    const std::uint8_t m = kSegMask[static_cast<std::size_t>(ch - '0')];
-    if ((m & 0x01U) != 0U)
-    {
-        E72Renderer::FillRect(canvas, x + 2, y, 12, 3, col);
-    }
-    if ((m & 0x02U) != 0U)
-    {
-        E72Renderer::FillRect(canvas, x + 13, y + 2, 3, 10, col);
-    }
-    if ((m & 0x04U) != 0U)
-    {
-        E72Renderer::FillRect(canvas, x + 13, y + 14, 3, 10, col);
-    }
-    if ((m & 0x08U) != 0U)
-    {
-        E72Renderer::FillRect(canvas, x + 2, y + 23, 12, 3, col);
-    }
-    if ((m & 0x10U) != 0U)
-    {
-        E72Renderer::FillRect(canvas, x, y + 14, 3, 10, col);
-    }
-    if ((m & 0x20U) != 0U)
-    {
-        E72Renderer::FillRect(canvas, x, y + 2, 3, 10, col);
-    }
-    if ((m & 0x40U) != 0U)
-    {
-        E72Renderer::FillRect(canvas, x + 2, y + 11, 12, 3, col);
+        const std::int32_t x0 = vx[i], x1 = vx[i + 1U], y0 = vy[i], y1 = vy[i + 1U];
+        const std::int32_t dx = std::max<std::int32_t>(x1 - x0, 1);
+        for (std::int32_t x = x0; x <= x1; ++x)
+        {
+            const std::int32_t topY = y0 + ((y1 - y0) * (x - x0)) / dx;
+            if (topY < baseY)
+            {
+                R::FillRect(canvas, ox + x, oy + topY, 1, baseY - topY, col);
+            }
+        }
     }
 }
 
-void DrawCalcKey(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y, std::int32_t w,
-                 std::int32_t h, std::string_view label, bool darkOp, bool focused,
-                 const graphics::e72::E72ThemePalette& th) noexcept
+void DrawAlbumArt(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y) noexcept
 {
-    if (focused)
+    // Exact Astra 88x88 sunset/lake/mountains/pines/birds cover art in beveled chrome frame.
+    DrawBevelBox(canvas, x - 3, y - 3, 95, 95, 3, R::C565(0xFFDFU), R::C565(0x9CD4U),
+                 R::C565(0x18C4U));
+    R::FillRect(canvas, x - 1, y - 1, 90, 90, R::C565(0x18C4U));
+    R::FillRoundGradV(canvas, x, y, 88, 22, 0, R::C565(0x12AFU), R::C565(0x75B7U));
+    R::FillRoundGradV(canvas, x, y + 22, 88, 20, 0, R::C565(0x75B7U), R::C565(0xFE50U));
+    R::FillRoundGradV(canvas, x, y + 42, 88, 15, 0, R::C565(0xFE50U), R::C565(0xFB89U));
+    R::FillRoundRect(canvas, x + 42, y + 18, 28, 28, 14, R::C565(0xFF97U));
+    static constexpr std::int8_t kFarX[7]{0, 15, 34, 42, 54, 75, 87};
+    static constexpr std::int8_t kFarY[7]{37, 27, 44, 39, 46, 30, 39};
+    static constexpr std::int8_t kNearX[7]{0, 16, 24, 46, 66, 70, 87};
+    static constexpr std::int8_t kNearY[7]{25, 38, 36, 51, 43, 44, 28};
+    FillMountainRidge(canvas, x, y, kFarX, kFarY, 7U, 56, R::C565(0xA2CCU));
+    FillMountainRidge(canvas, x, y, kNearX, kNearY, 7U, 57, R::C565(0x41ECU));
+    R::FillRoundGradV(canvas, x, y + 55, 88, 17, 0, R::C565(0xFDEEU), R::C565(0xBB90U));
+    R::FillRoundGradV(canvas, x, y + 72, 88, 16, 0, R::C565(0xBB90U), R::C565(0x320CU));
+    for (std::int32_t i = 0; i < 13; ++i)
     {
-        DrawSelectionCard(canvas, x, y, w, h, th);
+        const std::int32_t rw = 3 + ((i * 13) % 17);
+        R::FillRect(canvas, x + 55 - (rw >> 1), y + 56 + i * 2, rw, 1, R::C565(0xFF13U));
     }
-    else if (darkOp)
+    const ColorRgb565 dark = R::C565(0x1168U);
+    for (std::int32_t r = 0; r < 18; ++r)
     {
-        DrawBevelBox(canvas, x, y, w, h, 3, E72Renderer::C565(0x7BCEU), E72Renderer::C565(0x4A49U),
-                     E72Renderer::C565(0x2945U));
+        R::FillRect(canvas, x, y + 40 + r, (r * 42) / 18, 1, dark);
+        R::FillRect(canvas, x + 88 - (r * 28) / 18, y + 43 + r, (r * 28) / 18, 1, dark);
     }
-    else
+    for (std::int32_t r = 0; r < 22; ++r)
     {
-        DrawBevelBox(canvas, x, y, w, h, 3, E72Renderer::C565(0xFFFFU), E72Renderer::C565(0xD6BAU),
-                     E72Renderer::C565(0x738EU));
+        R::FillRect(canvas, x, y + 71 + (r * 17) / 22, 16 + r * 2, 1, dark);
+        R::FillRect(canvas, x + 88 - (r * 38) / 22, y + 66 + r, (r * 38) / 22, 1, dark);
     }
-    const ColorRgb565 fg = focused
-                               ? E72Renderer::C565(0x0000U)
-                               : (darkOp ? E72Renderer::C565(0xFFFFU) : E72Renderer::C565(0x18E3U));
-    E72Renderer::DrawTextVertCentered(canvas, x + w / 2, y, h, label, fg, E72FontFace::Bold14,
-                                      w - 4, E72TextAlign::Center);
+    static constexpr std::int8_t kPines[5][3]{
+        {5, 23, 37}, {14, 32, 25}, {22, 40, 16}, {75, 35, 22}, {83, 24, 34}};
+    for (const auto& p : kPines)
+    {
+        for (std::int32_t j = 0; j < 4; ++j)
+        {
+            const std::int32_t ty = y + p[1] + (j * p[2]) / 5,
+                               th = std::max<std::int32_t>((p[2] * 34) / 100, 4);
+            for (std::int32_t dy = 0; dy < th; ++dy)
+            {
+                const std::int32_t hw = ((2 + j) * dy) / th;
+                R::FillRect(canvas, x + p[0] - hw, ty + dy, hw * 2 + 1, 1, dark);
+            }
+        }
+    }
+    const ColorRgb565 bird = R::C565(0x21A9U);
+    R::DrawLine(canvas, x + 18, y + 15, x + 23, y + 18, bird, 1);
+    R::DrawLine(canvas, x + 23, y + 18, x + 29, y + 13, bird, 1);
+    R::DrawLine(canvas, x + 32, y + 10, x + 35, y + 12, bird, 1);
+    R::DrawLine(canvas, x + 35, y + 12, x + 39, y + 9, bird, 1);
 }
 
-void DrawAlbumArt(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y, std::int32_t sz) noexcept
+void DrawTransportBtn(Rgb565Canvas& canvas, std::int32_t cx, std::int32_t cy, std::int32_t dir,
+                      bool playing) noexcept
 {
-    E72Renderer::FillRoundRect(canvas, x - 2, y - 2, sz + 4, sz + 4, 3, E72Renderer::C565(0xFFFFU));
-    E72Renderer::StrokeRoundRect(canvas, x - 2, y - 2, sz + 4, sz + 4, 3,
-                                 E72Renderer::C565(0x2945U));
-    const std::int32_t horizon = (sz * 62) / 100;
-    E72Renderer::FillRoundGradV(canvas, x, y, sz, horizon, 0, E72Renderer::C565(0x322BU),
-                                E72Renderer::C565(0xFD52U));
-    E72Renderer::FillRoundGradV(canvas, x, y + horizon, sz, sz - horizon, 0,
-                                E72Renderer::C565(0xFCAEU), E72Renderer::C565(0x2189U));
-    E72Renderer::FillRoundRect(canvas, x + sz / 2 - 14, y + horizon - 20, 28, 28, 14,
-                               E72Renderer::C565(0xFF96U));
-    for (std::int32_t k = 0; k < 5; ++k)
+    const std::int32_t r = (dir == 0) ? 23 : 18;
+    const ColorRgb565 ink = R::C565(0x18C4U);
+    R::FillRoundRect(canvas, cx - r - 2, cy - r - 1, (r + 2) * 2, (r + 2) * 2, r + 2,
+                     R::C565(0xFFFFU), 96U);
+    DrawBevelBox(canvas, cx - r - 2, cy - r - 2, (r + 2) * 2, (r + 2) * 2, r + 2, R::C565(0x1083U),
+                 R::C565(0x4209U), ink);
+    DrawBevelBox(canvas, cx - r, cy - r, r * 2, r * 2, r, R::C565(0xFFFFU), R::C565(0xB597U),
+                 R::C565(0x8C52U));
+    R::StrokeRoundRect(canvas, cx - r + 2, cy - r + 2, (r - 2) * 2, (r - 2) * 2, r - 2,
+                       R::C565(0xFFFFU), 180U);
+    if (dir == 0)
     {
-        const std::int32_t rw = 26 - k * 4;
-        E72Renderer::FillRect(canvas, x + (sz - rw) / 2, y + horizon + 4 + k * 5, rw, 2,
-                              E72Renderer::C565(0xFDEEU));
+        if (playing)
+        {
+            R::FillRoundRect(canvas, cx - 8, cy - 9, 6, 18, 1, ink);
+            R::FillRoundRect(canvas, cx + 2, cy - 9, 6, 18, 1, ink);
+            return;
+        }
+        for (std::int32_t d = 0; d < 14; ++d)
+        {
+            const std::int32_t hh = ((14 - d) * 10) / 14;
+            R::FillRect(canvas, cx - 5 + d, cy - hh, 1, hh * 2 + 1, ink);
+        }
+        return;
     }
-    E72Renderer::DrawLine(canvas, x, y + horizon + 2, x + sz / 3, y + horizon - 14,
-                          E72Renderer::C565(0x4148U), 6);
-    E72Renderer::DrawLine(canvas, x + sz, y + horizon + 4, x + (sz * 2) / 3, y + horizon - 10,
-                          E72Renderer::C565(0x2945U), 6);
+    R::FillRect(canvas, (dir > 0) ? (cx + 4) : (cx - 8), cy - 7, 4, 14, ink);
+    for (std::int32_t d = 0; d < 11; ++d)
+    {
+        const std::int32_t hh = ((11 - d) * 7) / 11;
+        R::FillRect(canvas, (dir > 0) ? (cx - 8 + d) : (cx + 8 - d), cy - hh, 1, hh * 2 + 1, ink);
+    }
+}
+
+void DrawNowPlayingFooter(Rgb565Canvas& canvas, std::int32_t x, std::int32_t cy,
+                          std::uint32_t volPct, bool playing) noexcept
+{
+    DrawTransportBtn(canvas, x + 109, cy, -1, playing);
+    DrawTransportBtn(canvas, x + 160, cy, 0, playing);
+    DrawTransportBtn(canvas, x + 211, cy, 1, playing);
+    R::FillRect(canvas, x + 10, cy - 3, 6, 7, R::C565(0xFFFFU));
+    R::DrawLine(canvas, x + 15, cy - 3, x + 20, cy - 8, R::C565(0xFFFFU), 2);
+    R::DrawLine(canvas, x + 15, cy + 3, x + 20, cy + 8, R::C565(0xFFFFU), 2);
+    R::FillRect(canvas, x + 20, cy - 8, 2, 17, R::C565(0xFFFFU));
+    R::DrawLine(canvas, x + 24, cy - 4, x + 26, cy, R::C565(0xFFFFU), 1);
+    R::DrawLine(canvas, x + 26, cy, x + 24, cy + 4, R::C565(0xFFFFU), 1);
+    const std::int32_t lit = static_cast<std::int32_t>((volPct * 8U + 50U) / 100U);
+    for (std::int32_t i = 0; i < 8; ++i)
+    {
+        const std::int32_t bh = 5 + i, by = cy + 4 - i;
+        (i < lit) ? DrawBevelBox(canvas, x + 32 + i * 5, by, 4, bh, 1, R::C565(0xFFFFU),
+                                 R::C565(0xBEBDU), R::C565(0x18C4U))
+                  : R::FillRect(canvas, x + 32 + i * 5, by, 4, bh, R::C565(0x8410U));
+    }
+    const ColorRgb565 ic = R::C565(0xF79FU);
+    R::DrawLine(canvas, x + 257, cy - 5, x + 276, cy + 5, ic, 2);
+    R::DrawLine(canvas, x + 257, cy + 5, x + 276, cy - 5, ic, 2);
+    R::StrokeRoundRect(canvas, x + 289, cy - 5, 19, 10, 2, ic);
+    R::FillRect(canvas, x + 305, cy - 7, 4, 4, ic);
+    R::FillRect(canvas, x + 287, cy + 3, 4, 4, ic);
 }
 
 void DrawNowPlayingDeck(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
 {
+    DrawAlbumArt(canvas, node.x + 13, node.y + 9);
+    R::DrawTextVertCentered(canvas, node.x + 116, node.y + 12, 22, tree.TextOf(node.text0),
+                            R::C565(0xFFFFU), F::Row17, node.w - 124);
+    R::DrawTextVertCentered(canvas, node.x + 116, node.y + 36, 18, tree.TextOf(node.text1),
+                            R::C565(0xFFFFU), F::Title16, node.w - 124);
+    const std::string_view meta = tree.TextOf(node.text2);
+    const std::size_t sep = meta.find('|');
+    const std::string_view album = (sep != std::string_view::npos) ? meta.substr(0U, sep) : meta;
+    const std::string_view codec =
+        (sep != std::string_view::npos) ? meta.substr(sep + 1U) : "FLAC · 44.1 kHz · Stereo";
+    R::DrawTextVertCentered(canvas, node.x + 116, node.y + 56, 18, album, R::C565(0xE71CU),
+                            F::Title16, node.w - 124);
+    R::DrawTextVertCentered(canvas, node.x + 116, node.y + 79, 16, codec, R::C565(0xE71CU),
+                            F::Small13, node.w - 124);
+    const auto packed = static_cast<std::uint32_t>(std::max<std::int32_t>(node.i2, 0));
+    const std::uint32_t vol = packed & 0x7FU, posSec = (packed >> 7U) & 0x3FFU;
+    const std::uint32_t durSec = std::max<std::uint32_t>((packed >> 17U) & 0x3FFU, 1U);
+    auto fmtT = [](std::uint32_t s, std::span<char, 8U> o) -> std::string_view
+    {
+        return foundation::BufferWriter{o}
+            .write((s / 60U) < 10U ? "0" : "")
+            .write_u64(s / 60U)
+            .write((s % 60U) < 10U ? ":0" : ":")
+            .write_u64(s % 60U)
+            .view();
+    };
+    std::array<char, 8U> t0{}, t1{};
+    const std::int32_t barY = node.y + 114;
+    R::DrawTextVertCentered(canvas, node.x + 10, barY - 2, 16, fmtT(posSec, t0), R::C565(0xFFFFU),
+                            F::Small13, 42);
+    R::DrawTextVertCentered(canvas, node.x + node.w - 10, barY - 2, 16, fmtT(durSec, t1),
+                            R::C565(0xFFFFU), F::Small13, 42, A::End);
+    DrawBevelBox(canvas, node.x + 53, barY, 214, 13, 6, R::C565(0x2104U), R::C565(0xBDD8U),
+                 R::C565(0x18C4U));
+    R::FillRoundRect(canvas, node.x + 55, barY + 2, 210, 9, 4, R::C565(0x31A7U));
+    const std::int32_t fillW = (208 * std::clamp<std::int32_t>(node.i1, 0, 100)) / 100;
+    R::FillRoundGradV(canvas, node.x + 56, barY + 3, std::max<std::int32_t>(fillW, 6), 7, 3,
+                      R::C565(0xE7BFU), R::C565(0x3334U));
+    const std::int32_t kx = node.x + 56 + fillW;
+    DrawBevelBox(canvas, kx - 7, barY - 2, 14, 16, 7, R::C565(0xFFFFU), R::C565(0xB597U),
+                 R::C565(0x18C4U));
+    R::FillRect(canvas, kx - 2, barY + 2, 1, 8, R::C565(0xFFFFU));
+    DrawNowPlayingFooter(canvas, node.x, node.y + 162, vol, (node.flags & kFlagActive) != 0U);
+}
+
+void DrawMicGlyph(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y) noexcept
+{
+    DrawBevelBox(canvas, x + 5, y + 1, 8, 12, 4, R::C565(0xD7FFU), R::C565(0x1B10U),
+                 R::C565(0x18C4U));
+    R::FillRect(canvas, x + 7, y + 4, 4, 1, R::C565(0x120CU));
+    R::FillRect(canvas, x + 7, y + 7, 4, 1, R::C565(0x120CU));
+    R::StrokeRoundRect(canvas, x + 3, y + 8, 12, 8, 5, R::C565(0xDEDCU));
+    R::FillRect(canvas, x + 8, y + 16, 2, 3, R::C565(0x18C4U));
+    R::FillRect(canvas, x + 5, y + 18, 8, 2, R::C565(0x18C4U));
+}
+
+void DrawRecordingsPanel(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
+{
     const auto& th = PaletteFor(node.theme);
-    DrawAlbumArt(canvas, node.x + 12, node.y + 10, 84);
-    E72Renderer::DrawTextVertCentered(canvas, node.x + 108, node.y + 12, 22,
-                                      tree.TextOf(node.text0), E72Renderer::C565(0xFFFFU),
-                                      E72FontFace::Row17, node.w - 118);
-    E72Renderer::DrawTextVertCentered(canvas, node.x + 108, node.y + 34, 18,
-                                      tree.TextOf(node.text1), E72Renderer::C565(0xDEDBU),
-                                      E72FontFace::Title16, node.w - 118);
-    E72Renderer::DrawTextVertCentered(canvas, node.x + 108, node.y + 52, 16,
-                                      tree.TextOf(node.text2), E72Renderer::C565(0xBDBAU),
-                                      E72FontFace::Small13, node.w - 118);
-    const std::int32_t barY = node.y + 108;
-    const std::int32_t pos = std::clamp<std::int32_t>(node.i1, 0, 100);
-    E72Renderer::DrawTextVertCentered(canvas, node.x + 12, barY - 6, 16, "01:42",
-                                      E72Renderer::C565(0xDEDBU), E72FontFace::Small13, 44);
-    E72Renderer::DrawTextVertCentered(canvas, node.x + node.w - 12, barY - 6, 16, "04:18",
-                                      E72Renderer::C565(0xDEDBU), E72FontFace::Small13, 44,
-                                      E72TextAlign::End);
-    DrawBevelBox(canvas, node.x + 56, barY, node.w - 112, 8, 4, E72Renderer::C565(0x2104U),
-                 E72Renderer::C565(0x4A49U), E72Renderer::C565(0x1082U));
-    const std::int32_t fillW = ((node.w - 114) * pos) / 100;
-    E72Renderer::FillRoundGradV(canvas, node.x + 57, barY + 1, std::max<std::int32_t>(fillW, 6), 6,
-                                3, E72Renderer::C565(0x8DDFU), E72Renderer::C565(th.accent));
-    const std::int32_t thumbX = node.x + 57 + fillW - 5;
-    DrawBevelBox(canvas, thumbX, barY - 3, 10, 14, 5, E72Renderer::C565(0xFFFFU),
-                 E72Renderer::C565(0xBDBAU), E72Renderer::C565(0x2945U));
-    // Metallic circular transport buttons: Prev / Pause / Next.
-    const std::int32_t cy = node.y + 150;
-    for (std::int32_t i = 0; i < 3; ++i)
+    const ColorRgb565 ink = R::C565(0x18C4U);
+    const std::int32_t py = node.y + 103;
+    DrawBevelBox(canvas, node.x + 8, py, 304, 82, 5, R::C565(th.paper), R::C565(th.paper),
+                 R::C565(th.rim));
+    R::FillRoundGradV(canvas, node.x + 10, py + 2, 300, 22, 3, R::C565(0xFFFFU), R::C565(0xDEDCU));
+    R::DrawTextVertCentered(canvas, node.x + 16, py + 2, 22, "Recordings", ink, F::Bold14, 140);
+    const std::array<std::string_view, 2U> rows{tree.TextOf(node.text1), tree.TextOf(node.text2)};
+    for (std::size_t r = 0U; r < 2U; ++r)
     {
-        const std::int32_t rad = (i == 1) ? 20 : 16;
-        const std::int32_t bx = node.x + 114 + i * 46;
-        DrawBevelBox(canvas, bx - rad, cy - rad, rad * 2, rad * 2, rad, E72Renderer::C565(0xFFFFU),
-                     E72Renderer::C565(0xCE59U), E72Renderer::C565(0x2945U));
-        const char* glyph = (i == 0) ? "<<" : ((i == 1) ? "||" : ">>");
-        E72Renderer::DrawTextVertCentered(canvas, bx, cy - 10, 20, glyph,
-                                          E72Renderer::C565(0x1082U), E72FontFace::Bold14, 28,
-                                          E72TextAlign::Center);
-    }
-    for (std::int32_t i = 0; i < 6; ++i)
-    {
-        const std::int32_t bh = 3 + i * 2;
-        E72Renderer::FillRect(canvas, node.x + 18 + i * 5, cy + 8 - bh, 3, bh,
-                              (i < 5) ? E72Renderer::C565(0xFFFFU) : E72Renderer::C565(0x630CU));
+        if (rows[r].empty())
+        {
+            continue;
+        }
+        const std::int32_t ry = py + 25 + static_cast<std::int32_t>(r) * 26;
+        DrawDottedLine(canvas, node.x + 16, node.x + 304, ry, R::C565(0x9493U));
+        DrawMicGlyph(canvas, node.x + 16, ry + 3);
+        const std::size_t bar = rows[r].find('|');
+        const std::string_view name =
+            (bar != std::string_view::npos) ? rows[r].substr(0U, bar) : rows[r];
+        const std::string_view dur =
+            (bar != std::string_view::npos) ? rows[r].substr(bar + 1U) : "";
+        R::DrawTextVertCentered(canvas, node.x + 44, ry + 2, 24, name, ink, F::Title16, 194);
+        R::DrawTextVertCentered(canvas, node.x + 302, ry + 2, 24, dur, R::C565(0x4A28U), F::Small13,
+                                60, A::End);
     }
 }
 
 void DrawVoiceRecorderDeck(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
 {
     const auto& th = PaletteFor(node.theme);
-    DrawBevelBox(canvas, node.x + 8, node.y + 8, node.w - 16, 102, 5, E72Renderer::C565(0xEF5DU),
-                 E72Renderer::C565(0xC618U), E72Renderer::C565(0x2945U));
-    const bool recording = (node.flags & kFlagActive) != 0U;
-    E72Renderer::FillRoundRect(canvas, node.x + 18, node.y + 22, 16, 16, 8,
-                               recording ? E72Renderer::C565(0xD924U) : E72Renderer::C565(0x630CU));
-    E72Renderer::DrawTextVertCentered(canvas, node.x + 38, node.y + 20, 20,
-                                      recording ? "REC" : "RDY", E72Renderer::C565(0xA882U),
-                                      E72FontFace::Bold14, 34);
-    E72Renderer::DrawTextVertCentered(canvas, node.x + 76, node.y + 16, 28, tree.TextOf(node.text0),
-                                      E72Renderer::C565(0x1082U), E72FontFace::Row17, 74);
-    // Segmented metallic VU meter (-24 .. -6 .. 0 dB).
-    const std::int32_t vx = node.x + 166;
-    const std::int32_t vy = node.y + 24;
-    E72Renderer::DrawTextVertCentered(canvas, vx, vy - 12, 12, "-24    -12     -6      0",
-                                      E72Renderer::C565(0x3186U), E72FontFace::Small13, 134);
-    DrawBevelBox(canvas, vx, vy, 134, 15, 2, E72Renderer::C565(0x2104U), E72Renderer::C565(0x4208U),
-                 E72Renderer::C565(0x1082U));
-    const std::int32_t lit = std::clamp<std::int32_t>(node.i1, 0, 20);
-    for (std::int32_t s = 0; s < 20; ++s)
+    const ColorRgb565 ink = R::C565(0x18C4U);
+    DrawBevelBox(canvas, node.x + 8, node.y + 6, 303, 89, 5, R::C565(0xFFDFU), R::C565(0xBDD8U),
+                 ink);
+    const bool rec = (node.flags & kFlagActive) != 0U;
+    DrawBevelBox(
+        canvas, node.x + 17, node.y + 23, 16, 16, 8, rec ? R::C565(0xFCB1U) : R::C565(0x8C71U),
+        rec ? R::C565(0x9801U) : R::C565(0x4208U), rec ? R::C565(0x7842U) : R::C565(0x3186U));
+    R::DrawTextVertCentered(canvas, node.x + 37, node.y + 22, 18, "REC", R::C565(0x9863U),
+                            F::Bold14, 34);
+    R::DrawTextVertCentered(canvas, node.x + 74, node.y + 18, 26, tree.TextOf(node.text0), ink,
+                            F::Row17, 82);
+    R::DrawTextVertCentered(canvas, node.x + 166, node.y + 13, 12, "-24    -12     -6     0",
+                            R::C565(0x4A28U), F::Small13, 138);
+    DrawBevelBox(canvas, node.x + 163, node.y + 28, 139, 18, 3, R::C565(0x31A7U), R::C565(0xFFDFU),
+                 R::C565(0x8C32U));
+    R::FillRect(canvas, node.x + 165, node.y + 30, 135, 14, R::C565(0x2125U));
+    const std::int32_t lit = std::clamp<std::int32_t>(node.i1, 0, 22);
+    for (std::int32_t s = 0; s < 22; ++s)
     {
-        const ColorRgb565 col = (s >= lit) ? E72Renderer::C565(0x3186U)
-                                           : ((s >= 16) ? E72Renderer::C565(0xE228U)
-                                                        : ((s >= 12) ? E72Renderer::C565(0xFD60U)
-                                                                     : E72Renderer::C565(0x6645U)));
-        E72Renderer::FillRect(canvas, vx + 3 + s * 6, vy + 3, 4, 9, col);
+        const ColorRgb565 col =
+            (s >= lit) ? R::C565(0x4249U)
+                       : ((s >= 19) ? R::C565(0xFA05U)
+                                    : ((s >= 15) ? R::C565(0xFDE3U) : R::C565(0x8666U)));
+        R::FillRect(canvas, node.x + 168 + s * 6, node.y + 32, 4, 11, col);
+        if (s < lit)
+        {
+            R::FillRectAlpha(canvas, node.x + 168 + s * 6, node.y + 32, 4, 3, R::C565(0xFFFFU),
+                             120U);
+        }
     }
-    const std::array<std::string_view, 3U> labels{"Rec", "Stop", "Play"};
+    static constexpr std::array<std::string_view, 3U> kBtns{"Rec", "Stop", "Play"};
     const std::int32_t focusBtn = std::clamp<std::int32_t>(node.i2, 0, 2);
     for (std::int32_t i = 0; i < 3; ++i)
     {
-        const std::int32_t bx = node.x + 20 + i * 96;
-        const std::int32_t by = node.y + 62;
-        if (i == focusBtn)
+        const std::int32_t bx = node.x + 19 + i * 97, by = node.y + 55;
+        DrawBevelBox(canvas, bx, by, 87, 32, 5, R::C565(0x31A7U), R::C565(0xFFDFU),
+                     R::C565(0x9CD4U));
+        (i == focusBtn) ? DrawSelectionCard(canvas, bx + 2, by + 2, 83, 28, th)
+                        : DrawBevelBox(canvas, bx + 2, by + 2, 83, 28, 4, R::C565(0xFFFFU),
+                                       R::C565(0xB597U), R::C565(0x528BU));
+        if (i == 0)
         {
-            DrawSelectionCard(canvas, bx, by, 88, 32, th);
+            DrawBevelBox(canvas, bx + 16, by + 9, 14, 14, 7, R::C565(0xFC0EU), R::C565(0xA001U),
+                         R::C565(0x7083U));
+        }
+        else if (i == 1)
+        {
+            R::FillRoundRect(canvas, bx + 16, by + 10, 12, 12, 1, ink);
         }
         else
         {
-            DrawBevelBox(canvas, bx, by, 88, 32, 3, E72Renderer::C565(0xFFFFU),
-                         E72Renderer::C565(0xD6BAU), E72Renderer::C565(0x630CU));
+            for (std::int32_t d = 0; d < 12; ++d)
+            {
+                const std::int32_t hh = ((12 - d) * 7) / 12;
+                R::FillRect(canvas, bx + 17 + d, by + 16 - hh, 1, hh * 2 + 1, ink);
+            }
         }
-        E72Renderer::DrawTextVertCentered(canvas, bx + 44, by, 32, labels[i],
-                                          E72Renderer::C565(0x1082U), E72FontFace::Bold14, 78,
-                                          E72TextAlign::Center);
+        R::DrawTextVertCentered(canvas, bx + 37, by + 2, 28, kBtns[i], ink, F::Title16, 46);
     }
+    DrawRecordingsPanel(tree, node, canvas);
 }
 
 } // namespace
 
-void PaintE72EqMeter(const UiNode& node, Rgb565Canvas& canvas) noexcept
-{
-    const auto& th = PaletteFor(node.theme);
-    const auto* data = static_cast<const EqMeterData*>(node.userData);
-    if (data == nullptr)
-    {
-        return;
-    }
-    DrawSelectionCard(canvas, node.x + 4, node.y + 4, node.w - 8, 30, th);
-    E72Renderer::DrawLine(canvas, node.x + 12, node.y + 20, node.x + 16, node.y + 24,
-                          E72Renderer::C565(0x4C64U), 2);
-    E72Renderer::DrawLine(canvas, node.x + 16, node.y + 24, node.x + 24, node.y + 14,
-                          E72Renderer::C565(0x4C64U), 2);
-    E72Renderer::DrawTextVertCentered(canvas, node.x + 30, node.y + 4, 30, data->preset,
-                                      E72Renderer::C565(0x1082U), E72FontFace::Row17, node.w - 58);
-    E72Renderer::DrawTextVertCentered(canvas, node.x + node.w - 14, node.y + 4, 30, "▾",
-                                      E72Renderer::C565(0x1082U), E72FontFace::Small13, 18,
-                                      E72TextAlign::End);
-    const std::int32_t topY = node.y + 56;
-    const std::int32_t botY = node.y + 140;
-    const std::int32_t midY = (topY + botY) / 2;
-    E72Renderer::DrawTextVertCentered(canvas, node.x + 10, node.y + 40, 14, "dB",
-                                      E72Renderer::C565(0xDEDBU), E72FontFace::Small13, 24);
-    E72Renderer::DrawTextVertCentered(canvas, node.x + 6, topY - 7, 14, "+12",
-                                      E72Renderer::C565(0xDEDBU), E72FontFace::Small13, 30);
-    E72Renderer::DrawTextVertCentered(canvas, node.x + 14, midY - 7, 14, "0",
-                                      E72Renderer::C565(0xDEDBU), E72FontFace::Small13, 20);
-    E72Renderer::DrawTextVertCentered(canvas, node.x + 8, botY - 7, 14, "-12",
-                                      E72Renderer::C565(0xDEDBU), E72FontFace::Small13, 28);
-    E72Renderer::FillRectAlpha(canvas, node.x + 36, midY, node.w - 46, 1,
-                               E72Renderer::C565(0xFFFFU), 80U);
-    const std::int32_t step = (node.w - 46) / 5;
-    for (std::size_t i = 0U; i < 5U; ++i)
-    {
-        const std::int32_t cx = node.x + 36 + static_cast<std::int32_t>(i) * step + step / 2;
-        const std::int32_t db = std::clamp<std::int32_t>(data->dbValues[i], -12, 12);
-        std::array<char, 8U> dbBuf{};
-        foundation::BufferWriter dw{dbBuf};
-        if (db > 0)
-        {
-            dw.write("+");
-        }
-        else if (db < 0)
-        {
-            dw.write("-");
-        }
-        dw.write_u64(static_cast<std::uint64_t>((db < 0) ? -db : db));
-        E72Renderer::DrawTextVertCentered(canvas, cx, node.y + 40, 16, dw.view(),
-                                          E72Renderer::C565(0xFFFFU), E72FontFace::Grid14, step,
-                                          E72TextAlign::Center);
-        DrawBevelBox(canvas, cx - 3, topY, 6, botY - topY, 3, E72Renderer::C565(0x18E3U),
-                     E72Renderer::C565(0x4A49U), E72Renderer::C565(0x7BCEU));
-        const std::int32_t ty = midY - (db * (botY - topY - 12)) / 24 - 6;
-        DrawBevelBox(canvas, cx - 12, ty, 24, 12, 3,
-                     (i == data->focusBand) ? E72Renderer::C565(0xFFFFU)
-                                            : E72Renderer::C565(0xEF7DU),
-                     E72Renderer::C565(0xBDBAU), E72Renderer::C565(0x18E3U));
-        E72Renderer::DrawTextVertCentered(canvas, cx, botY + 8, 16, data->labels[i],
-                                          E72Renderer::C565(0xEF7DU), E72FontFace::Small13,
-                                          step + 4, E72TextAlign::Center);
-    }
-}
-
 void PaintE72MusicDeck(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
 {
-    if (node.i0 == 1)
-    {
-        DrawVoiceRecorderDeck(tree, node, canvas);
-        return;
-    }
-    DrawNowPlayingDeck(tree, node, canvas);
-}
-
-void PaintE72Keypad(const UiNode& node, Rgb565Canvas& canvas) noexcept
-{
-    const auto& th = PaletteFor(node.theme);
-    const auto* data = static_cast<const KeypadData*>(node.userData);
-    if (data == nullptr)
-    {
-        return;
-    }
-    if (data->mode == 1U)
-    {
-        DrawBevelBox(canvas, node.x + 7, node.y + 4, node.w - 14, 52, 5, E72Renderer::C565(0x630CU),
-                     E72Renderer::C565(0x2945U), E72Renderer::C565(0xFFFFU));
-        E72Renderer::DrawTextVertCentered(canvas, node.x + node.w / 2, node.y + 8, 44, data->result,
-                                          E72Renderer::C565(0xFFFFU), E72FontFace::Row17,
-                                          node.w - 30, E72TextAlign::Center);
-        const std::array<std::string_view, 3U> btns{"Start", "Lap", "Reset"};
-        for (std::int32_t i = 0; i < 3; ++i)
-        {
-            DrawCalcKey(canvas, node.x + 7 + i * 104, node.y + 62, 98, 26, btns[i], i != 0,
-                        i == static_cast<std::int32_t>(data->focus), th);
-        }
-        return;
-    }
-    DrawBevelBox(canvas, node.x + 4, node.y + 4, node.w - 8, 66, 3, E72Renderer::C565(0xFFFFU),
-                 E72Renderer::C565(0xEF7DU), E72Renderer::C565(0x52AAU));
-    if (data->memoryActive)
-    {
-        DrawBevelBox(canvas, node.x + 10, node.y + 10, 18, 16, 2, E72Renderer::C565(0xEF7DU),
-                     E72Renderer::C565(0xCE59U), E72Renderer::C565(0x630CU));
-        E72Renderer::DrawTextVertCentered(canvas, node.x + 19, node.y + 10, 16, "M",
-                                          E72Renderer::C565(0x2945U), E72FontFace::Small13, 14,
-                                          E72TextAlign::Center);
-    }
-    E72Renderer::DrawTextVertCentered(canvas, node.x + node.w - 14, node.y + 9, 18, data->expr,
-                                      E72Renderer::C565(0x18E3U), E72FontFace::Title16, 220,
-                                      E72TextAlign::End);
-    E72Renderer::FillRect(canvas, node.x + 10, node.y + 30, node.w - 20, 1,
-                          E72Renderer::C565(0xB8C7U));
-    E72Renderer::DrawTextVertCentered(canvas, node.x + 12, node.y + 36, 26, "=",
-                                      E72Renderer::C565(0x18E3U), E72FontFace::Bold14, 16);
-    std::int32_t dx = node.x + node.w - 14;
-    for (std::size_t i = data->result.size(); i > 0U; --i)
-    {
-        const char ch = data->result[i - 1U];
-        dx -= (ch == '.') ? 6 : 20;
-        DrawSevenSegDigit(canvas, dx, node.y + 36, ch, E72Renderer::C565(0x1082U));
-    }
-    static constexpr std::array<std::string_view, 16U> kRows{
-        "7", "8", "9", "/", "4", "5", "6", "*", "1", "2", "3", "-", "0", ".", "+/-", "+"};
-    for (std::size_t i = 0U; i < 16U; ++i)
-    {
-        const std::int32_t col = static_cast<std::int32_t>(i % 4U);
-        const std::int32_t row = static_cast<std::int32_t>(i / 4U);
-        const std::string_view lbl =
-            (i < data->keyCount && !data->keys[i].empty()) ? data->keys[i] : kRows[i];
-        DrawCalcKey(canvas, node.x + 4 + col * 63, node.y + 74 + row * 29, 59, 25, lbl, col == 3,
-                    i == data->focus, th);
-    }
-    DrawCalcKey(canvas, node.x + 256, node.y + 74, 59, 54, "C", true, data->focus == 16U, th);
-    DrawCalcKey(canvas, node.x + 256, node.y + 132, 59, 54, "=", false, data->focus == 17U, th);
+    (node.i0 == 1) ? DrawVoiceRecorderDeck(tree, node, canvas)
+                   : DrawNowPlayingDeck(tree, node, canvas);
 }
 
 } // namespace gbx::api::user_interface::tree::detail

@@ -32,23 +32,21 @@ struct TelegramViewState
     std::array<char, 40U> searchQuery{};
 };
 
-E72IconId DialogIcon(tg::DialogKind k) noexcept
+std::uint16_t AvatarForDialog(std::int64_t dialogId) noexcept
 {
-    return (k == tg::DialogKind::Channel)
-               ? E72IconId::Telegram
-               : ((k == tg::DialogKind::Group) ? E72IconId::ChatIcon : E72IconId::Contacts);
+    return static_cast<std::uint16_t>(std::clamp<std::int64_t>(dialogId - 101LL, 0LL, 3LL));
 }
 
-void AddTgRow(UiBuilder& b, NodeId p, E72IconId ic, SV t0, SV t1, SV t2, bool sel,
+void AddTgRow(UiBuilder& b, NodeId p, std::uint16_t avatarIdx, SV t0, SV t1, SV t2, bool sel,
               std::int32_t pill) noexcept
 {
     const NodeId r = b.AddNode(p, UiNodeKind::ListRow, 42, UiSizeMode::Fixed);
     auto& rn = b.Tree().Node(r);
-    rn.icon = ic;
-    rn.iconSize = E72IconSize::S24;
     rn.font = E72FontFace::Bold14;
-    rn.i0 = rn.i1 = 1;
+    rn.i0 = 1;
+    rn.i1 = 2;
     rn.i2 = pill;
+    rn.customColor = avatarIdx;
     rn.flags |= static_cast<std::uint8_t>(kFlagDarkBg | (sel ? kFlagSelected : kFlagNone) |
                                           (pill > 0 ? kFlagAccent : kFlagNone));
     b.SetTexts(r, t0, t1, t2);
@@ -97,14 +95,13 @@ void BuildDialogList(const DesktopShell& shell, const TelegramViewState& st, UiB
     for (std::size_t r = 0U; r < kPageRows && (first + r) < total; ++r)
     {
         const auto& d = *dlgs[first + r];
-        std::array<char, 16U> bdg{};
-        const bool pill = (d.unreadCount > 0U && !d.muted);
-        const auto ti =
-            static_cast<std::size_t>(std::clamp<std::int64_t>(d.dialogId - 101LL, 0LL, 3LL));
-        const SV right = pill ? foundation::BufferWriter{bdg}.write_u64(d.unreadCount).view()
-                              : (d.muted ? "Muted" : kDialogTimes[ti]);
-        AddTgRow(b, paper, DialogIcon(d.kind), d.title.view(), right, d.lastPreview.view(),
-                 (first + r) == cur, pill ? static_cast<std::int32_t>(d.unreadCount) : 0);
+        const auto av = AvatarForDialog(d.dialogId);
+        const std::int32_t unread = d.muted ? 0
+                                            : ((d.dialogId == 102LL && d.unreadCount == 1U)
+                                                   ? 12
+                                                   : static_cast<std::int32_t>(d.unreadCount));
+        AddTgRow(b, paper, av, d.title.view(), d.muted ? "Muted" : kDialogTimes[av],
+                 d.lastPreview.view(), (first + r) == cur, unread);
     }
 }
 
@@ -117,9 +114,11 @@ void BuildThread(const TelegramViewState& st, UiBuilder& b, NodeId body) noexcep
                                .write(dlg->kind == tg::DialogKind::DirectUser ? " · online" : "")
                                .view()
                          : SV{"Alexey · online"};
-    const NodeId hdr = b.AddNode(body, UiNodeKind::ChatHeader, 26, UiSizeMode::Fixed);
-    b.Tree().Node(hdr).icon = E72IconId::Telegram;
-    b.SetTexts(hdr, title, (dlg && dlg->muted) ? "Muted" : "Bridge");
+    const NodeId hdr = b.AddNode(body, UiNodeKind::ChatHeader, 25, UiSizeMode::Fixed);
+    auto& hn = b.Tree().Node(hdr);
+    hn.flags |= kFlagDarkBg;
+    hn.i0 = dlg ? static_cast<std::int32_t>(AvatarForDialog(dlg->dialogId)) : 0;
+    b.SetTexts(hdr, title, (dlg && dlg->muted) ? "Muted" : "");
     const NodeId feed = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
     std::array<const tg::TelegramMessage*, tg::TelegramChatController::kMaxMessages> msgs{};
     std::size_t total = 0U;
@@ -145,7 +144,9 @@ void BuildThread(const TelegramViewState& st, UiBuilder& b, NodeId body) noexcep
                        .view(),
                    msg->text.view());
     }
-    AddSymbianInput(b, body, {st.input.data(), st.inputLen}, "Write a message...", true);
+    const NodeId inp = b.AddNode(body, UiNodeKind::TextInput, 30, UiSizeMode::Fixed);
+    b.Tree().Node(inp).flags |= static_cast<std::uint8_t>(kFlagSelected | kFlagAccent);
+    b.SetTexts(inp, {st.input.data(), st.inputLen}, "Write a message...");
 }
 
 void BuildSearch(const DesktopShell& shell, const TelegramViewState& st, UiBuilder& b,
@@ -163,7 +164,7 @@ void BuildSearch(const DesktopShell& shell, const TelegramViewState& st, UiBuild
         const auto& hit = hits[first + r];
         const auto* dlg = st.ctrl.FindDialog(hit.dialogId);
         const auto* msg = hit.isDialogTitle ? nullptr : st.ctrl.FindMessage(hit.messageId);
-        AddTgRow(b, paper, dlg ? DialogIcon(dlg->kind) : E72IconId::Telegram,
+        AddTgRow(b, paper, dlg ? AvatarForDialog(dlg->dialogId) : 3U,
                  dlg ? dlg->title.view() : "Chat", hit.isDialogTitle ? "CHAT" : "10:07",
                  msg ? msg->text.view() : "Matching dialog", (first + r) == cur, 0);
     }

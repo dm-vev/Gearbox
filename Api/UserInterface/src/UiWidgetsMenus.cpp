@@ -1,6 +1,9 @@
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 
 #include <algorithm>
+#include <array>
+
+#include "gbx/Foundation/Format.hpp"
 
 namespace gbx::api::user_interface::tree::detail
 {
@@ -9,11 +12,59 @@ namespace
 
 using graphics::ColorRgb565;
 using graphics::Rgb565Canvas;
-using graphics::e72::E72FontFace;
+using F = graphics::e72::E72FontFace;
+using R = graphics::e72::E72Renderer;
+using A = graphics::e72::E72TextAlign;
 using graphics::e72::E72IconId;
 using graphics::e72::E72IconSize;
-using graphics::e72::E72Renderer;
-using graphics::e72::E72TextAlign;
+
+struct AvatarTheme
+{
+    std::string_view initials;
+    std::uint16_t top565;
+    std::uint16_t bot565;
+    bool onlineDot;
+};
+
+constexpr std::array<AvatarTheme, 4U> kTgAvatars{{
+    {"A", 0x765EU, 0x12F5U, true},
+    {"RC", 0x8657U, 0x134AU, false},
+    {"N", 0xE518U, 0x99ACU, false},
+    {"", 0x6EBFU, 0x0397U, false},
+}};
+
+void DrawTgAvatarCircle(Rgb565Canvas& canvas, std::int32_t cx, std::int32_t cy,
+                        std::size_t idx) noexcept
+{
+    const auto& av = kTgAvatars[idx % kTgAvatars.size()];
+    constexpr std::int32_t kR = 14;
+    R::FillRoundRect(canvas, cx - kR, cy - kR + 1, kR * 2, kR * 2, kR, R::C565(0x0000U), 64U);
+    DrawBevelBox(canvas, cx - kR, cy - kR, kR * 2, kR * 2, kR, R::C565(av.top565),
+                 R::C565(av.bot565), R::C565(av.bot565));
+    R::FillRoundRect(canvas, cx - 9, cy - kR + 2, 18, 8, 4, R::C565(0xFFFFU), 76U);
+    if (!av.initials.empty())
+    {
+        const F face = (av.initials.size() > 1U) ? F::Bold14 : F::Row17;
+        R::DrawTextVertCentered(canvas, cx, cy - 9, 20, av.initials, R::C565(0x0000U), face, 22,
+                                A::Center, 100U);
+        R::DrawTextVertCentered(canvas, cx, cy - 10, 20, av.initials, R::C565(0xFFFFU), face, 22,
+                                A::Center);
+    }
+    else
+    {
+        for (std::int32_t d = 0; d < 11; ++d)
+        {
+            const std::int32_t y0 = cy - 1 - (d * 6) / 11, y1 = cy + 2 + (d * 4) / 11;
+            R::FillRect(canvas, cx - 6 + d, y0, 1, y1 - y0, R::C565(0xFFFFU));
+        }
+        R::DrawLine(canvas, cx - 3, cy + 1, cx + 4, cy - 4, R::C565(0xAEDFU), 2);
+    }
+    if (av.onlineDot)
+    {
+        R::FillRoundRect(canvas, cx + 5, cy + 4, 10, 10, 5, R::C565(0xFFFFU));
+        R::FillRoundGradV(canvas, cx + 6, cy + 5, 8, 8, 4, R::C565(0xBFEFU), R::C565(0x3480U));
+    }
+}
 
 void PaintMenuGridItem(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
 {
@@ -23,19 +74,17 @@ void PaintMenuGridItem(const UiTree& tree, const UiNode& node, Rgb565Canvas& can
     {
         DrawSelectionCard(canvas, node.x, node.y, node.w, node.h, th, node.alpha);
     }
-    const std::int32_t iconCx = node.x + node.w / 2 + node.i0;
-    const std::int32_t iconCy = node.y + 23 + node.i1;
-    E72Renderer::DrawIconScaled(canvas, node.icon, E72IconSize::S44, iconCx, iconCy, node.scaleQ8,
-                                node.alpha);
+    const std::int32_t iconCx = node.x + node.w / 2 + node.i0, iconCy = node.y + 23 + node.i1;
+    R::DrawIconScaled(canvas, node.icon, E72IconSize::S44, iconCx, iconCy, node.scaleQ8,
+                      node.alpha);
     if ((node.flags & kFlagActive) != 0U && node.alpha >= 170U)
     {
-        E72Renderer::DrawIconRotated(canvas, E72IconId::SwirlBadge, E72IconSize::S16, iconCx + 21,
-                                     iconCy - 14, node.angleDeg, node.alpha);
+        R::DrawIconRotated(canvas, E72IconId::SwirlBadge, E72IconSize::S16, iconCx + 21,
+                           iconCy - 14, node.angleDeg, node.alpha);
     }
-    const ColorRgb565 fg = cardShown ? E72Renderer::C565(0x0000U) : E72Renderer::C565(th.ink);
-    E72Renderer::DrawTextVertCentered(canvas, iconCx, iconCy + 21, 16, tree.TextOf(node.text0), fg,
-                                      cardShown ? E72FontFace::Bold14 : E72FontFace::Grid14, 76,
-                                      E72TextAlign::Center, node.alpha);
+    const ColorRgb565 fg = cardShown ? R::C565(0x0000U) : R::C565(th.ink);
+    R::DrawTextVertCentered(canvas, iconCx, iconCy + 21, 16, tree.TextOf(node.text0), fg,
+                            cardShown ? F::Bold14 : F::Grid14, 76, A::Center, node.alpha);
 }
 
 void PaintPopupMenu(const UiNode& node, Rgb565Canvas& canvas) noexcept
@@ -44,32 +93,24 @@ void PaintPopupMenu(const UiNode& node, Rgb565Canvas& canvas) noexcept
     const auto* items = static_cast<const std::string_view*>(node.userData);
     const auto count = static_cast<std::size_t>(std::max<std::int32_t>(node.i0, 0));
     const auto cursor = static_cast<std::size_t>(std::max<std::int32_t>(node.i1, 0));
-    E72Renderer::FillRectAlpha(canvas, 0, 0, 320, 216, E72Renderer::C565(0x0000U),
-                               static_cast<std::uint8_t>((node.alpha * 78U) / 255U));
-    E72Renderer::FillRoundRect(canvas, node.x, node.y, node.w, node.h, 3,
-                               E72Renderer::C565(0xFFFFU), node.alpha);
-    E72Renderer::FillRectAlpha(canvas, node.x + 2, node.y + 2, node.w - 4, node.h - 4,
-                               E72Renderer::C565(th.popup), node.alpha);
+    R::FillRectAlpha(canvas, 0, 0, 320, 216, R::C565(0x0000U),
+                     static_cast<std::uint8_t>((node.alpha * 72U) / 255U));
+    R::FillRoundRect(canvas, node.x + 2, node.y + 2, node.w, node.h, 4, R::C565(0x0000U),
+                     static_cast<std::uint8_t>((node.alpha * 112U) / 255U));
+    R::FillRoundRect(canvas, node.x, node.y, node.w, node.h, 4, R::C565(th.popup), node.alpha);
+    R::StrokeRoundRect(canvas, node.x, node.y, node.w, node.h, 4, R::C565(th.rim), node.alpha);
+    R::StrokeRoundRect(canvas, node.x + 1, node.y + 1, node.w - 2, node.h - 2, 3, R::C565(0xFFFFU),
+                       node.alpha);
+    R::FillRoundGradV(canvas, node.x + 2, node.y + 2, node.w - 4, node.h - 4, 3, R::C565(0xFFDFU),
+                      R::C565(th.bottom), node.alpha);
+    R::StrokeRoundRect(canvas, node.x + 2, node.y + 2, node.w - 4, node.h - 4, 3, R::C565(0x8C32U),
+                       node.alpha);
     if (items == nullptr)
     {
         return;
     }
     const std::size_t vis = std::min<std::size_t>(count, 7U);
     const std::size_t first = (cursor >= vis) ? (cursor - vis + 1U) : 0U;
-    E72Renderer::FillRoundRect(canvas, node.x + 2, node.y + 2, node.w, node.h, 4,
-                               E72Renderer::C565(0x0000U),
-                               static_cast<std::uint8_t>((node.alpha * 100U) / 255U));
-    E72Renderer::FillRoundRect(canvas, node.x, node.y, node.w, node.h, 4,
-                               E72Renderer::C565(th.popup), node.alpha);
-    E72Renderer::StrokeRoundRect(canvas, node.x, node.y, node.w, node.h, 4,
-                                 E72Renderer::C565(th.rim), node.alpha);
-    E72Renderer::FillRoundGradV(canvas, node.x + 2, node.y + 2, node.w - 4, node.h - 4, 3,
-                                E72Renderer::C565(0xFFDFU), E72Renderer::C565(th.bottom),
-                                node.alpha);
-    if (items == nullptr)
-    {
-        return;
-    }
     const std::int32_t rowH = (count > 5U) ? 21 : 23;
     for (std::size_t r = 0U; r < vis; ++r)
     {
@@ -81,13 +122,12 @@ void PaintPopupMenu(const UiNode& node, Rgb565Canvas& canvas) noexcept
         }
         else if (r + 1U < vis && idx + 1U != cursor)
         {
-            DrawDottedLine(canvas, node.x + 8, node.x + node.w - 8, ry + rowH - 1,
-                           E72Renderer::C565(0xC618U));
+            R::FillRectAlpha(canvas, node.x + 6, ry + rowH - 1, node.w - 12, 1, R::C565(0xD67AU),
+                             node.alpha);
         }
-        E72Renderer::DrawTextVertCentered(
-            canvas, node.x + 12, ry, rowH, items[idx], E72Renderer::C565(0x0000U),
-            (idx == cursor) ? E72FontFace::Bold14 : E72FontFace::Small13, node.w - 22,
-            E72TextAlign::Start, node.alpha);
+        R::DrawTextVertCentered(canvas, node.x + 12, ry, rowH, items[idx], R::C565(0x1083U),
+                                (idx == cursor) ? F::Bold14 : F::Small13, node.w - 22, A::Start,
+                                node.alpha);
     }
 }
 
@@ -102,17 +142,14 @@ void PaintTaskCarousel(const UiNode& node, Rgb565Canvas& canvas) noexcept
     const auto* tasks = static_cast<const TaskEntry*>(node.userData);
     const auto count = static_cast<std::size_t>(std::clamp<std::int32_t>(node.i0, 0, 4));
     const auto cursor = static_cast<std::size_t>(std::max<std::int32_t>(node.i1, 0));
-    E72Renderer::FillRectAlpha(canvas, 0, 0, 320, 216, E72Renderer::C565(0x0000U), 108U);
-    E72Renderer::FillRoundRect(canvas, node.x, node.y, node.w, node.h, 3,
-                               E72Renderer::C565(0xFFFFU));
-    E72Renderer::FillRect(canvas, node.x + 1, node.y + 1, node.w - 2, node.h - 2,
-                          E72Renderer::C565(th.popup));
-    E72Renderer::FillRect(canvas, node.x + 1, node.y + 1, node.w - 2, 24,
-                          E72Renderer::C565(th.base));
-    E72Renderer::DrawTextVertCentered(
-        canvas, node.x + 10, node.y + 1, 24,
-        (node.flags & kFlagUseLightText) != 0U ? "Открытые приложения" : "Open applications",
-        E72Renderer::C565(0xFFFFU), E72FontFace::Title16, node.w - 16);
+    R::FillRectAlpha(canvas, 0, 0, 320, 216, R::C565(0x0000U), 108U);
+    R::FillRoundRect(canvas, node.x, node.y, node.w, node.h, 3, R::C565(0xFFFFU));
+    R::FillRect(canvas, node.x + 1, node.y + 1, node.w - 2, node.h - 2, R::C565(th.popup));
+    R::FillRect(canvas, node.x + 1, node.y + 1, node.w - 2, 24, R::C565(th.base));
+    R::DrawTextVertCentered(canvas, node.x + 10, node.y + 1, 24,
+                            (node.flags & kFlagUseLightText) != 0U ? "Открытые приложения"
+                                                                   : "Open applications",
+                            R::C565(0xFFFFU), F::Title16, node.w - 16);
     if (tasks == nullptr)
     {
         return;
@@ -126,13 +163,58 @@ void PaintTaskCarousel(const UiNode& node, Rgb565Canvas& canvas) noexcept
         {
             DrawSelectionCard(canvas, cx, cy, slotW - 2, 82, th);
         }
-        // Full crisp 40x40 icons scaled from 44x44 master (Q8: 233 = 40/44 * 256).
-        E72Renderer::DrawIconScaled(canvas, tasks[i].icon, E72IconSize::S44, cx + (slotW - 2) / 2,
-                                    cy + 30, 233U);
-        E72Renderer::DrawTextVertCentered(canvas, cx + (slotW - 2) / 2, cy + 58, 18, tasks[i].label,
-                                          E72Renderer::C565(0x0000U),
-                                          (i == cursor) ? E72FontFace::Bold14 : E72FontFace::Grid14,
-                                          slotW - 6, E72TextAlign::Center);
+        R::DrawIconScaled(canvas, tasks[i].icon, E72IconSize::S44, cx + (slotW - 2) / 2, cy + 30,
+                          233U);
+        R::DrawTextVertCentered(canvas, cx + (slotW - 2) / 2, cy + 58, 18, tasks[i].label,
+                                R::C565(0x0000U), (i == cursor) ? F::Bold14 : F::Grid14, slotW - 6,
+                                A::Center);
+    }
+}
+
+void PaintListRowTrailing(const UiNode& node, Rgb565Canvas& canvas, std::string_view badge,
+                          ColorRgb565 fg, ColorRgb565 subFg, bool tgAvatar, bool hasPill) noexcept
+{
+    if ((node.flags & kFlagExpanded) != 0U)
+    {
+        const std::int32_t cx = node.x + node.w - 20, cy = node.y + node.h / 2;
+        R::DrawLine(canvas, cx, cy, cx + 4, cy + 4, R::C565(0x4C64U), 2);
+        R::DrawLine(canvas, cx + 4, cy + 4, cx + 10, cy - 4, R::C565(0x4C64U), 2);
+        return;
+    }
+    if (tgAvatar)
+    {
+        if (!badge.empty())
+        {
+            R::DrawTextVertCentered(canvas, node.x + node.w - 10, node.y + 3, 16, badge, subFg,
+                                    F::Small13, 46, A::End);
+        }
+        if (hasPill)
+        {
+            std::array<char, 8U> pBuf{};
+            const std::string_view pTxt = foundation::BufferWriter{pBuf}
+                                              .write_u64(static_cast<std::uint64_t>(node.i2))
+                                              .view();
+            const std::int32_t pw = (pTxt.size() > 1U) ? 20 : 15;
+            const std::int32_t px = node.x + node.w - pw - 10, py = node.y + node.h - 19;
+            DrawBevelBox(canvas, px, py, pw, 14, 7, R::C565(0x5CB6U), R::C565(0x2B34U),
+                         R::C565(0x19F0U));
+            R::DrawTextVertCentered(canvas, px + pw / 2, py, 14, pTxt, R::C565(0xFFFFU), F::Small13,
+                                    pw - 2, A::Center);
+        }
+        return;
+    }
+    if (hasPill)
+    {
+        const std::int32_t px = node.x + node.w - 28, py = node.y + (node.h - 14) / 2;
+        DrawBevelBox(canvas, px, py, 20, 14, 7, R::C565(0x5CB6U), R::C565(0x2B34U),
+                     R::C565(0x19F0U));
+        R::DrawTextVertCentered(canvas, px + 10, py, 14, badge, R::C565(0xFFFFU), F::Small13, 18,
+                                A::Center);
+    }
+    else if (!badge.empty())
+    {
+        R::DrawTextVertCentered(canvas, node.x + node.w - 10, node.y, node.h, badge, fg, F::Small13,
+                                80, A::End);
     }
 }
 
@@ -147,73 +229,49 @@ void PaintListRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
     else if (node.i0 != 0)
     {
         DrawDottedLine(canvas, node.x + 4, node.x + node.w - 4, node.y + node.h - 1,
-                       E72Renderer::C565(th.dots));
+                       R::C565(th.dots));
     }
     std::int32_t tx = node.x + 10;
-    if (node.i1 != 0)
+    const bool tgAvatar = (node.i1 == 2);
+    if (tgAvatar)
+    {
+        DrawTgAvatarCircle(canvas, node.x + 22, node.y + node.h / 2, node.customColor);
+        tx = node.x + 44;
+    }
+    else if (node.i1 != 0)
     {
         const std::int32_t sz = (node.iconSize == E72IconSize::S16)
                                     ? 16
                                     : ((node.iconSize == E72IconSize::S24) ? 24 : 32);
-        E72Renderer::DrawIcon(canvas, node.icon, node.iconSize, node.x + 8,
-                              node.y + (node.h - sz) / 2);
+        R::DrawIcon(canvas, node.icon, node.iconSize, node.x + 8, node.y + (node.h - sz) / 2);
         if ((node.flags & kFlagActive) != 0U)
         {
-            E72Renderer::DrawIconRotated(canvas, E72IconId::SwirlBadge, E72IconSize::S16,
-                                         node.x + node.w - 18, node.y + node.h / 2, node.angleDeg);
+            R::DrawIconRotated(canvas, E72IconId::SwirlBadge, E72IconSize::S16,
+                               node.x + node.w - 18, node.y + node.h / 2, node.angleDeg);
         }
         tx = node.x + sz + 16;
     }
-    const ColorRgb565 fg = sel ? E72Renderer::C565(0x0000U)
-                               : ((node.flags & kFlagDarkBg) != 0U ? E72Renderer::C565(0x0000U)
-                                                                   : E72Renderer::C565(th.ink));
-    const ColorRgb565 subFg = sel ? E72Renderer::C565(0x4A49U)
-                                  : ((node.flags & kFlagDarkBg) != 0U ? E72Renderer::C565(0x52AAU)
-                                                                      : E72Renderer::C565(th.dots));
-    const std::string_view badge = tree.TextOf(node.text1);
-    const std::string_view subtitle = tree.TextOf(node.text2);
+    const bool dark = (node.flags & kFlagDarkBg) != 0U;
+    const ColorRgb565 fg = sel ? R::C565(0x0000U) : (dark ? R::C565(0x10A3U) : R::C565(th.ink));
+    const ColorRgb565 subFg = sel ? R::C565(0x4A49U) : (dark ? R::C565(0x526BU) : R::C565(th.dots));
+    const std::string_view badge = tree.TextOf(node.text1), subtitle = tree.TextOf(node.text2);
     const bool hasPill = (node.flags & kFlagAccent) != 0U && node.i2 > 0;
     const std::int32_t bw =
-        hasPill
-            ? 24
-            : (badge.empty() ? 0 : (E72Renderer::MeasureText(badge, E72FontFace::Small13) + 12));
+        tgAvatar ? 48
+                 : (hasPill ? 24 : (badge.empty() ? 0 : R::MeasureText(badge, F::Small13) + 12));
     if (!subtitle.empty() && node.h >= 30)
     {
-        E72Renderer::DrawTextVertCentered(canvas, tx, node.y + 3, node.h / 2 - 1,
-                                          tree.TextOf(node.text0), fg, node.font,
-                                          node.x + node.w - tx - bw - 8);
-        E72Renderer::DrawTextVertCentered(canvas, tx, node.y + node.h / 2, node.h / 2 - 2, subtitle,
-                                          subFg, E72FontFace::Small13,
-                                          node.x + node.w - tx - bw - 8);
+        R::DrawTextVertCentered(canvas, tx, node.y + 3, node.h / 2 - 1, tree.TextOf(node.text0), fg,
+                                node.font, node.x + node.w - tx - bw - 8);
+        R::DrawTextVertCentered(canvas, tx, node.y + node.h / 2, node.h / 2 - 2, subtitle, subFg,
+                                F::Small13, node.x + node.w - tx - (hasPill ? 34 : 12));
     }
     else
     {
-        E72Renderer::DrawTextVertCentered(canvas, tx, node.y, node.h, tree.TextOf(node.text0), fg,
-                                          node.font, node.x + node.w - tx - bw - 8);
+        R::DrawTextVertCentered(canvas, tx, node.y, node.h, tree.TextOf(node.text0), fg, node.font,
+                                node.x + node.w - tx - bw - 8);
     }
-    if ((node.flags & kFlagExpanded) != 0U)
-    {
-        const std::int32_t cx = node.x + node.w - 20;
-        const std::int32_t cy = node.y + node.h / 2;
-        E72Renderer::DrawLine(canvas, cx, cy, cx + 4, cy + 4, E72Renderer::C565(0x4C64U), 2);
-        E72Renderer::DrawLine(canvas, cx + 4, cy + 4, cx + 10, cy - 4, E72Renderer::C565(0x4C64U),
-                              2);
-    }
-    else if (hasPill)
-    {
-        const std::int32_t px = node.x + node.w - 28;
-        const std::int32_t py = node.y + (node.h - 14) / 2;
-        DrawBevelBox(canvas, px, py, 20, 14, 7, E72Renderer::C565(0x5CB6U),
-                     E72Renderer::C565(0x2B34U), E72Renderer::C565(0x19F0U));
-        E72Renderer::DrawTextVertCentered(canvas, px + 10, py, 14, badge,
-                                          E72Renderer::C565(0xFFFFU), E72FontFace::Small13, 18,
-                                          E72TextAlign::Center);
-    }
-    else if (!badge.empty())
-    {
-        E72Renderer::DrawTextVertCentered(canvas, node.x + node.w - 10, node.y, node.h, badge, fg,
-                                          E72FontFace::Small13, 80, E72TextAlign::End);
-    }
+    PaintListRowTrailing(node, canvas, badge, fg, subFg, tgAvatar, hasPill);
 }
 
 } // namespace
@@ -224,54 +282,41 @@ void PaintMenuNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas)
     switch (node.kind)
     {
     case UiNodeKind::StandbyShortcut:
-        if ((node.flags & kFlagSelected) != 0U)
-        {
-            DrawSelectionCard(canvas, node.x, node.y, node.w, node.h, th);
-        }
-        else
-        {
-            E72Renderer::FillRoundRect(canvas, node.x + 1, node.y + 1, node.w - 2, node.h - 2, 2,
-                                       E72Renderer::C565(th.slot), 215U);
-        }
-        E72Renderer::DrawIcon(canvas, node.icon, E72IconSize::S32, node.x + (node.w - 32) / 2,
-                              node.y + (node.h - 32) / 2);
-        break;
+        ((node.flags & kFlagSelected) != 0U)
+            ? DrawSelectionCard(canvas, node.x, node.y, node.w, node.h, th)
+            : R::FillRoundRect(canvas, node.x + 1, node.y + 1, node.w - 2, node.h - 2, 2,
+                               R::C565(th.slot), 215U);
+        R::DrawIcon(canvas, node.icon, E72IconSize::S32, node.x + (node.w - 32) / 2,
+                    node.y + (node.h - 32) / 2);
+        return;
     case UiNodeKind::StandbyRow:
-        DrawDottedLine(canvas, node.x, node.x + node.w, node.y - 1, E72Renderer::C565(th.dots));
+        DrawDottedLine(canvas, node.x, node.x + node.w, node.y - 1, R::C565(th.dots));
         if ((node.flags & kFlagSelected) != 0U)
         {
             DrawSelectionCard(canvas, node.x, node.y, node.w, node.h, th);
         }
-        E72Renderer::DrawIcon(canvas, node.icon, E72IconSize::S16, node.x + 4,
-                              node.y + (node.h - 16) / 2);
-        E72Renderer::DrawTextVertCentered(
-            canvas, node.x + 26, node.y, node.h, tree.TextOf(node.text0),
-            (node.flags & kFlagSelected) != 0U ? E72Renderer::C565(0x0000U)
-                                               : E72Renderer::C565(th.ink),
-            E72FontFace::Title16, node.w - 32);
-        break;
+        R::DrawIcon(canvas, node.icon, E72IconSize::S16, node.x + 4, node.y + (node.h - 16) / 2);
+        R::DrawTextVertCentered(canvas, node.x + 26, node.y, node.h, tree.TextOf(node.text0),
+                                (node.flags & kFlagSelected) != 0U ? R::C565(0x0000U)
+                                                                   : R::C565(th.ink),
+                                F::Title16, node.w - 32);
+        return;
     case UiNodeKind::VoicemailPill:
-        E72Renderer::FillRoundRect(canvas, node.x, node.y, node.w, node.h, 6,
-                                   E72Renderer::C565(th.value));
-        E72Renderer::StrokeRoundRect(canvas, node.x, node.y, node.w, node.h, 6,
-                                     E72Renderer::C565(th.ink));
-        E72Renderer::DrawIconScaled(canvas, E72IconId::VoicemailPill, E72IconSize::S32,
-                                    node.x + node.w / 2, node.y + node.h / 2, 176U);
-        break;
+        R::FillRoundRect(canvas, node.x, node.y, node.w, node.h, 6, R::C565(th.value));
+        R::StrokeRoundRect(canvas, node.x, node.y, node.w, node.h, 6, R::C565(th.ink));
+        R::DrawIconScaled(canvas, E72IconId::VoicemailPill, E72IconSize::S32, node.x + node.w / 2,
+                          node.y + node.h / 2, 176U);
+        return;
     case UiNodeKind::MenuGridItem:
-        PaintMenuGridItem(tree, node, canvas);
-        break;
+        return PaintMenuGridItem(tree, node, canvas);
     case UiNodeKind::ListRow:
-        PaintListRow(tree, node, canvas);
-        break;
+        return PaintListRow(tree, node, canvas);
     case UiNodeKind::PopupMenu:
-        PaintPopupMenu(node, canvas);
-        break;
+        return PaintPopupMenu(node, canvas);
     case UiNodeKind::TaskCarousel:
-        PaintTaskCarousel(node, canvas);
-        break;
+        return PaintTaskCarousel(node, canvas);
     default:
-        break;
+        return;
     }
 }
 

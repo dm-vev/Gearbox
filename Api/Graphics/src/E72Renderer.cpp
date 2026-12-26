@@ -9,6 +9,7 @@ namespace
 {
 
 constexpr std::int32_t kMaxIconSide = 44;
+using IconIndices = std::array<std::uint8_t, kMaxIconSide * kMaxIconSide>;
 
 constexpr std::array<std::int16_t, 36U> kSinDeg10Q8{
     0,    44,   88,   128,  165,  196,  222,  241,  252,  256,  252,  241,
@@ -21,19 +22,12 @@ constexpr std::array<std::int16_t, 36U> kSinDeg10Q8{
     const auto idx = std::min<std::size_t>(static_cast<std::size_t>(id),
                                            static_cast<std::size_t>(E72IconId::Count) - 1U);
     const E72IconRecord& rec = kE72Icons[idx];
-    if (sizeSlot == E72IconSize::S44)
-    {
-        return (rec.s44.dataLength > 0U) ? rec.s44 : rec.s32;
-    }
-    if (sizeSlot == E72IconSize::S32)
-    {
-        return (rec.s32.dataLength > 0U) ? rec.s32 : rec.s16;
-    }
-    if (sizeSlot == E72IconSize::S24)
-    {
-        return (rec.s24.dataLength > 0U) ? rec.s24 : rec.s32;
-    }
-    return (rec.s16.dataLength > 0U) ? rec.s16 : rec.s32;
+    const E72SpriteSlice& primary = (sizeSlot == E72IconSize::S44)   ? rec.s44
+                                    : (sizeSlot == E72IconSize::S32) ? rec.s32
+                                    : (sizeSlot == E72IconSize::S24) ? rec.s24
+                                                                     : rec.s16;
+    const E72SpriteSlice& fallback = (sizeSlot == E72IconSize::S32) ? rec.s16 : rec.s32;
+    return (primary.dataLength > 0U) ? primary : fallback;
 }
 
 [[nodiscard]] std::int32_t CornerInset(std::int32_t row, std::int32_t h,
@@ -41,15 +35,12 @@ constexpr std::array<std::int16_t, 36U> kSinDeg10Q8{
 {
     const std::int32_t dist =
         (radius <= 0) ? -1 : ((row < radius) ? (radius - 1 - row) : (row - (h - radius)));
-    if (dist < 0)
-    {
-        return 0;
-    }
-    return (radius == 1) ? 1 : ((dist >= radius - 1) ? 2 : ((dist >= radius - 2) ? 1 : 0));
+    return (dist < 0)
+               ? 0
+               : ((radius == 1) ? 1 : ((dist >= radius - 1) ? 2 : ((dist >= radius - 2) ? 1 : 0)));
 }
 
-void DecodeSpriteIndices(const E72SpriteSlice& sl,
-                         std::array<std::uint8_t, kMaxIconSide * kMaxIconSide>& out) noexcept
+void DecodeSpriteIndices(const E72SpriteSlice& sl, IconIndices& out) noexcept
 {
     const std::size_t total = static_cast<std::size_t>(sl.size) * static_cast<std::size_t>(sl.size);
     std::size_t px = 0U;
@@ -77,24 +68,51 @@ void DecodeSpriteIndices(const E72SpriteSlice& sl,
     }
 }
 
-void BlendPixel(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y, ColorRgb565 color,
-                std::uint8_t alpha) noexcept
+struct ClipRect
 {
-    if (alpha == 0U)
-    {
-        return;
-    }
+    std::int32_t x0;
+    std::int32_t y0;
+    std::int32_t x1;
+    std::int32_t y1;
+};
+
+[[nodiscard]] ClipRect ClipToCanvas(const Rgb565Canvas& canvas, std::int32_t x, std::int32_t y,
+                                    std::int32_t w, std::int32_t h) noexcept
+{
     const auto clip = canvas.ClipRect();
-    if (x < clip.x || y < clip.y || x >= (clip.x + clip.width) || y >= (clip.y + clip.height) ||
-        x < 0 || y < 0 || x >= canvas.Width() || y >= canvas.Height())
+    const std::int32_t clipX0 = std::max<std::int32_t>(clip.x, 0);
+    const std::int32_t clipY0 = std::max<std::int32_t>(clip.y, 0);
+    const std::int32_t clipX1 = std::min<std::int32_t>(clip.x + clip.width, canvas.Width());
+    const std::int32_t clipY1 = std::min<std::int32_t>(clip.y + clip.height, canvas.Height());
+    return {std::max(x, clipX0), std::max(y, clipY0), std::min(x + w, clipX1),
+            std::min(y + h, clipY1)};
+}
+
+void WriteSpritePixel(std::uint16_t& dstPx, const E72SpriteSlice& sl, std::uint8_t pi,
+                      std::uint8_t alpha) noexcept
+{
+    if (pi == 0U || pi > sl.paletteCount)
     {
         return;
     }
-    auto row = canvas.MutableRowPixels(static_cast<std::uint16_t>(y));
-    const auto idx = static_cast<std::size_t>(x);
-    row[idx] = (alpha >= 255U)
-                   ? color.raw()
-                   : E72Renderer::Blend(ColorRgb565::from_raw(row[idx]), color, alpha).raw();
+    const E72PaletteColor& pc = kE72IconPalette[sl.paletteOffset + pi - 1U];
+    if (alpha == 255U && pc.alpha == 255U)
+    {
+        dstPx = pc.rgb565;
+        return;
+    }
+    const std::uint8_t eff =
+        (alpha == 255U)
+            ? pc.alpha
+            : static_cast<std::uint8_t>((static_cast<std::uint16_t>(pc.alpha) * alpha) / 255U);
+    if (eff == 0U)
+    {
+        return;
+    }
+    dstPx = (eff >= 252U) ? pc.rgb565
+                          : E72Renderer::Blend(ColorRgb565::from_raw(dstPx),
+                                               E72Renderer::C565(pc.rgb565), eff)
+                                .raw();
 }
 
 } // namespace
@@ -105,21 +123,17 @@ ColorRgb565 E72Renderer::Blend(ColorRgb565 dst, ColorRgb565 src, std::uint8_t al
     {
         return dst;
     }
-    if (alpha == 255U)
+    if (alpha >= 252U)
     {
         return src;
     }
-    const std::uint32_t inv = 255U - alpha;
-    const std::uint32_t sr = (src.raw() >> 11U) & 0x1FU;
-    const std::uint32_t sg = (src.raw() >> 5U) & 0x3FU;
-    const std::uint32_t sb = src.raw() & 0x1FU;
-    const std::uint32_t dr = (dst.raw() >> 11U) & 0x1FU;
-    const std::uint32_t dg = (dst.raw() >> 5U) & 0x3FU;
-    const std::uint32_t db = dst.raw() & 0x1FU;
-    const std::uint16_t r = static_cast<std::uint16_t>((sr * alpha + dr * inv + 127U) / 255U);
-    const std::uint16_t g = static_cast<std::uint16_t>((sg * alpha + dg * inv + 127U) / 255U);
-    const std::uint16_t b = static_cast<std::uint16_t>((sb * alpha + db * inv + 127U) / 255U);
-    return ColorRgb565::from_raw(static_cast<std::uint16_t>((r << 11U) | (g << 5U) | b));
+    const std::uint32_t a = (static_cast<std::uint32_t>(alpha) + 4U) >> 3U;
+    const std::uint32_t inv = 32U - a;
+    const std::uint32_t s = src.raw();
+    const std::uint32_t d = dst.raw();
+    const std::uint32_t rb = (((s & 0xF81FU) * a + (d & 0xF81FU) * inv) >> 5U) & 0xF81FU;
+    const std::uint32_t g = (((s & 0x07E0U) * a + (d & 0x07E0U) * inv) >> 5U) & 0x07E0U;
+    return ColorRgb565::from_raw(static_cast<std::uint16_t>(rb | g));
 }
 
 void E72Renderer::FillRect(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y, std::int32_t w,
@@ -147,15 +161,15 @@ void E72Renderer::FillRectAlpha(Rgb565Canvas& canvas, std::int32_t x, std::int32
         FillRect(canvas, x, y, w, h, color);
         return;
     }
-    const auto clip = canvas.ClipRect();
-    const std::int32_t x0 = std::max<std::int32_t>(x, clip.x);
-    const std::int32_t y0 = std::max<std::int32_t>(y, clip.y);
-    const std::int32_t x1 = std::min<std::int32_t>(x + w, clip.x + clip.width);
-    const std::int32_t y1 = std::min<std::int32_t>(y + h, clip.y + clip.height);
-    for (std::int32_t py = y0; py < y1; ++py)
+    const ClipRect r = ClipToCanvas(canvas, x, y, w, h);
+    if (r.x0 >= r.x1 || r.y0 >= r.y1)
+    {
+        return;
+    }
+    for (std::int32_t py = r.y0; py < r.y1; ++py)
     {
         auto row = canvas.MutableRowPixels(static_cast<std::uint16_t>(py));
-        for (std::int32_t px = x0; px < x1; ++px)
+        for (std::int32_t px = r.x0; px < r.x1; ++px)
         {
             const auto idx = static_cast<std::size_t>(px);
             row[idx] = Blend(ColorRgb565::from_raw(row[idx]), color, alpha).raw();
@@ -187,8 +201,8 @@ void E72Renderer::StrokeRoundRect(Rgb565Canvas& canvas, std::int32_t x, std::int
         }
         else
         {
-            BlendPixel(canvas, x + ins, y + row, color, alpha);
-            BlendPixel(canvas, x + w - 1 - ins, y + row, color, alpha);
+            FillRectAlpha(canvas, x + ins, y + row, 1, 1, color, alpha);
+            FillRectAlpha(canvas, x + w - 1 - ins, y + row, 1, 1, color, alpha);
         }
     }
 }
@@ -228,23 +242,22 @@ void E72Renderer::DrawIcon(Rgb565Canvas& canvas, E72IconId id, E72IconSize sizeS
     {
         return;
     }
-    std::array<std::uint8_t, kMaxIconSide * kMaxIconSide> indices{};
-    DecodeSpriteIndices(sl, indices);
-    for (std::int32_t row = 0; row < sl.size; ++row)
+    const ClipRect r = ClipToCanvas(canvas, x, y, sl.size, sl.size);
+    if (r.x0 >= r.x1 || r.y0 >= r.y1)
     {
+        return;
+    }
+    IconIndices indices{};
+    DecodeSpriteIndices(sl, indices);
+    for (std::int32_t py = r.y0; py < r.y1; ++py)
+    {
+        auto rowPx = canvas.MutableRowPixels(static_cast<std::uint16_t>(py));
         const std::size_t rowBase =
-            static_cast<std::size_t>(row) * static_cast<std::size_t>(sl.size);
-        for (std::int32_t col = 0; col < sl.size; ++col)
+            static_cast<std::size_t>(py - y) * static_cast<std::size_t>(sl.size);
+        for (std::int32_t px = r.x0; px < r.x1; ++px)
         {
-            const std::uint8_t pi = indices[rowBase + static_cast<std::size_t>(col)];
-            if (pi == 0U || pi > sl.paletteCount)
-            {
-                continue;
-            }
-            const E72PaletteColor& pc = kE72IconPalette[sl.paletteOffset + pi - 1U];
-            BlendPixel(
-                canvas, x + col, y + row, C565(pc.rgb565),
-                static_cast<std::uint8_t>((static_cast<std::uint16_t>(pc.alpha) * alpha) / 255U));
+            const std::uint8_t pi = indices[rowBase + static_cast<std::size_t>(px - x)];
+            WriteSpritePixel(rowPx[static_cast<std::size_t>(px)], sl, pi, alpha);
         }
     }
 }
@@ -265,26 +278,25 @@ void E72Renderer::DrawIconScaled(Rgb565Canvas& canvas, E72IconId id, E72IconSize
         DrawIcon(canvas, id, sizeSlot, cx - sl.size / 2, cy - sl.size / 2, alpha);
         return;
     }
-    std::array<std::uint8_t, kMaxIconSide * kMaxIconSide> indices{};
-    DecodeSpriteIndices(sl, indices);
-    const std::int32_t x0 = cx - dstSide / 2;
-    const std::int32_t y0 = cy - dstSide / 2;
-    for (std::int32_t dy = 0; dy < dstSide; ++dy)
+    const std::int32_t ox = cx - dstSide / 2;
+    const std::int32_t oy = cy - dstSide / 2;
+    const ClipRect r = ClipToCanvas(canvas, ox, oy, dstSide, dstSide);
+    if (r.x0 >= r.x1 || r.y0 >= r.y1)
     {
-        const std::size_t rowBase =
-            static_cast<std::size_t>((dy * sl.size) / dstSide) * static_cast<std::size_t>(sl.size);
-        for (std::int32_t dx = 0; dx < dstSide; ++dx)
+        return;
+    }
+    IconIndices indices{};
+    DecodeSpriteIndices(sl, indices);
+    for (std::int32_t py = r.y0; py < r.y1; ++py)
+    {
+        auto rowPx = canvas.MutableRowPixels(static_cast<std::uint16_t>(py));
+        const std::size_t rowBase = static_cast<std::size_t>(((py - oy) * sl.size) / dstSide) *
+                                    static_cast<std::size_t>(sl.size);
+        for (std::int32_t px = r.x0; px < r.x1; ++px)
         {
             const std::uint8_t pi =
-                indices[rowBase + static_cast<std::size_t>((dx * sl.size) / dstSide)];
-            if (pi == 0U || pi > sl.paletteCount)
-            {
-                continue;
-            }
-            const E72PaletteColor& pc = kE72IconPalette[sl.paletteOffset + pi - 1U];
-            BlendPixel(
-                canvas, x0 + dx, y0 + dy, C565(pc.rgb565),
-                static_cast<std::uint8_t>((static_cast<std::uint16_t>(pc.alpha) * alpha) / 255U));
+                indices[rowBase + static_cast<std::size_t>(((px - ox) * sl.size) / dstSide)];
+            WriteSpritePixel(rowPx[static_cast<std::size_t>(px)], sl, pi, alpha);
         }
     }
 }
@@ -304,15 +316,23 @@ void E72Renderer::DrawIconRotated(Rgb565Canvas& canvas, E72IconId id, E72IconSiz
         DrawIcon(canvas, id, sizeSlot, cx - sl.size / 2, cy - sl.size / 2, alpha);
         return;
     }
-    std::array<std::uint8_t, kMaxIconSide * kMaxIconSide> indices{};
+    const std::int32_t half = sl.size / 2;
+    const ClipRect r = ClipToCanvas(canvas, cx - half, cy - half, sl.size, sl.size);
+    if (r.x0 >= r.x1 || r.y0 >= r.y1)
+    {
+        return;
+    }
+    IconIndices indices{};
     DecodeSpriteIndices(sl, indices);
     const std::int32_t s = kSinDeg10Q8[step];
     const std::int32_t c = kSinDeg10Q8[(step + 9U) % 36U];
-    const std::int32_t half = sl.size / 2;
-    for (std::int32_t dy = -half; dy < (sl.size - half); ++dy)
+    for (std::int32_t py = r.y0; py < r.y1; ++py)
     {
-        for (std::int32_t dx = -half; dx < (sl.size - half); ++dx)
+        auto rowPx = canvas.MutableRowPixels(static_cast<std::uint16_t>(py));
+        const std::int32_t dy = py - cy;
+        for (std::int32_t px = r.x0; px < r.x1; ++px)
         {
+            const std::int32_t dx = px - cx;
             const std::int32_t sx = ((dx * c + dy * s + 128) >> 8) + half;
             const std::int32_t sy = ((-dx * s + dy * c + 128) >> 8) + half;
             if (sx < 0 || sy < 0 || sx >= sl.size || sy >= sl.size)
@@ -322,14 +342,7 @@ void E72Renderer::DrawIconRotated(Rgb565Canvas& canvas, E72IconId id, E72IconSiz
             const std::uint8_t pi =
                 indices[static_cast<std::size_t>(sy) * static_cast<std::size_t>(sl.size) +
                         static_cast<std::size_t>(sx)];
-            if (pi == 0U || pi > sl.paletteCount)
-            {
-                continue;
-            }
-            const E72PaletteColor& pc = kE72IconPalette[sl.paletteOffset + pi - 1U];
-            BlendPixel(
-                canvas, cx + dx, cy + dy, C565(pc.rgb565),
-                static_cast<std::uint8_t>((static_cast<std::uint16_t>(pc.alpha) * alpha) / 255U));
+            WriteSpritePixel(rowPx[static_cast<std::size_t>(px)], sl, pi, alpha);
         }
     }
 }

@@ -16,15 +16,32 @@ void WriteMmSs(foundation::BufferWriter& w, std::uint32_t ms) noexcept
     w.write(m < 10U ? "0" : "").write_u64(m).write(s < 10U ? ":0" : ":").write_u64(s);
 }
 
+std::string_view FormatAlbumCodec(std::string_view raw, std::span<char, 48U> out) noexcept
+{
+    foundation::BufferWriter w{out};
+    const std::size_t dot = raw.find(" · ");
+    if (dot != std::string_view::npos)
+    {
+        w.write(raw.substr(0U, dot)).write("|").write(raw.substr(dot + 3U)).write(" · Stereo");
+    }
+    else
+    {
+        w.write(raw).write("|FLAC · 44.1 kHz · Stereo");
+    }
+    return w.view();
+}
+
 } // namespace
 
 void BuildLibraryTabNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
-    AddTabStrip(b, body, {"Library", "Playing", "EQ", "Voice"}, kTabLibrary);
+    // Full 192px body height (no bogus tab bar), matching Astra 07_music.html library list.
+    const NodeId list = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
+    b.Tree().Node(list).padY = 4;
     const std::size_t cur = std::min(shell.ActiveCursor(), kLibraryRows.size() - 1U);
     for (std::size_t i = 0U; i < kLibraryRows.size(); ++i)
     {
-        const NodeId row = b.AddNode(body, UiNodeKind::ListRow, 28, UiSizeMode::Fixed);
+        const NodeId row = b.AddNode(list, UiNodeKind::ListRow, 30, UiSizeMode::Fixed);
         if (row == kInvalidNode)
         {
             continue;
@@ -38,11 +55,18 @@ void BuildLibraryTabNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) 
         rn.flags |= (i == cur) ? kFlagSelected : kFlagNone;
         b.SetTexts(row, kLibraryRows[i].label, kLibraryRows[i].count);
     }
+    const NodeId sb = b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 28, 6, 180);
+    if (sb != kInvalidNode)
+    {
+        auto& sn = b.Tree().Node(sb);
+        sn.i0 = 6;
+        sn.i1 = 6;
+        sn.i2 = 0;
+    }
 }
 
 void BuildPlayingTabNodes(const MediaViewState& st, UiBuilder& b, NodeId body) noexcept
 {
-    AddTabStrip(b, body, {"Library", "Playing", "EQ", "Voice"}, kTabPlaying);
     const NodeId card = b.AddNode(body, UiNodeKind::MusicDeckCard, 0, UiSizeMode::Fill);
     if (card == kInvalidNode)
     {
@@ -50,16 +74,25 @@ void BuildPlayingTabNodes(const MediaViewState& st, UiBuilder& b, NodeId body) n
     }
     const auto& tr = kSeedTracks[std::min(st.deck.CurrentTrackIndex(), kSeedTracks.size() - 1U)];
     const std::uint32_t durMs = std::max<std::uint32_t>(tr.durationMs, 1U);
+    const std::uint32_t posSec =
+        std::min<std::uint32_t>(static_cast<std::uint32_t>(st.deck.PositionMs() / 1000ULL), 1023U);
+    const std::uint32_t durSec = std::min<std::uint32_t>(durMs / 1000U, 1023U);
+    const std::uint32_t vol = std::min<std::uint32_t>(st.volumePct, 100U);
     auto& cn = b.Tree().Node(card);
     cn.i0 = 0;
     cn.i1 = static_cast<std::int32_t>(
         std::min<std::uint64_t>((st.deck.PositionMs() * 100ULL) / durMs, 100ULL));
-    b.SetTexts(card, tr.title, tr.artist, tr.albumMeta);
+    cn.i2 = static_cast<std::int32_t>((durSec << 17U) | (posSec << 7U) | vol);
+    if (st.deck.GetPlaybackState() == PlaybackState::Playing)
+    {
+        cn.flags |= kFlagActive;
+    }
+    std::array<char, 48U> metaBuf{};
+    b.SetTexts(card, tr.title, tr.artist, FormatAlbumCodec(tr.albumMeta, metaBuf));
 }
 
 void BuildEqTabNodes(const MediaViewState& st, UiBuilder& b, NodeId body) noexcept
 {
-    AddTabStrip(b, body, {"Library", "Playing", "EQ", "Voice"}, kTabEq);
     const NodeId eqNode = b.AddNode(body, UiNodeKind::EqMeter, 0, UiSizeMode::Fill);
     if (eqNode == kInvalidNode)
     {
@@ -81,62 +114,41 @@ void BuildEqTabNodes(const MediaViewState& st, UiBuilder& b, NodeId body) noexce
 
 void BuildVoiceTabNodes(const MediaViewState& st, UiBuilder& b, NodeId body) noexcept
 {
-    AddTabStrip(b, body, {"Library", "Playing", "EQ", "Voice"}, kTabVoice);
-    if (const NodeId card = b.AddNode(body, UiNodeKind::MusicDeckCard, 112, UiSizeMode::Fixed);
-        card != kInvalidNode)
-    {
-        auto& cn = b.Tree().Node(card);
-        cn.i0 = 1;
-        cn.i1 = static_cast<std::int32_t>(st.vuLevel);
-        cn.i2 = static_cast<std::int32_t>(st.recBtnFocus);
-        if (st.deck.GetRecorderState() == RecorderState::Recording)
-        {
-            cn.flags |= kFlagActive;
-        }
-        std::array<char, 16U> tBuf{};
-        foundation::BufferWriter tw{tBuf};
-        WriteMmSs(tw, st.recElapsedMs);
-        b.SetTexts(card, tw.view());
-    }
-    const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
-    if (paper == kInvalidNode)
+    const NodeId card = b.AddNode(body, UiNodeKind::MusicDeckCard, 0, UiSizeMode::Fill);
+    if (card == kInvalidNode)
     {
         return;
     }
-    b.Tree().Node(paper).padX = 8;
-    if (const NodeId hdr = b.AddNode(paper, UiNodeKind::Label, 14, UiSizeMode::Fixed);
-        hdr != kInvalidNode)
+    auto& cn = b.Tree().Node(card);
+    cn.i0 = 1;
+    cn.i1 = static_cast<std::int32_t>(st.vuLevel);
+    cn.i2 = static_cast<std::int32_t>(st.recBtnFocus);
+    if (st.deck.GetRecorderState() == RecorderState::Recording)
     {
-        b.Tree().Node(hdr).font = E72FontFace::Bold14;
-        b.Tree().Node(hdr).flags |= kFlagDarkBg;
-        b.SetTexts(hdr, "Recordings");
+        cn.flags |= kFlagActive;
     }
-    if (const NodeId div = b.AddNode(paper, UiNodeKind::DottedDivider, 2, UiSizeMode::Fixed);
-        div != kInvalidNode)
-    {
-        b.Tree().Node(div).wMode = UiSizeMode::Fill;
-    }
+    std::array<char, 16U> tBuf{};
+    foundation::BufferWriter tw{tBuf};
+    WriteMmSs(tw, st.recElapsedMs);
+    std::array<char, 40U> m0{}, m1{};
+    std::string_view r0{}, r1{};
     const std::size_t vis = std::min<std::size_t>(st.memoCount, 2U);
     for (std::size_t r = 0U; r < vis; ++r)
     {
         const std::size_t idx = (st.memoCount - vis) + r;
-        const NodeId row = b.AddNode(paper, UiNodeKind::ListRow, 21, UiSizeMode::Fixed);
-        if (row == kInvalidNode)
+        foundation::BufferWriter mw{(r == 0U) ? m0 : m1};
+        mw.write(st.memoNames[idx].view()).write("|");
+        WriteMmSs(mw, st.memoDurationsMs[idx]);
+        if (r == 0U)
         {
-            continue;
+            r0 = mw.view();
         }
-        auto& rn = b.Tree().Node(row);
-        rn.icon = E72IconId::Media;
-        rn.iconSize = E72IconSize::S16;
-        rn.font = E72FontFace::Grid14;
-        rn.i0 = (r + 1U < vis) ? 1 : 0;
-        rn.i1 = 1;
-        rn.flags |= kFlagDarkBg;
-        std::array<char, 16U> durBuf{};
-        foundation::BufferWriter dw{durBuf};
-        WriteMmSs(dw, st.memoDurationsMs[idx]);
-        b.SetTexts(row, st.memoNames[idx].view(), dw.view());
+        else
+        {
+            r1 = mw.view();
+        }
     }
+    b.SetTexts(card, tw.view(), r0, r1);
 }
 
 } // namespace gbx::apps::desktop_shell::views::media_detail

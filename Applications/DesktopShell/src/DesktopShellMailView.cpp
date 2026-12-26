@@ -161,9 +161,9 @@ void BuildReaderNodes(const MailMessage& m, UiBuilder& b, NodeId body) noexcept
                    .view(),
                "", false, 58, true, 18);
     AddFormRow(b, hdr, "Subject:", m.subject.view(), "", false, 58, true, 18);
-    const NodeId c = b.AddNode(hdr, UiNodeKind::TextInput, 22, UiSizeMode::Fixed);
-    b.Tree().Node(c).wMode = UiSizeMode::Fixed;
-    b.Tree().Node(c).fixedW = 162;
+    const NodeId c = b.AddNode(hdr, UiNodeKind::TextInput, 21, UiSizeMode::Fixed);
+    auto& cn = b.Tree().Node(c);
+    cn.wMode = UiSizeMode::Fixed, cn.fixedW = 166, cn.flags |= kFlagExpanded;
     b.SetTexts(c, "relay_log.txt (4 KB)");
     const NodeId cnt = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
     b.Tree().Node(cnt).padX = 10;
@@ -200,15 +200,14 @@ void BuildInboxNodes(const DesktopShell& shell, const MailViewState& st, UiBuild
                          : (shell.IsRussian() ? "Вчера" : "Yesterday"));
             lastGrp = g;
         }
-        const NodeId r =
-            b.AddNode(paper, UiNodeKind::ListRow, (i < first + 2U) ? 34 : 33, UiSizeMode::Fixed);
+        const NodeId r = b.AddNode(paper, UiNodeKind::MailItemRow, (i < first + 2U) ? 34 : 33,
+                                   UiSizeMode::Fixed);
         auto& rn = b.Tree().Node(r);
-        rn.icon = m.IsRead() ? E72IconId::Email : E72IconId::Messaging;
-        rn.iconSize = E72IconSize::S24;
-        rn.font = m.IsRead() ? E72FontFace::Title16 : E72FontFace::Bold14;
-        rn.i0 = rn.i1 = 1;
-        rn.flags |=
-            static_cast<std::uint8_t>(kFlagDarkBg | (i == curIdx ? kFlagSelected : kFlagNone));
+        rn.i0 = m.IsStarred() ? 2 : (m.IsRead() ? 1 : 0);
+        const bool hasAttach = (m.subject.view().find("log") != SV::npos ||
+                                m.subject.view().find("Photos") != SV::npos);
+        rn.flags |= static_cast<std::uint8_t>((i == curIdx ? kFlagSelected : kFlagNone) |
+                                              (hasAttach ? kFlagActive : kFlagNone));
         const SV raw = m.sender.view();
         const std::size_t lt = raw.find(" <");
         std::array<char, 16U> tBuf{};

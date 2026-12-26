@@ -39,6 +39,41 @@ void FormatClock(std::uint8_t hour, std::uint8_t minute, bool ru24h,
     }
 }
 
+struct SoftKeySpec
+{
+    std::string_view left{};
+    std::string_view center{};
+    std::string_view right{};
+    bool dark{false};
+    bool shift{false};
+};
+
+SoftKeySpec ResolveSoftKeys(const DesktopShell& sh, std::string_view clk) noexcept
+{
+    if (sh.ActiveModal() != MenuModalKind::None)
+    {
+        return {sh.Tr("Select", "Выбрать"), clk, sh.Tr("Cancel", "Отмена"), true, false};
+    }
+    const auto vm = sh.ViewMode();
+    if (vm == ShellViewMode::HomeGrid)
+    {
+        return {sh.Tr("Menu", "Меню"), clk, sh.Tr("Camera", "Камера"), false, true};
+    }
+    if (vm == ShellViewMode::TaskSwitcher)
+    {
+        return {sh.Tr("Select", "Выбрать"), "", sh.Tr("Cancel", "Отмена"), true, false};
+    }
+    if (vm == ShellViewMode::MainMenu || vm == ShellViewMode::UniversalSearch)
+    {
+        return {sh.Tr("Options", "Функции"), clk, sh.Tr("Exit", "Выйти"),
+                vm == ShellViewMode::UniversalSearch, vm == ShellViewMode::MainMenu};
+    }
+    const ActiveAppId app = sh.CurrentApp();
+    const bool dark = (app == ActiveAppId::MailClient || app == ActiveAppId::PocketPim ||
+                       app == ActiveAppId::BookReader || app == ActiveAppId::RssReader);
+    return {sh.Tr("Options", "Функции"), clk, sh.Tr("Back", "Назад"), dark, false};
+}
+
 } // namespace
 
 DesktopShell::DesktopShell() noexcept
@@ -65,46 +100,38 @@ std::string_view DesktopShell::ActiveTitle() const noexcept
     }
     if (m_viewMode == ShellViewMode::MainMenu)
     {
-        switch (m_activeFolder)
-        {
-        case e72_ui::E72FolderId::Office:
-            return Tr("Office", "Офис");
-        case e72_ui::E72FolderId::Media:
-            return Tr("Media", "Медиа");
-        case e72_ui::E72FolderId::Games:
-            return Tr("Applications", "Приложения");
-        case e72_ui::E72FolderId::ControlPanel:
-            return Tr("Ctrl. panel", "Пан. упр.");
-        default:
-            return Tr("Menu", "Меню");
-        }
+        return (m_activeFolder == e72_ui::E72FolderId::Office)
+                   ? Tr("Office", "Офис")
+                   : ((m_activeFolder == e72_ui::E72FolderId::Media)
+                          ? Tr("Media", "Медиа")
+                          : ((m_activeFolder == e72_ui::E72FolderId::Games)
+                                 ? Tr("Applications", "Приложения")
+                                 : ((m_activeFolder == e72_ui::E72FolderId::ControlPanel)
+                                        ? Tr("Ctrl. panel", "Пан. упр.")
+                                        : Tr("Menu", "Меню"))));
     }
-    if (m_viewMode == ShellViewMode::TaskSwitcher)
+    if (m_viewMode == ShellViewMode::TaskSwitcher || m_viewMode == ShellViewMode::UniversalSearch)
     {
-        return Tr("Menu", "Меню");
+        return (m_viewMode == ShellViewMode::TaskSwitcher) ? Tr("Menu", "Меню")
+                                                           : Tr("Search", "Поиск");
     }
-    if (m_viewMode == ShellViewMode::UniversalSearch)
+    if (m_activeApp == ActiveAppId::TelegramCommunicator ||
+        m_activeApp == ActiveAppId::MeshCommunicator)
     {
-        return Tr("Search", "Поиск");
-    }
-    if (m_activeApp == ActiveAppId::TelegramCommunicator)
-    {
-        return Tr("Telegram", "Телеграм");
-    }
-    if (m_activeApp == ActiveAppId::MeshCommunicator)
-    {
-        return Tr("LoRa Mesh", "LoRa Mesh");
+        return (m_activeApp == ActiveAppId::TelegramCommunicator) ? Tr("Telegram", "Телеграм")
+                                                                  : Tr("LoRa Mesh", "LoRa Mesh");
     }
     std::string_view fallback = Tr("App", "Прилож.");
     for (const auto& entry : views::kApps)
     {
         if (entry.app == m_activeApp)
         {
+            const std::string_view name = IsRussian() ? entry.ru : entry.en;
             if (entry.subTab == m_activeSubTab)
             {
-                return IsRussian() ? entry.ru : entry.en;
+                return name;
             }
-            fallback = IsRussian() ? entry.ru : entry.en;
+            fallback = name;
         }
     }
     return fallback;
@@ -133,12 +160,8 @@ void DesktopShell::OpenApp(ActiveAppId appId, std::uint64_t nowMs) noexcept
     m_modalKind = MenuModalKind::None;
     RecordRecentApp(appId);
     DestroyActiveState();
-    m_activeApp = appId;
-    m_activeCursor = 0U;
-    m_activeSubTab = 0U;
-    m_activeEmulatorCore = 0U;
-    m_activeDetailOpen = false;
-    m_lastTickMs = nowMs;
+    m_activeApp = appId, m_activeCursor = 0U, m_activeSubTab = 0U, m_activeEmulatorCore = 0U;
+    m_activeDetailOpen = false, m_lastTickMs = nowMs;
     m_lastNowMs = (nowMs >= m_lastNowMs) ? nowMs : m_lastNowMs;
     m_viewMode = ShellViewMode::ActiveApp;
     views::IsCoreApp(appId) ? views::InitCoreView(*this, appId, nowMs)
@@ -163,12 +186,9 @@ void DesktopShell::OpenCatalogApp(std::string_view appId, std::uint64_t nowMs) n
 void DesktopShell::ReturnHome() noexcept
 {
     DestroyActiveState();
-    m_activeApp = ActiveAppId::None;
-    m_modalKind = MenuModalKind::None;
-    m_activeFolder = e72_ui::E72FolderId::Root;
-    m_viewMode = ShellViewMode::HomeGrid;
-    m_activeDetailOpen = false;
-    m_dirty = true;
+    m_activeApp = ActiveAppId::None, m_modalKind = MenuModalKind::None;
+    m_activeFolder = e72_ui::E72FolderId::Root, m_viewMode = ShellViewMode::HomeGrid;
+    m_activeDetailOpen = false, m_dirty = true;
     SyncStatusBar(m_lastNowMs);
 }
 
@@ -212,13 +232,11 @@ void DesktopShell::SyncStatusBar(std::uint64_t nowMs) noexcept
     m_statusBar.m_wifiMode = pol.wifiAutoSyncEnabled
                                  ? api::user_interface::StatusWifiMode::Connected
                                  : api::user_interface::StatusWifiMode::Sleeping;
-    m_statusBar.m_unreadCount = 5U;
-    m_statusBar.m_outboxCount = 2U;
+    m_statusBar.m_unreadCount = 5U, m_statusBar.m_outboxCount = 2U;
     const std::uint64_t totalMin = (nowMs / 60000ULL) + (18ULL * 60ULL + 3ULL);
     m_statusBar.m_hour = static_cast<std::uint8_t>((totalMin / 60ULL) % 24ULL);
     m_statusBar.m_minute = static_cast<std::uint8_t>(totalMin % 60ULL);
-    m_statusBar.m_batteryPercent = m_batteryPercent;
-    m_statusBar.m_charging = m_charging;
+    m_statusBar.m_batteryPercent = m_batteryPercent, m_statusBar.m_charging = m_charging;
     m_statusBar.m_lowWarning = (!m_charging && m_batteryPercent <= 15U);
     static_cast<void>(m_statusBar.m_localeBadge.assign(IsRussian() ? "RU" : "EN"));
     static_cast<void>(m_statusBar.m_profileLabel.assign(IsRussian() ? pol.nameRu : pol.nameEn));
@@ -240,26 +258,19 @@ void DesktopShell::HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) n
     {
         HandleModalInput(ev, nowMs);
     }
-    else if (m_viewMode == ShellViewMode::HomeGrid)
-    {
-        HandleHomeInput(ev, nowMs);
-    }
-    else if (m_viewMode == ShellViewMode::MainMenu)
-    {
-        HandleMenuInput(ev, nowMs);
-    }
-    else if (m_viewMode == ShellViewMode::TaskSwitcher)
-    {
-        HandleTaskInput(ev, nowMs);
-    }
-    else if (m_viewMode == ShellViewMode::UniversalSearch)
-    {
-        HandleSearchInput(ev, nowMs);
-    }
-    else
+    else if (m_viewMode == ShellViewMode::ActiveApp)
     {
         views::IsCoreApp(m_activeApp) ? views::HandleCoreInput(*this, ev, nowMs)
                                       : views::HandlePocketInput(*this, ev, nowMs);
+    }
+    else
+    {
+        (m_viewMode == ShellViewMode::HomeGrid)
+            ? HandleHomeInput(ev, nowMs)
+            : ((m_viewMode == ShellViewMode::MainMenu)
+                   ? HandleMenuInput(ev, nowMs)
+                   : ((m_viewMode == ShellViewMode::TaskSwitcher) ? HandleTaskInput(ev, nowMs)
+                                                                  : HandleSearchInput(ev, nowMs)));
     }
     m_dirty = true;
     SyncStatusBar(nowMs);
@@ -301,34 +312,26 @@ void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
     if (m_viewMode == ShellViewMode::HomeGrid)
     {
         BuildHomeNodes(b, body);
-        b.AddSoftKeyBar(screen, Tr("Menu", "Меню"), clk, Tr("Camera", "Камера"), false, true);
     }
-    else if (m_viewMode == ShellViewMode::MainMenu)
+    else if (m_viewMode == ShellViewMode::MainMenu || m_viewMode == ShellViewMode::TaskSwitcher)
     {
         BuildMainMenuNodes(b, body);
-        b.AddSoftKeyBar(screen, Tr("Options", "Функции"), clk, Tr("Exit", "Выйти"), false, true);
-    }
-    else if (m_viewMode == ShellViewMode::TaskSwitcher)
-    {
-        BuildMainMenuNodes(b, body);
-        b.AddSoftKeyBar(screen, Tr("Select", "Выбрать"), "", Tr("Cancel", "Отмена"), true, false);
-        BuildTaskSwitcherNodes(b, screen);
     }
     else if (m_viewMode == ShellViewMode::UniversalSearch)
     {
         BuildSearchNodes(b, body);
-        b.AddSoftKeyBar(screen, Tr("Options", "Функции"), clk, Tr("Exit", "Выйти"), true, false);
     }
     else
     {
         views::IsCoreApp(m_activeApp) ? views::BuildCoreViewNodes(*this, b, body)
                                       : views::BuildPocketViewNodes(*this, b, body);
-        const bool dark =
-            (m_activeApp == ActiveAppId::MailClient || m_activeApp == ActiveAppId::PocketPim ||
-             m_activeApp == ActiveAppId::BookReader || m_activeApp == ActiveAppId::RssReader);
-        b.AddSoftKeyBar(screen, Tr("Options", "Функции"), clk, Tr("Back", "Назад"), dark, false);
     }
-
+    const SoftKeySpec sk = ResolveSoftKeys(*this, clk);
+    b.AddSoftKeyBar(screen, sk.left, sk.center, sk.right, sk.dark, sk.shift);
+    if (m_viewMode == ShellViewMode::TaskSwitcher)
+    {
+        BuildTaskSwitcherNodes(b, screen);
+    }
     if (m_modalKind != MenuModalKind::None)
     {
         BuildModalNodes(b, screen);

@@ -43,6 +43,12 @@ void HandleLibraryInput(DesktopShell& shell, MediaViewState& st, const ShellInpu
     {
         StepCursor(shell, ev.key, kLibraryRows.size());
     }
+    else if (ev.key == ShellKey::Left || ev.key == ShellKey::Right)
+    {
+        st.tab = static_cast<std::uint8_t>(
+            (st.tab + ((ev.key == ShellKey::Right) ? 1U : (kTabCount - 1U))) % kTabCount);
+        shell.SetActiveCursor(0U);
+    }
     else if (ev.key == ShellKey::Enter)
     {
         st.tab = (shell.ActiveCursor() == 5U) ? kTabVoice : kTabPlaying;
@@ -157,6 +163,30 @@ void HandleMediaInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
     {
         return;
     }
+    if (shell.ActiveDetailOpen())
+    {
+        if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
+        {
+            StepCursor(shell, ev.key, kTabCount);
+        }
+        else if (ev.key == ShellKey::Enter)
+        {
+            st->tab = static_cast<std::uint8_t>(shell.ActiveCursor() % kTabCount);
+            shell.SetActiveDetailOpen(false);
+            shell.SetActiveCursor(0U);
+        }
+        else if (ev.key == ShellKey::Menu || ev.key == ShellKey::Back)
+        {
+            shell.SetActiveDetailOpen(false);
+        }
+        return;
+    }
+    if (ev.key == ShellKey::Menu)
+    {
+        shell.SetActiveDetailOpen(true);
+        shell.SetActiveCursor(st->tab);
+        return;
+    }
     if (ev.key == ShellKey::Tab)
     {
         st->tab = static_cast<std::uint8_t>((st->tab + 1U) % kTabCount);
@@ -224,6 +254,12 @@ void BuildMediaNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexc
     else
     {
         BuildVoiceTabNodes(*st, b, body);
+    }
+    if (shell.ActiveDetailOpen())
+    {
+        static constexpr std::array<std::string_view, 4U> kViews{"Music library", "Now playing",
+                                                                 "Equaliser", "Voice recorder"};
+        AddPopupOverlay(b, body, kViews, shell.ActiveCursor(), 4, 160);
     }
 }
 

@@ -8,7 +8,6 @@ namespace gbx::api::graphics::e72
 namespace
 {
 
-constexpr std::array<std::uint8_t, 4U> kAlpha2Bit{0U, 85U, 170U, 255U};
 constexpr std::uint16_t kEllipsisCp = 0x2026U;
 
 [[nodiscard]] const E72FontMeta& FontMeta(E72FontFace face) noexcept
@@ -67,42 +66,58 @@ constexpr std::uint16_t kEllipsisCp = 0x2026U;
     return (cp != '?') ? FindGlyph(font, '?') : nullptr;
 }
 
-void BlendGlyphPixel(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y, ColorRgb565 color,
-                     std::uint8_t alpha) noexcept
+void DrawGlyphMask(Rgb565Canvas& canvas, std::int32_t dstX, std::int32_t dstY,
+                   const E72Glyph& glyph, ColorRgb565 color, std::uint8_t alpha) noexcept
 {
-    if (alpha == 0U)
+    if (alpha == 0U || glyph.width == 0U || glyph.height == 0U)
     {
         return;
     }
     const auto clip = canvas.ClipRect();
-    if (x < clip.x || y < clip.y || x >= (clip.x + clip.width) || y >= (clip.y + clip.height) ||
-        x < 0 || y < 0 || x >= canvas.Width() || y >= canvas.Height())
+    const std::int32_t clipX0 = std::max<std::int32_t>(clip.x, 0);
+    const std::int32_t clipY0 = std::max<std::int32_t>(clip.y, 0);
+    const std::int32_t clipX1 = std::min<std::int32_t>(clip.x + clip.width, canvas.Width());
+    const std::int32_t clipY1 = std::min<std::int32_t>(clip.y + clip.height, canvas.Height());
+    const std::int32_t x0 = std::max<std::int32_t>(dstX, clipX0);
+    const std::int32_t y0 = std::max<std::int32_t>(dstY, clipY0);
+    const std::int32_t x1 = std::min<std::int32_t>(dstX + glyph.width, clipX1);
+    const std::int32_t y1 = std::min<std::int32_t>(dstY + glyph.height, clipY1);
+    if (x0 >= x1 || y0 >= y1)
     {
         return;
     }
-    auto row = canvas.MutableRowPixels(static_cast<std::uint16_t>(y));
-    const auto idx = static_cast<std::size_t>(x);
-    row[idx] = (alpha >= 255U)
-                   ? color.raw()
-                   : E72Renderer::Blend(ColorRgb565::from_raw(row[idx]), color, alpha).raw();
-}
-
-void DrawGlyphMask(Rgb565Canvas& canvas, std::int32_t dstX, std::int32_t dstY,
-                   const E72Glyph& glyph, ColorRgb565 color, std::uint8_t alpha) noexcept
-{
-    std::uint32_t bitPos = 0U;
-    for (std::int32_t row = 0; row < glyph.height; ++row)
+    const std::array<std::uint8_t, 4U> effAlpha{
+        0U,
+        static_cast<std::uint8_t>((85U * static_cast<std::uint32_t>(alpha)) / 255U),
+        static_cast<std::uint8_t>((170U * static_cast<std::uint32_t>(alpha)) / 255U),
+        alpha,
+    };
+    const std::uint16_t rawColor = color.raw();
+    const std::uint32_t colSkipBits = static_cast<std::uint32_t>(x0 - dstX) * 2U;
+    for (std::int32_t py = y0; py < y1; ++py)
     {
-        for (std::int32_t col = 0; col < glyph.width; ++col)
+        auto rowPx = canvas.MutableRowPixels(static_cast<std::uint16_t>(py));
+        const std::int32_t row = py - dstY;
+        const std::uint32_t rowBitPos = static_cast<std::uint32_t>(row * glyph.width) * 2U;
+        std::uint32_t bitPos = rowBitPos + colSkipBits;
+        for (std::int32_t px = x0; px < x1; ++px)
         {
             const std::uint8_t byteVal = kE72FontPixels[glyph.dataOffset + (bitPos >> 3U)];
             const std::uint8_t q = (byteVal >> (bitPos & 6U)) & 0x03U;
             bitPos += 2U;
             if (q != 0U)
             {
-                const std::uint8_t eff = static_cast<std::uint8_t>(
-                    (kAlpha2Bit[q] * static_cast<std::uint16_t>(alpha)) / 255U);
-                BlendGlyphPixel(canvas, dstX + col, dstY + row, color, eff);
+                const std::uint8_t eff = effAlpha[q];
+                const auto idx = static_cast<std::size_t>(px);
+                if (eff == 255U)
+                {
+                    rowPx[idx] = rawColor;
+                }
+                else if (eff != 0U)
+                {
+                    rowPx[idx] =
+                        E72Renderer::Blend(ColorRgb565::from_raw(rowPx[idx]), color, eff).raw();
+                }
             }
         }
     }
