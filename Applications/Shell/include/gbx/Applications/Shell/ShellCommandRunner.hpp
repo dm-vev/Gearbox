@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   ShellCommandRunner.hpp
+ *
+ * Zero-heap interactive command tokenizer, built-in diagnostic dispatcher,
+ * ring-buffered command history, and checkpoint persistence for the Shell app.
+ */
+
 #pragma once
 
 #include <array>
@@ -13,6 +25,7 @@
 namespace gbx::apps::shell
 {
 
+/// Stateful built-in command runner with bounded history and working-directory tracking.
 class ShellCommandRunner
 {
 public:
@@ -22,26 +35,30 @@ public:
     static constexpr std::size_t kMaxPathBytes = 96U;
     static constexpr std::size_t kMaxHistory = 16U;
     static constexpr std::size_t kMaxPayloadBytes = 2560U;
-    static constexpr std::uint32_t kCheckpointMagic = 0x53484C4CU;
+    static constexpr std::uint32_t kCheckpointMagic = 0x53484C4CU; // "SHLL"
     static constexpr std::uint32_t kCheckpointSchemaVersion = 1U;
 
     ShellCommandRunner() noexcept;
 
+    /// Splits a command line into whitespace-delimited tokens (with quoted-arg support).
     [[nodiscard]] static gbx::foundation::Expected<std::size_t>
     Tokenize(std::string_view line,
              std::span<gbx::foundation::StaticString<kMaxArgBytes>> outArgs) noexcept;
 
+    /// Tokenizes, records history, and executes a single command line into `outBuffer`.
     [[nodiscard]] gbx::foundation::Expected<std::size_t>
     Execute(std::string_view commandLine, std::span<char> outBuffer) noexcept;
 
     [[nodiscard]] std::string_view WorkingDirectory() const noexcept { return m_cwd.view(); }
     [[nodiscard]] std::size_t HistoryCount() const noexcept { return m_historyCount; }
+    /// Returns the history entry at `indexFromOldest` (0 = oldest retained command).
     [[nodiscard]] std::string_view HistoryAt(std::size_t indexFromOldest) const noexcept
     {
         return (indexFromOldest < m_historyCount)
                    ? m_history[(m_historyStart + indexFromOldest) % kMaxHistory].view()
                    : std::string_view{};
     }
+    /// Steps the interactive history cursor backward (toward older entries).
     [[nodiscard]] std::string_view HistoryPrev() noexcept
     {
         if (m_historyCount == 0U)
@@ -51,6 +68,7 @@ public:
         m_historyCursor = (m_historyCursor > 0U) ? (m_historyCursor - 1U) : 0U;
         return HistoryAt(m_historyCursor);
     }
+    /// Steps the interactive history cursor forward (toward newer entries).
     [[nodiscard]] std::string_view HistoryNext() noexcept
     {
         if (m_historyCursor >= m_historyCount)
@@ -76,6 +94,7 @@ public:
         m_sramFreeBytes = sramFree;
         m_psramFreeBytes = psramFree;
     }
+    /// Returns and clears the pending screen-clear flag raised by the `clear` command.
     [[nodiscard]] bool ConsumeClearRequested() noexcept
     {
         const bool req = m_clearRequested;
@@ -83,8 +102,10 @@ public:
         return req;
     }
 
+    /// Serializes cwd, profile/radio labels, uptime, and history into a sealed checkpoint.
     [[nodiscard]] gbx::foundation::Expected<std::size_t>
     SaveCheckpoint(std::span<std::uint8_t> destination) const noexcept;
+    /// Validates and restores shell state from a sealed checkpoint envelope.
     [[nodiscard]] gbx::foundation::Status
     RestoreCheckpoint(std::span<const std::uint8_t> envelopeBytes) noexcept;
 

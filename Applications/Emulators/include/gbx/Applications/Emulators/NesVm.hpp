@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   NesVm.hpp
+ *
+ * Declares the deterministic MOS 6502 CPU, NROM 64 KB bus, iNES loader,
+ * 256x240 tile renderer centered in 320x240 RGB565, and CRC-32 checkpoints.
+ */
+
 #pragma once
 
 #include <array>
@@ -11,6 +23,7 @@
 namespace gbx::apps::emulators
 {
 
+/// Standard NES controller button bit positions.
 enum class NesButton : std::uint8_t
 {
     A = 0U,
@@ -23,8 +36,8 @@ enum class NesButton : std::uint8_t
     Right = 7U,
 };
 
-// Minimal deterministic MOS 6502 CPU, NROM 64 KB bus, and 256x240 tile renderer.
-// Centers rendered frames inside 320x240 RGB565 and supports CRC-32 checkpoint save/restore.
+/// Minimal deterministic MOS 6502 CPU, NROM 64 KB bus, and 256x240 tile renderer.
+/// Centers rendered frames inside 320x240 RGB565 and supports CRC-32 checkpoint save/restore.
 class NesVm
 {
 public:
@@ -126,7 +139,9 @@ public:
     {
         m_palette[index % kPaletteBytes] = static_cast<std::uint8_t>(value & 0x3FU);
     }
+    /// Executes one MOS 6502 instruction at PC.
     [[nodiscard]] foundation::Status StepInstruction() noexcept;
+    /// Executes @p count instructions sequentially, stopping on first error.
     [[nodiscard]] foundation::Status RunSteps(std::uint32_t count) noexcept
     {
         for (std::uint32_t i = 0U; i < count; ++i)
@@ -138,10 +153,13 @@ public:
         }
         return foundation::Status::ok();
     }
+    /// Renders the 256x240 nametable centered inside a 320x240 RGB565 framebuffer.
     [[nodiscard]] foundation::Status
     RenderRgb565(std::span<std::uint16_t> outFramebuffer) const noexcept;
+    /// Serializes CPU/PPU registers, RAM, PRG/CHR ROM, and palettes into a sealed envelope.
     [[nodiscard]] foundation::Expected<std::size_t>
     SaveCheckpoint(std::span<std::uint8_t> dst) const noexcept;
+    /// Validates and restores VM state from a CRC-sealed checkpoint envelope.
     [[nodiscard]] foundation::Status
     RestoreCheckpoint(std::span<const std::uint8_t> envelope) noexcept;
 

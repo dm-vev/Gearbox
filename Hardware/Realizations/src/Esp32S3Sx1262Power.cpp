@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Hardware Realizations (World0)
+ * Module: GbxHardwareRealizations
+ * File:   Esp32S3Sx1262Power.cpp
+ *
+ * SX1262 power/regulator configuration, RX duty-cycle scheduling, CAD mode,
+ * boosted RX gain register updates, and SNR-adaptive TX power control.
+ */
+
 #include "gbx/Hardware/Realizations/Esp32S3Sx1262Driver.hpp"
 
 #include <array>

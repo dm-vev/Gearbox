@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   MailInboxCheckpoint.cpp
+ *
+ * Implements CRC-sealed checkpoint serialization and two-phase (validate then
+ * apply) decoding for MailInboxModel, rejecting unknown flag bits and corrupt
+ * envelopes without mutating live inbox state.
+ */
+
 #include "gbx/Applications/MailClient/MailInboxModel.hpp"
 
 #include <array>
@@ -172,6 +185,7 @@ Status MailInboxModel::RestoreCheckpoint(std::span<const std::uint8_t> envelope)
     {
         return payload.error();
     }
+    // Two-phase decode: validate the full payload before committing any mutation to live state.
     const Status valid = DecodePayload(payload.value(), false);
     return valid.is_ok() ? DecodePayload(payload.value(), true) : valid;
 }

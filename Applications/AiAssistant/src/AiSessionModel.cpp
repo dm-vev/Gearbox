@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   AiSessionModel.cpp
+ *
+ * Implements the AiSessionModel state machine: preset validation, offline
+ * FIFO prompt queueing, token-budget enforcement, streaming chunk updates,
+ * and fixed-capacity ring-buffer retention without dynamic allocation.
+ */
+
 #include "gbx/Applications/AiAssistant/AiSessionModel.hpp"
 
 #include "gbx/Foundation/AsciiText.hpp"
@@ -29,6 +42,7 @@ std::string_view AiSessionModel::ModelPresetTag(AiModelPreset preset) noexcept
 
 std::uint16_t AiSessionModel::EstimateTokens(std::string_view text) noexcept
 {
+    // Approximate ~4 bytes per token and saturate to uint16_t for compact turn storage.
     const std::size_t est = text.empty() ? 0U : ((text.size() + 3U) / 4U);
     return (est > 0xFFFFU) ? static_cast<std::uint16_t>(0xFFFFU) : static_cast<std::uint16_t>(est);
 }
@@ -70,6 +84,7 @@ Expected<PromptSubmitResult> AiSessionModel::SubmitUserPrompt(std::string_view p
     }
     if (!m_online)
     {
+        // Offline prompts use a smaller slot cap so the full queue fits inside the checkpoint.
         if (t.size() > 159U)
         {
             return unexpected(Status{StatusCode::BufferTooSmall});
@@ -88,6 +103,7 @@ Expected<PromptSubmitResult> AiSessionModel::SubmitUserPrompt(std::string_view p
     }
     if (m_streaming)
     {
+        // Disallow overlapping user submissions until the open assistant stream finishes/cancels.
         return unexpected(Status{StatusCode::Busy});
     }
     if (t.size() > 191U)
@@ -112,6 +128,7 @@ Expected<std::uint32_t> AiSessionModel::BeginAssistantStream(std::uint64_t times
 {
     if (m_streaming)
     {
+        // Disallow overlapping user submissions until the open assistant stream finishes/cancels.
         return unexpected(Status{StatusCode::Busy});
     }
     const std::uint32_t id =
@@ -200,6 +217,7 @@ std::uint32_t AiSessionModel::PushTurn(const AiTurn& turn) noexcept
     }
     else
     {
+        // Ring is full: advance head to overwrite the oldest turn in O(1).
         m_turnHead = (m_turnHead + 1U) % kMaxTurns;
     }
     return copy.turnId;

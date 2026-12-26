@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Simulator — Host Linux Harness
+ * Module: GbxHostSystemRuntime
+ * File:   HostDirectoryBlockBackend.cpp
+ *
+ * POSIX `pread`/`pwrite`/`fsync` implementation of `HostDirectoryBlockBackend`
+ * backed by a fixed-size `sdcard.img` file with overflow-checked range checks.
+ */
+
 #include "gbx/Simulator/HostDirectoryBlockBackend.hpp"
 
 #include <array>

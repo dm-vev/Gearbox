@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   Chip8Vm.hpp
+ *
+ * Declares the deterministic CHIP-8 virtual machine core with static 4 KB RAM,
+ * fontset, 64x32 monochrome framebuffer, sprite collision detection, timers,
+ * and CRC-32 checkpoint persistence.
+ */
+
 #pragma once
 
 #include <array>
@@ -12,6 +25,7 @@
 namespace gbx::apps::emulators
 {
 
+/// Identifier for an emulator core exposed in the launcher catalog.
 enum class EmulatorCoreId : std::uint8_t
 {
     Chip8 = 0U,
@@ -19,20 +33,21 @@ enum class EmulatorCoreId : std::uint8_t
     Nes = 2U,
 };
 
+/// Static capability descriptor for one emulator core.
 struct EmulatorCoreDescriptor
 {
-    EmulatorCoreId id{EmulatorCoreId::Chip8};
-    std::string_view name{};
-    std::string_view extension{};
-    std::uint16_t screenWidth{0U};
-    std::uint16_t screenHeight{0U};
-    std::uint32_t psramBudgetBytes{0U};
-    std::uint32_t maxRomBytes{0U};
-    bool implemented{false};
+    EmulatorCoreId id{EmulatorCoreId::Chip8}; ///< Unique core identifier.
+    std::string_view name{};                  ///< Human-readable display name.
+    std::string_view extension{};             ///< Expected ROM filename extension.
+    std::uint16_t screenWidth{0U};            ///< Native framebuffer width (pixels).
+    std::uint16_t screenHeight{0U};           ///< Native framebuffer height (pixels).
+    std::uint32_t psramBudgetBytes{0U};       ///< Recommended PSRAM quota.
+    std::uint32_t maxRomBytes{0U};            ///< Maximum supported ROM payload size.
+    bool implemented{false};                  ///< True when the core is runnable.
 };
 
-// Full deterministic CHIP-8 virtual machine core with static storage,
-// bounds-checked ROM loading, sprite collision, timers, and CRC-32 checkpointing.
+/// Full deterministic CHIP-8 virtual machine core with static storage,
+/// bounds-checked ROM loading, sprite collision, timers, and CRC-32 checkpointing.
 class Chip8Vm
 {
 public:
@@ -53,8 +68,10 @@ public:
 
     Chip8Vm() noexcept { Reset(); }
 
+    /// Returns metadata descriptors for all registered emulator cores.
     [[nodiscard]] static std::span<const EmulatorCoreDescriptor> GetSupportedCores() noexcept;
 
+    /// Clears RAM/display/registers, reloads the built-in hex fontset, and seeds the PRNG.
     void Reset(std::uint32_t seed = 0xC8C80001U) noexcept
     {
         static constexpr std::array<std::uint8_t, 80U> kFontset{{
@@ -82,6 +99,7 @@ public:
             m_memory[kFontBaseAddress + i] = kFontset[i];
         }
     }
+    /// Resets VM state and loads a ROM at kProgramBaseAddress (0x200).
     [[nodiscard]] foundation::Status LoadRom(std::span<const std::uint8_t> romBytes) noexcept
     {
         if (romBytes.empty() || romBytes.size() > kMaxRomBytes)
@@ -96,6 +114,7 @@ public:
         m_romLoaded = true;
         return foundation::Status::ok();
     }
+    /// Updates a hex keypad key state and wakes FX0A if waiting for a keypress.
     void SetKeyState(std::uint8_t keyIndex, bool pressed) noexcept
     {
         if (keyIndex >= kKeyCount)
@@ -109,6 +128,7 @@ public:
             m_waitingForKey = false;
         }
     }
+    /// Fetches and executes a single 16-bit CHIP-8 opcode.
     [[nodiscard]] foundation::Status StepCycle() noexcept
     {
         if (!m_romLoaded || m_pc >= (kMemoryBytes - 1U))
@@ -127,6 +147,7 @@ public:
         ++m_cycleCount;
         return ExecuteOpcode(op);
     }
+    /// Executes up to @p count consecutive CPU cycles, stopping on first error.
     [[nodiscard]] foundation::Status RunCycles(std::uint32_t count) noexcept
     {
         for (std::uint32_t i = 0U; i < count; ++i)
@@ -138,17 +159,21 @@ public:
         }
         return foundation::Status::ok();
     }
+    /// Decrements delay and sound timers by one 60 Hz tick (clamped at 0).
     void TickTimers() noexcept
     {
         m_delayTimer = (m_delayTimer > 0U) ? static_cast<std::uint8_t>(m_delayTimer - 1U) : 0U;
         m_soundTimer = (m_soundTimer > 0U) ? static_cast<std::uint8_t>(m_soundTimer - 1U) : 0U;
     }
 
+    /// Serializes full VM state, display buffer, and 4 KB RAM into a CRC-sealed envelope.
     [[nodiscard]] foundation::Expected<std::size_t>
     SaveCheckpoint(std::span<std::uint8_t> destination) const noexcept;
+    /// Validates bounds and restores full VM state from a CRC-sealed envelope.
     [[nodiscard]] foundation::Status
     RestoreCheckpoint(std::span<const std::uint8_t> envelope) noexcept;
 
+    /// Returns true if the monochrome pixel at (@p x, @p y) is lit.
     [[nodiscard]] bool GetPixel(std::uint8_t x, std::uint8_t y) const noexcept
     {
         if (x >= kDisplayWidth || y >= kDisplayHeight)

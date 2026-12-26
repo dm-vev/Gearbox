@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0)
+ * Module: GbxBootloader
+ * File:   PeripheralPowerEsp32S3.cpp
+ *
+ * Implements GNSS UART1 UBX backup transitions, GT911 I2C sleep/wake, and
+ * LoRa SPI2 power-mode commands with RAII SPI2 register save/restore so the
+ * shared display/SD/radio bus stays coherent. Zero heap allocation.
+ */
+
 #include "gbx/Bootloader/Esp32S3/PeripheralPowerEsp32S3.hpp"
 
 #include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"

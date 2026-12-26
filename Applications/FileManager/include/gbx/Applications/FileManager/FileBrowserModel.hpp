@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   FileBrowserModel.hpp
+ *
+ * Declares the zero-heap virtual filesystem browser model supporting sorted
+ * directory views, multi-selection, copy/move clipboard staging, read-only
+ * mount protection, and CRC-sealed view checkpointing.
+ */
+
 #pragma once
 
 #include <array>
@@ -14,6 +27,7 @@
 namespace gbx::apps::file_manager
 {
 
+/// Ordering applied when rebuilding the visible directory listing.
 enum class SortMode : std::uint8_t
 {
     NameAsc = 0U,
@@ -22,6 +36,7 @@ enum class SortMode : std::uint8_t
     KindAsc = 3U,
 };
 
+/// Logical entry type displayed by the file manager.
 enum class FileKind : std::uint8_t
 {
     Directory = 0U,
@@ -29,6 +44,7 @@ enum class FileKind : std::uint8_t
     Device = 2U,
 };
 
+/// Pending clipboard operation for copy/move workflows.
 enum class ClipboardOp : std::uint8_t
 {
     None = 0U,
@@ -36,15 +52,17 @@ enum class ClipboardOp : std::uint8_t
     Move = 2U,
 };
 
+/// Single in-memory directory tree entry.
 struct FileEntry
 {
-    gbx::foundation::StaticString<112U> path{};
-    gbx::foundation::StaticString<40U> name{};
-    FileKind kind{FileKind::RegularFile};
-    std::uint32_t sizeBytes{0U};
-    bool selected{false};
+    gbx::foundation::StaticString<112U> path{}; ///< Normalized absolute VFS path.
+    gbx::foundation::StaticString<40U> name{};  ///< Cached basename for sorting/rendering.
+    FileKind kind{FileKind::RegularFile};       ///< Entry kind (directory, file, device).
+    std::uint32_t sizeBytes{0U};                ///< Size in bytes (0 for directories/devices).
+    bool selected{false};                       ///< True when marked in multi-selection.
 };
 
+/// Zero-heap VFS browser model with read-only mount guards and checkpoint persistence.
 class FileBrowserModel
 {
 public:
@@ -57,7 +75,9 @@ public:
 
     FileBrowserModel() noexcept;
 
+    /// Navigates to an absolute directory path after validating traversal safety.
     [[nodiscard]] gbx::foundation::Status NavigateTo(std::string_view path) noexcept;
+    /// Navigates to the parent directory; returns OutOfRange when already at '/'.
     [[nodiscard]] gbx::foundation::Status NavigateUp() noexcept
     {
         return (m_currentPath.view() == "/")
@@ -65,23 +85,31 @@ public:
                    : NavigateTo(
                          gbx::foundation::PathView{m_currentPath.view()}.parent_path().view());
     }
+    /// Returns the normalized current working directory path.
     [[nodiscard]] std::string_view CurrentPath() const noexcept { return m_currentPath.view(); }
+    /// Formats the current path as " > "-separated breadcrumbs into @p destination.
     [[nodiscard]] std::size_t FormatBreadcrumbs(std::span<char> destination) const noexcept;
 
+    /// Returns the number of entries visible in the current directory.
     [[nodiscard]] std::size_t VisibleCount() const noexcept { return m_visibleCount; }
+    /// Returns the sorted visible entry at @p index, or nullptr if out of range.
     [[nodiscard]] const FileEntry* VisibleEntryAt(std::size_t index) const noexcept
     {
         return (index < m_visibleCount) ? &m_entries[m_visibleIndices[index]] : nullptr;
     }
 
+    /// Updates the sort mode and rebuilds the visible index table.
     void SetSortMode(SortMode mode) noexcept
     {
         m_sortMode = mode;
         RebuildVisible();
     }
+    /// Returns the active directory sort mode.
     [[nodiscard]] SortMode CurrentSortMode() const noexcept { return m_sortMode; }
 
+    /// Toggles the selection flag on @p entryPath.
     [[nodiscard]] gbx::foundation::Status ToggleSelection(std::string_view entryPath) noexcept;
+    /// Clears selection flags on all entries.
     void ClearSelection() noexcept
     {
         for (std::size_t i = 0U; i < m_entryCount; ++i)
@@ -89,6 +117,7 @@ public:
             m_entries[i].selected = false;
         }
     }
+    /// Returns the total number of selected entries across the tree.
     [[nodiscard]] std::size_t SelectedCount() const noexcept
     {
         std::size_t n = 0U;
@@ -99,26 +128,35 @@ public:
         return n;
     }
 
+    /// Stages @p sourcePath on the clipboard for copying (read-only sources allowed).
     [[nodiscard]] gbx::foundation::Status StageCopy(std::string_view sourcePath) noexcept
     {
         return StageClipboard(sourcePath, ClipboardOp::Copy, false);
     }
+    /// Stages @p sourcePath on the clipboard for moving (requires writable source).
     [[nodiscard]] gbx::foundation::Status StageMove(std::string_view sourcePath) noexcept
     {
         return StageClipboard(sourcePath, ClipboardOp::Move, true);
     }
+    /// Returns the active clipboard operation.
     [[nodiscard]] ClipboardOp ActiveClipboardOp() const noexcept { return m_clipboardOp; }
+    /// Returns the staged clipboard source path.
     [[nodiscard]] std::string_view ClipboardSourcePath() const noexcept
     {
         return m_clipboardPath.view();
     }
+    /// Copies or moves the staged clipboard subtree into the current directory.
     [[nodiscard]] gbx::foundation::Status PasteIntoCurrent() noexcept;
 
+    /// Deletes @p entryPath and any descendants (rejects read-only mounts and root mounts).
     [[nodiscard]] gbx::foundation::Status DeleteEntry(std::string_view entryPath) noexcept;
+    /// Creates a new directory inside the current writable directory.
     [[nodiscard]] gbx::foundation::Status CreateDirectory(std::string_view name) noexcept;
 
+    /// Serializes current path, sort mode, clipboard state, and selected paths into a checkpoint.
     [[nodiscard]] gbx::foundation::Expected<std::size_t>
     SaveCheckpoint(std::span<std::uint8_t> destination) const noexcept;
+    /// Restores browser view state from a CRC-verified checkpoint envelope.
     [[nodiscard]] gbx::foundation::Status
     RestoreCheckpoint(std::span<const std::uint8_t> envelopeBytes) noexcept;
 

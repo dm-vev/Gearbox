@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Hardware Realizations (World0)
+ * Module: GbxHardwareRealizations
+ * File:   Esp32S3WifiOsiAdapter.hpp
+ *
+ * Static-pool Core-0 radio OSI adapter satisfying Espressif `wifi_osi_funcs_t`
+ * primitives with zero heap allocation and zero external RTOS dependencies.
+ */
+
 #pragma once
 
 #include <array>

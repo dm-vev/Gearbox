@@ -1,3 +1,9 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer: Layer 4 — Applications (World1) | Module: GbxApplications | File: ZMachineVm.cpp
+ * Implements Z-Machine v3 decoding, ZSCII text output, and CRC-32 checkpoints.
+ */
 #include "gbx/Applications/Emulators/ZMachineVm.hpp"
 
 #include "gbx/Foundation/BinaryReader.hpp"

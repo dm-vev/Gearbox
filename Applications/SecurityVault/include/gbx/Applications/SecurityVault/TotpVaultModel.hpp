@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   TotpVaultModel.hpp
+ *
+ * Layer 4 Security Vault model combining RFC 6238 TOTP (HMAC-SHA-256),
+ * RFC 4648 Base32 decoding, AES-256-GCM encrypted credential slots, decoy
+ * unlock mode, inactivity auto-lock, and volatile memory scrubbing.
+ */
+
 #pragma once
 
 #include <array>
@@ -15,14 +28,16 @@
 
 namespace gbx::apps::security_vault
 {
+/// Lifecycle state of the encrypted credential vault.
 enum class VaultState : std::uint8_t
 {
-    Uninitialized = 0U,
-    Locked = 1U,
-    Unlocked = 2U,
-    DecoyUnlocked = 3U,
+    Uninitialized = 0U, ///< No master passphrase configured yet.
+    Locked = 1U,        ///< Key material wiped; encrypted slots retained.
+    Unlocked = 2U,      ///< Master key active; real entries accessible.
+    DecoyUnlocked = 3U, ///< Decoy passphrase accepted; real entries hidden.
 };
 
+/// Plaintext input descriptor passed to `TotpVaultModel::AddEntry()`.
 struct CredentialInput
 {
     std::string_view label{};
@@ -33,6 +48,7 @@ struct CredentialInput
     std::uint8_t totpDigits{6U};
 };
 
+/// Decrypted credential record; destructor scrubs all fields via `secure_zero_memory`.
 struct CredentialRecord
 {
     static constexpr std::size_t kMaxLabelBytes = 24U;
@@ -51,6 +67,7 @@ struct CredentialRecord
     void Clear() noexcept { api::security::secure_zero_memory(this, sizeof(*this)); }
 };
 
+/// Fixed-size AES-256-GCM ciphertext slot stored in the vault checkpoint.
 struct EncryptedVaultSlot
 {
     static constexpr std::size_t kNonceBytes = api::security::Aes256Cipher::kNonceBytes;
@@ -64,8 +81,7 @@ struct EncryptedVaultSlot
     bool hasTotp{false};
 };
 
-// Layer 4 Security Vault model combining RFC 6238 TOTP (HMAC-SHA-256), RFC 4648 Base32 decoding,
-// AES-256-GCM encrypted credential storage, decoy unlock, auto-lock, and volatile scrub.
+/// Encrypted credential vault with TOTP generation, decoy unlock, and auto-lock.
 class TotpVaultModel
 {
 public:

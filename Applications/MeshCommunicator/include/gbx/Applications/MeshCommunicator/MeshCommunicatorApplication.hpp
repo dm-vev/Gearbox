@@ -1,3 +1,13 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   MeshCommunicatorApplication.hpp
+ *
+ * Dual-stack MeshCore/Meshtastic LoRa communicator (`gbx.mesh`).
+ */
 #pragma once
 
 #include <array>
@@ -90,8 +100,7 @@ struct MeshThreadSummary {
   api::system::UtcTimestamp last_activity_utc{};
 };
 
-// Compact `< 160 B` traceroute header summary avoiding embedding the 11.4 KB `TracerouteReport`
-// array directly inside `MeshCommunicatorApplication` or on the 16 KB thread stack.
+/// Compact `< 160 B` traceroute summary avoiding embedding the 11.4 KB `TracerouteReport` inline.
 struct CompactTracerouteSummary {
   bool has_report{false};
   bool destination_reached{false};
@@ -254,8 +263,7 @@ class MeshMessageListModel final : public api::user_interface::IVirtualListModel
   std::span<const api::mesh_radio::MeshChatMessage> messages_{};
 };
 
-// Zero-duplication `NodeDirectory` inspector model indexing directly into `all_nodes_` via
-// compact `uint16_t` indices (`[MC]`/`[MT]`, role, hops, SNR, RSSI, and GPS).
+/// Zero-duplication `NodeDirectory` inspector model indexing directly into `all_nodes_`.
 class MeshNodeDirectoryListModel final : public api::user_interface::IVirtualListModel {
  public:
   constexpr MeshNodeDirectoryListModel() noexcept = default;
@@ -456,15 +464,7 @@ class TracerouteHopListModel final : public api::user_interface::IVirtualListMod
   std::size_t row_count_{0U};
 };
 
-// Starter World1 Dual-Stack MeshCore + Meshtastic LoRa Communicator `.gbx` application (`gbx.mesh`):
-//   - Unified E90 split-pane & collapsible full-width messenger across MeshCore Ed25519 peers,
-//     MeshCore `RoomServer` offline bulletins, and 8-slot Meshtastic PSK channels
-//   - `<200ms` one-chord (`Sym+P` / `P`) live SX1262 protocol hot-switcher preserving queued SD
-//     outbox frames for the inactive protocol without rebooting or dropping duty-cycle accounting
-//   - Live `EventLoop` / `EventBusClient` subscriptions for incoming `MeshChatMessage`s,
-//     `DeliveryReceipt`s, `NodeUpdateEvent`s, and `ProtocolSwitchEvent`s
-//   - Stable peer `NodeIdentity` / channel index `.chk` checkpoint persistence after reconstructing
-//     persisted peer threads during initialization
+/// Dual-stack MeshCore + Meshtastic LoRa communicator `.gbx` application (`gbx.mesh`).
 class MeshCommunicatorApplication final : public api::application::IApplicationDelegate {
  public:
   static constexpr std::string_view kAppId = "gbx.mesh";

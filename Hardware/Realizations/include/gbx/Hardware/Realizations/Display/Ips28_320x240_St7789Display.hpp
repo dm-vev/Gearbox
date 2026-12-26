@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Hardware Realizations (World0)
+ * Module: GbxHardwareRealizations
+ * File:   Ips28_320x240_St7789Display.hpp
+ *
+ * Concrete 2.8-inch IPS 320x240 TFT LCD realization driven by an ST7789
+ * controller with IPS color inversion, landscape MADCTL, and PWM backlight.
+ */
+
 #pragma once
 
 #include "gbx/Hardware/Abstract/Buses.hpp"

@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   ArcadeGameEngine.hpp
+ *
+ * Deterministic fixed-tick arcade engine supporting Snake and Breakout modes.
+ * Uses static storage only with RGB565 software rendering and sealed CRC-32
+ * checkpoint persistence.
+ */
+
 #pragma once
 
 #include <array>
@@ -11,21 +24,24 @@
 namespace gbx::apps::native_games
 {
 
+/// Selectable arcade game mode.
 enum class ArcadeMode : std::uint8_t
 {
-    Snake = 0U,
-    Breakout = 1U,
+    Snake = 0U,    ///< Classic grid-based snake game.
+    Breakout = 1U, ///< Paddle-and-brick breaker game.
 };
 
+/// Lifecycle state of an active arcade session.
 enum class PlayState : std::uint8_t
 {
-    Ready = 0U,
-    Running = 1U,
-    Paused = 2U,
-    GameOver = 3U,
-    Won = 4U,
+    Ready = 0U,    ///< Initialized and awaiting `Start()`.
+    Running = 1U,  ///< Advancing simulation ticks.
+    Paused = 2U,   ///< Frozen until resumed.
+    GameOver = 3U, ///< Player lost all lives / collided.
+    Won = 4U,      ///< All bricks cleared or board filled.
 };
 
+/// Cardinal heading for Snake movement.
 enum class Direction : std::uint8_t
 {
     Up = 0U,
@@ -34,20 +50,21 @@ enum class Direction : std::uint8_t
     Left = 3U,
 };
 
+/// Integer coordinate on the 20x15 logical playfield grid.
 struct GridPoint
 {
-    std::int16_t x{0};
-    std::int16_t y{0};
+    std::int16_t x{0}; ///< Column index (`0..kGridWidth - 1`).
+    std::int16_t y{0}; ///< Row index (`0..kGridHeight - 1`).
 
     [[nodiscard]] constexpr bool operator==(const GridPoint& other) const noexcept = default;
 };
 
-// Deterministic fixed-tick arcade engine supporting Snake and Breakout modes.
-// Uses static storage only with RGB565 rendering and CRC-32 checkpointing.
+/// Deterministic fixed-tick arcade engine supporting Snake and Breakout modes.
+/// Uses static storage only with RGB565 rendering and CRC-32 checkpointing.
 class ArcadeGameEngine
 {
 public:
-    static constexpr std::uint32_t kCheckpointMagic = 0x47414D45U;
+    static constexpr std::uint32_t kCheckpointMagic = 0x47414D45U; // "GAME"
     static constexpr std::uint32_t kCheckpointSchemaVersion = 1U;
     static constexpr std::int16_t kGridWidth = 20;
     static constexpr std::int16_t kGridHeight = 15;
@@ -63,6 +80,7 @@ public:
 
     ArcadeGameEngine() noexcept { Reset(ArcadeMode::Snake, 0x13579BDFU, false); }
 
+    /// Reinitializes the playfield for `mode` using a deterministic PRNG `seed`.
     void Reset(ArcadeMode mode, std::uint32_t seed, bool wrapWalls = false) noexcept
     {
         m_mode = mode;
@@ -93,6 +111,7 @@ public:
         m_ballVx = 1;
         m_ballVy = -1;
     }
+    /// Transitions from `Ready` or `Paused` into `Running`.
     void Start() noexcept
     {
         if (m_state == PlayState::Ready || m_state == PlayState::Paused)
@@ -100,6 +119,7 @@ public:
             m_state = PlayState::Running;
         }
     }
+    /// Toggles between `Running` and `Paused` without disturbing playfield state.
     void TogglePause() noexcept
     {
         if (m_state == PlayState::Running || m_state == PlayState::Paused)
@@ -107,6 +127,7 @@ public:
             m_state = (m_state == PlayState::Running) ? PlayState::Paused : PlayState::Running;
         }
     }
+    /// Queues a Snake heading change, ignoring immediate 180-degree reversals.
     void SetDirection(Direction direction) noexcept
     {
         const auto d = static_cast<std::uint8_t>(direction);
@@ -116,6 +137,7 @@ public:
             m_pendingDirection = direction;
         }
     }
+    /// Shifts the Breakout paddle horizontally, clamped to grid bounds.
     void MovePaddle(std::int16_t delta) noexcept
     {
         const std::int32_t nx = static_cast<std::int32_t>(m_paddleX) + delta;
@@ -126,7 +148,9 @@ public:
     {
         m_tickIntervalMs = (intervalMs == 0U) ? 1U : intervalMs;
     }
+    /// Executes exactly one deterministic simulation step.
     void StepTick() noexcept;
+    /// Accumulates elapsed milliseconds and runs all due fixed-step ticks.
     [[nodiscard]] std::uint32_t AdvanceMs(std::uint32_t deltaMs) noexcept
     {
         if (m_state != PlayState::Running)
@@ -144,10 +168,13 @@ public:
         return count;
     }
 
+    /// Renders the current playfield into a caller-supplied RGB565 framebuffer.
     [[nodiscard]] foundation::Status DrawToBuffer(std::span<std::uint16_t> rgb565Buffer,
                                                   std::uint16_t w, std::uint16_t h) const noexcept;
+    /// Serializes full game state into a sealed `CheckpointEnvelope`.
     [[nodiscard]] foundation::Expected<std::size_t>
     SaveCheckpoint(std::span<std::uint8_t> destination) const noexcept;
+    /// Validates and restores full game state from a sealed `CheckpointEnvelope`.
     [[nodiscard]] foundation::Status
     RestoreCheckpoint(std::span<const std::uint8_t> envelope) noexcept;
 

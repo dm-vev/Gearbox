@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   MeshChatController.hpp
+ *
+ * Dual-stack MeshCore / Meshtastic chat controller managing protocol hot-switch
+ * state, parked inactive-protocol drafts, unread counters, node filtering,
+ * traceroute summaries, wire framing caps, and sealed checkpoint persistence.
+ */
+
 #pragma once
 
 #include <array>
@@ -19,6 +32,7 @@
 namespace gbx::apps::mesh_communicator
 {
 
+/// Node roster protocol filter selection.
 enum class NodeFilterMode : std::uint8_t
 {
     All = 0U,
@@ -26,6 +40,7 @@ enum class NodeFilterMode : std::uint8_t
     Meshtastic = 2U,
 };
 
+/// Bounded per-peer conversation state preserved across protocol hot-switches.
 struct MeshThreadRecord
 {
     static constexpr std::size_t kMaxTitleBytes = 32U;
@@ -38,10 +53,11 @@ struct MeshThreadRecord
     foundation::StaticString<kMaxPreviewBytes> lastPreview{};
     foundation::StaticString<kMaxDraftBytes> draftUtf8{};
     std::uint16_t unreadCount{0U};
-    bool parked{false};
+    bool parked{false}; ///< True while `protocol` is not the active radio stack.
     std::uint64_t lastActivityMs{0ULL};
 };
 
+/// Compact summary of the most recent traceroute response.
 struct TracerouteSummary
 {
     bool hasReport{false};
@@ -54,6 +70,7 @@ struct TracerouteSummary
     std::uint8_t returnHops{0U};
 };
 
+/// Metadata returned when a draft or message is encoded to radio wire bytes.
 struct WireComposeResult
 {
     std::uint32_t packetId{0U};
@@ -61,14 +78,12 @@ struct WireComposeResult
     api::mesh_radio::MeshProtocolKind protocol{api::mesh_radio::MeshProtocolKind::MeshCore};
 };
 
-// Dual-stack MeshCore / Meshtastic chat controller managing protocol hot-switch state,
-// parked inactive-protocol drafts, unread counts, node filters, traceroute summary,
-// wire framing caps (184B MeshCore / 232B Meshtastic), plus CheckpointEnvelope persistence.
+/// Dual-stack MeshCore / Meshtastic chat controller and checkpoint manager.
 class MeshChatController
 {
 public:
     static constexpr std::size_t kMaxThreads = 16U;
-    static constexpr std::uint32_t kCheckpointMagic = 0x434D4247U;
+    static constexpr std::uint32_t kCheckpointMagic = 0x434D4247U; // "CMBG"
     static constexpr std::uint32_t kCheckpointSchemaVersion = 1U;
     static constexpr std::size_t kMeshCoreFrameCapBytes =
         api::mesh_radio::MeshCoreFrame::kMaxPayloadBytes;
@@ -84,12 +99,14 @@ public:
     {
     }
 
+    /// Returns the wire frame payload byte cap for `p`.
     [[nodiscard]] static constexpr std::size_t
     MaxFramePayloadBytes(api::mesh_radio::MeshProtocolKind p) noexcept
     {
         return (p == api::mesh_radio::MeshProtocolKind::MeshCore) ? kMeshCoreFrameCapBytes
                                                                   : kMeshtasticFrameCapBytes;
     }
+    /// Returns the maximum UTF-8 text length accepted for `p`.
     [[nodiscard]] static constexpr std::size_t
     MaxTextBytes(api::mesh_radio::MeshProtocolKind p) noexcept
     {

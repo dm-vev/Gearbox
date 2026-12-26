@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   ShellCommandRunner.cpp
+ *
+ * Implementation of quoted command tokenization, built-in diagnostic/VFS
+ * dispatch, lexical path resolution, and history ring management.
+ */
+
 #include "gbx/Applications/Shell/ShellCommandRunner.hpp"
 
 #include "gbx/Foundation/AsciiText.hpp"
@@ -281,6 +293,7 @@ Expected<std::size_t> ShellCommandRunner::HandleSystemCmd(std::string_view cmd,
 
 void ShellCommandRunner::PushHistory(std::string_view line) noexcept
 {
+    // Suppress consecutive duplicate entries to preserve limited ring history slots.
     if (m_historyCount == 0U || HistoryAt(m_historyCount - 1U) != line)
     {
         if (m_historyCount < kMaxHistory)

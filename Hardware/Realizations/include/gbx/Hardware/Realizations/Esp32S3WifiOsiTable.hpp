@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Hardware Realizations (World0)
+ * Module: GbxHardwareRealizations
+ * File:   Esp32S3WifiOsiTable.hpp
+ *
+ * Static C-compatible trampoline table bridging Espressif radio-blob
+ * `wifi_osi_funcs_t` callbacks to a bound `Esp32S3WifiOsiAdapter` instance.
+ *
+ * Invariants:
+ *   - Zero heap allocation; all backing pools live in `Esp32S3WifiOsiAdapter`.
+ *   - Status callbacks return 1 on success and 0 on failure or unbound state.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -8,10 +24,12 @@
 namespace gbx::hardware::realizations
 {
 
+/// @brief C-compatible timer callback invoked by the Wi-Fi OSI trampoline layer.
 using WifiOsiTimerCb = void (*)(void* context) noexcept;
 
-// C-compatible function-pointer table mirroring Espressif wifi_osi_funcs_t primitives.
-// Status-returning callbacks follow the Espressif convention: 1 = ok, 0 = failure/unbound.
+/// @brief C-compatible function-pointer table mirroring Espressif `wifi_osi_funcs_t`.
+///
+/// Status-returning callbacks follow the Espressif convention: `1` = ok, `0` = failure/unbound.
 struct GbxWifiOsiFuncsTable
 {
     void* (*malloc)(std::size_t sizeBytes) noexcept;
@@ -34,10 +52,10 @@ struct GbxWifiOsiFuncsTable
     std::uint64_t (*getTimeUs)() noexcept;
 };
 
-// Binds (or clears when nullptr) the adapter instance backing GetWifiOsiFuncsTable().
+/// @brief Binds (or clears when `nullptr`) the adapter backing `GetWifiOsiFuncsTable()`.
 void BindWifiOsiAdapter(Esp32S3WifiOsiAdapter* adapter) noexcept;
 
-// Returns the static C-compatible Wi-Fi OSI trampoline table.
+/// @brief Returns the static C-compatible Wi-Fi OSI trampoline table.
 [[nodiscard]] const GbxWifiOsiFuncsTable* GetWifiOsiFuncsTable() noexcept;
 
 } // namespace gbx::hardware::realizations

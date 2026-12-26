@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Hardware Realizations (World0)
+ * Module: GbxHardwareRealizations
+ * File:   Esp32S3CryptoAccel.hpp
+ *
+ * ESP32-S3 hardware cryptographic accelerator backend (TRNG, SHA-256, AES-256)
+ * with a deterministic host software fallback implementing identical FIPS-180-4
+ * and FIPS-197 semantics. Zero dynamic allocation; caller-serialized access.
+ */
+
 #pragma once
 
 #include <array>

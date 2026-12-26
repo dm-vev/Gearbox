@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   GameBoyVm.cpp
+ *
+ * Implements LR35902 ALU/CB/branch execution, DMG RGB565 scaling, and
+ * CRC-sealed checkpoint serialization with strict size validation.
+ */
+
 #include "gbx/Applications/Emulators/GameBoyVm.hpp"
 
 #include "gbx/Foundation/BinaryReader.hpp"
@@ -310,6 +322,7 @@ Status GameBoyVm::RestoreCheckpoint(std::span<const u8> envelope) noexcept
         return StatusCode::CheckpointCorrupt;
     }
     m_romSize = h.romSize, m_steps = h.steps, m_sp = h.sp, m_pc = h.pc, m_r = h.r;
+    // Mask lower nibble of F because DMG hardware hardwires bits 0-3 of flags to zero.
     m_r[6U] &= 0xF0U, m_romBank = h.bank, m_joypad = h.joy;
     m_ime = (h.flags & 1U) != 0U, m_halted = (h.flags & 2U) != 0U,
     m_romLoaded = (h.flags & 4U) != 0U;

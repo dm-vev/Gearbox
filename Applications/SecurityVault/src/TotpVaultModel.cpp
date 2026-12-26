@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   TotpVaultModel.cpp
+ *
+ * RFC 4648 Base32 decoding, RFC 6238 HMAC-SHA-256 TOTP generation, decoy
+ * unlock handling, and AES-256-GCM encrypted slot access for `TotpVaultModel`.
+ */
+
 #include "gbx/Applications/SecurityVault/TotpVaultModel.hpp"
 
 #include <cstring>
@@ -127,6 +139,7 @@ Expected<std::size_t> TotpVaultModel::DecodeBase32(std::string_view encoded,
             outBytes[written++] = static_cast<std::uint8_t>((acc >> bits) & 0xFFU);
         }
     }
+    // Reject non-zero trailing pad bits per RFC 4648 canonical Base32 decoding rules.
     return (bits < 5U && (acc & ((1U << bits) - 1U)) == 0U)
                ? Expected<std::size_t>{written}
                : Expected<std::size_t>{unexpected(Status{StatusCode::MalformedPayload})};
@@ -214,6 +227,8 @@ Status TotpVaultModel::Unlock(std::span<const std::uint8_t> passphrase,
         return (m_state == VaultState::Uninitialized) ? StatusCode::InvalidState
                                                       : StatusCode::InvalidArgument;
     }
+    // Always drop the active key before re-authenticating so failed attempts leave the vault
+    // locked.
     Lock();
     std::array<std::uint8_t, kKeyBytes> key{};
     ScopedMemoryZeroizer guard{std::span<std::uint8_t>{key}};

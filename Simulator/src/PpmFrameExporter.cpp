@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Simulator — Host Linux Harness
+ * Module: GbxHostSystemRuntime
+ * File:   PpmFrameExporter.cpp
+ *
+ * RGB565-to-RGB888 bit-replicated expansion, binary P6 PPM writer, and
+ * CRC-32 golden frame checksum computation for headless UI verification.
+ */
+
 #include "gbx/Simulator/PpmFrameExporter.hpp"
 
 #include <array>

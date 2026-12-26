@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   TelegramCommunicatorApplication.hpp
+ *
+ * Keyboard-driven Telegram communicator (`gbx.telegram`) with SplitPane/stack
+ * views, folder tabs, offline outbox, Cyrillic/Latin search, and media preview.
+ */
 #pragma once
 
 #include <array>
@@ -447,10 +458,7 @@ class TelegramSearchHitListModel final : public api::user_interface::IVirtualLis
   std::span<const TelegramSearchHit> hits_{};
 };
 
-// Zero-heap 320x240 RGB565 & 4-bit dithered Telegram photo/document preview widget.
-// Stores the 115.2 KB (`320 x 180 x 2`) decoded pixel backing strictly outside the root object in
-// a PSRAM-backed `api::graphics::SharedPixelBuffer` (`system::SharedMemory`) or caller-supplied
-// external `PixelBuffer` / raw byte arena view so `sizeof(TelegramImagePreviewWidget)` stays ~1 KB.
+/// Zero-heap 320x240 RGB565/4-bit Telegram media preview backed by external/PSRAM PixelBuffer.
 class TelegramImagePreviewWidget final : public api::user_interface::Widget {
  public:
   static constexpr api::graphics::Size kDefaultPsramExtent{320U, 180U};
@@ -858,16 +866,7 @@ class TelegramImagePreviewWidget final : public api::user_interface::Widget {
   std::span<std::uint8_t> external_raw_arena_{};
 };
 
-// Starter World1 Keyboard-Driven Telegram Communicator `.gbx` application (`gbx.telegram`):
-//   - Nokia E90 SplitPane (`112px` dialog roster + `207px` chat transcript & composer) toggleable
-//     with one chord (`Sym+V`) into `CompactSingleColumn` full-width list drill-down (`ScreenStack`)
-//   - Folder `TabStrip` (`Alt+1..5`) synchronized with `TelegramClient::list_folders`
-//   - Offline microSD outbox (`TelegramClient::queue_send_text` + `OfflineOutboxQueue` `.obx`/`.dat`
-//     persistence, `↑N` status bar indicator, per-dialog draft retention, manual `Sym+R` Wi-Fi burst)
-//   - Local Cyrillic + Latin UTF-8 search via `LocaleCatalog` (`Ё`/`ё` + NFC) (`Sym+F`)
-//   - PSRAM-backed 320x240 RGB565 / 4-bit dithered media preview (`SharedPixelBuffer`) + `/sd/downloads`
-//   - Live `EventLoop` readiness watch over `TelegramClient::subscribe_updates`
-//   - Compact `sizeof(TelegramCommunicatorApplication) <= 32768` bytes (`static_assert` enforced)
+/// Keyboard-driven Telegram Communicator `.gbx` application (`gbx.telegram`, <= 32 KB object).
 class TelegramCommunicatorApplication final : public api::application::IApplicationDelegate {
  public:
   static constexpr std::string_view kAppId = "gbx.telegram";

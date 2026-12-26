@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   Vt100TerminalCore.cpp
+ *
+ * SSH target parser, UTF-8/VT100 CSI stream state machine, line re-encoder,
+ * and sparse CRC-32 checkpoint save/restore for `Vt100TerminalCore`.
+ */
+
 #include "gbx/Applications/Terminal/Vt100TerminalCore.hpp"
 
 #include "gbx/Foundation/AsciiText.hpp"
@@ -156,6 +168,7 @@ void Vt100TerminalCore::WriteUtf8(std::string_view text) noexcept
                 TerminalCell{dec.codepoint, m_currentColor, m_currentBold};
         }
     }
+    // Snap scrollback viewport to the newest output whenever new bytes arrive.
     m_scrollOffset = 0U;
 }
 
@@ -243,6 +256,7 @@ Vt100TerminalCore::SaveCheckpoint(std::span<std::uint8_t> destination) const noe
     for (std::size_t i = 0U; ok && i < rows; ++i)
     {
         const auto& row = m_ring[(m_headRow + kRows - (rows - 1U - i)) % kRows];
+        // Strip trailing blank cells per row to keep checkpoint payloads compact.
         std::size_t used = kColumns;
         while (used > 0U && row[used - 1U].packed == static_cast<std::uint32_t>(U' '))
         {

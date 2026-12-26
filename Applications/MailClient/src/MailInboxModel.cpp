@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   MailInboxModel.cpp
+ *
+ * Implements MailInboxModel message storage, flag/folder mutations, substring
+ * search, draft validation, and offline outbox queueing with UTF-8 safe
+ * snippet truncation.
+ */
+
 #include "gbx/Applications/MailClient/MailInboxModel.hpp"
 
 #include "gbx/Foundation/AsciiText.hpp"
@@ -36,6 +49,7 @@ Status MailInboxModel::AddMessage(const MailMessage& message) noexcept
     }
     MailMessage copy = message;
     copy.id = id;
+    // Mask out any reserved flag bits so stored messages only carry defined MailFlag values.
     copy.flags = static_cast<std::uint8_t>(copy.flags & kValidFlags);
     m_messages[m_messageCount++] = copy;
     m_nextMessageId = (id >= m_nextMessageId) ? (id + 1U) : m_nextMessageId;
@@ -195,6 +209,7 @@ Status MailInboxModel::MarkQueuedSent(std::uint32_t queueId, std::uint64_t sentT
                      {},
                      {}};
     const auto& q = m_outbox[idx];
+    // Truncate on a UTF-8 codepoint boundary so the Sent folder snippet stays valid UTF-8.
     const std::size_t snipLen = gbx::foundation::utf8::safe_prefix_length(q.body.view(), 127U);
     const bool ok = sent.sender.assign("me@local") && sent.recipient.assign(q.recipient.view()) &&
                     sent.subject.assign(q.subject.view()) &&

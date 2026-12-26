@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   Chip8Vm.cpp
+ *
+ * Implements CHIP-8 opcode decoding, ALU/BCD ops, XOR sprite drawing with
+ * VF collision detection, and CRC-sealed checkpoint save/restore.
+ */
+
 #include "gbx/Applications/Emulators/Chip8Vm.hpp"
 
 #include "gbx/Foundation/BinaryReader.hpp"
@@ -162,6 +174,7 @@ foundation::Status Chip8Vm::ExecuteDraw(std::uint8_t x, std::uint8_t y, std::uin
                 static_cast<std::size_t>((sy + row) % kDisplayHeight) * kDisplayWidth +
                 ((sx + bit) % kDisplayWidth);
             const auto mask = static_cast<std::uint8_t>(0x80U >> (b % 8U));
+            // XOR sprite pixels and latch VF=1 if any previously lit pixel is erased.
             hit = hit || ((m_display[b / 8U] & mask) != 0U);
             m_display[b / 8U] ^= mask;
         }
@@ -272,6 +285,7 @@ foundation::Status Chip8Vm::RestoreCheckpoint(std::span<const std::uint8_t> enve
     {
         return foundation::StatusCode::CheckpointCorrupt;
     }
+    // Reject checkpoints containing out-of-range return addresses before copying RAM.
     for (const std::uint16_t addr : stk)
     {
         if (addr >= kMemoryBytes)

@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   FileBrowserModel.cpp
+ *
+ * Implements FileBrowserModel directory navigation, sorting, clipboard
+ * copy/move subtree operations, and read-only mount enforcement.
+ */
+
 #include "gbx/Applications/FileManager/FileBrowserModel.hpp"
 
 #include <algorithm>
@@ -201,6 +213,7 @@ Status FileBrowserModel::PasteIntoCurrent() noexcept
     {
         return st;
     }
+    // Prevent pasting a directory into itself or one of its own descendants.
     const bool selfTarget = IsSameOrChild(src, target.view());
     if (selfTarget || FindEntryIndex(target.view()) >= 0)
     {
@@ -305,6 +318,7 @@ Status FileBrowserModel::CopySubtree(std::string_view sourcePath,
             continue;
         }
         StaticString<kMaxPathBytes> target{};
+        // Roll back all newly appended entries if any descendant path overflows kMaxPathBytes.
         if (!target.assign(targetPath) || !target.append(ep.substr(sourcePath.size())))
         {
             m_entryCount = snap;

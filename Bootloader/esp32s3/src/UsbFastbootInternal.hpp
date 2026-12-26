@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0)
+ * Module: GbxBootloader
+ * File:   UsbFastbootInternal.hpp
+ *
+ * Shared internal state, descriptors, ring-buffer helpers, and DWC2 FIFO
+ * transfer prototypes for the USB-OTG Fastboot device split across
+ * UsbFastbootDevice.cpp, UsbFastbootDescriptors.cpp, and UsbFastbootTransfers.cpp.
+ */
+
 #pragma once
 
 #include "gbx/Bootloader/BootTypes.hpp"

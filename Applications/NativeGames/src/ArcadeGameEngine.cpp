@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   ArcadeGameEngine.cpp
+ *
+ * Fixed-tick Snake/Breakout simulation steps, RGB565 software renderer, and
+ * atomic checkpoint save/restore for `ArcadeGameEngine`.
+ */
+
 #include "gbx/Applications/NativeGames/ArcadeGameEngine.hpp"
 
 #include "gbx/Foundation/BinaryReader.hpp"
@@ -277,6 +289,7 @@ ArcadeGameEngine::RestoreCheckpoint(std::span<const std::uint8_t> envelope) noex
     {
         return foundation::StatusCode::CheckpointCorrupt;
     }
+    // Validate and decode into a staging instance before overwriting live game state.
     ArcadeGameEngine t{};
     t.m_snakeLength = len.value();
     const std::span<std::uint8_t> sBytes{reinterpret_cast<std::uint8_t*>(t.m_snakeBody.data()),

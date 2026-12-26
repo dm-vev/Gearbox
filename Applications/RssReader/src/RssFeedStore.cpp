@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   RssFeedStore.cpp
+ *
+ * Zero-heap HTML tag/entity stripping, feed subscription management, ring-buffer
+ * article insertion, unread tracking, and article filtering for `RssFeedStore`.
+ */
+
 #include "gbx/Applications/RssReader/RssFeedStore.hpp"
 
 #include <utility>
@@ -105,6 +117,8 @@ std::size_t RssFeedStore::StripHtmlSnippet(std::string_view html,
     }
     const std::size_t maxChars = outBuffer.size() - 1U;
     std::size_t outLen = 0U;
+    // Defer emitting a separator space until another visible glyph follows, avoiding trailing
+    // spaces.
     bool pendingSpace = false;
     for (std::size_t i = 0U; i < html.size() && outLen < maxChars;)
     {
@@ -221,6 +235,7 @@ Expected<std::uint32_t> RssFeedStore::PushArticle(std::uint32_t feedId, std::str
     {
         return unexpected(Status{StatusCode::InternalError});
     }
+    // Evict the oldest article by advancing `m_articleHead` once the ring is saturated.
     const bool wasFull = (m_articleCount == kMaxArticles);
     m_articles[(m_articleHead + m_articleCount) % kMaxArticles] = art;
     if (wasFull)

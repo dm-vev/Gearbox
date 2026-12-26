@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0)
+ * Module: GbxBootloader
+ * File:   RegistersPeripherals.hpp
+ *
+ * Verified bare-metal peripheral register maps for SPI2/GDMA, I2C0, eFuse,
+ * USB-Serial/JTAG, USB-Wrap, USB-OTG DWC2, EXTMEM, and fixed boot pin mappings.
+ * Pure constexpr definitions with zero FreeRTOS / ESP-IDF runtime dependencies.
+ */
+
 #pragma once
 
 #include "gbx/Bootloader/BootTypes.hpp"
@@ -6,7 +19,7 @@
 namespace gbx::bootloader::esp32s3::regs
 {
 
-// --- SPI2 (GP-SPI2 / FSPI) ---
+// SPI2 (GP-SPI2 / FSPI)
 inline constexpr u32 kSpi2CmdReg = kSpi2Base + 0x00;
 inline constexpr u32 kSpi2CtrlReg = kSpi2Base + 0x08;
 inline constexpr u32 kSpi2ClockReg = kSpi2Base + 0x0C;

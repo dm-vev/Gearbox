@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0)
+ * Module: GbxBootloader
+ * File:   Stage2Main.cpp
+ *
+ * Primary ESP32-S3 Stage-2 bootloader entry point: brings up 240 MHz PLL,
+ * arms the boot watchdog, evaluates OTA/trackball/reset boot policy, writes
+ * RTC boot hints, and chainloads the selected kernel or recovery partition.
+ */
+
 #include <new>
 
 #include "gbx/Bootloader/BootDecisionEngine.hpp"

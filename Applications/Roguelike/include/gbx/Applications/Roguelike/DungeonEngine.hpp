@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   DungeonEngine.hpp
+ *
+ * Deterministic turn-based ASCII dungeon crawler with symmetric visibility,
+ * procedural room/corridor carving, enemy turns, leveling, bounded log, and
+ * sealed CRC-32 checkpoint persistence.
+ */
+
 #pragma once
 
 #include <array>
@@ -13,18 +26,21 @@
 namespace gbx::apps::roguelike
 {
 
+/// Terrain cell type stored in the floor tile grid.
 enum class TileKind : std::uint8_t
 {
     Wall = 0U,
     Floor = 1U,
     StairsDown = 2U,
 };
+/// Pickup item classification on a floor tile.
 enum class ItemKind : std::uint8_t
 {
     None = 0U,
     Gold = 1U,
     Potion = 2U,
 };
+/// Player action submitted to `DungeonEngine::StepTurn()`.
 enum class MoveAction : std::uint8_t
 {
     Wait = 0U,
@@ -34,6 +50,7 @@ enum class MoveAction : std::uint8_t
     East = 4U,
 };
 
+/// Axis-aligned rectangular room carved on the map grid.
 struct RoomRect
 {
     std::uint8_t x{0U};
@@ -41,6 +58,7 @@ struct RoomRect
     std::uint8_t width{0U};
     std::uint8_t height{0U};
 };
+/// Runtime state for a single dungeon enemy instance.
 struct EnemyState
 {
     std::uint8_t x{0U};
@@ -50,6 +68,7 @@ struct EnemyState
     std::uint8_t xpReward{5U};
     std::uint8_t alive{0U};
 };
+/// Floor loot pickup placed in carved rooms.
 struct LootItem
 {
     std::uint8_t x{0U};
@@ -57,6 +76,7 @@ struct LootItem
     ItemKind kind{ItemKind::None};
     std::uint8_t value{0U};
 };
+/// Fixed-layout POD core snapshot serialized verbatim into checkpoints.
 struct DungeonCoreState
 {
     std::uint32_t rngState{1U};
@@ -82,12 +102,12 @@ struct DungeonCoreState
 };
 static_assert(sizeof(DungeonCoreState) == 40U);
 
-// Deterministic turn-based ASCII dungeon crawler with symmetric visibility,
-// room carving, enemy turns, progression, compact log, and CRC-32 checkpointing.
+/// Deterministic turn-based ASCII dungeon crawler with symmetric visibility,
+/// room carving, enemy turns, progression, compact log, and CRC-32 checkpointing.
 class DungeonEngine
 {
 public:
-    static constexpr std::uint32_t kCheckpointMagic = 0x524F4755U;
+    static constexpr std::uint32_t kCheckpointMagic = 0x524F4755U; // "ROGU"
     static constexpr std::uint32_t kCheckpointSchemaVersion = 1U;
     static constexpr std::uint8_t kMapWidth = 32U;
     static constexpr std::uint8_t kMapHeight = 20U;

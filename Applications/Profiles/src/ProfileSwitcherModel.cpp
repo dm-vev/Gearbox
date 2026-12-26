@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   ProfileSwitcherModel.cpp
+ *
+ * Implementation of the communication/power profile state machine, timed Silent
+ * override transitions, policy bitmask projection, and checkpoint codec.
+ */
+
 #include "gbx/Applications/Profiles/ProfileSwitcherModel.hpp"
 
 #include <array>
@@ -91,10 +103,12 @@ Status ProfileSwitcherModel::ActivateTimedSilent(std::uint64_t nowMs,
     {
         return Status{StatusCode::InvalidArgument};
     }
+    // Reject durations that would wrap uint64_t expiry timestamps.
     if (durationMs > (std::numeric_limits<std::uint64_t>::max() - nowMs))
     {
         return Status{StatusCode::OutOfRange};
     }
+    // Re-entering timed Silent extends the deadline without overwriting the original fallback.
     if (!m_timedOverrideActive)
     {
         m_fallbackProfile = m_activeProfile;
@@ -240,6 +254,7 @@ Status ProfileSwitcherModel::RestoreCheckpoint(std::span<const std::uint8_t> env
     {
         return Status{StatusCode::MalformedPayload};
     }
+    // Timed override is only valid when Silent is active with a non-zero deadline.
     const bool timedActive = (timedRaw.value() == 1U);
     if (timedActive && (expiresRaw.value() == 0U ||
                         activeRaw.value() != static_cast<std::uint8_t>(ProfileId::Silent)))

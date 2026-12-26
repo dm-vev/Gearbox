@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   MapTileViewer.cpp
+ *
+ * Integer Q24 Web Mercator projection, slippy-tile viewport math, pin/waypoint
+ * management, and atomic CRC-32 checkpoint codec for `MapTileViewer`.
+ */
+
 #include "gbx/Applications/OfflineMaps/MapTileViewer.hpp"
 
 #include "gbx/Foundation/BinaryReader.hpp"
@@ -147,6 +159,7 @@ void MapTileViewer::PanPixels(std::int32_t deltaX, std::int32_t deltaY) noexcept
     const std::int64_t w = WorldPixelsAtZoom(m_zoom);
     const std::int64_t cx =
         ((static_cast<std::int64_t>(m_centerLonE7) + kMaxLonE7) * w) / kLonSpanE7;
+    // Wrap longitude across the antimeridian while clamping vertical Mercator projection.
     const std::int64_t nx = ((cx + deltaX) % w + w) % w;
     const std::int64_t dm = (static_cast<std::int64_t>(deltaY) * 2LL * kQ24Scale) / w;
     m_centerLonE7 = WrapLongitudeE7(static_cast<std::int32_t>((nx * kLonSpanE7) / w - kMaxLonE7));
@@ -299,6 +312,7 @@ Status MapTileViewer::RestoreCheckpoint(std::span<const std::uint8_t> env) noexc
     {
         return Status{StatusCode::CheckpointCorrupt};
     }
+    // Commit decoded state only after verifying the entire payload is consumed cleanly.
     *this = cand;
     return Status::ok();
 }

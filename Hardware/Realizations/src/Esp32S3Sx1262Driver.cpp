@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Hardware Realizations (World0)
+ * Module: GbxHardwareRealizations
+ * File:   Esp32S3Sx1262Driver.cpp
+ *
+ * SX1262 SPI command serialization, BUSY-pin handshake, and transceiver FSM
+ * transitions over `ISx1262Bus`. Fixed stack buffers; zero dynamic allocation.
+ */
+
 #include "gbx/Hardware/Realizations/Esp32S3Sx1262Driver.hpp"
 
 #include <array>

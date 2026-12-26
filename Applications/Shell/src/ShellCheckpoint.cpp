@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   ShellCheckpoint.cpp
+ *
+ * Sealed checkpoint serialization and atomic validation/restore for
+ * `ShellCommandRunner` state (cwd, labels, uptime, and history ring).
+ */
+
 #include "gbx/Applications/Shell/ShellCommandRunner.hpp"
 
 #include <array>
@@ -73,6 +85,7 @@ Status ShellCommandRunner::RestoreCheckpoint(std::span<const std::uint8_t> env) 
     {
         return Status{StatusCode::MalformedPayload};
     }
+    // Stage decoded history locally so trailing/corrupt bytes never overwrite live state.
     std::array<StaticString<kMaxCommandBytes>, kMaxHistory> nextHist{};
     for (std::uint16_t i = 0U; i < cnt.value(); ++i)
     {

@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0)
+ * Module: GbxBootloader
+ * File:   FreestandingRuntime.cpp
+ *
+ * Minimal IRAM-resident freestanding C runtime primitives (memcpy, memmove,
+ * memset, memcmp, strlen) so flash-cache-suspended routines never call into
+ * XIP flash or libstdc++. Byte-wise volatile loops prevent recursive libcalls.
+ */
+
 #include <cstddef>
 #include <cstdint>
 

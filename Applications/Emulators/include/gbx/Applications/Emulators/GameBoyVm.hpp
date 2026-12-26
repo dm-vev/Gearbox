@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   GameBoyVm.hpp
+ *
+ * Declares the deterministic LR35902 CPU, 64 KB banked memory bus, 160x144
+ * tile renderer scaled to 320x240 RGB565, and CRC-32 checkpoint interface.
+ */
+
 #pragma once
 
 #include <array>
@@ -11,6 +23,7 @@
 namespace gbx::apps::emulators
 {
 
+/// Joypad button bit positions matching the Game Boy matrix.
 enum class GameBoyButton : std::uint8_t
 {
     Right = 0U,
@@ -23,8 +36,8 @@ enum class GameBoyButton : std::uint8_t
     Start = 7U,
 };
 
-// Minimal deterministic LR35902 CPU, 64 KB banked bus, and 160x144 4-shade LCD renderer.
-// Scales rendered frames to 320x240 RGB565 and supports CRC-32 checkpoint save/restore.
+/// Minimal deterministic LR35902 CPU, 64 KB banked bus, and 160x144 4-shade LCD renderer.
+/// Scales rendered frames to 320x240 RGB565 and supports CRC-32 checkpoint save/restore.
 class GameBoyVm
 {
 public:
@@ -94,7 +107,9 @@ public:
     }
 
     void SetJoypadState(std::uint8_t buttonMask) noexcept { m_joypad = buttonMask; }
+    /// Executes one LR35902 instruction at PC.
     [[nodiscard]] foundation::Status StepInstruction() noexcept;
+    /// Executes @p count instructions sequentially, stopping on first error.
     [[nodiscard]] foundation::Status RunSteps(std::uint32_t count) noexcept
     {
         for (std::uint32_t i = 0U; i < count; ++i)
@@ -106,10 +121,13 @@ public:
         }
         return foundation::Status::ok();
     }
+    /// Scales the 160x144 DMG background layer to a 320x240 RGB565 framebuffer.
     [[nodiscard]] foundation::Status
     RenderRgb565(std::span<std::uint16_t> outFramebuffer) const noexcept;
+    /// Serializes CPU registers, memory banks, and loaded ROM into a CRC-sealed envelope.
     [[nodiscard]] foundation::Expected<std::size_t>
     SaveCheckpoint(std::span<std::uint8_t> dst) const noexcept;
+    /// Validates and restores VM state from a CRC-sealed checkpoint envelope.
     [[nodiscard]] foundation::Status
     RestoreCheckpoint(std::span<const std::uint8_t> envelope) noexcept;
 

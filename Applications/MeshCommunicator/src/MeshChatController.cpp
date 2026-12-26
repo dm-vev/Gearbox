@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   MeshChatController.cpp — Dual-stack MeshCore/Meshtastic threads & checkpoints.
+ */
 #include "gbx/Applications/MeshCommunicator/MeshChatController.hpp"
 
 #include <bit>
@@ -17,7 +25,6 @@ namespace mr = api::mesh_radio;
 
 namespace
 {
-
 static_assert(std::endian::native == std::endian::little);
 
 template <std::size_t Cap> void CopyUtf8(fnd::StaticString<Cap>& dst, std::string_view src) noexcept
@@ -86,7 +93,6 @@ struct WireThread
     std::array<char, MeshThreadRecord::kMaxPreviewBytes> preview{};
     std::array<char, MeshThreadRecord::kMaxDraftBytes> draft{};
 };
-
 } // namespace
 
 fnd::Status MeshChatController::UpsertThread(std::uint32_t peer, mr::MeshProtocolKind proto,
@@ -340,5 +346,4 @@ fnd::Status MeshChatController::RestoreCheckpoint(std::span<const std::uint8_t> 
     RefreshParkedFlags();
     return fnd::Status::ok();
 }
-
 } // namespace gbx::apps::mesh_communicator

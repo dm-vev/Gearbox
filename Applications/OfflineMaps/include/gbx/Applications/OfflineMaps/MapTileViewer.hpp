@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   MapTileViewer.hpp
+ *
+ * Zero-heap offline slippy-tile map state with integer Mercator math, GPS fix
+ * tracking, stale-expiring LoRa mesh node pins, waypoints, and sealed
+ * CRC-32 checkpoint persistence.
+ */
+
 #pragma once
 
 #include <algorithm>
@@ -14,61 +27,66 @@
 namespace gbx::apps::offline_maps
 {
 
+/// Web Mercator slippy-map tile coordinate and intra-tile pixel offset.
 struct TileCoord
 {
-    std::uint8_t zoom{0U};
-    std::uint32_t x{0U};
-    std::uint32_t y{0U};
-    std::uint16_t pixelX{0U};
-    std::uint16_t pixelY{0U};
+    std::uint8_t zoom{0U};    ///< Zoom level (`0..kMaxZoom`).
+    std::uint32_t x{0U};      ///< Tile column index at `zoom`.
+    std::uint32_t y{0U};      ///< Tile row index at `zoom`.
+    std::uint16_t pixelX{0U}; ///< Intra-tile X offset in pixels (`0..255`).
+    std::uint16_t pixelY{0U}; ///< Intra-tile Y offset in pixels (`0..255`).
 };
 
+/// Visible tile index bounds for the 320x204 map viewport.
 struct ViewportBounds
 {
-    std::int32_t centerLatE7{0};
-    std::int32_t centerLonE7{0};
-    std::uint8_t zoom{0U};
-    std::uint32_t minTileX{0U};
-    std::uint32_t maxTileX{0U};
-    std::uint32_t minTileY{0U};
-    std::uint32_t maxTileY{0U};
+    std::int32_t centerLatE7{0}; ///< Viewport center latitude (degrees * 1e7).
+    std::int32_t centerLonE7{0}; ///< Viewport center longitude (degrees * 1e7).
+    std::uint8_t zoom{0U};       ///< Active zoom level.
+    std::uint32_t minTileX{0U};  ///< Westernmost visible tile column.
+    std::uint32_t maxTileX{0U};  ///< Easternmost visible tile column.
+    std::uint32_t minTileY{0U};  ///< Northernmost visible tile row.
+    std::uint32_t maxTileY{0U};  ///< Southernmost visible tile row.
 };
 
+/// Cached GNSS position fix displayed on the map canvas.
 struct GpsFix
 {
-    std::int32_t latE7{0};
-    std::int32_t lonE7{0};
-    std::int32_t altitudeMeters{0};
-    std::uint16_t accuracyMeters{0U};
-    std::uint64_t timestampSec{0U};
-    bool valid{false};
+    std::int32_t latE7{0};            ///< Latitude in degrees * 1e7.
+    std::int32_t lonE7{0};            ///< Longitude in degrees * 1e7.
+    std::int32_t altitudeMeters{0};   ///< Altitude above MSL in meters.
+    std::uint16_t accuracyMeters{0U}; ///< Horizontal accuracy estimate in meters.
+    std::uint64_t timestampSec{0U};   ///< Fix timestamp (epoch seconds).
+    bool valid{false};                ///< True when fix coordinates are valid.
 };
 
+/// Geotagged LoRa mesh node marker overlaid on the map.
 struct MeshNodePin
 {
-    std::uint32_t nodeId{0U};
-    foundation::StaticString<15U> label{};
-    std::int32_t latE7{0};
-    std::int32_t lonE7{0};
-    std::int16_t rssiDbm{-120};
-    std::uint64_t lastSeenSec{0U};
+    std::uint32_t nodeId{0U};              ///< Mesh node identifier.
+    foundation::StaticString<15U> label{}; ///< Short display label.
+    std::int32_t latE7{0};                 ///< Node latitude (degrees * 1e7).
+    std::int32_t lonE7{0};                 ///< Node longitude (degrees * 1e7).
+    std::int16_t rssiDbm{-120};            ///< Last observed RSSI in dBm.
+    std::uint64_t lastSeenSec{0U};         ///< Last packet timestamp (seconds).
 };
 
+/// User-saved geographic waypoint bookmark.
 struct Waypoint
 {
-    std::uint32_t id{0U};
-    foundation::StaticString<23U> name{};
-    std::int32_t latE7{0};
-    std::int32_t lonE7{0};
-    std::uint8_t zoom{12U};
+    std::uint32_t id{0U};                 ///< Monotonic non-zero waypoint ID.
+    foundation::StaticString<23U> name{}; ///< User-assigned waypoint name.
+    std::int32_t latE7{0};                ///< Waypoint latitude (degrees * 1e7).
+    std::int32_t lonE7{0};                ///< Waypoint longitude (degrees * 1e7).
+    std::uint8_t zoom{12U};               ///< Preferred zoom when centering.
 };
 
-// Zero-heap offline slippy-tile map state with integer Mercator math, GPS fix tracking,
-// stale-expiring LoRa mesh node pins, waypoints, and CRC-32 checkpoint persistence.
+/// Zero-heap offline slippy-tile map state with integer Mercator math, GPS fix tracking,
+/// stale-expiring LoRa mesh node pins, waypoints, and CRC-32 checkpoint persistence.
 class MapTileViewer
 {
 public:
-    static constexpr std::uint32_t kCheckpointMagic = 0x4D415053U;
+    static constexpr std::uint32_t kCheckpointMagic = 0x4D415053U; // "MAPS"
     static constexpr std::uint32_t kSchemaVersion = 1U;
     static constexpr std::uint8_t kMinZoom = 0U;
     static constexpr std::uint8_t kMaxZoom = 18U;
@@ -82,10 +100,12 @@ public:
 
     MapTileViewer() noexcept = default;
 
+    /// Clamps latitude to the Web Mercator domain (`+-85.0511287` degrees).
     [[nodiscard]] static std::int32_t ClampLatitudeE7(std::int32_t latE7) noexcept
     {
         return std::clamp(latE7, -kMaxLatE7, kMaxLatE7);
     }
+    /// Wraps longitude into `[-180, +180)` degrees in `1e-7` degree units.
     [[nodiscard]] static std::int32_t WrapLongitudeE7(std::int32_t lonE7) noexcept
     {
         constexpr std::int64_t kSpan = 3600000000LL;
@@ -96,6 +116,7 @@ public:
     {
         return std::clamp(z, kMinZoom, kMaxZoom);
     }
+    /// Projects fixed-point lat/lon to Web Mercator tile index and pixel offset.
     [[nodiscard]] static TileCoord LonLatToTile(std::int32_t latE7, std::int32_t lonE7,
                                                 std::uint8_t zoom) noexcept;
 
@@ -107,6 +128,7 @@ public:
     void SetZoom(std::uint8_t zoom) noexcept { m_zoom = ClampZoom(zoom); }
     [[nodiscard]] bool ZoomIn() noexcept { return m_zoom < kMaxZoom ? (++m_zoom, true) : false; }
     [[nodiscard]] bool ZoomOut() noexcept { return m_zoom > kMinZoom ? (--m_zoom, true) : false; }
+    /// Translates the map center by `(deltaX, deltaY)` screen pixels at the current zoom.
     void PanPixels(std::int32_t deltaX, std::int32_t deltaY) noexcept;
 
     [[nodiscard]] std::int32_t GetCenterLatE7() const noexcept { return m_centerLatE7; }

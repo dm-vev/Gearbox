@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0)
+ * Module: GbxBootloader
+ * File:   FlashStorage.cpp
+ *
+ * Implements IBootFlashStorage over ESP32-S3 ROM SPI1 flash routines using an
+ * IRAM-resident RAII cache-suspend guard and 256-byte aligned bounce buffer
+ * for safe XIP-concurrent erase/write operations. Zero heap allocation.
+ */
+
 #include "gbx/Bootloader/Esp32S3/FlashStorage.hpp"
 
 #include <cstring>

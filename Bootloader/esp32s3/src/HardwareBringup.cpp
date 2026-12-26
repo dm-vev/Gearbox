@@ -1,17 +1,18 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 1 — Bootloader (ESP32-S3 World0) | Module: GbxBootloader
+ * File:   HardwareBringup.cpp — Watchdogs, SYSTIMER, GPIO, dual log, reset/poweroff.
+ */
 #include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"
-
 #include "gbx/Bootloader/Esp32S3/Registers.hpp"
 #include "gbx/Bootloader/Esp32S3/RomApi.hpp"
-
 namespace gbx::bootloader::esp32s3
 {
 namespace
 {
-
 constinit HardwareBringup g_hardware{};
-
 } // namespace
-
 HardwareBringup& HardwareBringup::Instance() noexcept
 {
     return g_hardware;
@@ -86,23 +87,16 @@ void HardwareBringup::EarlyInit() noexcept
 
 void HardwareBringup::DisableWatchdogs() noexcept
 {
-    // RTC watchdog
-    regs::WriteReg(regs::kRtcCntlWdtWProtectReg, regs::kRtcCntlWdtWKey);
+    regs::WriteReg(regs::kRtcCntlWdtWProtectReg, regs::kRtcCntlWdtWKey); // RTC WDT
     regs::WriteReg(regs::kRtcCntlWdtConfig0Reg, 0);
     regs::WriteReg(regs::kRtcCntlWdtWProtectReg, 0);
-
-    // Super watchdog (SWD)
-    regs::WriteReg(regs::kRtcCntlSwdWProtectReg, regs::kRtcCntlSwdWKey);
+    regs::WriteReg(regs::kRtcCntlSwdWProtectReg, regs::kRtcCntlSwdWKey); // Super WDT
     regs::SetBits(regs::kRtcCntlSwdConfReg, regs::kRtcCntlSwdAutoFeedEn | regs::kRtcCntlSwdDisable);
     regs::WriteReg(regs::kRtcCntlSwdWProtectReg, 0);
-
-    // Timer Group 0 watchdog
-    regs::WriteReg(regs::kTimg0WdtWProtectReg, regs::kTimgWdtWKey);
+    regs::WriteReg(regs::kTimg0WdtWProtectReg, regs::kTimgWdtWKey); // TIMG0 WDT
     regs::WriteReg(regs::kTimg0WdtConfig0Reg, 0);
     regs::WriteReg(regs::kTimg0WdtWProtectReg, 0);
-
-    // Timer Group 1 watchdog
-    regs::WriteReg(regs::kTimg1WdtWProtectReg, regs::kTimgWdtWKey);
+    regs::WriteReg(regs::kTimg1WdtWProtectReg, regs::kTimgWdtWKey); // TIMG1 WDT
     regs::WriteReg(regs::kTimg1WdtConfig0Reg, 0);
     regs::WriteReg(regs::kTimg1WdtWProtectReg, 0);
 }

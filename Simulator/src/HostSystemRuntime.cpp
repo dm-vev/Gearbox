@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Simulator — Host Linux Harness
+ * Module: GbxHostSystemRuntime
+ * File:   HostSystemRuntime.cpp
+ *
+ * POSIX/Linux host runtime backing `Api/System` handles, clocks, wait sets,
+ * and shared-memory regions for deterministic host tests and `gbx_sim`.
+ */
+
 #include <array>
 #include <atomic>
 #include <cstddef>

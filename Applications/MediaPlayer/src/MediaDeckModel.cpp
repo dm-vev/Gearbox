@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 4 — Applications (World1)
+ * Module: GbxApplications
+ * File:   MediaDeckModel.cpp
+ *
+ * Implements the MediaDeckModel playlist ring buffer, xorshift32 shuffle,
+ * playback/repeat state transitions, SD free-space recording guards, and
+ * CRC-sealed checkpoint serialization.
+ */
+
 #include "gbx/Applications/MediaPlayer/MediaDeckModel.hpp"
 
 #include "gbx/Foundation/AsciiText.hpp"
@@ -72,6 +85,7 @@ std::size_t MediaDeckModel::PickNextShuffleIndex() noexcept
     {
         return 0U;
     }
+    // Xorshift32 PRNG yields deterministic shuffle with zero heap or platform RNG dependency.
     std::uint32_t x = (m_shuffleSeed == 0U) ? 0x9E3779B9U : m_shuffleSeed;
     x ^= (x << 13U);
     x ^= (x >> 17U);
@@ -279,6 +293,7 @@ Status MediaDeckModel::ReadPayload(std::span<const std::uint8_t> payload) noexce
     next.m_shuffleEnabled = (shuf != 0U);
     next.SetVolume(vol);
     next.m_muted = (mute != 0U);
+    // Downgrade Recording to Paused on restore so resuming never starts writing unprompted.
     const auto rs = static_cast<RecorderState>(rec);
     next.m_recorderState = (rs == RecorderState::Recording) ? RecorderState::Paused : rs;
     *this = next;
