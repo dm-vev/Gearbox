@@ -50,9 +50,15 @@ void Check(bool ok, const char* expr, int line) noexcept
 class FakeSxBus final : public gbx::hardware::realizations::ISx1262Bus
 {
 public:
-    gbx::foundation::Status Transfer(std::span<const std::uint8_t>,
+    gbx::foundation::Status Transfer(std::span<const std::uint8_t> tx,
                                      std::span<std::uint8_t> rx) noexcept override
     {
+        if (!tx.empty() && m_txLogCount < m_txLog.size())
+        {
+            auto& entry = m_txLog[m_txLogCount++];
+            entry.len = (tx.size() < entry.data.size()) ? tx.size() : entry.data.size();
+            std::memcpy(entry.data.data(), tx.data(), entry.len);
+        }
         if (!rx.empty())
         {
             std::memset(rx.data(), 0, rx.size());
@@ -92,8 +98,24 @@ public:
     std::array<Item, 8U> m_rxQueue{};
     std::size_t m_rxQueueHead{0U};
     std::size_t m_rxQueueCount{0U};
+    std::array<Item, 64U> m_txLog{};
+    std::size_t m_txLogCount{0U};
     bool m_dio1{false};
     std::uint32_t m_resets{0U};
+    [[nodiscard]] bool SawCommand(std::uint8_t op, std::uint8_t b1 = 0U, std::uint8_t b2 = 0U,
+                                  std::size_t minMatch = 1U) const noexcept
+    {
+        for (std::size_t i = 0U; i < m_txLogCount; ++i)
+        {
+            const auto& e = m_txLog[i];
+            if (e.len >= minMatch && e.data[0] == op && (minMatch < 2U || e.data[1] == b1) &&
+                (minMatch < 3U || e.data[2] == b2))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 };
 
 class MeshMemStore final : public gbx::environment::mesh_radio_service::IMeshFileStore
@@ -136,9 +158,13 @@ void TestSx1262ArbitratedTransceiver() noexcept
     Esp32S3Sx1262Transceiver xcvr{arbBus, 4U};
 
     Sx1262RfProfile prof{};
+    prof.useDio3Tcxo = true;
     CHECK(xcvr.Initialize(prof).is_ok());
     CHECK(rawBus.m_resets == 1U && arbBus.ArbitratedTransfers() >= 10U &&
           !arbiter.HasActiveClient());
+    CHECK(rawBus.SawCommand(0x9DU, 0x01U, 0U, 2U) && rawBus.SawCommand(0x97U, 0x02U, 0U, 2U) &&
+          rawBus.SawCommand(0x07U, 0x00U, 0x00U, 3U) && rawBus.SawCommand(0x89U, 0x7FU, 0U, 2U) &&
+          rawBus.SawCommand(0x98U, 0xD7U, 0xDBU, 3U));
     CHECK(xcvr.StartCad().is_ok() && xcvr.StartRxDutyCycle(320U, 1600U).is_ok());
     const std::array<std::uint8_t, 4U> txFrame{0x11U, 0x22U, 0x33U, 0x44U};
     CHECK(xcvr.TransmitFrame(txFrame).is_ok() && xcvr.TxCount() == 1ULL);
@@ -159,7 +185,9 @@ void TestSx1262ArbitratedTransceiver() noexcept
     CHECK(ev.has_value() && ev->rxDone && ev->rxBytes == 3U && rxPayload[0] == 'A');
     CHECK(ev->packetStatus.rssiPktDbm == -85 && ev->packetStatus.snrQuarterDb == 24);
     prof.syncWord = 0x1424U;
+    prof.frequencyHz = 906'875'000U;
     CHECK(xcvr.ApplyRfProfile(prof).is_ok() && xcvr.ProfileSwitchCount() == 1U);
+    CHECK(rawBus.SawCommand(0x98U, 0xE1U, 0xE9U, 3U));
     CHECK(xcvr.EnterSleep(true).is_ok() && xcvr.State() == Sx1262RadioState::Sleep);
 
     gbx::hardware::controllers::SpiClientDescriptor lcdDesc{};

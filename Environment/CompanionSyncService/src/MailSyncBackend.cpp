@@ -145,18 +145,47 @@ MailSyncBackend::FormatSmtpEnvelope(std::string_view fromAddr, std::string_view 
                                     std::string_view subject, std::string_view bodyText,
                                     std::span<char> outSmtpScript) noexcept
 {
-    if (fromAddr.empty() || toAddr.empty() || fromAddr.find('\r') != std::string_view::npos ||
-        toAddr.find('\r') != std::string_view::npos || subject.find('\r') != std::string_view::npos)
+    auto hasHeaderCtl = [](std::string_view s) noexcept
+    {
+        return s.find('\r') != std::string_view::npos || s.find('\n') != std::string_view::npos ||
+               s.find('\0') != std::string_view::npos;
+    };
+    if (fromAddr.empty() || toAddr.empty() || hasHeaderCtl(fromAddr) || hasHeaderCtl(toAddr) ||
+        hasHeaderCtl(subject) || bodyText.find('\0') != std::string_view::npos)
     {
         return fnd::unexpected(fnd::Status{fnd::StatusCode::InvalidArgument});
     }
     std::size_t off = 0U;
-    const bool ok =
+    bool ok =
         AppendStr(outSmtpScript, off, "MAIL FROM:<") && AppendStr(outSmtpScript, off, fromAddr) &&
         AppendStr(outSmtpScript, off, ">\r\nRCPT TO:<") && AppendStr(outSmtpScript, off, toAddr) &&
         AppendStr(outSmtpScript, off, ">\r\nDATA\r\nSubject: ") &&
-        AppendStr(outSmtpScript, off, subject) && AppendStr(outSmtpScript, off, "\r\n\r\n") &&
-        AppendStr(outSmtpScript, off, bodyText) && AppendStr(outSmtpScript, off, "\r\n.\r\n");
+        AppendStr(outSmtpScript, off, subject) && AppendStr(outSmtpScript, off, "\r\n\r\n");
+    bool atLineStart = true;
+    for (const char ch : bodyText)
+    {
+        if (!ok)
+        {
+            break;
+        }
+        if (atLineStart && ch == '.')
+        {
+            ok = AppendStr(outSmtpScript, off, ".");
+        }
+        if (ok)
+        {
+            if (off < outSmtpScript.size())
+            {
+                outSmtpScript[off++] = ch;
+            }
+            else
+            {
+                ok = false;
+            }
+        }
+        atLineStart = (ch == '\n' || ch == '\r');
+    }
+    ok = ok && AppendStr(outSmtpScript, off, "\r\n.\r\n");
     return ok ? fnd::Expected<std::size_t>{off}
               : fnd::unexpected(fnd::Status{fnd::StatusCode::BufferTooSmall});
 }
@@ -243,9 +272,9 @@ MailSyncBackend::QueueOfflineDraft(OfflineOutboxStore& outbox, std::uint32_t acc
     std::array<std::uint8_t, OutboxEntry::kMaxPayloadBytes> cbor{};
     CborWriter w{cbor};
     const bool ok = w.WriteMapHeader(5U).is_ok() && w.WriteText("op").is_ok() &&
-                    w.WriteText("mail_send").is_ok() && w.WriteText("acct").is_ok() &&
+                    w.WriteText("mail_send").is_ok() && w.WriteText("account_id").is_ok() &&
                     w.WriteUInt(accountId).is_ok() && w.WriteText("to").is_ok() &&
-                    w.WriteText(toAddr).is_ok() && w.WriteText("subj").is_ok() &&
+                    w.WriteText(toAddr).is_ok() && w.WriteText("subject").is_ok() &&
                     w.WriteText(subject).is_ok() && w.WriteText("body").is_ok() &&
                     w.WriteText(snippet).is_ok();
     if (!ok)

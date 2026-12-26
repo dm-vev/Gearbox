@@ -170,6 +170,7 @@ add_library(GbxHardwareRealizations STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Sx1262Driver.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Sx1262Power.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Sx1262ArbitratedBus.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Sx1262Calibration.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Sx1262Transceiver.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiAdapter.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiExtended.cpp"

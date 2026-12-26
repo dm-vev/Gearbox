@@ -186,8 +186,37 @@ fnd::Expected<std::size_t> SshClientTransport::BuildVaultPublicKeyAuthPacket(
     WriteSshText(payload, off, "ssh-ed25519");
     WriteSshString(payload, off, pubKey);
     WriteSshString(payload, off, sig);
-    m_state = SshTransportState::Authenticated;
+    m_state = SshTransportState::AuthPending;
     return EncodeBinaryPacket(std::span<const std::uint8_t>{payload.data(), off}, outPacket);
+}
+
+fnd::Status SshClientTransport::AcceptUserAuthReply(std::span<const std::uint8_t> packet) noexcept
+{
+    if (m_state != SshTransportState::AuthPending)
+    {
+        return fnd::StatusCode::InvalidState;
+    }
+    const auto payload = DecodeBinaryPacket(packet);
+    if (!payload.has_value())
+    {
+        return payload.error();
+    }
+    if (payload->empty())
+    {
+        return fnd::StatusCode::ProtocolError;
+    }
+    const std::uint8_t msgType = (*payload)[0];
+    if (msgType == kMsgUserAuthSuccess)
+    {
+        m_state = SshTransportState::Authenticated;
+        return fnd::StatusCode::Ok;
+    }
+    if (msgType == kMsgUserAuthFailure)
+    {
+        m_state = SshTransportState::KexInit;
+        return fnd::StatusCode::AuthenticationFailed;
+    }
+    return fnd::StatusCode::ProtocolError;
 }
 
 fnd::Expected<std::size_t>

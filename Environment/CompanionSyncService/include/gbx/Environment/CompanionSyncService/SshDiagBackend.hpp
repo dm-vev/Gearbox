@@ -47,9 +47,10 @@ enum class SshTransportState : std::uint8_t
 {
     BannerWait = 0U,
     KexInit = 1U,
-    Authenticated = 2U,
-    ChannelOpen = 3U,
-    Closed = 4U,
+    AuthPending = 2U,
+    Authenticated = 3U,
+    ChannelOpen = 4U,
+    Closed = 5U,
 };
 
 // RFC 4253 SSH-2.0 client transport state machine (banner, binary packet framing,
@@ -60,6 +61,8 @@ public:
     static constexpr std::string_view kClientBanner = "SSH-2.0-Gearbox6_1.0\r\n";
     static constexpr std::uint8_t kMsgKexEcdhInit = 30U;
     static constexpr std::uint8_t kMsgUserAuthRequest = 50U;
+    static constexpr std::uint8_t kMsgUserAuthFailure = 51U;
+    static constexpr std::uint8_t kMsgUserAuthSuccess = 52U;
     static constexpr std::uint8_t kMsgChannelData = 94U;
 
     SshClientTransport() noexcept = default;
@@ -92,6 +95,9 @@ public:
     BuildVaultPublicKeyAuthPacket(std::string_view username, std::string_view vaultKeySlot,
                                   ISshVaultKeyProvider& vault,
                                   std::span<std::uint8_t> outPacket) noexcept;
+
+    [[nodiscard]] foundation::Status
+    AcceptUserAuthReply(std::span<const std::uint8_t> packet) noexcept;
 
     [[nodiscard]] foundation::Expected<std::size_t>
     BuildChannelDataPacket(std::uint32_t channelId, std::span<const std::uint8_t> data,

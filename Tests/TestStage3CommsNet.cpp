@@ -16,6 +16,7 @@
 #include <span>
 #include <string_view>
 
+#include "gbx/Api/Companion/CborMiniCodec.hpp"
 #include "gbx/Api/Networking/BareMetalDhcpDns.hpp"
 #include "gbx/Api/Networking/BareMetalNetif.hpp"
 #include "gbx/Api/Networking/BareMetalTcpEngine.hpp"
@@ -225,6 +226,52 @@ void TestTls13HandshakeWifiVault() noexcept
     CHECK_NET(netCtrl.FinishSyncBurst(1500ULL).is_ok() && netCtrl.CompletedBurstCycles() == 1U);
 }
 
+void TestMailSmtpOutboxCbor(gbx::environment::companion_sync_service::OfflineOutboxStore& outbox,
+                            std::uint64_t mailId) noexcept
+{
+    using namespace gbx::environment::companion_sync_service;
+    std::array<char, 256U> smtpBuf{};
+    const std::string_view nulSubj{"Bad\0Subj", 8U};
+    CHECK_NET(!MailSyncBackend::FormatSmtpEnvelope("me@x", "a@b.c", "Hi\nBcc:evil", "ok", smtpBuf)
+                   .has_value());
+    CHECK_NET(
+        !MailSyncBackend::FormatSmtpEnvelope("me@x", "a@b.c", nulSubj, "ok", smtpBuf).has_value());
+    const auto sLen =
+        MailSyncBackend::FormatSmtpEnvelope("me@x", "a@b.c", "Safe", ".lead\r\n.\r\nTAIL", smtpBuf);
+    CHECK_NET(sLen.has_value());
+    const std::string_view smtpView{smtpBuf.data(), *sLen};
+    CHECK_NET(smtpView.find("..lead\r\n..\r\nTAIL\r\n.\r\n") != std::string_view::npos);
+    const OutboxEntry* mailEntry = outbox.FindById(mailId);
+    CHECK_NET(mailEntry != nullptr);
+    gbx::api::companion::CborReader cr{mailEntry->PayloadSpan()};
+    const auto mapLen = cr.ReadMapHeader();
+    CHECK_NET(mapLen.has_value() && *mapLen == 5U);
+    bool sawAcct = false;
+    bool sawSubj = false;
+    for (std::size_t i = 0U; mapLen.has_value() && i < *mapLen; ++i)
+    {
+        const auto k = cr.ReadText();
+        CHECK_NET(k.has_value());
+        if (k.has_value() && *k == "account_id")
+        {
+            const auto v = cr.ReadUInt();
+            CHECK_NET(v.has_value() && *v == 7ULL);
+            sawAcct = true;
+        }
+        else if (k.has_value() && *k == "subject")
+        {
+            const auto v = cr.ReadText();
+            CHECK_NET(v.has_value() && *v == "Subj");
+            sawSubj = true;
+        }
+        else
+        {
+            CHECK_NET(cr.ReadText().has_value());
+        }
+    }
+    CHECK_NET(sawAcct && sawSubj);
+}
+
 void TestCompanionOutboxRssAi() noexcept
 {
     using namespace gbx::environment::companion_sync_service;
@@ -232,8 +279,10 @@ void TestCompanionOutboxRssAi() noexcept
     OfflineOutboxStore outbox{};
     CHECK_NET(
         TelegramSyncBackend::QueueOfflineSend(outbox, 42ULL, "Hi TG", "m-1", 100ULL).has_value());
-    CHECK_NET(MailSyncBackend::QueueOfflineDraft(outbox, 1U, "a@b.c", "Subj", "Body", 110ULL)
-                  .has_value());
+    const auto mailId =
+        MailSyncBackend::QueueOfflineDraft(outbox, 7U, "a@b.c", "Subj", "Body", 110ULL);
+    CHECK_NET(mailId.has_value());
+    TestMailSmtpOutboxCbor(outbox, *mailId);
     OutboxDiskPersistence persist{disk};
     std::array<std::uint8_t, OfflineOutboxStore::kMaxCheckpointBytes> oEnv{};
     std::array<std::uint8_t, OfflineOutboxStore::kMaxSerializedPayloadBytes> oScr{};
@@ -298,8 +347,26 @@ void TestSshVaultDiag() noexcept
     CHECK_NET(ssh.BuildKexInitPacket(sPriv, pkt).has_value());
     CHECK_NET(ssh.CompleteKexServerReply(srvPub, sPriv).is_ok());
     const auto authLen = ssh.BuildVaultPublicKeyAuthPacket("ops", "id_ed25519", vault, pkt);
-    CHECK_NET(authLen.has_value() && ssh.State() == SshTransportState::Authenticated);
+    CHECK_NET(authLen.has_value() && ssh.State() == SshTransportState::AuthPending);
     CHECK_NET(SshClientTransport::DecodeBinaryPacket({pkt.data(), *authLen}).has_value());
+    const std::array<std::uint8_t, 3U> chBytes{'l', 's', '\n'};
+    CHECK_NET(!ssh.BuildChannelDataPacket(0U, chBytes, pkt).has_value());
+
+    std::array<std::uint8_t, 64U> replyPkt{};
+    const std::array<std::uint8_t, 1U> failPayload{SshClientTransport::kMsgUserAuthFailure};
+    const auto failLen = SshClientTransport::EncodeBinaryPacket(failPayload, replyPkt);
+    CHECK_NET(failLen.has_value() && ssh.AcceptUserAuthReply({replyPkt.data(), *failLen}).code() ==
+                                         gbx::foundation::StatusCode::AuthenticationFailed);
+    CHECK_NET(ssh.State() == SshTransportState::KexInit &&
+              !ssh.BuildChannelDataPacket(0U, chBytes, pkt).has_value());
+
+    CHECK_NET(ssh.BuildVaultPublicKeyAuthPacket("ops", "id_ed25519", vault, pkt).has_value());
+    const std::array<std::uint8_t, 1U> okPayload{SshClientTransport::kMsgUserAuthSuccess};
+    const auto okLen = SshClientTransport::EncodeBinaryPacket(okPayload, replyPkt);
+    CHECK_NET(okLen.has_value() && ssh.AcceptUserAuthReply({replyPkt.data(), *okLen}).is_ok() &&
+              ssh.State() == SshTransportState::Authenticated);
+    CHECK_NET(ssh.BuildChannelDataPacket(0U, chBytes, pkt).has_value() &&
+              ssh.State() == SshTransportState::ChannelOpen);
 
     std::array<std::uint8_t, 64U> icmp{};
     const auto pLen = NetworkDiagnostics::BuildPingRequest(0x1234U, 1U, 5000ULL, icmp);

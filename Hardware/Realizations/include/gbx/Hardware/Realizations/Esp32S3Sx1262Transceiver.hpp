@@ -149,11 +149,16 @@ public:
     [[nodiscard]] std::uint64_t CadBusyCount() const noexcept { return m_cadBusyCount; }
 
 private:
+    static constexpr std::uint8_t kOpcodeClearDeviceErrors = 0x07U;
+    static constexpr std::uint8_t kOpcodeCalibrate = 0x89U;
     static constexpr std::uint8_t kOpcodeSetDio3TcxoCtrl = 0x97U;
+    static constexpr std::uint8_t kOpcodeCalibrateImage = 0x98U;
     static constexpr std::uint8_t kOpcodeSetDio2RfSwitchCtrl = 0x9DU;
 
     [[nodiscard]] foundation::Status WaitWhileBusy() noexcept;
+    [[nodiscard]] foundation::Status SendRawCommand(std::span<const std::uint8_t> cmd) noexcept;
     [[nodiscard]] foundation::Status WriteSyncWord(std::uint16_t syncWord) noexcept;
+    [[nodiscard]] foundation::Status CalibrateImageForBand(std::uint32_t frequencyHz) noexcept;
     [[nodiscard]] foundation::Status
     ConfigureBoardControls(const Sx1262RfProfile& profile) noexcept;
 

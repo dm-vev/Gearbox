@@ -11,10 +11,6 @@
 
 #include "gbx/Hardware/Realizations/Esp32S3Sx1262Transceiver.hpp"
 
-#include <array>
-
-#include "gbx/Foundation/ByteOrder.hpp"
-
 namespace gbx::hardware::realizations
 {
 
@@ -26,64 +22,6 @@ Esp32S3Sx1262Transceiver::Esp32S3Sx1262Transceiver(ISx1262Bus& bus,
     , m_driver(bus, busyTimeoutPolls)
     , m_busyTimeoutPolls(busyTimeoutPolls)
 {
-}
-
-fnd::Status Esp32S3Sx1262Transceiver::WaitWhileBusy() noexcept
-{
-    for (std::uint32_t poll = 0U; poll < m_busyTimeoutPolls; ++poll)
-    {
-        if (!m_bus.ReadBusy())
-        {
-            return fnd::StatusCode::Ok;
-        }
-        m_bus.DelayUs(Esp32S3Sx1262Driver::kBusyPollDelayUs);
-    }
-    return fnd::StatusCode::TimedOut;
-}
-
-fnd::Status Esp32S3Sx1262Transceiver::WriteSyncWord(std::uint16_t syncWord) noexcept
-{
-    if (const auto st = WaitWhileBusy(); !st.is_ok())
-    {
-        return st;
-    }
-    std::array<std::uint8_t, 5U> tx{static_cast<std::uint8_t>(Sx1262Opcode::WriteRegister)};
-    std::array<std::uint8_t, 5U> rx{};
-    fnd::write_big_endian_u16(tx.data() + 1U, kRegLoRaSyncWordMsb);
-    fnd::write_big_endian_u16(tx.data() + 3U, syncWord);
-    return m_bus.Transfer(tx, rx);
-}
-
-fnd::Status
-Esp32S3Sx1262Transceiver::ConfigureBoardControls(const Sx1262RfProfile& profile) noexcept
-{
-    if (profile.useDio2RfSwitch)
-    {
-        if (const auto st = WaitWhileBusy(); !st.is_ok())
-        {
-            return st;
-        }
-        const std::array<std::uint8_t, 2U> tx{kOpcodeSetDio2RfSwitchCtrl, 0x01U};
-        std::array<std::uint8_t, 2U> rx{};
-        if (const auto st = m_bus.Transfer(tx, rx); !st.is_ok())
-        {
-            return st;
-        }
-    }
-    if (profile.useDio3Tcxo)
-    {
-        if (const auto st = WaitWhileBusy(); !st.is_ok())
-        {
-            return st;
-        }
-        const std::array<std::uint8_t, 5U> tx{kOpcodeSetDio3TcxoCtrl, 0x02U, 0x00U, 0x01U, 0x40U};
-        std::array<std::uint8_t, 5U> rx{};
-        if (const auto st = m_bus.Transfer(tx, rx); !st.is_ok())
-        {
-            return st;
-        }
-    }
-    return fnd::StatusCode::Ok;
 }
 
 fnd::Status Esp32S3Sx1262Transceiver::Initialize(const Sx1262RfProfile& profile) noexcept
@@ -119,6 +57,10 @@ fnd::Status Esp32S3Sx1262Transceiver::ApplyRfProfile(const Sx1262RfProfile& prof
         return st;
     }
     if (const auto st = m_driver.SetPacketType(Sx1262PacketType::LoRa); !st.is_ok())
+    {
+        return st;
+    }
+    if (const auto st = CalibrateImageForBand(profile.frequencyHz); !st.is_ok())
     {
         return st;
     }
