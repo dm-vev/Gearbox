@@ -10,8 +10,28 @@
  * All vector entries and trap trampolines execute from internal IRAM so SPI
  * Flash cache suspension can never fault vector dispatch.
  * Zero FreeRTOS / ESP-IDF OS runtime dependencies.
+ *
+ * Safety invariants:
+ *   - Windowed C++ handlers are only called after clearing PS.EXCM (with WOE=1,
+ *     UM=1, and INTLEVEL masked) so nested register-window spills cannot trigger
+ *     fatal Double Exceptions.
+ *   - Before restoring context, PS.EXCM is re-asserted so interrupts remain
+ *     masked until rfe/rfi atomically restores execution state and clears EXCM.
+ *   - High-level IRQs (levels 2..5) save the full 96-byte register frame and
+ *     only clear enabled pending interrupt bits matching gbx_xtensa_level_masks[lvl].
  */
 #if defined(__XTENSA__)
+
+    .section .dram0.data, "aw"
+    .align 4
+    .global gbx_xtensa_level_masks
+gbx_xtensa_level_masks:
+    .long 0x00000000 /* level 0 (unused) */
+    .long 0xFFFFFFFF /* level 1 default */
+    .long 0x00000000 /* level 2 (configured by SoC router) */
+    .long 0x00000000 /* level 3 */
+    .long 0x00000000 /* level 4 */
+    .long 0x00000000 /* level 5 */
 
     .section .iram0.text, "ax"
     .literal_position
@@ -27,6 +47,25 @@
 .equ FRAME_EXCVADDR, 28
 .equ FRAME_A0,       32
 .equ FRAME_SIZE,     96
+
+/* PS bitfields: WOE=1 (1<<18), UM=1 (1<<5), EXCM=1 (1<<4) */
+.equ PS_WOE_UM_MASK, 0x00040020
+.equ PS_EXCM_BIT,    0x00000010
+
+    .macro GBX_HIGH_IRQ_TRAMPOLINE lvl
+    wsr.excsave\lvl a0
+    addi    a1, a1, -FRAME_SIZE
+    s32i    a2, a1, FRAME_A0 + 8
+    s32i    a3, a1, FRAME_A0 + 12
+    rsr.epc\lvl a3
+    s32i    a3, a1, FRAME_PC
+    rsr.eps\lvl a3
+    s32i    a3, a1, FRAME_PS
+    rsr.excsave\lvl a3
+    s32i    a3, a1, FRAME_A0
+    movi    a2, \lvl
+    j       .Lgbx_high_level_irq_common
+    .endm
 
     .align 1024
     .global gbx_xtensa_vector_table
@@ -111,27 +150,19 @@ gbx_xtensa_vector_table:
 
     /* 0x180: Level2InterruptVector */
     .org gbx_xtensa_vector_table + 0x180
-    wsr.excsave2 a0
-    movi    a0, 2
-    j       .Lgbx_high_level_irq_stub
+    GBX_HIGH_IRQ_TRAMPOLINE 2
 
     /* 0x1C0: Level3InterruptVector */
     .org gbx_xtensa_vector_table + 0x1C0
-    wsr.excsave3 a0
-    movi    a0, 3
-    j       .Lgbx_high_level_irq_stub
+    GBX_HIGH_IRQ_TRAMPOLINE 3
 
     /* 0x200: Level4InterruptVector */
     .org gbx_xtensa_vector_table + 0x200
-    wsr.excsave4 a0
-    movi    a0, 4
-    j       .Lgbx_high_level_irq_stub
+    GBX_HIGH_IRQ_TRAMPOLINE 4
 
     /* 0x240: Level5InterruptVector */
     .org gbx_xtensa_vector_table + 0x240
-    wsr.excsave5 a0
-    movi    a0, 5
-    j       .Lgbx_high_level_irq_stub
+    GBX_HIGH_IRQ_TRAMPOLINE 5
 
     /* 0x280: DebugExceptionVector */
     .org gbx_xtensa_vector_table + 0x280
@@ -158,19 +189,7 @@ gbx_xtensa_vector_table:
     waiti   15
     j       .Lgbx_double_halt
 
-    .align 4
-.Lgbx_common_exception_stub:
-    addi    a1, a1, -FRAME_SIZE
-    s32i    a2, a1, FRAME_A0 + 8
-    s32i    a3, a1, FRAME_A0 + 12
-    rsr.exccause a2
-    s32i    a2, a1, FRAME_EXCCAUSE
-    rsr.excvaddr a3
-    s32i    a3, a1, FRAME_EXCVADDR
-    rsr.epc1 a3
-    s32i    a3, a1, FRAME_PC
-    rsr.ps  a3
-    s32i    a3, a1, FRAME_PS
+    .macro GBX_SAVE_SHARED_REGS
     rsr.sar a3
     s32i    a3, a1, FRAME_SAR
     rsr.lbeg a3
@@ -179,8 +198,6 @@ gbx_xtensa_vector_table:
     s32i    a3, a1, FRAME_LEND
     rsr.lcount a3
     s32i    a3, a1, FRAME_LCOUNT
-    rsr.excsave1 a3
-    s32i    a3, a1, FRAME_A0
     s32i    a4, a1, FRAME_A0 + 16
     s32i    a5, a1, FRAME_A0 + 20
     s32i    a6, a1, FRAME_A0 + 24
@@ -195,24 +212,9 @@ gbx_xtensa_vector_table:
     s32i    a15, a1, FRAME_A0 + 60
     addi    a3, a1, FRAME_SIZE
     s32i    a3, a1, FRAME_A0 + 4
+    .endm
 
-    beqi    a2, 4, .Lgbx_dispatch_irq1
-    mov     a6, a1
-    call4   gbx_xtensa_dispatch_exception
-    j       .Lgbx_restore_exception_frame
-
-.Lgbx_dispatch_irq1:
-    rsr.interrupt a6
-    rsr.intenable a3
-    and     a6, a6, a3
-    wsr.intclear a6
-    call4   gbx_xtensa_dispatch_level1_irq
-
-.Lgbx_restore_exception_frame:
-    l32i    a3, a1, FRAME_PC
-    wsr.epc1 a3
-    l32i    a3, a1, FRAME_PS
-    wsr.ps  a3
+    .macro GBX_RESTORE_SHARED_REGS
     l32i    a3, a1, FRAME_SAR
     wsr.sar a3
     l32i    a3, a1, FRAME_LBEG
@@ -236,37 +238,127 @@ gbx_xtensa_vector_table:
     l32i    a13, a1, FRAME_A0 + 52
     l32i    a14, a1, FRAME_A0 + 56
     l32i    a15, a1, FRAME_A0 + 60
+    .endm
+
+    .align 4
+.Lgbx_common_exception_stub:
+    addi    a1, a1, -FRAME_SIZE
+    s32i    a2, a1, FRAME_A0 + 8
+    s32i    a3, a1, FRAME_A0 + 12
+    rsr.exccause a2
+    s32i    a2, a1, FRAME_EXCCAUSE
+    rsr.excvaddr a3
+    s32i    a3, a1, FRAME_EXCVADDR
+    rsr.epc1 a3
+    s32i    a3, a1, FRAME_PC
+    rsr.ps  a3
+    s32i    a3, a1, FRAME_PS
+    rsr.excsave1 a3
+    s32i    a3, a1, FRAME_A0
+    GBX_SAVE_SHARED_REGS
+
+    /* Clear PS.EXCM (WOE=1, UM=1, INTLEVEL=1) before calling windowed C++. */
+    movi    a3, PS_WOE_UM_MASK | 1
+    wsr.ps  a3
+    rsync
+
+    beqi    a2, 4, .Lgbx_dispatch_irq1
+    mov     a6, a1
+    call4   gbx_xtensa_dispatch_exception
+    j       .Lgbx_restore_exception_frame
+
+.Lgbx_dispatch_irq1:
+    movi    a4, gbx_xtensa_level_masks + 4
+    l32i    a4, a4, 0
+    rsr.interrupt a6
+    rsr.intenable a3
+    and     a6, a6, a3
+    and     a6, a6, a4
+    wsr.intclear a6
+    call4   gbx_xtensa_dispatch_level1_irq
+
+.Lgbx_restore_exception_frame:
+    /* Re-assert PS.EXCM=1 so interrupts remain masked until rfe restores PS atomically. */
+    movi    a3, PS_WOE_UM_MASK | PS_EXCM_BIT | 1
+    wsr.ps  a3
+    rsync
+    l32i    a3, a1, FRAME_PC
+    wsr.epc1 a3
+    l32i    a3, a1, FRAME_PS
+    wsr.ps  a3
+    GBX_RESTORE_SHARED_REGS
     addi    a1, a1, FRAME_SIZE
     rsync
     rfe
 
     .align 4
-.Lgbx_high_level_irq_stub:
-    addi    a1, a1, -16
-    s32i    a6, a1, 0
-    s32i    a7, a1, 4
-    s32i    a0, a1, 8
-    mov     a6, a0
+.Lgbx_high_level_irq_common:
+    /* a2 holds interrupt level (2..5); EPC/EPS/A0 already saved in frame. */
+    s32i    a2, a1, FRAME_EXCCAUSE
+    movi    a3, 0
+    s32i    a3, a1, FRAME_EXCVADDR
+    GBX_SAVE_SHARED_REGS
+
+    /* Clear PS.EXCM while masking interrupts up to the active level so call4 is safe. */
+    movi    a3, PS_WOE_UM_MASK
+    or      a3, a3, a2
+    wsr.ps  a3
+    rsync
+
+    movi    a4, gbx_xtensa_level_masks
+    addx4   a4, a2, a4
+    l32i    a4, a4, 0
     rsr.interrupt a7
+    rsr.intenable a3
+    and     a7, a7, a3
+    and     a7, a7, a4
     wsr.intclear a7
+    mov     a6, a2
     call4   gbx_xtensa_dispatch_high_level_irq
-    l32i    a6, a1, 0
-    l32i    a7, a1, 4
-    l32i    a0, a1, 8
-    addi    a1, a1, 16
-    beqi    a0, 2, .Lgbx_rfi2
-    beqi    a0, 3, .Lgbx_rfi3
-    beqi    a0, 4, .Lgbx_rfi4
-    rsr.excsave5 a0
+
+    /* Re-assert PS.EXCM=1 before restoring context; rfi clears EXCM atomically. */
+    l32i    a2, a1, FRAME_EXCCAUSE
+    movi    a3, PS_WOE_UM_MASK | PS_EXCM_BIT
+    or      a3, a3, a2
+    wsr.ps  a3
+    rsync
+    beqi    a2, 2, .Lgbx_rfi2
+    beqi    a2, 3, .Lgbx_rfi3
+    beqi    a2, 4, .Lgbx_rfi4
+    l32i    a3, a1, FRAME_PC
+    wsr.epc5 a3
+    l32i    a3, a1, FRAME_PS
+    wsr.eps5 a3
+    GBX_RESTORE_SHARED_REGS
+    addi    a1, a1, FRAME_SIZE
+    rsync
     rfi     5
 .Lgbx_rfi2:
-    rsr.excsave2 a0
+    l32i    a3, a1, FRAME_PC
+    wsr.epc2 a3
+    l32i    a3, a1, FRAME_PS
+    wsr.eps2 a3
+    GBX_RESTORE_SHARED_REGS
+    addi    a1, a1, FRAME_SIZE
+    rsync
     rfi     2
 .Lgbx_rfi3:
-    rsr.excsave3 a0
+    l32i    a3, a1, FRAME_PC
+    wsr.epc3 a3
+    l32i    a3, a1, FRAME_PS
+    wsr.eps3 a3
+    GBX_RESTORE_SHARED_REGS
+    addi    a1, a1, FRAME_SIZE
+    rsync
     rfi     3
 .Lgbx_rfi4:
-    rsr.excsave4 a0
+    l32i    a3, a1, FRAME_PC
+    wsr.epc4 a3
+    l32i    a3, a1, FRAME_PS
+    wsr.eps4 a3
+    GBX_RESTORE_SHARED_REGS
+    addi    a1, a1, FRAME_SIZE
+    rsync
     rfi     4
 
     .size gbx_xtensa_vector_table, . - gbx_xtensa_vector_table

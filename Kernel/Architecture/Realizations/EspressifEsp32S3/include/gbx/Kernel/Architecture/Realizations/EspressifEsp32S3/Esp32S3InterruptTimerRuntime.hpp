@@ -54,6 +54,8 @@ inline constexpr std::uint32_t kSystimerIntClrReg = kSystimerBase + 0x6CU;
 
 inline constexpr std::uint32_t kSystimerClkEnBit = 1U << 31;
 inline constexpr std::uint32_t kSystimerUnit0WorkEnBit = 1U << 30;
+inline constexpr std::uint32_t kSystimerTarget0WorkEnBit = 1U << 24;
+inline constexpr std::uint32_t kSystimerTarget1WorkEnBit = 1U << 23;
 inline constexpr std::uint32_t kSystimerUnit0UpdateBit = 1U << 30;
 inline constexpr std::uint32_t kSystimerUnit0ValidBit = 1U << 29;
 inline constexpr std::uint32_t kSystimerCompLoadBit = 1U << 0;
@@ -71,6 +73,10 @@ inline constexpr std::uint32_t kTimgWdtWProtectOffset = 0x64U;
 inline constexpr std::uint32_t kTimgWdtWKey = 0x50D83AA1U;
 inline constexpr std::uint32_t kTimgWdtEnableBit = 1U << 31;
 inline constexpr std::uint32_t kTimgWdtStg0ResetSys = 3U << 29;
+inline constexpr std::uint32_t kTimgWdtConfUpdateEnBit = 1U << 22;
+inline constexpr std::uint32_t kTimgWdtCpuResetLenMax = 7U << 18;
+inline constexpr std::uint32_t kTimgWdtSysResetLenMax = 7U << 15;
+inline constexpr std::uint32_t kTimgWdtUseXtalBit = 1U << 9;
 inline constexpr std::uint32_t kTimgWdtPrescalerShift = 16U;
 inline constexpr std::uint32_t kTimgWdtPrescaler40k = 40000U; // 40 MHz / 40000 = 1 kHz (1 ms/tick)
 

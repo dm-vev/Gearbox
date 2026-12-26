@@ -175,14 +175,33 @@ MinidumpWriter::RecordWorld0Panic(const GbxCrashMinidump& dump, std::uint32_t fa
     return seq;
 }
 
+bool MinidumpWriter::LoadPendingPanicPacket(PanicSlotPacket& outPacket,
+                                            bool& outFromFlash) const noexcept
+{
+    outFromFlash = false;
+    if (m_hooks.rtcSlowPanicSlot.size() >= sizeof(PanicSlotPacket) &&
+        VerifyPanicPacket(m_hooks.rtcSlowPanicSlot, outPacket))
+    {
+        return true;
+    }
+    if (m_hooks.readRawSector != nullptr)
+    {
+        std::array<std::uint8_t, sizeof(PanicSlotPacket)> sectorBuf{};
+        if (m_hooks.readRawSector(kPanicReservedFlashOffset, sectorBuf, m_hooks.context).is_ok() &&
+            VerifyPanicPacket(sectorBuf, outPacket))
+        {
+            outFromFlash = true;
+            return true;
+        }
+    }
+    return false;
+}
+
 foundation::Expected<MinidumpWriteResult> MinidumpWriter::HarvestPendingKernelPanic() noexcept
 {
     PanicSlotPacket packet{};
-    if (m_hooks.rtcSlowPanicSlot.size() < sizeof(PanicSlotPacket))
-    {
-        return foundation::Status{foundation::StatusCode::NotFound};
-    }
-    if (!VerifyPanicPacket(m_hooks.rtcSlowPanicSlot, packet))
+    bool fromFlash = false;
+    if (!LoadPendingPanicPacket(packet, fromFlash))
     {
         return foundation::Status{foundation::StatusCode::ChecksumMismatch};
     }
@@ -209,8 +228,16 @@ foundation::Expected<MinidumpWriteResult> MinidumpWriter::HarvestPendingKernelPa
         FormatCrashPath("/sd/sys/crash/kernel_", packet.sequence, sdPathBuf);
     const foundation::Status sdSt = m_hooks.writeFile(sdPath, encoded, m_hooks.context);
 
-    // Clear panic slot so the harvested record is never re-ingested on subsequent boots.
-    std::memset(m_hooks.rtcSlowPanicSlot.data(), 0, sizeof(PanicSlotPacket));
+    // Clear harvested slots so the record is never re-ingested on subsequent boots.
+    if (m_hooks.rtcSlowPanicSlot.size() >= sizeof(PanicSlotPacket))
+    {
+        std::memset(m_hooks.rtcSlowPanicSlot.data(), 0, sizeof(PanicSlotPacket));
+    }
+    if (fromFlash && m_hooks.writeRawSector != nullptr)
+    {
+        const std::array<std::uint8_t, sizeof(PanicSlotPacket)> zeros{};
+        (void)m_hooks.writeRawSector(kPanicReservedFlashOffset, zeros, m_hooks.context);
+    }
     if (packet.sequence >= m_kernelSeq)
     {
         m_kernelSeq = packet.sequence + 1U;

@@ -33,6 +33,7 @@ namespace gbx::kernel::architecture::isa::xtensa
 
 extern "C"
 {
+    extern volatile std::uint32_t gbx_xtensa_level_masks[6];
     void gbx_xtensa_vector_table(void) noexcept;
     void gbx_xtensa_context_switch(GbxXtensaIsaRegisters* outgoing,
                                    const GbxXtensaIsaRegisters* incoming) noexcept;
@@ -83,6 +84,8 @@ public:
     [[nodiscard]] foundation::Status RegisterInterruptHandler(std::uint8_t cpuIntLine,
                                                               XtensaInterruptHandler handler,
                                                               void* context) noexcept;
+    [[nodiscard]] foundation::Status SetInterruptLevelMask(std::uint32_t level,
+                                                           std::uint32_t mask) noexcept;
     [[nodiscard]] foundation::Status UnregisterInterruptHandler(std::uint8_t cpuIntLine) noexcept;
 
     void RegisterExceptionCallback(XtensaExceptionCallback callback, void* context) noexcept;

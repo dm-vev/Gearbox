@@ -87,8 +87,8 @@ void TestXtensaExceptionHandler() noexcept
     handler.Reset();
 
     CHECK(handler.InstallVectorTable(0x40378100U).code() == StatusCode::InvalidArgument);
-    CHECK(handler.InstallVectorTable(0x40378400U).is_ok());
-    CHECK(handler.InstalledVecbase() == 0x40378400U);
+    CHECK(handler.InstallVectorTable(0x40378400U).is_ok() &&
+          handler.InstalledVecbase() == 0x40378400U);
 
     CHECK(XtensaExceptionHandler::ClassifyExceptionCause(GBX_XTENSA_EXCCAUSE_LOAD_PROHIBITED) ==
           GBX_FAULT_MEMORY_PROTECTION_VIOLATION);
@@ -122,8 +122,10 @@ void TestXtensaExceptionHandler() noexcept
                     void* ctx) noexcept { static_cast<IrqState*>(ctx)->lastExc = reason; };
     CHECK(handler.RegisterInterruptHandler(32U, irqFn, &state).code() ==
           StatusCode::InvalidArgument);
-    CHECK(handler.RegisterInterruptHandler(3U, irqFn, &state).is_ok());
-    CHECK(handler.RegisterInterruptHandler(7U, irqFn, &state).is_ok());
+    CHECK(handler.RegisterInterruptHandler(3U, irqFn, &state).is_ok() &&
+          handler.RegisterInterruptHandler(7U, irqFn, &state).is_ok() &&
+          handler.SetInterruptLevelMask(2U, 1U << 7U).is_ok() &&
+          handler.SetInterruptLevelMask(0U, 1U).code() == StatusCode::InvalidArgument);
     handler.RegisterExceptionCallback(excFn, &state);
     handler.DispatchInterruptMask((1U << 3U) | (1U << 7U), 0U);
     CHECK(state.hits == 2U && state.lastLine == 7U && handler.IsrDispatchCount(0U) == 2U &&
@@ -143,28 +145,28 @@ void TestEsp32S3InterruptTimerRuntime() noexcept
     soc.SetRegisterBus(&bus);
 
     CHECK(soc.RouteKernelInterrupts().is_ok());
-    const auto r0 = soc.Router().QueryRoute(GBX_ESP32S3_INTR_SOURCE_SYSTIMER_TARGET0, 0U);
-    const auto r1 = soc.Router().QueryRoute(GBX_ESP32S3_INTR_SOURCE_SYSTIMER_TARGET1, 1U);
-    CHECK(r0.enabled && r0.cpuIntLine == Esp32S3CpuIrqMap::kCore0SystimerLine);
-    CHECK(r1.enabled && r1.cpuIntLine == Esp32S3CpuIrqMap::kCore1SystimerLine);
-
-    CHECK(soc.ProgramSystimerCompare(0U, 1000000ULL).is_ok());
-    CHECK(soc.ProgramSystimerCompare(1U, 2000000ULL).is_ok());
-    CHECK(soc.ProgramSystimerCompare(2U, 1000ULL).code() == StatusCode::InvalidArgument);
+    const std::uint32_t sysConf = bus.ReadU32(soc_regs::kSystimerConfReg);
+    CHECK((sysConf & soc_regs::kSystimerTarget0WorkEnBit) != 0U &&
+          (sysConf & soc_regs::kSystimerTarget1WorkEnBit) != 0U);
+    auto r0 = soc.Router().QueryRoute(GBX_ESP32S3_INTR_SOURCE_SYSTIMER_TARGET0, 0U);
+    auto r1 = soc.Router().QueryRoute(GBX_ESP32S3_INTR_SOURCE_SYSTIMER_TARGET1, 1U);
+    CHECK(r0.enabled && r0.cpuIntLine == Esp32S3CpuIrqMap::kCore0SystimerLine && r1.enabled &&
+          r1.cpuIntLine == Esp32S3CpuIrqMap::kCore1SystimerLine);
+    CHECK(soc.ProgramSystimerCompare(0U, 1000000ULL).is_ok() &&
+          soc.ProgramSystimerCompare(1U, 2000000ULL).is_ok() &&
+          soc.ProgramSystimerCompare(2U, 1000ULL).code() == StatusCode::InvalidArgument);
     soc.ClearSystimerInterrupt(0U);
     soc.ClearSystimerInterrupt(1U);
-
-    CHECK(soc.RaiseIpi(1U).is_ok());
-    CHECK(soc.Router().IsIpiPending(1U));
-    CHECK(soc.AcknowledgeIpi(1U).is_ok());
-    CHECK(!soc.Router().IsIpiPending(1U));
+    CHECK(soc.RaiseIpi(1U).is_ok() && soc.Router().IsIpiPending(1U) &&
+          soc.AcknowledgeIpi(1U).is_ok() && !soc.Router().IsIpiPending(1U));
 
     CHECK(soc.ConfigureTimerWatchdog(0U, 5000U).is_ok());
-    CHECK(soc.ConfigureTimerWatchdog(1U, 5000U).is_ok());
-    CHECK(soc.FeedTimerWatchdog(0U).is_ok());
-    CHECK(soc.FeedTimerWatchdog(1U).is_ok());
-    CHECK(soc.DisableTimerWatchdog(1U).is_ok());
-    CHECK(bus.m_writeCount > 15U);
+    const std::uint32_t wdt0 = bus.ReadU32(soc_regs::kTimg0Base + soc_regs::kTimgWdtConfig0Offset);
+    CHECK((wdt0 & soc_regs::kTimgWdtConfUpdateEnBit) != 0U &&
+          (wdt0 & soc_regs::kTimgWdtUseXtalBit) != 0U);
+    CHECK(soc.ConfigureTimerWatchdog(1U, 5000U).is_ok() && soc.FeedTimerWatchdog(0U).is_ok() &&
+          soc.FeedTimerWatchdog(1U).is_ok() && soc.DisableTimerWatchdog(1U).is_ok() &&
+          bus.m_writeCount > 15U);
 }
 
 struct RuntimeHarness
@@ -218,61 +220,51 @@ void TestDualCoreRuntimeParking() noexcept
 
     static DualCoreStackPool stackPool{};
     runtime.SetStackLayout(stackPool.Layout());
-    CHECK(runtime.StackLayout().TotalBytes() == kTotalInternalStackBudgetBytes);
-
-    CHECK(runtime.Initialize().is_ok());
-    CHECK(h.lastCompareCore0 > 0U && h.lastCompareCore1 > 0U);
-
+    CHECK(runtime.StackLayout().TotalBytes() == kTotalInternalStackBudgetBytes &&
+          runtime.Initialize().is_ok() && h.lastCompareCore0 > 0U && h.lastCompareCore1 > 0U);
     const auto t0 = sched.CreateTask(10U, GBX_CORE_0_REALTIME);
     const auto t1 = sched.CreateTask(8U, GBX_CORE_1_GENERAL);
-    CHECK(t0.has_value() && t1.has_value());
-    CHECK(sched.EnqueueTask(t0.value(), MonotonicTime{0U}).is_ok());
-    CHECK(sched.EnqueueTask(t1.value(), MonotonicTime{0U}).is_ok());
-
+    CHECK(t0.has_value() && t1.has_value() &&
+          sched.EnqueueTask(t0.value(), MonotonicTime{0U}).is_ok() &&
+          sched.EnqueueTask(t1.value(), MonotonicTime{0U}).is_ok());
     h.nowNs = 5'000'000ULL;
-    CHECK(runtime.HandleTimerCompareIrq(0U).is_ok());
-    CHECK(runtime.HandleTimerCompareIrq(1U).is_ok());
-    CHECK(h.clearedCore0 == 1U && h.clearedCore1 == 1U);
-
-    CHECK(runtime.SendRescheduleIpi(1U).is_ok());
-    CHECK(runtime.ServiceIpi(1U).is_ok());
-    CHECK(h.ipiRaised == 1U && h.ipiAcked == 1U);
-
-    CHECK(runtime.StartCore1Runtime().is_ok());
-    CHECK(runtime.IsCore1Running());
+    CHECK(runtime.HandleTimerCompareIrq(0U).is_ok() && runtime.HandleTimerCompareIrq(1U).is_ok() &&
+          h.clearedCore0 == 1U && h.clearedCore1 == 1U);
+    CHECK(runtime.SendRescheduleIpi(1U).is_ok() && runtime.ServiceIpi(1U).is_ok() &&
+          h.ipiRaised == 1U && h.ipiAcked == 1U);
+    CHECK(runtime.StartCore1Runtime().is_ok() && runtime.IsCore1Running());
     const auto ran = runtime.RunCore1Iteration();
-    CHECK(ran.has_value() && ran.value() == t1.value());
-    CHECK(h.steppedTasks == 1U);
-
-    CHECK(runtime.ParkCore1ForFlashOp(4U).code() == StatusCode::TimedOut);
-    CHECK(!runtime.IsFlashParkRequested());
+    CHECK(ran.has_value() && ran.value() == t1.value() && h.steppedTasks == 1U);
+    CHECK(runtime.ParkCore1ForFlashOp(4U).code() == StatusCode::TimedOut &&
+          !runtime.IsFlashParkRequested());
     runtime.RequestCore1Stop();
     runtime.ResumeCore1AfterFlashOp();
     const auto stats = runtime.Stats();
-    CHECK(stats.timerIrqCountCore0 == 1U && stats.timerIrqCountCore1 == 1U);
-    CHECK(stats.core1LoopIterations == 1U);
+    CHECK(stats.timerIrqCountCore0 == 1U && stats.timerIrqCountCore1 == 1U &&
+          stats.core1LoopIterations == 1U);
 }
+
+struct PanicStore
+{
+    std::array<std::uint8_t, kPanicSlotBytes> rtcSlot{};
+    std::array<std::uint8_t, kPanicSlotBytes> sectorSlot{};
+    std::uint32_t lastSectorOffset{0U};
+    std::uint32_t filesWritten{0U};
+    StaticString<64> lastPath{};
+    std::uint32_t metaUpdated{0U};
+    std::uint32_t metaFaultPc{0U};
+    bool failSd{false};
+};
 
 void TestMinidumpWriterTwoTier() noexcept
 {
-    struct Store
-    {
-        std::array<std::uint8_t, kPanicSlotBytes> rtcSlot{};
-        std::array<std::uint8_t, kPanicSlotBytes> sectorSlot{};
-        std::uint32_t lastSectorOffset{0U};
-        std::uint32_t filesWritten{0U};
-        StaticString<64> lastPath{};
-        std::uint32_t metaUpdated{0U};
-        std::uint32_t metaFaultPc{0U};
-        bool failSd{false};
-    } store{};
-
+    PanicStore store{};
     MinidumpStorageHooks hooks{};
     hooks.rtcSlowPanicSlot = store.rtcSlot;
     hooks.context = &store;
     hooks.writeFile = [](std::string_view path, std::span<const std::uint8_t>, void* ctx) noexcept
     {
-        auto* s = static_cast<Store*>(ctx);
+        auto* s = static_cast<PanicStore*>(ctx);
         if (s->failSd && path.starts_with("/sd/"))
         {
             return Status{StatusCode::InternalError};
@@ -284,14 +276,25 @@ void TestMinidumpWriterTwoTier() noexcept
     hooks.writeRawSector =
         [](std::uint32_t offset, std::span<const std::uint8_t> data, void* ctx) noexcept
     {
-        auto* s = static_cast<Store*>(ctx);
+        auto* s = static_cast<PanicStore*>(ctx);
         s->lastSectorOffset = offset;
         std::memcpy(s->sectorSlot.data(), data.data(), data.size());
         return Status::ok();
     };
+    hooks.readRawSector =
+        [](std::uint32_t offset, std::span<std::uint8_t> outData, void* ctx) noexcept
+    {
+        auto* s = static_cast<PanicStore*>(ctx);
+        if (offset != kPanicReservedFlashOffset || outData.size() > s->sectorSlot.size())
+        {
+            return Status{StatusCode::NotFound};
+        }
+        std::memcpy(outData.data(), s->sectorSlot.data(), outData.size());
+        return Status::ok();
+    };
     hooks.updateBootMeta = [](const CrashBootMetaFields& fields, void* ctx) noexcept
     {
-        auto* s = static_cast<Store*>(ctx);
+        auto* s = static_cast<PanicStore*>(ctx);
         ++s->metaUpdated;
         s->metaFaultPc = fields.lastFaultPc;
         return Status::ok();
@@ -312,15 +315,15 @@ void TestMinidumpWriterTwoTier() noexcept
 
     // Tier 1: World1 fault writes /flash/crash/w1_0.dmp + /sd/sys/crash/w1_0.dmp.
     const auto w1 = writer.WriteWorld1FaultDump(dump);
-    CHECK(w1.has_value());
-    CHECK(w1.value().ringSlot == 0U && w1.value().mirroredToSd);
-    CHECK(store.filesWritten == 2U);
+    CHECK(w1.has_value() && w1.value().ringSlot == 0U && w1.value().mirroredToSd &&
+          store.filesWritten == 2U);
 
     // Tier 2: World0 panic persists 512 B packet into RTC_SLOW_MEM + 0x01F000 + boot meta.
     const auto w0 = writer.RecordWorld0Panic(dump, 29U, 3U, 0U);
-    CHECK(w0.has_value());
-    CHECK(store.lastSectorOffset == kPanicReservedFlashOffset);
-    CHECK(store.metaUpdated == 1U && store.metaFaultPc == 0x42401234U);
+    CHECK(w0.has_value() && store.lastSectorOffset == kPanicReservedFlashOffset &&
+          store.metaUpdated == 1U && store.metaFaultPc == 0x42401234U);
+    // Simulate brownout wiping RTC_SLOW_MEM; harvest must fall back to Flash 0x01F000 & clear it.
+    store.rtcSlot.fill(0U);
     const auto harvested = writer.HarvestPendingKernelPanic();
     CHECK(harvested.has_value() && harvested.value().mirroredToSd);
     CHECK(writer.HarvestPendingKernelPanic().error().code() == StatusCode::ChecksumMismatch);
@@ -399,22 +402,17 @@ void TestIpcDispatcher() noexcept
         static_cast<std::uint8_t>(GBX_CAP_SCOPE_ACCESS_BIND | GBX_CAP_SCOPE_ACCESS_CONNECT), 3U,
         "sys"};
 
-    CHECK(dispatcher.RegisterCoreTopics(sys).is_ok());
-    CHECK(dispatcher.CoreTopicsReady());
+    CHECK(dispatcher.RegisterCoreTopics(sys).is_ok() && dispatcher.CoreTopicsReady());
     const auto inputRoute = dispatcher.RouteInfo(KernelTopicRouteKind::Input);
     CHECK(inputRoute.has_value() && inputRoute.value().targetCore == 1U);
-
     const auto sub = pubSub.Subscribe(inputRoute.value().topicId, sys);
-    CHECK(sub.has_value());
     const std::array<std::uint8_t, 4> payload{1U, 2U, 3U, 4U};
     const auto pub =
         dispatcher.PublishRouted(KernelTopicRouteKind::Input, sys, payload, MonotonicTime{10U});
-    CHECK(pub.has_value() && pub.value() == 1U);
-    CHECK(lastCore == 1U && notifications == 1U);
-    CHECK(dispatcher.ConsumePendingCoreMask() == 0x02U);
+    CHECK(sub.has_value() && pub.has_value() && pub.value() == 1U && lastCore == 1U &&
+          notifications == 1U && dispatcher.ConsumePendingCoreMask() == 0x02U);
     const auto msg = pubSub.Poll(sub.value(), sys.processId);
     CHECK(msg.has_value() && msg.value().payloadLength == 4U);
-
     RpcEndpointConfig rpcCfg{};
     rpcCfg.ownerDomain = GBX_SECURITY_DOMAIN_SYSTEM;
     rpcCfg.isolateDomains = false;
@@ -422,9 +420,9 @@ void TestIpcDispatcher() noexcept
     CHECK(ep.has_value());
     const auto tok =
         dispatcher.DispatchRpcCall(ep.value(), 0U, sys, 11U, 2U, payload, Deadline{100ULL});
-    CHECK(tok.has_value() && lastCore == 0U && notifications == 2U);
-    CHECK(dispatcher.Tick(MonotonicTime{200U}) == 1U);
-    CHECK(dispatcher.CleanupProcess(sys.processId) > 0U);
+    CHECK(tok.has_value() && lastCore == 0U && notifications == 2U &&
+          dispatcher.Tick(MonotonicTime{200U}) == 1U &&
+          dispatcher.CleanupProcess(sys.processId) > 0U);
 }
 
 } // namespace

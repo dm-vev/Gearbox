@@ -147,11 +147,11 @@ public:
     }
     [[nodiscard]] bool IsCore1Parked() const noexcept
     {
-        return m_core1ParkedAck.load(std::memory_order_acquire) != 0U;
+        return __atomic_load_n(&m_core1ParkedAck, __ATOMIC_ACQUIRE) != 0U;
     }
     [[nodiscard]] bool IsFlashParkRequested() const noexcept
     {
-        return m_core1ParkRequested.load(std::memory_order_acquire) != 0U;
+        return __atomic_load_n(&m_core1ParkRequested, __ATOMIC_ACQUIRE) != 0U;
     }
     [[nodiscard]] const DualCoreStackLayout& StackLayout() const noexcept { return m_stackLayout; }
     [[nodiscard]] DualCoreRuntimeStats Stats() const noexcept;
@@ -168,8 +168,8 @@ private:
     foundation::InterruptSafeSpinLock m_lock{};
     std::atomic<bool> m_core1Running{false};
     std::atomic<bool> m_core1StopRequested{false};
-    std::atomic<std::uint32_t> m_core1ParkRequested{0U};
-    std::atomic<std::uint32_t> m_core1ParkedAck{0U};
+    alignas(4) volatile std::uint32_t m_core1ParkRequested{0U};
+    alignas(4) volatile std::uint32_t m_core1ParkedAck{0U};
     DualCoreRuntimeStats m_stats{};
 };
 

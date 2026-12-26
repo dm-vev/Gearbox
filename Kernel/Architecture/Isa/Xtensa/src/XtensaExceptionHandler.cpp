@@ -120,6 +120,17 @@ foundation::Status XtensaExceptionHandler::RegisterInterruptHandler(std::uint8_t
     return foundation::Status::ok();
 }
 
+foundation::Status XtensaExceptionHandler::SetInterruptLevelMask(std::uint32_t level,
+                                                                 std::uint32_t mask) noexcept
+{
+    if (level < 1U || level > 5U)
+    {
+        return foundation::StatusCode::InvalidArgument;
+    }
+    gbx_xtensa_level_masks[level] = mask;
+    return foundation::Status::ok();
+}
+
 foundation::Status
 XtensaExceptionHandler::UnregisterInterruptHandler(std::uint8_t cpuIntLine) noexcept
 {
@@ -213,6 +224,12 @@ void XtensaExceptionHandler::Reset() noexcept
 }
 
 #if !defined(__XTENSA__)
+extern "C"
+{
+    volatile std::uint32_t gbx_xtensa_level_masks[6] = {
+        0U, 0xFFFFFFFFU, 0U, 0U, 0U, 0U,
+    };
+}
 extern "C" void gbx_xtensa_vector_table(void) noexcept {}
 
 extern "C" void gbx_xtensa_context_switch(GbxXtensaIsaRegisters* outgoing,

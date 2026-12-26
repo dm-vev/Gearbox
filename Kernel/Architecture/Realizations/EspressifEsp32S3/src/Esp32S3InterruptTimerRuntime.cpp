@@ -54,7 +54,8 @@ void Esp32S3InterruptTimerRuntime::WriteReg(std::uint32_t address, std::uint32_t
 foundation::Status Esp32S3InterruptTimerRuntime::RouteKernelInterrupts() noexcept
 {
     WriteReg(soc_regs::kSystimerConfReg,
-             soc_regs::kSystimerClkEnBit | soc_regs::kSystimerUnit0WorkEnBit);
+             soc_regs::kSystimerClkEnBit | soc_regs::kSystimerUnit0WorkEnBit |
+                 soc_regs::kSystimerTarget0WorkEnBit | soc_regs::kSystimerTarget1WorkEnBit);
     auto st = m_router.RoutePeripheral(GBX_ESP32S3_INTR_SOURCE_SYSTIMER_TARGET0, 0U,
                                        Esp32S3CpuIrqMap::kCore0SystimerLine);
     if (!st.is_ok())
@@ -114,6 +115,9 @@ Esp32S3InterruptTimerRuntime::ProgramSystimerCompare(std::uint8_t coreId,
     const auto lo = static_cast<std::uint32_t>(ticks & 0xFFFFFFFFU);
     if (coreId == 0U)
     {
+        WriteReg(soc_regs::kSystimerConfReg,
+                 ReadReg(soc_regs::kSystimerConfReg) | soc_regs::kSystimerClkEnBit |
+                     soc_regs::kSystimerUnit0WorkEnBit | soc_regs::kSystimerTarget0WorkEnBit);
         WriteReg(soc_regs::kSystimerTarget0ConfReg, 0U); // One-shot, Unit0
         WriteReg(soc_regs::kSystimerTarget0HiReg, hi);
         WriteReg(soc_regs::kSystimerTarget0LoReg, lo);
@@ -123,6 +127,9 @@ Esp32S3InterruptTimerRuntime::ProgramSystimerCompare(std::uint8_t coreId,
     }
     else
     {
+        WriteReg(soc_regs::kSystimerConfReg,
+                 ReadReg(soc_regs::kSystimerConfReg) | soc_regs::kSystimerClkEnBit |
+                     soc_regs::kSystimerUnit0WorkEnBit | soc_regs::kSystimerTarget1WorkEnBit);
         WriteReg(soc_regs::kSystimerTarget1ConfReg, 0U); // One-shot, Unit0
         WriteReg(soc_regs::kSystimerTarget1HiReg, hi);
         WriteReg(soc_regs::kSystimerTarget1LoReg, lo);
@@ -169,7 +176,9 @@ Esp32S3InterruptTimerRuntime::ConfigureTimerWatchdog(std::uint8_t coreId,
     WriteReg(base + soc_regs::kTimgWdtConfig2Offset, timeoutMs);
     WriteReg(base + soc_regs::kTimgWdtFeedOffset, 1U);
     WriteReg(base + soc_regs::kTimgWdtConfig0Offset,
-             soc_regs::kTimgWdtEnableBit | soc_regs::kTimgWdtStg0ResetSys);
+             soc_regs::kTimgWdtEnableBit | soc_regs::kTimgWdtStg0ResetSys |
+                 soc_regs::kTimgWdtSysResetLenMax | soc_regs::kTimgWdtCpuResetLenMax |
+                 soc_regs::kTimgWdtUseXtalBit | soc_regs::kTimgWdtConfUpdateEnBit);
     WriteReg(base + soc_regs::kTimgWdtWProtectOffset, 0U);
     return foundation::Status::ok();
 }
@@ -195,7 +204,7 @@ foundation::Status Esp32S3InterruptTimerRuntime::DisableTimerWatchdog(std::uint8
     }
     const std::uint32_t base = TimerGroupBase(coreId);
     WriteReg(base + soc_regs::kTimgWdtWProtectOffset, soc_regs::kTimgWdtWKey);
-    WriteReg(base + soc_regs::kTimgWdtConfig0Offset, 0U);
+    WriteReg(base + soc_regs::kTimgWdtConfig0Offset, soc_regs::kTimgWdtConfUpdateEnBit);
     WriteReg(base + soc_regs::kTimgWdtWProtectOffset, 0U);
     return foundation::Status::ok();
 }

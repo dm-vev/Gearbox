@@ -119,18 +119,16 @@ foundation::Status DualCoreRuntime::ServiceIpi(std::uint8_t ipiChannel) noexcept
     {
         if (m_hooks.enterParkLoop != nullptr)
         {
-            m_hooks.enterParkLoop(reinterpret_cast<volatile std::uint32_t*>(&m_core1ParkRequested),
-                                  reinterpret_cast<volatile std::uint32_t*>(&m_core1ParkedAck),
-                                  m_hooks.context);
+            m_hooks.enterParkLoop(&m_core1ParkRequested, &m_core1ParkedAck, m_hooks.context);
         }
         else
         {
-            m_core1ParkedAck.store(1U, std::memory_order_release);
-            while (m_core1ParkRequested.load(std::memory_order_acquire) != 0U)
+            __atomic_store_n(&m_core1ParkedAck, 1U, __ATOMIC_RELEASE);
+            while (__atomic_load_n(&m_core1ParkRequested, __ATOMIC_ACQUIRE) != 0U)
             {
                 foundation::PlatformSyncHooks::cpu_pause();
             }
-            m_core1ParkedAck.store(0U, std::memory_order_release);
+            __atomic_store_n(&m_core1ParkedAck, 0U, __ATOMIC_RELEASE);
         }
         return foundation::Status::ok();
     }
@@ -147,17 +145,17 @@ foundation::Status DualCoreRuntime::ServiceIpi(std::uint8_t ipiChannel) noexcept
 
 foundation::Status DualCoreRuntime::ParkCore1ForFlashOp(std::uint32_t maxSpinIterations) noexcept
 {
-    m_core1ParkRequested.store(1U, std::memory_order_release);
+    __atomic_store_n(&m_core1ParkRequested, 1U, __ATOMIC_RELEASE);
     if (m_hooks.raiseIpi != nullptr)
     {
         m_hooks.raiseIpi(kIpiChannelFlashParkCore1, m_hooks.context);
     }
     std::uint32_t spins = 0U;
-    while (m_core1ParkedAck.load(std::memory_order_acquire) == 0U)
+    while (__atomic_load_n(&m_core1ParkedAck, __ATOMIC_ACQUIRE) == 0U)
     {
         if (spins >= maxSpinIterations)
         {
-            m_core1ParkRequested.store(0U, std::memory_order_release);
+            __atomic_store_n(&m_core1ParkRequested, 0U, __ATOMIC_RELEASE);
             return foundation::StatusCode::TimedOut;
         }
         ++spins;
@@ -170,7 +168,7 @@ foundation::Status DualCoreRuntime::ParkCore1ForFlashOp(std::uint32_t maxSpinIte
 
 void DualCoreRuntime::ResumeCore1AfterFlashOp() noexcept
 {
-    m_core1ParkRequested.store(0U, std::memory_order_release);
+    __atomic_store_n(&m_core1ParkRequested, 0U, __ATOMIC_RELEASE);
 }
 
 foundation::Status DualCoreRuntime::StartCore1Runtime() noexcept
@@ -183,12 +181,12 @@ foundation::Status DualCoreRuntime::StartCore1Runtime() noexcept
 void DualCoreRuntime::RequestCore1Stop() noexcept
 {
     m_core1StopRequested.store(true, std::memory_order_release);
-    m_core1ParkRequested.store(0U, std::memory_order_release);
+    __atomic_store_n(&m_core1ParkRequested, 0U, __ATOMIC_RELEASE);
 }
 
 foundation::Expected<std::uint16_t> DualCoreRuntime::RunCore1Iteration() noexcept
 {
-    if (m_core1ParkRequested.load(std::memory_order_acquire) != 0U)
+    if (__atomic_load_n(&m_core1ParkRequested, __ATOMIC_ACQUIRE) != 0U)
     {
         const foundation::Status st = ServiceIpi(kIpiChannelFlashParkCore1);
         if (!st.is_ok())
@@ -238,8 +236,8 @@ void DualCoreRuntime::Reset() noexcept
     foundation::ScopedInterruptLock guard(m_lock);
     m_core1Running.store(false, std::memory_order_release);
     m_core1StopRequested.store(false, std::memory_order_release);
-    m_core1ParkRequested.store(0U, std::memory_order_release);
-    m_core1ParkedAck.store(0U, std::memory_order_release);
+    __atomic_store_n(&m_core1ParkRequested, 0U, __ATOMIC_RELEASE);
+    __atomic_store_n(&m_core1ParkedAck, 0U, __ATOMIC_RELEASE);
     m_stats = DualCoreRuntimeStats{};
 }
 

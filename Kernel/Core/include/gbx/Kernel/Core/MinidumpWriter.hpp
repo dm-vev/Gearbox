@@ -72,6 +72,9 @@ using WriteCrashFileFn = foundation::Status (*)(std::string_view path,
 using WriteRawPanicSectorFn = foundation::Status (*)(std::uint32_t flashOffset,
                                                      std::span<const std::uint8_t> data,
                                                      void* context) noexcept;
+using ReadRawPanicSectorFn = foundation::Status (*)(std::uint32_t flashOffset,
+                                                    std::span<std::uint8_t> outData,
+                                                    void* context) noexcept;
 using UpdateBootMetaFn = foundation::Status (*)(const CrashBootMetaFields& fields,
                                                 void* context) noexcept;
 
@@ -79,6 +82,7 @@ struct MinidumpStorageHooks
 {
     WriteCrashFileFn writeFile{nullptr};
     WriteRawPanicSectorFn writeRawSector{nullptr};
+    ReadRawPanicSectorFn readRawSector{nullptr};
     UpdateBootMetaFn updateBootMeta{nullptr};
     std::span<std::uint8_t> rtcSlowPanicSlot{};
     void* context{nullptr};
@@ -123,6 +127,8 @@ public:
     [[nodiscard]] std::uint32_t NextKernelSequence() const noexcept { return m_kernelSeq; }
 
 private:
+    [[nodiscard]] bool LoadPendingPanicPacket(PanicSlotPacket& outPacket,
+                                              bool& outFromFlash) const noexcept;
     [[nodiscard]] static std::string_view FormatCrashPath(std::string_view prefix,
                                                           std::uint32_t slotOrSeq,
                                                           std::span<char> scratch) noexcept;
