@@ -1,3 +1,23 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloaderEsp32S3Drivers
+ * File:   TouchGt911.cpp
+ *
+ * Real GT911 capacitive touch controller driver for LilyGO T-Deck Plus.
+ * Handles 0x5D / 0x14 probing, Product ID validation, status register 0x814E
+ * read+clear, and portrait-to-landscape coordinate rotation (320x240).
+ *
+ * Invariants:
+ *   - Polling faster than GT911's ~60 Hz scan rate frequently observes
+ *     `(status & 0x80) == 0`; that means "no new sample yet", NOT finger-up.
+ *   - Real releases arrive via `(status & 0x80) != 0 && (status & 0x0F) == 0`.
+ *     A 120 ms fallback grace timeout guards only against lost release packets
+ *     so holds, long-presses, and slow drags never suffer phantom releases.
+ */
+
 #include "gbx/Bootloader/Esp32S3/TouchGt911.hpp"
 
 #include <algorithm>
@@ -16,9 +36,41 @@ constexpr std::array<u8, 2> kRegProductId{0x81u, 0x40u};
 constexpr std::array<u8, 2> kRegStatus{0x81u, 0x4Eu};
 constexpr std::array<u8, 2> kRegPoint0{0x81u, 0x50u};
 constexpr std::array<u8, 3> kClearStatusCmd{0x81u, 0x4Eu, 0x00u};
-constexpr u32 kReleaseGraceMs = 40u;
+// Only fire fallback release if GT911 stops reporting new frames for 120 ms (avoids
+// phantom releases when polling at 125 Hz against a ~60 Hz scan rate or stationary hold).
+constexpr u32 kReleaseGraceMs = 120u;
 
 } // namespace
+
+bool TouchGt911::IsValidProductId(const u8 id[4]) noexcept
+{
+    return (id != nullptr) && id[0] == '9' && id[1] == '1' && id[2] == '1';
+}
+
+bool TouchGt911::ParsePointSample(u8 status, const u8 rx[4], u32 nowMs,
+                                  TouchRawSample& out) noexcept
+{
+    if ((status & 0x80u) == 0u)
+    {
+        return false;
+    }
+    const u8 count = static_cast<u8>(status & 0x0Fu);
+    if (count == 0u)
+    {
+        out = TouchRawSample{false, out.x, out.y, nowMs};
+        return true;
+    }
+    if (rx == nullptr)
+    {
+        return false;
+    }
+    const i32 rawX = static_cast<i32>(rx[0]) | (static_cast<i32>(rx[1]) << 8);
+    const i32 rawY = static_cast<i32>(rx[2]) | (static_cast<i32>(rx[3]) << 8);
+    const i16 x = static_cast<i16>(std::clamp<i32>(rawY, 0, 319));
+    const i16 y = static_cast<i16>(std::clamp<i32>(239 - rawX, 0, 239));
+    out = TouchRawSample{true, x, y, nowMs};
+    return true;
+}
 
 bool TouchGt911::Init(InputTDeck& i2c) noexcept
 {
@@ -35,10 +87,12 @@ bool TouchGt911::Init(InputTDeck& i2c) noexcept
         std::array<u8, 4> id{};
         if (i2c.I2cWriteRead(addr, kRegProductId.data(), kRegProductId.size(), id.data(),
                              id.size()) &&
-            id[0] == '9' && id[1] == '1' && id[2] == '1')
+            IsValidProductId(id.data()))
         {
             m_addr7 = addr;
             m_detected = true;
+            static_cast<void>(
+                i2c.I2cWriteBytes(m_addr7, kClearStatusCmd.data(), kClearStatusCmd.size()));
             return true;
         }
     }
@@ -60,6 +114,7 @@ bool TouchGt911::Poll(InputTDeck& i2c, u32 nowMs, TouchRawSample& out) noexcept
 
     if ((status & 0x80u) == 0u)
     {
+        // No new scan frame ready — never treat as finger-up unless grace timeout expires.
         if (m_wasTouched && (nowMs - m_lastContactMs) >= kReleaseGraceMs)
         {
             m_wasTouched = false;
@@ -71,30 +126,26 @@ bool TouchGt911::Poll(InputTDeck& i2c, u32 nowMs, TouchRawSample& out) noexcept
 
     const u8 count = static_cast<u8>(status & 0x0Fu);
     std::array<u8, 4> rx{};
-    bool readOk = false;
+    bool readOk = true;
     if (count > 0u)
     {
         readOk =
             i2c.I2cWriteRead(m_addr7, kRegPoint0.data(), kRegPoint0.size(), rx.data(), rx.size());
     }
 
+    // Always clear 0x814E after BufferReady was observed so GT911 resumes scanning.
     static_cast<void>(i2c.I2cWriteBytes(m_addr7, kClearStatusCmd.data(), kClearStatusCmd.size()));
 
     if (count > 0u)
     {
-        if (!readOk)
+        if (!readOk || !ParsePointSample(status, rx.data(), nowMs, out))
         {
             return false;
         }
-        const i32 rawX = static_cast<i32>(rx[0]) | (static_cast<i32>(rx[1]) << 8);
-        const i32 rawY = static_cast<i32>(rx[2]) | (static_cast<i32>(rx[3]) << 8);
-        const i16 x = static_cast<i16>(std::clamp<i32>(rawY, 0, 319));
-        const i16 y = static_cast<i16>(std::clamp<i32>(239 - rawX, 0, 239));
         m_wasTouched = true;
         m_lastContactMs = nowMs;
-        m_lastX = x;
-        m_lastY = y;
-        out = TouchRawSample{true, x, y, nowMs};
+        m_lastX = out.x;
+        m_lastY = out.y;
         return true;
     }
 

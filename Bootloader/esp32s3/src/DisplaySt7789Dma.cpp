@@ -176,8 +176,10 @@ void DisplaySt7789::ConfigureSpi2Clock(bool highSpeedPixel) const noexcept
     {
         regs::WriteReg(regs::kSpi2ClkGateReg, regs::kSpiClkGateEn | regs::kSpiClkGateMstActive |
                                                   regs::kSpiClkGateMstSelPll80M);
-        const u32 clkDiv = (highSpeedPixel && kEnable80MhzPixelClock) ? regs::kSpiClockEquSysclk
-                                                                      : kSpi2Clock20MhzFromPll80;
+        const u32 targetMhz = m_clockFallback40Mhz ? kFallbackSpiMhz : kHighSpeedSpiMhz;
+        const u32 clkDiv = (highSpeedPixel && kEnable80MhzPixelClock)
+                               ? ComputePixelClockDivReg(kHighSpeedSpiMhz, targetMhz)
+                               : kSpi2Clock20MhzFromPll80;
         regs::WriteReg(regs::kSpi2ClockReg, clkDiv);
     }
     else
@@ -228,6 +230,10 @@ void DisplaySt7789::WaitDmaStripComplete() noexcept
         regs::ReadReg(regs::kGdmaOutIntRawCh0Reg) &
         (regs::kGdmaOutDscrErrInt | regs::kGdmaOutFifoOvfInt | regs::kGdmaOutFifoUdfInt);
     regs::WriteReg(regs::kSpi2DmaIntClrReg, regs::kSpiTransDoneInt);
+    if (m_dmaDiag.timeoutCount > 0u || m_dmaDiag.gdmaErrFlags != 0u || m_dmaDiag.spiErrFlags != 0u)
+    {
+        ReportTransferError();
+    }
 #endif
 }
 
@@ -235,9 +241,7 @@ bool DisplaySt7789::BlitRectDma(const u16* pixels, u16 x0, u16 y0, u16 x1, u16 y
 {
     if (pixels == nullptr || !m_dmaReady || x0 > x1 || y0 > y1 || x1 >= kRecoveryDisplayWidth ||
         y1 >= kRecoveryDisplayHeight)
-    {
         return false;
-    }
 #if defined(__XTENSA__)
     m_dmaDiag = DmaBlitDiagnostics{};
     x0 = static_cast<u16>(x0 & ~1u);

@@ -54,14 +54,20 @@ void InputTDeck::Init(bool enableI2cKeyboard) noexcept
         m_prevHallLevels[i] = hw.ReadGpio(kHallPins[i]);
     }
     hw.ConfigureGpioInputPullup(regs::kPinTrackballClick);
+    ConfigureTrackballEdgeLatches();
     m_lastAxisPulseMs.fill(0);
     m_lastVerticalPulseMs = 0;
     m_clickPressed = !hw.ReadGpio(regs::kPinTrackballClick);
     m_lastClickChangeMs = 0;
     m_pendingReleaseKey = BootInputKey::None;
+    m_tbHead = 0;
+    m_tbTail = 0;
+    m_tbCount = 0;
+    m_droppedPulses = 0;
     m_lastI2cPollMs = hw.MonotonicMs();
     m_i2cSuspended = false;
     m_keyboardBacklightLevel = 0;
+    m_i2cClockKhz = kDefaultI2cKhz;
     m_i2cEnabled = enableI2cKeyboard;
     if (m_i2cEnabled)
     {
@@ -90,6 +96,8 @@ void InputTDeck::ResetI2cFifos() noexcept
 
 void InputTDeck::InitI2c0() noexcept
 {
+    const I2c0TimingConfig t = ComputeI2c0Timing(m_i2cClockKhz);
+    m_i2cClockKhz = t.busKhz;
     regs::SetBits(regs::kSystemPeripClkEn0Reg, regs::kSystemI2cExt0ClkEn);
     regs::SetBits(regs::kSystemPeripRstEn0Reg, regs::kSystemI2cExt0Rst);
     regs::ClearBits(regs::kSystemPeripRstEn0Reg, regs::kSystemI2cExt0Rst);
@@ -97,19 +105,21 @@ void InputTDeck::InitI2c0() noexcept
     ConfigureOpenDrainPin(regs::kPinI2cScl, regs::kSigI2cExt0Scl);
     regs::WriteReg(regs::kI2c0CtrReg, regs::kI2cCtrMsMode | regs::kI2cCtrSdaForceOut |
                                           regs::kI2cCtrSclForceOut | regs::kI2cCtrClkEn);
-    // 40 MHz XTAL -> 400 kHz Fast Mode (100 cycles/bit).
-    constexpr std::array<RegWrite, 12> kTiming{{
+    const std::array<RegWrite, 12> kTiming{{
         {regs::kI2c0ClkConfReg, regs::kI2cClkConfSclkActive},
-        {regs::kI2c0SclLowPeriodReg, 50u},
-        {regs::kI2c0SclHighPeriodReg, 44u | (6u << 9)},
-        {regs::kI2c0SdaHoldReg, 12u},
-        {regs::kI2c0SdaSampleReg, 12u},
-        {regs::kI2c0SclStartHoldReg, 25u},
-        {regs::kI2c0SclRstartSetupReg, 25u},
-        {regs::kI2c0SclStopHoldReg, 25u},
-        {regs::kI2c0SclStopSetupReg, 25u},
+        {regs::kI2c0SclLowPeriodReg, t.sclLowPeriod},
+        {regs::kI2c0SclHighPeriodReg,
+         static_cast<u32>(t.sclHighPeriod) | (static_cast<u32>(t.sclWaitHighPeriod) << 9)},
+        {regs::kI2c0SdaHoldReg, t.sdaHold},
+        {regs::kI2c0SdaSampleReg, t.sdaSample},
+        {regs::kI2c0SclStartHoldReg, t.sclStartHold},
+        {regs::kI2c0SclRstartSetupReg, t.sclRstartSetup},
+        {regs::kI2c0SclStopHoldReg, t.sclStopHold},
+        {regs::kI2c0SclStopSetupReg, t.sclStopSetup},
         {regs::kI2c0ToReg, 16u | regs::kI2cToTimeOutEn},
-        {regs::kI2c0FilterCfgReg, regs::kI2cFilterSclEn | regs::kI2cFilterSdaEn | (2u << 4) | 2u},
+        {regs::kI2c0FilterCfgReg, regs::kI2cFilterSclEn | regs::kI2cFilterSdaEn |
+                                      (static_cast<u32>(t.filterThreshold) << 4) |
+                                      t.filterThreshold},
         {regs::kI2c0FifoConfReg, 0u},
     }};
     for (const RegWrite& rw : kTiming)
@@ -137,8 +147,12 @@ bool InputTDeck::PrepareI2cTransfer() noexcept
 #endif
 }
 
-bool InputTDeck::RunI2cTransaction() noexcept
+bool InputTDeck::RunI2cTransaction(bool* outNack) noexcept
 {
+    if (outNack != nullptr)
+    {
+        *outNack = false;
+    }
 #if defined(__XTENSA__)
     constexpr u32 kI2cTimeoutSpins = 4000;
     regs::SetBits(regs::kI2c0CtrReg, regs::kI2cCtrConfUpgate | regs::kI2cCtrTransStart);
@@ -149,6 +163,10 @@ bool InputTDeck::RunI2cTransaction() noexcept
         const u32 raw = regs::ReadReg(regs::kI2c0IntRawReg);
         if ((raw & (kErrMask | regs::kI2cIntTransCompleteRaw)) != 0)
         {
+            if (outNack != nullptr && (raw & regs::kI2cIntNackRaw) != 0)
+            {
+                *outNack = true;
+            }
             regs::WriteReg(regs::kI2c0IntClrReg, 0xFFFFFFFF);
             return (raw & kErrMask) == 0;
         }
@@ -245,6 +263,10 @@ void InputTDeck::SetI2cSuspended(bool suspended) noexcept
 
 bool InputTDeck::HasAnyTrackballActivity() const noexcept
 {
+    if (m_tbCount > 0u)
+    {
+        return true;
+    }
     const HardwareBringup& hw = HardwareBringup::Instance();
     if (!hw.ReadGpio(regs::kPinTrackballClick))
     {
@@ -291,42 +313,20 @@ bool InputTDeck::PollRawAscii(u8& outChar) noexcept
 
 BootInputEvent InputTDeck::PollTrackball() noexcept
 {
-    const HardwareBringup& hw = HardwareBringup::Instance();
-    const u32 nowMs = hw.MonotonicMs();
+    const u32 nowMs = HardwareBringup::Instance().MonotonicMs();
     if (m_pendingReleaseKey != BootInputKey::None)
     {
         const BootInputKey key = m_pendingReleaseKey;
         m_pendingReleaseKey = BootInputKey::None;
         return BootInputEvent{key, false, false, nowMs};
     }
-    const bool clickNow = !hw.ReadGpio(regs::kPinTrackballClick);
-    if (clickNow != m_clickPressed && (nowMs - m_lastClickChangeMs) >= kClickDebounceMs)
+    CaptureTrackballEdges(nowMs);
+    BootInputEvent ev{BootInputKey::None, false, false, nowMs};
+    if (PopTrackballEvent(ev) && ev.pressed && ev.key != BootInputKey::Click)
     {
-        m_clickPressed = clickNow;
-        m_lastClickChangeMs = nowMs;
-        return BootInputEvent{BootInputKey::Click, clickNow, false, nowMs};
+        m_pendingReleaseKey = ev.key;
     }
-    for (usize i = 0; i < kHallPins.size(); ++i)
-    {
-        const bool level = hw.ReadGpio(kHallPins[i]);
-        if (level == m_prevHallLevels[i])
-        {
-            continue;
-        }
-        m_prevHallLevels[i] = level;
-        const bool isVert = (i < 2);
-        const u32 cool = isVert ? kVerticalPulseCooldownMs : kHorizontalPulseCooldownMs;
-        if ((nowMs - m_lastAxisPulseMs[i]) < cool ||
-            (!isVert && (nowMs - m_lastVerticalPulseMs) < kCrossAxisLockoutMs))
-        {
-            continue;
-        }
-        m_lastAxisPulseMs[i] = nowMs;
-        m_lastVerticalPulseMs = isVert ? nowMs : m_lastVerticalPulseMs;
-        m_pendingReleaseKey = kHallKeys[i];
-        return BootInputEvent{kHallKeys[i], true, false, nowMs};
-    }
-    return BootInputEvent{BootInputKey::None, false, false, nowMs};
+    return ev;
 }
 
 BootInputEvent InputTDeck::Poll() noexcept

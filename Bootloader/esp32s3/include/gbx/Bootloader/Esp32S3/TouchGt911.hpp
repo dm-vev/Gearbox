@@ -26,6 +26,15 @@ public:
     [[nodiscard]] bool Init(InputTDeck& i2c) noexcept;
     [[nodiscard]] bool Poll(InputTDeck& i2c, u32 nowMs, TouchRawSample& out) noexcept;
 
+    /// @brief Maps raw portrait GT911 (240x320) coords into landscape ST7789 (320x240) space.
+    [[nodiscard]] static bool ParsePointSample(u8 status, const u8 rx[4], u32 nowMs,
+                                               TouchRawSample& out) noexcept;
+    [[nodiscard]] static bool IsValidProductId(const u8 id[4]) noexcept;
+    [[nodiscard]] static constexpr u8 AddressForIntStrap(bool intHighDuringReset) noexcept
+    {
+        return intHighDuringReset ? 0x14U : 0x5DU;
+    }
+
     [[nodiscard]] bool IsDetected() const noexcept { return m_detected; }
     [[nodiscard]] u8 Address7Bit() const noexcept { return m_addr7; }
 

@@ -1,7 +1,20 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloaderEsp32S3Drivers
+ * File:   BatteryAdcEsp32S3.cpp
+ *
+ * Hardware ADC1_CH3 sampling (median-of-5 + EMA), USB VBUS SOF detection,
+ * charging detector, warning levels, and pre-cutoff FS sync invocation.
+ */
+
 #include "gbx/Bootloader/Esp32S3/BatteryAdcEsp32S3.hpp"
 
 #include "gbx/Bootloader/Esp32S3/PowerControlEsp32S3.hpp"
 #include "gbx/Bootloader/Esp32S3/RegistersPower.hpp"
+#include "gbx/Bootloader/Esp32S3/RegistersSocDma.hpp"
 
 namespace gbx::bootloader::esp32s3
 {
@@ -10,28 +23,12 @@ namespace
 
 namespace r = regs;
 
-struct SocPoint
-{
-    u16 voltageMv;
-    u8 percent;
-};
-
-inline constexpr SocPoint kLipoSocCurve[] = {
-    {4200U, 100U}, {4050U, 85U}, {3900U, 65U}, {3800U, 45U},
-    {3700U, 25U},  {3600U, 12U}, {3450U, 4U},  {3300U, 0U},
-};
-
 inline constexpr u32 kSampleCount = 5U;
-inline constexpr u32 kAdcFullScaleMv = 3100U;
-inline constexpr u32 kAdcMaxRaw = 4095U;
-inline constexpr u32 kDividerScale = 2U;
 inline constexpr u32 kPollSpinLimit = 10000U;
 inline constexpr u16 kChargeThresholdMv = 4180U;
 inline constexpr u16 kChargeDeltaMv = 25U;
 inline constexpr u16 kChargeDropHystMv = 10U;
 inline constexpr u8 kChargeSustainedCount = 2U;
-inline constexpr u8 kLowWarnPct = 15U;
-inline constexpr u16 kCriticalMv = 3300U;
 inline constexpr u8 kCriticalCount = 3U;
 
 constinit BatteryAdcEsp32S3 g_batteryAdc{};
@@ -52,11 +49,6 @@ constinit BatteryAdcEsp32S3 g_batteryAdc{};
     return values[kSampleCount / 2U];
 }
 
-[[nodiscard]] u16 RawToBatteryMv(u16 raw) noexcept
-{
-    return static_cast<u16>((static_cast<u32>(raw) * kAdcFullScaleMv * kDividerScale) / kAdcMaxRaw);
-}
-
 } // namespace
 
 BatteryAdcEsp32S3& BatteryAdcEsp32S3::Instance() noexcept
@@ -64,12 +56,27 @@ BatteryAdcEsp32S3& BatteryAdcEsp32S3::Instance() noexcept
     return g_batteryAdc;
 }
 
-void BatteryAdcEsp32S3::Init() noexcept
+void BatteryAdcEsp32S3::LoadEfuseCalibration() noexcept
 {
 #if defined(__XTENSA__)
+    u32 words[r::kEfuseSysPart1WordCount]{};
+    for (u32 i = 0U; i < r::kEfuseSysPart1WordCount; ++i)
+    {
+        words[i] = r::ReadReg(r::kEfuseRdSysPart1Data0Reg + (i * 4U));
+    }
+    m_cal = DecodeEfuseAdc1Calibration(words);
+#else
+    m_cal = AdcCalibrationParams{};
+#endif
+}
+
+void BatteryAdcEsp32S3::Init() noexcept
+{
+    LoadEfuseCalibration();
+#if defined(__XTENSA__)
     r::WriteReg(r::kGpioEnableW1tcReg, 1U << r::kPinBatteryAdc);
-    u32 pad = (r::ReadReg(r::kRtcIoTouchPad4Reg) | r::kRtcIoPadMuxSel) &
-              ~(r::kRtcIoPadFunIe | r::kRtcIoPadRue | r::kRtcIoPadRde);
+    const u32 pad = (r::ReadReg(r::kRtcIoTouchPad4Reg) | r::kRtcIoPadMuxSel) &
+                    ~(r::kRtcIoPadFunIe | r::kRtcIoPadRue | r::kRtcIoPadRde);
     r::WriteReg(r::kRtcIoTouchPad4Reg, pad);
 
     const u32 shift = static_cast<u32>(r::kBatteryAdcChannel) * 2U;
@@ -83,8 +90,15 @@ void BatteryAdcEsp32S3::Init() noexcept
     r::WriteReg(r::kSensSarReader1CtrlReg, rdr);
     r::SetBits(r::kSensSarMeas1Ctrl2Reg, r::kSensMeas1StartForce | r::kSensSar1EnPadForce);
     PowerControlEsp32S3::Instance().SetSarAdcClockEnabled(false);
+    m_lastUsbFrameNum = static_cast<u16>(r::ReadReg(r::kUsbSerialJtagFramNumReg) & 0x7FFU);
 #endif
     m_initialized = true;
+}
+
+void BatteryAdcEsp32S3::SetPreCutoffSyncCallback(PreCutoffSyncCallback cb, void* ctx) noexcept
+{
+    m_preCutoffCb = cb;
+    m_preCutoffCtx = ctx;
 }
 
 u16 BatteryAdcEsp32S3::ReadSingleRawSample() const noexcept
@@ -140,18 +154,30 @@ u16 BatteryAdcEsp32S3::SampleInstantVoltageMv() noexcept
     r::WriteReg(r::kSensSarPowerXpdSarReg, xpd | r::kSensForceXpdSarOff);
     r::ClearBits(r::kSensSarPeriClkGateConfReg, r::kSensSarAdcClkEn);
     PowerControlEsp32S3::Instance().SetSarAdcClockEnabled(false);
-    return RawToBatteryMv(MedianOfFive(raw));
+    return RawToCalibratedBatteryMv(MedianOfFive(raw), m_cal);
 #else
     u16 samples[kSampleCount]{m_hostSampleMv, m_hostSampleMv, m_hostSampleMv, m_hostSampleMv,
                               m_hostSampleMv};
     const u16 medianMv = MedianOfFive(samples);
     PowerControlEsp32S3::Instance().SetSarAdcClockEnabled(false);
-    (void)RawToBatteryMv(0U);
     return medianMv;
 #endif
 }
 
-bool BatteryAdcEsp32S3::UpdateChargingDetector(u16 instantMv, u16 filteredMv) noexcept
+bool BatteryAdcEsp32S3::DetectUsbVbusActivity() noexcept
+{
+#if defined(__XTENSA__)
+    const u16 frameNow = static_cast<u16>(r::ReadReg(r::kUsbSerialJtagFramNumReg) & 0x7FFU);
+    const bool sofTicked = (frameNow != m_lastUsbFrameNum);
+    m_lastUsbFrameNum = frameNow;
+    return sofTicked;
+#else
+    return m_hostUsbPresent;
+#endif
+}
+
+bool BatteryAdcEsp32S3::UpdateChargingDetector(u16 instantMv, u16 filteredMv,
+                                               bool usbPresent) noexcept
 {
     if (!m_hasEma)
     {
@@ -173,7 +199,7 @@ bool BatteryAdcEsp32S3::UpdateChargingDetector(u16 instantMv, u16 filteredMv) no
         }
         m_prevInstantMv = instantMv;
     }
-    return filteredMv >= kChargeThresholdMv || instantMv >= kChargeThresholdMv ||
+    return usbPresent || filteredMv >= kChargeThresholdMv || instantMv >= kChargeThresholdMv ||
            m_positiveDeltaStreak >= kChargeSustainedCount;
 }
 
@@ -188,7 +214,7 @@ BatteryReading BatteryAdcEsp32S3::Sample() noexcept
     if (instantMv < 2500U || instantMv > 4600U)
     {
         m_criticalStreak = 0U;
-        m_lastReading = BatteryReading{3980U, 78U, false, false, false, false};
+        m_lastReading = BatteryReading{};
         return m_lastReading;
     }
 #endif
@@ -196,43 +222,48 @@ BatteryReading BatteryAdcEsp32S3::Sample() noexcept
                   ? static_cast<u16>(
                         ((static_cast<u32>(m_emaMv) * 3U) + static_cast<u32>(instantMv) + 2U) / 4U)
                   : instantMv;
-    const bool charging = UpdateChargingDetector(instantMv, m_emaMv);
+    const bool usbPresent = DetectUsbVbusActivity();
+    const bool charging = UpdateChargingDetector(instantMv, m_emaMv, usbPresent);
     m_hasEma = true;
     m_criticalStreak =
-        (instantMv <= kCriticalMv)
+        (instantMv <= kAutoCutoffMv)
             ? static_cast<u8>((m_criticalStreak < 255U) ? (m_criticalStreak + 1U) : 255U)
             : 0U;
 
     const u8 pct = VoltageMvToPercent(m_emaMv);
-    m_lastReading = BatteryReading{
-        m_emaMv, pct, charging, pct <= kLowWarnPct, m_criticalStreak >= kCriticalCount, true};
-    return m_lastReading;
-}
-
-u8 BatteryAdcEsp32S3::VoltageMvToPercent(u16 mv) noexcept
-{
-    constexpr usize kLen = sizeof(kLipoSocCurve) / sizeof(kLipoSocCurve[0]);
-    if (mv >= kLipoSocCurve[0].voltageMv)
+    const bool lowWarn = (pct <= kLowWarnPct);
+    const bool critWarn = (pct <= kCriticalWarnPct);
+    const bool cutoff = (m_criticalStreak >= kCriticalCount) && !charging;
+    if (cutoff && !m_preCutoffSynced)
     {
-        return kLipoSocCurve[0].percent;
-    }
-    if (mv <= kLipoSocCurve[kLen - 1U].voltageMv)
-    {
-        return kLipoSocCurve[kLen - 1U].percent;
-    }
-    for (usize i = 0U; i + 1U < kLen; ++i)
-    {
-        const SocPoint hi = kLipoSocCurve[i];
-        const SocPoint lo = kLipoSocCurve[i + 1U];
-        if (mv >= lo.voltageMv)
+        m_preCutoffSynced = true;
+        if (m_preCutoffCb != nullptr)
         {
-            const u32 spanMv = static_cast<u32>(hi.voltageMv - lo.voltageMv);
-            const u32 deltaMv = static_cast<u32>(mv - lo.voltageMv);
-            const u32 spanPct = static_cast<u32>(hi.percent - lo.percent);
-            return static_cast<u8>(static_cast<u32>(lo.percent) + ((deltaMv * spanPct) / spanMv));
+            m_preCutoffCb(m_preCutoffCtx);
         }
     }
-    return 0U;
+    else if (!cutoff)
+    {
+        m_preCutoffSynced = false;
+    }
+
+    BatteryWarningLevel level = BatteryWarningLevel::Normal;
+    if (cutoff)
+    {
+        level = BatteryWarningLevel::AutoCutoff;
+    }
+    else if (critWarn)
+    {
+        level = BatteryWarningLevel::Critical5Pct;
+    }
+    else if (lowWarn)
+    {
+        level = BatteryWarningLevel::Low15Pct;
+    }
+
+    m_lastReading =
+        BatteryReading{m_emaMv, pct, charging, lowWarn, cutoff, true, critWarn, usbPresent, level};
+    return m_lastReading;
 }
 
 const BatteryReading& BatteryAdcEsp32S3::LastReading() const noexcept
@@ -243,6 +274,16 @@ const BatteryReading& BatteryAdcEsp32S3::LastReading() const noexcept
 void BatteryAdcEsp32S3::InjectHostSampleMv(u16 mv) noexcept
 {
     m_hostSampleMv = mv;
+}
+
+void BatteryAdcEsp32S3::SetHostUsbPresent(bool present) noexcept
+{
+    m_hostUsbPresent = present;
+}
+
+void BatteryAdcEsp32S3::ResetHostState() noexcept
+{
+    *this = BatteryAdcEsp32S3{};
 }
 
 } // namespace gbx::bootloader::esp32s3
