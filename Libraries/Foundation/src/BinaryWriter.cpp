@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Libraries (Foundation)
+ * Module: GbxFoundation
+ * File:   BinaryWriter.cpp
+ *
+ * Implementation of bounds-checked little-endian binary encoding with sticky
+ * error propagation across chained write calls.
+ */
+
 #include "gbx/Foundation/BinaryWriter.hpp"
 
 #include <cstring>

@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   BootControlBlock.hpp
+ *
+ * Persistent boot control block (BCB), circular boot event log, and dual-copy
+ * flash metadata store. All persisted records are trivially copyable,
+ * CRC32-protected, and statically sized to fit within a single flash sector.
+ */
 #pragma once
 
 #include <array>
@@ -27,6 +39,7 @@ inline constexpr usize kBootEventLogCapacity = 64;
 inline constexpr u32 kBcbFlagPendingWipeOnUnlock = u32{1} << 0;
 inline constexpr u8 kBootSlotNone = 0xFF;
 
+/// Boot target requested for the next reboot cycle.
 enum class BootRequestMode : u8
 {
     Normal = 0,
@@ -35,12 +48,15 @@ enum class BootRequestMode : u8
     FactoryReset = 3,
 };
 
+/// Persistent bootloader lock policy stored in the BCB.
 enum class BootloaderLockState : u8
 {
     DevUnlocked = 0,
     ProductionLockdown = 1,
 };
 
+/// Persistent 128-byte control block shared across bootloader and kernel.
+/// Stored as dual CRC32-protected copies for power-fail atomic updates.
 struct alignas(8) BootControlBlock
 {
     u32 magic{kControlBlockMagic};
@@ -73,6 +89,7 @@ static_assert(sizeof(BootControlBlock) == 128);
 static_assert(alignof(BootControlBlock) == 8);
 static_assert(offsetof(BootControlBlock, control_crc32) == BootControlBlock::kCrcPayloadBytes);
 
+/// Fixed-size 16-byte record appended to the boot event ring buffer.
 struct alignas(8) BootEventRecord
 {
     u64 sequence_number{0};
@@ -87,6 +104,7 @@ static_assert(std::is_trivially_copyable_v<BootEventRecord>);
 static_assert(sizeof(BootEventRecord) == 16);
 static_assert(alignof(BootEventRecord) == 8);
 
+/// Sector-sized CRC32-protected circular log of recent boot state transitions.
 struct alignas(8) BootEventLog
 {
     u32 magic{kBootEventLogMagic};
@@ -111,6 +129,8 @@ static_assert(sizeof(BootEventLog) <= kDefaultFlashSectorBytes);
 static_assert(alignof(BootEventLog) == 8);
 static_assert(offsetof(BootEventLog, log_crc32) == BootEventLog::kCrcPayloadBytes);
 
+/// Dual-copy persistent store for OTA metadata, BCB, and boot event logs.
+/// Performs backup-then-primary writes so power loss leaves one valid copy.
 class BootMetadataStore
 {
 public:

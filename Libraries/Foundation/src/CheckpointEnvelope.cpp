@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Libraries (Foundation)
+ * Module: GbxFoundation
+ * File:   CheckpointEnvelope.cpp
+ *
+ * Implementation of 16-byte magic/version/length/CRC-32 envelope sealing and
+ * strict verification for suspend/resume state snapshots.
+ */
+
 #include "gbx/Foundation/CheckpointEnvelope.hpp"
 
 #include "gbx/Foundation/BinaryReader.hpp"

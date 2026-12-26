@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   RecoveryMenuModel.cpp
+ *
+ * Core RecoveryMenu lifecycle, context updates, wipe progress tracking,
+ * slot/SD readiness predicates, and wrap-safe auto-repeat tick handling.
+ */
 #include "gbx/Bootloader/RecoveryMenuModel.hpp"
 
 namespace gbx::bootloader
@@ -180,6 +191,7 @@ void RecoveryMenu::Tick(u32 nowMs) noexcept
         return;
     }
 
+    // Signed difference handles 32-bit monotonic millisecond timer wraparound.
     if (static_cast<i32>(nowMs - m_nextRepeatMs) >= 0)
     {
         const i32 delta = (m_heldRepeatKey == BootInputKey::Down) ? 1 : -1;

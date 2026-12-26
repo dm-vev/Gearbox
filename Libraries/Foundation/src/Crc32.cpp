@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Libraries (Foundation)
+ * Module: GbxFoundation
+ * File:   Crc32.cpp
+ *
+ * Implementation of IEEE 802.3 CRC-32 helpers delegating to `crc32_ieee()`.
+ */
+
 #include "gbx/Foundation/Crc32.hpp"
 
 #include "gbx/Foundation/ByteOrder.hpp"

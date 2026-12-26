@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Hardware Controllers
+ * Module: GbxHardwareControllers
+ * File:   TouchPointNormalizer.cpp
+ *
+ * Implementation of multi-touch coordinate normalization (swap, scale, clamp,
+ * flip) and per-pointer contact lifecycle phase tracking.
+ */
+
 #include "gbx/Hardware/Controllers/TouchPointNormalizer.hpp"
 
 namespace gbx::hardware::controllers

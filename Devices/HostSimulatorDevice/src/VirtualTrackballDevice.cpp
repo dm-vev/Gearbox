@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Devices (Host Simulator)
+ * Module: GbxDeviceHostSimulator
+ * File:   VirtualTrackballDevice.cpp
+ *
+ * Implementation of the virtual 4-way Hall trackball delta accumulator with
+ * saturating signed 8-bit motion clamping and click-edge counting.
+ */
+
 #include "gbx/Devices/HostSimulatorDevice/VirtualTrackballDevice.hpp"
 
 namespace gbx::devices::host_simulator

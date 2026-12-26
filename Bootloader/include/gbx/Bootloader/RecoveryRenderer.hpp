@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   RecoveryRenderer.hpp
+ *
+ * RGB565 software canvas and screen renderer for the Gearbox6 Recovery and
+ * Fastboot UI. Operates exclusively on a caller-supplied 320x240 framebuffer
+ * with zero dynamic allocation and bounds-clipped drawing primitives.
+ */
 #pragma once
 
 #include "gbx/Bootloader/BootControlBlock.hpp"
@@ -35,6 +47,7 @@ inline constexpr u16 kWhite = 0xFFFF;
 inline constexpr usize kFramebufferPixels =
     static_cast<usize>(kRecoveryDisplayWidth) * static_cast<usize>(kRecoveryDisplayHeight);
 
+/// Immutable snapshot of all state rendered by a single Recovery frame.
 struct RecoveryRenderState
 {
     RecoveryScreenId screen{RecoveryScreenId::FastbootIdle};
@@ -58,6 +71,7 @@ struct RecoveryRenderState
     const char* productName{"T-Deck Plus"};
 };
 
+/// Clipped RGB565 framebuffer drawing primitives with UTF-8 bitmap text support.
 class Canvas
 {
 public:
@@ -82,6 +96,7 @@ private:
     u16* m_pixels{nullptr};
 };
 
+/// Renders Recovery and Fastboot UI screens into a caller-owned framebuffer.
 class RecoveryRenderer
 {
 public:

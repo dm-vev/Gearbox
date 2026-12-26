@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   BootPlatform.hpp
+ *
+ * Hardware-abstraction interfaces for the portable bootloader core: flash
+ * storage, recovery display, boot input, USB/serial transport, security
+ * eFuse snapshot, and system power/reboot actions. Implemented per target
+ * MCU or host simulator; zero dynamic allocation.
+ */
 #pragma once
 
 #include <string_view>
@@ -15,6 +28,7 @@ inline constexpr u32 kDefaultFlashSectorBytes = 4096;
 inline constexpr u16 kRecoveryDisplayWidth = 320;
 inline constexpr u16 kRecoveryDisplayHeight = 240;
 
+/// Raw sampled state of the boot-time directional trackball/nav inputs.
 struct BootTrackballState
 {
     bool up{false};
@@ -24,6 +38,7 @@ struct BootTrackballState
     bool click{false};
 };
 
+/// Logical key codes consumed by the Recovery menu state machine.
 enum class BootInputKey : u8
 {
     None = 0,
@@ -36,6 +51,7 @@ enum class BootInputKey : u8
     Back = 7,
 };
 
+/// Timestamped key press, release, or auto-repeat event.
 struct BootInputEvent
 {
     BootInputKey key{BootInputKey::None};
@@ -44,6 +60,7 @@ struct BootInputEvent
     u32 timestampMs{0};
 };
 
+/// Read-only snapshot of platform security fuse and key-provisioning state.
 struct HardwareSecuritySnapshot
 {
     bool secure_boot_v2_enabled{false};
@@ -53,6 +70,7 @@ struct HardwareSecuritySnapshot
     bool owner_ed25519_key_set{false};
 };
 
+/// Status summary for an OTA update package detected on removable SD storage.
 struct SdUpdateInfo
 {
     bool sd_mounted{false};
@@ -64,6 +82,7 @@ struct SdUpdateInfo
     char reason[48]{};
 };
 
+/// Compact summary of the most recent kernel crash minidump.
 struct CrashDumpSummary
 {
     bool present{false};
@@ -96,6 +115,7 @@ constexpr bool IsRangeInPartition(u32 totalBytes, u32 offset, usize len) noexcep
     return len <= static_cast<usize>(totalBytes - offset);
 }
 
+/// Sector-level flash storage abstraction implemented per board or host sim.
 class IBootFlashStorage
 {
 public:
@@ -108,6 +128,7 @@ public:
     [[nodiscard]] virtual Status Write(u32 offset, const u8* src, usize len) noexcept = 0;
 };
 
+/// RGB565 recovery framebuffer output and backlight control interface.
 class IBootDisplay
 {
 public:
@@ -119,6 +140,7 @@ public:
     virtual void SetBacklight(bool enabled) noexcept = 0;
 };
 
+/// Polled input interface for Recovery navigation and boot-chord detection.
 class IBootInput
 {
 public:
@@ -128,6 +150,7 @@ public:
     virtual BootTrackballState ReadBootTrackball() noexcept = 0;
 };
 
+/// Bidirectional byte-stream transport backing the Fastboot protocol server.
 class IBootTransport
 {
 public:
@@ -140,6 +163,7 @@ public:
     virtual u32 LinkSpeedMbps() const noexcept = 0;
 };
 
+/// Read-only query interface for hardware secure boot and encryption state.
 class ISecurityHardware
 {
 public:
@@ -148,6 +172,7 @@ public:
     virtual HardwareSecuritySnapshot ReadSnapshot() const noexcept = 0;
 };
 
+/// System lifecycle, RAM boot, logging, and telemetry callbacks for bootloader.
 class IBootSystemActions
 {
 public:

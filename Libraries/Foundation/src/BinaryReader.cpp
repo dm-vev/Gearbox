@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Libraries (Foundation)
+ * Module: GbxFoundation
+ * File:   BinaryReader.cpp
+ *
+ * Implementation of bounds-checked little-endian scalar, byte-span, and
+ * length-prefixed string decoding over a caller-owned buffer.
+ */
+
 #include "gbx/Foundation/BinaryReader.hpp"
 
 #include <cstring>

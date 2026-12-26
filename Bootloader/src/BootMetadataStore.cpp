@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   BootMetadataStore.cpp
+ *
+ * Dual-copy persistent flash storage for OTA metadata and the BCB, plus the
+ * single-sector circular boot event log. Writes backup before primary so an
+ * unexpected reset always leaves at least one CRC32-valid copy intact.
+ */
 #include "gbx/Bootloader/BootControlBlock.hpp"
 
 #include "BootMetadataCodec.hpp"
@@ -164,6 +176,7 @@ bool BootMetadataStore::LoadEventLog(BootEventLog& out) noexcept
 
 Status BootMetadataStore::AppendEvent(BootEventLog& log, const BootEventRecord& rec) noexcept
 {
+    // Recover cleanly from an erased or corrupted log sector instead of blocking boot.
     if (!log.VerifyIntegrity())
     {
         log = EmptyEventLog();

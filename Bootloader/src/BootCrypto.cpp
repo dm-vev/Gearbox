@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   BootCrypto.cpp
+ *
+ * Trailer signature envelope serialization, constant-time digest/key checks,
+ * Ed25519 verification policy dispatch, and hex formatting helpers.
+ * Zero heap allocation; never approves a signature when the verifier is null.
+ */
 #include "gbx/Bootloader/BootCrypto.hpp"
 
 #include <cstring>
@@ -22,6 +34,7 @@ constexpr char HexDigit(u8 nibble, bool upper) noexcept
 
 bool IsZeroKey(const std::array<u8, kEd25519PublicKeyBytes>& key) noexcept
 {
+    // Accumulate OR to avoid early-exit timing leaks when checking for an unprovisioned key.
     u8 combined = 0;
     for (u8 byte : key)
     {
@@ -104,6 +117,7 @@ bool ParseSignatureEnvelopeTrailer(const u8* image, usize totalLen,
 
 bool DigestEquals(const Sha256Digest& a, const Sha256Digest& b) noexcept
 {
+    // Constant-time XOR accumulation across all 32 digest bytes.
     u8 diff = 0;
     for (usize i = 0; i < kSha256DigestBytes; ++i)
     {

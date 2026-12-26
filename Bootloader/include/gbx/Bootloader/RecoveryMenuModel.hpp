@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   RecoveryMenuModel.hpp
+ *
+ * Pure state machine and navigation model for Recovery and Fastboot menus.
+ * Decoupled from display rendering and hardware I/O; zero heap allocation,
+ * deterministic key-repeat timing, and safe-default focus on destructive screens.
+ */
 #pragma once
 
 #include "gbx/Bootloader/BootControlBlock.hpp"
@@ -12,6 +24,7 @@ inline constexpr usize kMainMenuItemCount = 10;
 inline constexpr u32 kMenuRepeatInitialDelayMs = 350;
 inline constexpr u32 kMenuRepeatIntervalMs = 85;
 
+/// Identifiers for all Recovery and Fastboot UI screens.
 enum class RecoveryScreenId : u8
 {
     FastbootIdle = 0,
@@ -25,6 +38,7 @@ enum class RecoveryScreenId : u8
     SecurityLockdown = 8,
 };
 
+/// Action emitted by the menu state machine for the bootloader loop to execute.
 enum class RecoveryActionKind : u8
 {
     None = 0,
@@ -43,6 +57,7 @@ enum class RecoveryActionKind : u8
     RescueMassStorage = 13,
 };
 
+/// Action kind paired with optional target slot and wipe flags.
 struct RecoveryActionRequest
 {
     RecoveryActionKind kind{RecoveryActionKind::None};
@@ -50,6 +65,7 @@ struct RecoveryActionRequest
     bool scrubSd{false};
 };
 
+/// Live progress state displayed during XIP cache wipe or factory reset.
 struct WipeProgressState
 {
     bool inProgress{false};
@@ -68,6 +84,7 @@ struct WipeProgressState
 
 const char* MainMenuLabel(usize index) noexcept;
 
+/// Headless Recovery menu navigation, auto-repeat, and wipe-progress controller.
 class RecoveryMenu
 {
 public:

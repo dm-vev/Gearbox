@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Devices (Host Simulator)
+ * Module: GbxDeviceHostSimulator
+ * File:   VirtualKeyboardDevice.cpp
+ *
+ * Implementation of the bounded FIFO virtual QWERTY keyboard device.
+ */
+
 #include "gbx/Devices/HostSimulatorDevice/VirtualKeyboardDevice.hpp"
 
 namespace gbx::devices::host_simulator

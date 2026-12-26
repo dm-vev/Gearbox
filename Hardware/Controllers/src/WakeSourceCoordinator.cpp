@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Hardware Controllers
+ * Module: GbxHardwareControllers
+ * File:   WakeSourceCoordinator.cpp
+ *
+ * Implementation of EXT0/EXT1 and RTC wake-mask evaluation, low-battery veto
+ * filtering, and wake-cause decoding across board GPIO assignments.
+ */
+
 #include "gbx/Hardware/Controllers/WakeSourceCoordinator.hpp"
 
 #include <array>

@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   FastbootProtocol.cpp
+ *
+ * Core FastbootServer poll loop, command dispatcher, binary download receiver,
+ * and protocol packet framing over caller-provided staging RAM.
+ */
 #include "gbx/Bootloader/FastbootProtocol.hpp"
 
 namespace gbx::bootloader
@@ -97,6 +108,7 @@ void FastbootServer::Poll() noexcept
         return;
     }
 
+    // Strip trailing NUL/CR/LF so serial and USB bulk hosts behave identically.
     usize len = got;
     while (len > 0 && (cmd[len - 1] == '\0' || cmd[len - 1] == '\n' || cmd[len - 1] == '\r'))
     {

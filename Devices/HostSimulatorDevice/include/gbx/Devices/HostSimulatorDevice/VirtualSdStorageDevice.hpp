@@ -1,3 +1,23 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Devices (Host Simulator)
+ * Module: GbxDeviceHostSimulator
+ * File:   VirtualSdStorageDevice.hpp
+ *
+ * Virtual 512-byte sector SD card adapter implementing `IBlockStorageDevice`
+ * over an injectable `IBlockStorageBackend`. Tracks media generation numbers,
+ * card-absent errors, and cumulative block/byte transfer statistics.
+ *
+ * Invariants:
+ *   - Non-owning pointer `m_backend` may be null (reported as media absent).
+ *   - Zero dynamic allocation; all I/O delegates directly to `m_backend`.
+ *
+ * Concurrency:
+ *   - Single-threaded simulator execution; no internal locking.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -10,12 +30,16 @@
 namespace gbx::devices::host_simulator
 {
 
-// 512-byte sector virtual SD device backed by an injectable IBlockStorageBackend.
+/// @brief 512-byte sector virtual SD device backed by an injectable `IBlockStorageBackend`.
 class VirtualSdStorageDevice final : public hardware::abstract::IBlockStorageDevice
 {
 public:
+    /// @brief Constructs the virtual SD adapter optionally bound to `backend`.
+    /// @param backend Non-owning storage backend pointer, or `nullptr` if no card is inserted.
     explicit VirtualSdStorageDevice(IBlockStorageBackend* backend = nullptr) noexcept;
 
+    /// @brief Attaches or detaches (`nullptr`) the backing block storage medium.
+    /// @param backend Non-owning pointer; must outlive subsequent I/O operations.
     void AttachBackend(IBlockStorageBackend* backend) noexcept;
 
     [[nodiscard]] std::string_view component_name() const noexcept override
@@ -47,10 +71,10 @@ public:
 
 private:
     hardware::abstract::HardwarePowerState m_powerState{
-        hardware::abstract::HardwarePowerState::Active};
-    IBlockStorageBackend* m_backend{nullptr};
-    std::uint32_t m_generation{0U};
-    hardware::abstract::BlockStorageStatistics m_stats{};
+        hardware::abstract::HardwarePowerState::Active}; ///< Simulated power mode.
+    IBlockStorageBackend* m_backend{nullptr};            ///< Non-owning backing storage medium.
+    std::uint32_t m_generation{0U}; ///< Incremented whenever media changes/probes.
+    hardware::abstract::BlockStorageStatistics m_stats{}; ///< Cumulative read/write/error counts.
 };
 
 } // namespace gbx::devices::host_simulator

@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   LockdownPolicy.hpp
+ *
+ * Production lockdown evaluation, physical-confirmation unlock state machine,
+ * and partition flash/erase authorization rules. Never reports LOCKED unless
+ * both BCB policy and all 5 hardware security requirements are satisfied.
+ */
 #pragma once
 
 #include "gbx/Bootloader/BootControlBlock.hpp"
@@ -8,6 +20,7 @@
 namespace gbx::bootloader
 {
 
+/// Detailed result of evaluating BCB lock policy against hardware security fuses.
 struct LockdownEvaluation
 {
     bool bcb_requests_lockdown{false};
@@ -21,6 +34,7 @@ struct LockdownEvaluation
     u8 met_count{0};
 };
 
+/// State machine enforcing physical confirmation and mandatory data wipe on unlock.
 class UnlockFlowState
 {
 public:
@@ -46,6 +60,7 @@ private:
     Phase m_phase{Phase::Idle};
 };
 
+/// Stateless policy guard controlling lock transitions and flash/erase access.
 class LockdownGuard
 {
 public:

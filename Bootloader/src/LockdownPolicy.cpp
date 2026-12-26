@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   LockdownPolicy.cpp
+ *
+ * Implementation of LockdownGuard policy checks and UnlockFlowState transitions.
+ * Protects bootloader, metadata, and recovery partitions from unauthorized
+ * modification and refuses unlock if mandatory user-data wipe fails.
+ */
 #include "gbx/Bootloader/LockdownPolicy.hpp"
 
 namespace gbx::bootloader
@@ -103,6 +115,7 @@ const char* LockdownGuard::StatusLabel(const LockdownEvaluation& eval) noexcept
 
 bool LockdownGuard::CanFlash(BootPartitionId id, BootloaderLockState lockState, bool sigOk) noexcept
 {
+    // The 2nd-stage bootloader partition is never flashable over Fastboot.
     if (id == BootPartitionId::Bootloader)
     {
         return false;

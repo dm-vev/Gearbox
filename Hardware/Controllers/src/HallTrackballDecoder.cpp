@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Hardware Controllers
+ * Module: GbxHardwareControllers
+ * File:   HallTrackballDecoder.cpp
+ *
+ * Implementation of edge-triggered Hall-effect trackball decoding, per-axis
+ * cooldown, cross-axis crosstalk lockout, detent scaling, and click debounce.
+ */
+
 #include "gbx/Hardware/Controllers/HallTrackballDecoder.hpp"
 
 namespace gbx::hardware::controllers

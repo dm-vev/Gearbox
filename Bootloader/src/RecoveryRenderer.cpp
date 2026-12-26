@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Bootloader (World0)
+ * Module: GbxBootloader
+ * File:   RecoveryRenderer.cpp
+ *
+ * RecoveryRenderer dispatch, shared chrome widgets, Fastboot screens,
+ * main menu, and factory-reset confirmation screen rendering.
+ */
 #include "gbx/Bootloader/RecoveryRenderer.hpp"
 
 #include "RecoveryRendererInternal.hpp"
@@ -141,6 +152,7 @@ void RecoveryRenderer::DrawProgress(i32 y, const char* label, i32 percent) noexc
     m_canvas.FillRect(8, y + 21, 304, 10, palette::kLine);
     m_canvas.FillRect(8, y + 21, (304 * percent) / 100, 10, palette::kBlue);
 
+    // Draw tick dividers every 5% for quick visual progress estimation.
     for (i32 i = 1; i < 20; ++i)
     {
         m_canvas.FillRect(8 + (i * 304) / 20, y + 21, 1, 10, palette::kBlack);

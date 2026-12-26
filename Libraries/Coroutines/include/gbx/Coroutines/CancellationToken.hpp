@@ -1,3 +1,24 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Libraries (Coroutines)
+ * Module: GbxCoroutines
+ * File:   CancellationToken.hpp
+ *
+ * Cooperative atomic cancellation token with bounded iterative parent-child
+ * link propagation and cycle/depth guards.
+ *
+ * Invariants:
+ *   - Non-copyable and non-movable because linked peers hold raw intrusive pointers.
+ *   - Zero heap allocation; iterative BFS propagation uses a fixed stack array.
+ *   - Destructor safely unlinks both parent and all attached children.
+ *
+ * Concurrency:
+ *   - Cancellation flag uses acquire/release atomics; tree mutations lock via
+ *     `foundation::InterruptSafeSpinLock`.
+ */
+
 #pragma once
 
 #include <array>
@@ -10,8 +31,9 @@
 namespace gbx::coroutines
 {
 
-// Cooperative atomic cancellation token with bounded parent-child link propagation.
-// Non-copyable and non-movable because linked peers hold raw intrusive pointers.
+/// @brief Cooperative atomic cancellation token with bounded parent-child propagation.
+///
+/// Non-copyable and non-movable because linked peers hold raw intrusive pointers.
 class CancellationToken
 {
 public:
@@ -25,13 +47,17 @@ public:
     CancellationToken(CancellationToken&&) = delete;
     CancellationToken& operator=(CancellationToken&&) = delete;
 
+    /// @brief Unlinks this token from its parent and detaches all children cleanly.
     ~CancellationToken() noexcept { UnlinkAll(); }
 
+    /// @brief Returns true if cancellation has been requested on this token or an ancestor.
     [[nodiscard]] bool IsCanceled() const noexcept
     {
         return m_canceled.load(std::memory_order_acquire);
     }
 
+    /// @brief Marks this token and reachable descendants canceled using bounded BFS.
+    /// @return `StatusCode::OutOfRange` if tree exceeded `kMaxPropagationNodes`.
     [[nodiscard]] foundation::Status RequestCancel() noexcept
     {
         std::array<CancellationToken*, kMaxPropagationNodes> pending{};

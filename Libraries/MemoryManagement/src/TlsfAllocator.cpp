@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Libraries (Memory Management)
+ * Module: GbxMemoryManagement
+ * File:   TlsfAllocator.cpp
+ *
+ * Implementation of the bounded-time O(1) TLSF arena allocator with hard quota
+ * enforcement, aligned allocations, immediate physical coalescing, and
+ * free-list integrity auditing.
+ */
+
 #include "gbx/MemoryManagement/TlsfAllocator.hpp"
 
 #include <bit>

@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Libraries (Memory Management)
+ * Module: GbxMemoryManagement
+ * File:   TlsfSplitOps.hpp
+ *
+ * Aligned-prefix and trailing-remainder block splitting helpers for
+ * `TlsfAllocator::allocate()`. Keeps free-list metadata, physical predecessor
+ * links, and accounting statistics strictly synchronized.
+ *
+ * Concurrency:
+ *   - Callers must hold the enclosing `TlsfAllocator` lock.
+ */
+
 #pragma once
 
 #include <array>
@@ -11,6 +27,7 @@
 namespace gbx::memory::detail
 {
 
+/// @brief Carves off an unaligned leading free fragment so payload satisfies `effAlign`.
 template <typename BlockOps, typename BlockNode>
 [[nodiscard]] BlockNode* SplitAlignedPrefix(BlockNode* target, BlockNode* nextPhys,
                                             std::size_t& targetSize, std::size_t effAlign,

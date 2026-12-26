@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Libraries (Foundation)
+ * Module: GbxFoundation
+ * File:   IntrusiveRedBlackTree.hpp
+ *
+ * O(log N) intrusive Red-Black Tree for ordered regions, caches, and timer queues.
+ * Zero dynamic allocation; supports multiple simultaneous trees via distinct tags.
+ * Not internally synchronized; callers must guard concurrent mutations.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -8,6 +21,7 @@ namespace gbx::foundation {
 
 struct DefaultTreeTag {};
 
+/// @brief Intrusive Red-Black Tree hook parameterized by `Tag` for multi-tree membership.
 template <typename Tag = DefaultTreeTag>
 class IntrusiveRedBlackNode {
  public:
@@ -30,7 +44,7 @@ class IntrusiveRedBlackNode {
   bool linked_{false};
 };
 
-// O(log N) intrusive Red-Black Tree for AddressSpace regions, DirectoryEntryCache, and timers.
+/// @brief O(log N) intrusive Red-Black Tree with zero dynamic allocation.
 template <typename T, typename KeyExtractor, typename Tag = DefaultTreeTag>
 class IntrusiveRedBlackTree {
  public:
@@ -105,7 +119,7 @@ class IntrusiveRedBlackTree {
     return static_cast<T*>(parent);
   }
 
-  // Returns false if a duplicate key already exists.
+  /// @brief Inserts `item` by extracted key; returns false if a duplicate key exists.
   bool insert(T& item) noexcept {
     Node* z = static_cast<Node*>(&item);
     const auto& key = KeyExtractor::key(item);
@@ -143,6 +157,7 @@ class IntrusiveRedBlackTree {
     return true;
   }
 
+  /// @brief Unlinks `item` if currently linked and rebalances the tree.
   void remove(T& item) noexcept {
     Node* z = static_cast<Node*>(&item);
     if (!z->linked_) {

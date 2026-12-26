@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Libraries (Coroutines)
+ * Module: GbxCoroutines
+ * File:   Executor.hpp
+ *
+ * Deterministic coroutine frame allocators (fixed-slab and external-arena pools),
+ * promise allocation mixin, and cooperative zero-heap executor for World0/World1.
+ * Pools and executor ready queue use InterruptSafeSpinLock (SMP and ISR-safe).
+ */
+
 #pragma once
 
 #include <array>
@@ -25,8 +38,8 @@ struct CoroutineFramePoolTelemetry {
   std::uint64_t allocation_failures{0};
 };
 
-// Abstract deterministic allocator for C++20 stackless coroutine frames.
-// Prevents coroutines in World0 and World1 from ever invoking global ::operator new.
+/// @brief Abstract deterministic allocator for C++20 stackless coroutine frames.
+/// Prevents coroutines in World0 and World1 from ever invoking global `::operator new`.
 class ICoroutineFrameAllocator {
  public:
   virtual ~ICoroutineFrameAllocator() = default;
@@ -96,7 +109,7 @@ inline void set_default_coroutine_frame_allocator(ICoroutineFrameAllocator* pool
   return detail::default_allocator_slot().load(std::memory_order_acquire);
 }
 
-// RAII scope binding a specific CoroutineFramePool as the active frame allocator.
+/// @brief RAII scope binding an `ICoroutineFrameAllocator` as the active default frame pool.
 class ScopedCoroutineFrameAllocator {
  public:
   explicit ScopedCoroutineFrameAllocator(ICoroutineFrameAllocator& pool) noexcept
@@ -113,9 +126,7 @@ class ScopedCoroutineFrameAllocator {
   ICoroutineFrameAllocator* previous_{nullptr};
 };
 
-// Reusable promise_type mixin hooking C++20 coroutine frame allocation strictly into
-// ICoroutineFrameAllocator (either passed explicitly as first arg / std::allocator_arg,
-// or resolved from default_coroutine_frame_allocator()).
+/// @brief Promise mixin routing coroutine frame allocation through `ICoroutineFrameAllocator`.
 template <typename ReturnObjectType>
 struct CoroutinePromiseAllocatorBase {
   [[nodiscard]] static void* operator new(std::size_t frame_bytes) noexcept {
@@ -163,7 +174,7 @@ struct CoroutinePromiseAllocatorBase {
   }
 };
 
-// Fixed-slab multi-size-class coroutine frame pool (O(1), zero fragmentation, SMP/IRQ-safe).
+/// @brief Fixed-slab multi-size-class coroutine frame pool (O(1), zero fragmentation, IRQ-safe).
 template <std::size_t SmallSlotBytes = 128, std::size_t SmallSlotCount = 64,
           std::size_t MediumSlotBytes = 256, std::size_t MediumSlotCount = 32,
           std::size_t LargeSlotBytes = 512, std::size_t LargeSlotCount = 16>
@@ -319,7 +330,7 @@ class CoroutineFramePool final : public ICoroutineFrameAllocator {
   CoroutineFramePoolTelemetry telemetry_{};
 };
 
-// External-buffer backed fixed-block coroutine arena (e.g. carved out of a World1 PSRAM slice).
+/// @brief External-buffer fixed-block coroutine arena (e.g., backed by a World1 PSRAM slice).
 class CoroutineArenaPool final : public ICoroutineFrameAllocator {
  public:
   CoroutineArenaPool() noexcept = default;
@@ -418,13 +429,13 @@ class CoroutineArenaPool final : public ICoroutineFrameAllocator {
 
 struct ExecutorContinuationTag {};
 
-// Intrusive zero-allocation continuation node embedded directly in coroutine awaiters.
+/// @brief Intrusive zero-allocation continuation node embedded directly in coroutine awaiters.
 struct ScheduledContinuationNode : public foundation::IntrusiveListNode<ExecutorContinuationTag> {
   std::coroutine_handle<> continuation{};
   std::uint8_t priority{0};
 };
 
-// Abstract cooperative / event-loop executor driving stackless C++20 coroutines in World0 or World1.
+/// @brief Abstract cooperative event-loop executor driving stackless C++20 coroutines.
 class IAsyncExecutor {
  public:
   virtual ~IAsyncExecutor() = default;
@@ -485,8 +496,7 @@ inline void resume_or_enqueue(IAsyncExecutor* target_executor,
   }
 }
 
-// Deterministic zero-heap cooperative executor pairing an intrusive waiter queue and a
-// bounded lock-free handle ring with a dedicated CoroutineFramePool.
+/// @brief Zero-heap cooperative executor pairing an intrusive queue and lock-free handle ring.
 template <std::size_t PostedHandleCapacity = 64>
 class CooperativeExecutor final : public IAsyncExecutor {
  public:
