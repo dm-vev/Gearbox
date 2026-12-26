@@ -1,18 +1,22 @@
 /* Gearbox6 OS - ESP32-S3 World1 Application (.gbx) XIP Linker Script
  *
- * Non-overlapping XIP & PSRAM arena layout for isolated World1 .gbx binaries:
- *   IROM (XIP Flash):   0x42180000, len 0x080000 (512 KB, MMU pages 24..31)
- *   DROM (XIP Flash):   0x3C1C0000, len 0x040000 (256 KB, MMU pages 28..31)
- *   WORLD1_RAM (PSRAM): 0x3C200000, len 0x200000 (  2 MB per-app arena)
+ * Non-overlapping XIP & PSRAM arena layout for isolated World1 .gbx binaries.
+ * Kernel occupies unified MMU entries 0..23 (IROM 0x42000000) and 24..27 (DROM 0x3C180000).
+ * World1 layout (zero collision with Kernel):
+ *   IROM (XIP):         0x42400000, len 0x080000 (512 KB, MMU entries  64..71)
+ *   DROM (XIP):         0x3C480000, len 0x040000 (256 KB, MMU entries  72..75)
+ *   WORLD1_RAM (PSRAM): 0x3C800000, len 0x200000 (  2 MB per-app arena inside
+ *                       the linear 8 MB PSRAM window 0x3C800000..0x3CFFFFFF,
+ *                       MMU entries 128..255)
  */
 
 ENTRY(gbx_app_main)
 
 MEMORY
 {
-  irom0_0_seg (RX) : org = 0x42180000, len = 0x080000
-  drom0_0_seg (R)  : org = 0x3C1C0000, len = 0x040000
-  world1_ram  (RW) : org = 0x3C200000, len = 0x200000
+  irom0_0_seg (RX) : org = 0x42400000, len = 0x080000
+  drom0_0_seg (R)  : org = 0x3C480000, len = 0x040000
+  world1_ram  (RW) : org = 0x3C800000, len = 0x200000
 }
 
 SECTIONS

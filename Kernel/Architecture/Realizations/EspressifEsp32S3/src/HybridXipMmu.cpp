@@ -24,6 +24,42 @@ foundation::Status HybridXipMmu::Initialize(std::size_t activeSlotCount) noexcep
     return foundation::Status::ok();
 }
 
+void HybridXipMmu::AttachHardwareController(Esp32S3MmuPmsController* controller,
+                                            std::uint16_t baseMmuEntryIndex) noexcept
+{
+    if (Esp32S3MmuLayout::IsKernelReservedEntry(baseMmuEntryIndex))
+    {
+        return;
+    }
+    m_hwController = controller;
+    m_baseMmuEntryIndex = baseMmuEntryIndex;
+}
+
+void HybridXipMmu::SyncSlotToHardware(std::uint16_t slotIndex, std::uint32_t logicalWord,
+                                      bool valid) noexcept
+{
+    if (m_hwController == nullptr)
+    {
+        return;
+    }
+    const std::uint32_t hwIndex = static_cast<std::uint32_t>(m_baseMmuEntryIndex) + slotIndex;
+    if (hwIndex >= GBX_ESP32S3_MMU_TABLE_ENTRY_COUNT)
+    {
+        return;
+    }
+    const auto idx = static_cast<std::uint16_t>(hwIndex);
+    if (valid)
+    {
+        (void)m_hwController->ProgramEntry(idx, logicalWord);
+        m_hwController->FlushCaches(true, true);
+    }
+    else
+    {
+        (void)m_hwController->InvalidateEntry(idx);
+        m_hwController->FlushCaches(true, false);
+    }
+}
+
 std::uint32_t HybridXipMmu::BuildEntryWord(const XipMmuSlotState& slot) noexcept
 {
     std::uint32_t word =
@@ -130,7 +166,9 @@ HybridXipMmu::MapPage(GbxProcessId ownerId, std::uint64_t packageHash64, std::ui
         slot.protection = protection;
         slot.lastUsedTick = m_tickCounter;
         ++m_hits;
-        return XipMmuMappingResult{existing, BuildEntryWord(slot), true, false, 0U};
+        const std::uint32_t entryWord = BuildEntryWord(slot);
+        SyncSlotToHardware(existing, entryWord, true);
+        return XipMmuMappingResult{existing, entryWord, true, false, 0U};
     }
 
     ++m_misses;
@@ -167,7 +205,9 @@ HybridXipMmu::MapPage(GbxProcessId ownerId, std::uint64_t packageHash64, std::ui
     slot.lastUsedTick = m_tickCounter;
     slot.valid = true;
 
-    return XipMmuMappingResult{target, BuildEntryWord(slot), false, evicted, evictedPage};
+    const std::uint32_t entryWord = BuildEntryWord(slot);
+    SyncSlotToHardware(target, entryWord, true);
+    return XipMmuMappingResult{target, entryWord, false, evicted, evictedPage};
 }
 
 foundation::Status HybridXipMmu::PinSlot(std::uint16_t slotIndex) noexcept
@@ -221,6 +261,7 @@ foundation::Status HybridXipMmu::UnmapSlot(std::uint16_t slotIndex) noexcept
         return foundation::StatusCode::MemoryObjectPinned;
     }
     ClearSlot(m_slots[slotIndex]);
+    SyncSlotToHardware(slotIndex, 0U, false);
     return foundation::Status::ok();
 }
 
@@ -237,6 +278,7 @@ std::size_t HybridXipMmu::EvictOwner(GbxProcessId ownerId) noexcept
         if (slot.valid && slot.ownerId == ownerId && slot.pinCount == 0U)
         {
             ClearSlot(slot);
+            SyncSlotToHardware(static_cast<std::uint16_t>(i), 0U, false);
             ++reclaimed;
         }
     }
