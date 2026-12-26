@@ -8,18 +8,21 @@ namespace gbx::bootloader::esp32s3
 namespace
 {
 
-// Verified ESP32-S3 TRM LEDC registers (LS Timer 0 + Channel 0 on GPIO 42, 25 kHz 8-bit PWM).
+// Verified ESP32-S3 TRM LEDC registers (LS Timer 0 + Channel 0 on GPIO 42, 5 kHz 8-bit PWM).
 constexpr u32 kLedcBase = 0x60019000u;
 constexpr u32 kSystemLedcClkEn = 1u << 11;
 constexpr u32 kSystemLedcRst = 1u << 11;
 constexpr u32 kSigLedcLsSigOut0 = 73u;
-// 80 MHz APB_CLK / (12.5 * 256) = 25,000 Hz; Q10.8 divider 12.5 * 256 = 3200.
-constexpr u32 kLedcTimer0BaseCfg = 8u | (3200u << 4);
-constexpr u32 kLedcConfApbEn = (1u << 31) | 1u;
+// 40 MHz XTAL_CLK / (31.25 * 256) = 5,000 Hz; Q10.8 divider 31.25 * 256 = 8000.
+constexpr u32 kLedcTimer0BaseCfg = 8u | (8000u << 4);
+constexpr u32 kLedcConfXtalEn = (1u << 31) | 3u;
 constexpr u32 kLedcTimerRst = 1u << 23;
 constexpr u32 kLedcTimerParaUp = 1u << 25;
 constexpr u32 kLedcChSigOutEn = 1u << 2;
 constexpr u32 kLedcChParaUp = 1u << 4;
+constexpr u32 kLedcChDutyCycle1 = 1u << 10;
+constexpr u32 kLedcChDutyNum1 = 1u << 20;
+constexpr u32 kLedcChDutyInc = 1u << 30;
 constexpr u32 kLedcChDutyStart = 1u << 31;
 
 void SetSpi2ClockEnabled(bool enabled) noexcept
@@ -37,9 +40,8 @@ void SetPinMaxDrive(u8 gpio) noexcept
 
 [[nodiscard]] constexpr u8 ComputeGammaDuty(u8 percent) noexcept
 {
-    const u32 p = static_cast<u32>(percent);
-    const u32 duty = ((p * p * 255u) + 5000u) / 10000u;
-    return (duty < 4u) ? 4u : static_cast<u8>(duty);
+    const u32 duty = ((static_cast<u32>(percent) * 255u) + 50u) / 100u;
+    return (duty < 12u) ? 12u : static_cast<u8>(duty);
 }
 
 } // namespace
@@ -285,18 +287,23 @@ void DisplaySt7789::SetBacklightPercent(u8 percent) noexcept
         return;
     }
 
-    regs::SetBits(regs::kSystemPeripClkEn0Reg, kSystemLedcClkEn);
-    regs::SetBits(regs::kSystemPeripRstEn0Reg, kSystemLedcRst);
-    regs::ClearBits(regs::kSystemPeripRstEn0Reg, kSystemLedcRst);
-    regs::WriteReg(kLedcBase + 0xD0u, kLedcConfApbEn);
-    regs::WriteReg(kLedcBase + 0xA0u, kLedcTimer0BaseCfg | kLedcTimerRst);
-    regs::WriteReg(kLedcBase + 0xA0u, kLedcTimer0BaseCfg);
-    regs::WriteReg(kLedcBase + 0xA0u, kLedcTimer0BaseCfg | kLedcTimerParaUp);
+    if ((regs::ReadReg(regs::kSystemPeripClkEn0Reg) & kSystemLedcClkEn) == 0u)
+    {
+        regs::SetBits(regs::kSystemPeripClkEn0Reg, kSystemLedcClkEn);
+        regs::SetBits(regs::kSystemPeripRstEn0Reg, kSystemLedcRst);
+        regs::ClearBits(regs::kSystemPeripRstEn0Reg, kSystemLedcRst);
+        regs::WriteReg(kLedcBase + 0xD0u, kLedcConfXtalEn);
+        regs::WriteReg(kLedcBase + 0xA0u, kLedcTimer0BaseCfg | kLedcTimerRst);
+        regs::WriteReg(kLedcBase + 0xA0u, kLedcTimer0BaseCfg);
+        regs::WriteReg(kLedcBase + 0xA0u, kLedcTimer0BaseCfg | kLedcTimerParaUp);
+    }
     regs::WriteReg(kLedcBase + 0x04u, 0u);
     regs::WriteReg(kLedcBase + 0x08u, static_cast<u32>(ComputeGammaDuty(clamped)) << 4);
+    regs::WriteReg(kLedcBase + 0x00u, kLedcChSigOutEn);
+    regs::WriteReg(kLedcBase + 0x0Cu,
+                   kLedcChDutyCycle1 | kLedcChDutyNum1 | kLedcChDutyInc | kLedcChDutyStart);
     regs::WriteReg(kLedcBase + 0x00u, kLedcChSigOutEn | kLedcChParaUp);
-    regs::WriteReg(kLedcBase + 0x0Cu, kLedcChDutyStart);
-    hw.ConfigureGpioOutput(regs::kPinDisplayBacklight, false);
+    hw.ConfigureGpioOutput(regs::kPinDisplayBacklight, true);
     regs::WriteReg(regs::GpioFuncOutSelReg(regs::kPinDisplayBacklight), kSigLedcLsSigOut0);
 }
 
