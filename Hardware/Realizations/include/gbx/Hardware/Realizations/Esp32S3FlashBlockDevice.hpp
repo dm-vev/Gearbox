@@ -142,9 +142,9 @@ public:
     static constexpr std::uint32_t kDefaultSectorBytes = 4096U;
 
     explicit Esp32S3FlashBlockDevice(INorFlashPort* port = nullptr,
-                                     FlashCoreParkHooks parkHooks = {}) noexcept;
+                                     const FlashCoreParkHooks& parkHooks = {}) noexcept;
 
-    void SetCoreParkHooks(FlashCoreParkHooks hooks) noexcept { m_parkHooks = hooks; }
+    void SetCoreParkHooks(const FlashCoreParkHooks& hooks) noexcept { m_parkHooks = hooks; }
     [[nodiscard]] FlashCoreParkHooks CoreParkHooks() const noexcept { return m_parkHooks; }
 
     [[nodiscard]] std::string_view component_name() const noexcept override

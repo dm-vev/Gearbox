@@ -92,7 +92,7 @@ IpcDispatcher::PublishRouted(KernelTopicRouteKind routeKind, const CallerIdentit
         return foundation::Status{foundation::StatusCode::InvalidState};
     }
     const TopicRouteDescriptor& route = m_routes[idx];
-    const auto enqueued = m_pubSub.PublishSlab(route.topicId, caller, payload, now);
+    auto enqueued = m_pubSub.PublishSlab(route.topicId, caller, payload, now);
     if (!enqueued.has_value())
     {
         return enqueued.error();
@@ -118,8 +118,8 @@ IpcDispatcher::DispatchRpcCall(RpcEndpointId endpointId, std::uint8_t serverCore
     {
         return foundation::Status{foundation::StatusCode::InvalidArgument};
     }
-    const auto token = m_rpc.BeginCall(endpointId, clientCaller, transactionId, methodId,
-                                       requestPayload, deadline);
+    auto token = m_rpc.BeginCall(endpointId, clientCaller, transactionId, methodId, requestPayload,
+                                 deadline);
     if (!token.has_value())
     {
         return token.error();

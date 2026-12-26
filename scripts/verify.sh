@@ -80,6 +80,16 @@ if [ -f "CMakeLists.txt" ] && command -v xtensa-esp32s3-elf-g++ >/dev/null 2>&1;
   check_bin_limit "$BUILD_ESP/gbx_kernel_stub.bin" 2097152 le
   check_bin_limit "$BUILD_ESP/gbx_tdeck_os.bin" 2097152 le
   check_bin_limit "$BUILD_ESP/gbx_sample_app.gbx" 524288 le
+  APP_GBX_COUNT=0
+  for app_gbx in "$BUILD_ESP"/gbx_app_*.gbx; do
+    check_bin_limit "$app_gbx" 524288 le
+    APP_GBX_COUNT=$((APP_GBX_COUNT + 1))
+  done
+  if [ "$APP_GBX_COUNT" -lt 18 ]; then
+    echo "ERROR: Expected at least 18 standalone .gbx apps (got $APP_GBX_COUNT)" >&2
+    exit 1
+  fi
+  echo "  Verified $APP_GBX_COUNT standalone World1 .gbx applications."
   check_bin_limit "$BUILD_ESP/gbx_boot_meta.bin" 65536 eq
 else
   echo "  (skipped: requires CMakeLists.txt and xtensa-esp32s3-elf-g++ in PATH)"
