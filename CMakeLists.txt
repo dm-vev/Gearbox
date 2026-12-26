@@ -162,9 +162,19 @@ target_link_libraries(GbxHardwareControllers PUBLIC GbxHardwareAbstract)
 
 add_library(GbxHardwareRealizations STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3CryptoAccel.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3CryptoAead.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3CryptoHmac.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Curve25519.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Ed25519.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Sha512.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Sx1262Driver.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Sx1262Power.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Sx1262ArbitratedBus.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Sx1262Transceiver.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiAdapter.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiExtended.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiExtendedTable.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiPool.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiTable.cpp"
 )
 target_include_directories(GbxHardwareRealizations PUBLIC
@@ -445,8 +455,11 @@ target_link_libraries(GbxApiApplication INTERFACE
 )
 
 add_library(GbxApiMeshRadio STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/MeshChannelCoreCrypto.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/MeshChannelCrypto.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/MeshCoreCodec.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/MeshtasticCodec.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/MeshtasticProtoCodec.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/DuplicateFilter.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/MeshNodeDirectory.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/MeshRadio/src/AckTracker.cpp"
@@ -477,11 +490,18 @@ target_link_libraries(GbxApiNavigation INTERFACE
 )
 
 add_library(GbxApiNetworking STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/src/BareMetalArp.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/src/BareMetalDhcpDns.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/src/BareMetalNetif.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/src/BareMetalTcpEngine.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/src/RadioOsiShim.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/src/DnsWireCodec.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/src/HttpWireCodec.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/src/Tls13Handshake.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/src/Tls13KeySchedule.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/src/TlsPinValidator.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/src/TlsRecordSession.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/src/X25519Agreement.cpp"
 )
 target_include_directories(GbxApiNetworking PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Networking/include"
@@ -564,12 +584,23 @@ add_library(GbxEnvironment STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/DisplayCompositor/src/FrameCompositor.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/InputMethodService/src/ImeRouter.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/OfflineOutboxStore.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/OutboxDiskPersistence.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/BurstSyncFsm.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/AiSyncBackend.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/MailSyncBackend.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/RssSyncBackend.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/SshDiagBackend.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/SyncSessionClient.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/CompanionSyncService/src/TelegramSyncBackend.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/SecurityVaultService/src/KeymasterStore.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/NetworkManager/src/WifiBurstFsm.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/NetworkManager/src/WifiNetworkController.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/NetworkManager/src/WifiProfileVault.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/MeshRadioService/src/VirtualLoraPipe.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/MeshRadioService/src/MeshRelayEngine.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/MeshRadioService/src/MeshRelayRx.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/MeshRadioService/src/MeshStackPersister.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Environment/MeshRadioService/src/MeshStorageAdapter.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/MeshRadioService/src/MeshDaemon.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/MeshRadioService/src/MeshDaemonRx.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/InitSupervisor/src/InitSupervisorLoop.cpp"
@@ -919,6 +950,21 @@ if(GEARBOX_TARGET STREQUAL "host")
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/CompanionBridge/test_bridge_e2e.py"
     )
   endif()
+
+  add_executable(TestStage3Comms
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestStage3Comms.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestStage3CommsNet.cpp"
+  )
+  target_link_libraries(TestStage3Comms PRIVATE
+    GbxHardwareRealizations
+    GbxEnvironment
+    GbxApiMeshRadio
+    GbxApiNetworking
+    GbxApiCompanion
+    GbxApiSecurity
+    GbxFoundation
+  )
+  add_test(NAME TestStage3Comms COMMAND TestStage3Comms)
 
   add_test(NAME SimulatorHeadlessSmoke COMMAND gbx_sim --headless --smoke-test)
 elseif(GEARBOX_TARGET STREQUAL "esp32s3")
