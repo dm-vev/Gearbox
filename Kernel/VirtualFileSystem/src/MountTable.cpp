@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (VirtualFileSystem)
+ * Module: GbxKernelVfs
+ * File:   MountTable.cpp
+ *
+ * Implements MountTable mount/unmount lifecycle, longest-prefix resolution,
+ * and active-mount queries over the static kMaxMounts table. Zero heap.
+ */
+
 #include "gbx/Kernel/VirtualFileSystem/MountTable.hpp"
 
 namespace gbx::kernel::virtual_file_system

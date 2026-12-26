@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiSecurity
+ * File:   Sha256Engine.cpp
+ *
+ * FIPS 180-4 SHA-256 compression and streaming implementation with optional
+ * hardware block offload and message-schedule scrubbing after each block.
+ */
+
 #include "gbx/Api/Security/Sha256Engine.hpp"
 
 #include <cstring>
@@ -193,6 +205,7 @@ void Sha256Engine::Update(std::span<const std::uint8_t> data) noexcept
 
 void Sha256Engine::Finalize(std::span<std::uint8_t, kDigestBytes> outDigest) noexcept
 {
+    // Append 0x80 terminator and pad so the final 64-bit big-endian bit length fits at [56..63].
     m_block[m_blockLen++] = 0x80U;
     if (m_blockLen > 56U)
     {

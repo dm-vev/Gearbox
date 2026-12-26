@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiMeshRadio
+ * File:   DuplicateFilter.hpp
+ *
+ * Fixed 128-slot TTL ring filter that suppresses flooded radio packet
+ * duplicates and persists across restarts via CheckpointEnvelope. Zero heap.
+ */
+
 #pragma once
 
 #include <array>
@@ -18,6 +30,7 @@ class BinaryWriter;
 namespace gbx::api::mesh_radio
 {
 
+/// @brief Single ring-buffer entry recording when a (sender, packetId) pair was seen.
 struct DuplicateEntry
 {
     std::uint32_t senderNode32{0U};
@@ -26,7 +39,8 @@ struct DuplicateEntry
     bool valid{false};
 };
 
-// Fixed 128-slot TTL ring filter suppressing flooded LoRa packet duplicates across restarts.
+/// @brief Fixed 128-slot TTL ring filter suppressing flooded LoRa packet duplicates across
+/// restarts.
 class DuplicateFilter
 {
 public:
@@ -43,7 +57,7 @@ public:
 
     explicit DuplicateFilter(std::uint64_t ttlMs = kDefaultTtlMs) noexcept;
 
-    // Returns true if packet is unique and recorded, false if already seen within TTL.
+    /// @brief Returns true if packet is unique and recorded, false if already seen within TTL.
     [[nodiscard]] bool Observe(std::uint32_t senderNode32, std::uint32_t packetId,
                                std::uint64_t nowMs) noexcept;
 

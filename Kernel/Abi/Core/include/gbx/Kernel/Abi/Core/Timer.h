@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   Timer.h
+ *
+ * Kernel timer flags (periodic, wake-from-sleep), coalescing slack policies,
+ * arming parameters, and per-thread watchdog configuration.
+ */
+
 #pragma once
 
 #include <stdint.h>

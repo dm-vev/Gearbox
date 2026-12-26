@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Architecture / ISA / HostCpu)
+ * Module: GbxKernelArchitecture
+ * File:   HostRelocator.cpp
+ *
+ * Implements overflow- and bounds-checked ELF relocation patching for x86_64
+ * and AArch64 host targets. Uses Foundation byte-order and checked-math helpers
+ * to avoid UB and unaligned accesses; zero heap allocation.
+ */
+
 #include "gbx/Kernel/Architecture/Isa/HostCpu/HostRelocator.hpp"
 
 #include <limits>
@@ -113,6 +126,7 @@ foundation::Status HostRelocator::ApplyX86_64(std::uint8_t* base, std::size_t se
     }
     case GBX_HOST_X86_64_RELOC_PC32:
     {
+        // Compute (sym - place) via unsigned magnitude to avoid signed overflow UB.
         const std::uint64_t absDiff = (sym >= place) ? (sym - place) : (place - sym);
         const std::uint64_t maxMag =
             static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());

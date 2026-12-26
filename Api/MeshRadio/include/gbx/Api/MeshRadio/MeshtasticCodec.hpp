@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiMeshRadio
+ * File:   MeshtasticCodec.hpp
+ *
+ * Compact Meshtastic LoRa wire codec with bit-packed hop/ACK/MQTT flags,
+ * 232-byte payload cap matching the 255-byte radio FIFO limit, and IEEE CRC-32.
+ */
+
 #pragma once
 
 #include <array>
@@ -11,6 +23,7 @@
 namespace gbx::api::mesh_radio
 {
 
+/// @brief Unpacked hop limit, ACK request, and MQTT relay flags from a Meshtastic header.
 struct MeshtasticFlags
 {
     std::uint8_t hopLimit{3U};
@@ -19,6 +32,7 @@ struct MeshtasticFlags
     std::uint8_t hopStart{3U};
 };
 
+/// @brief Fixed-capacity decoded Meshtastic LoRa packet.
 struct MeshtasticPacket
 {
     static constexpr std::size_t kMaxPayloadBytes = 232U;
@@ -39,8 +53,8 @@ struct MeshtasticPacket
     }
 };
 
-// Compact Meshtastic LoRa header bit-packing codec (232B payload cap, 255B SX1262 FIFO max,
-// IEEE CRC-32 trailer).
+/// @brief Compact Meshtastic LoRa header bit-packing codec (232B payload cap, 255B FIFO max,
+/// IEEE CRC-32 trailer).
 class MeshtasticCodec
 {
 public:

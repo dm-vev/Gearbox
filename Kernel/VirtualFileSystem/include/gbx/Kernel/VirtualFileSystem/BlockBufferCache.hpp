@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Virtual File System)
+ * Module: GbxKernelVfs
+ * File:   BlockBufferCache.hpp
+ *
+ * Fixed-capacity block buffer cache with tiered writeback ordering (data,
+ * allocation metadata, commit root) to keep removable-storage updates
+ * crash-consistent. Indexed by generation-tagged block keys under SpinLock.
+ */
+
 #pragma once
 
 #include <array>
@@ -19,10 +32,10 @@
 
 namespace gbx::kernel::virtual_file_system {
 
-// Writeback ordering tiers guaranteeing crash-consistent microSD updates without torn metadata:
-//   1. DataPayload          flushes first (file clusters / SQLite data pages)
-//   2. AllocationMetadata   flushes second (FAT chains / directory tables / WAL frames)
-//   3. CommitRoot           flushes last after prior tiers succeed (FSInfo / superblock commit)
+/// Writeback ordering tiers guaranteeing crash-consistent storage updates without torn metadata:
+///   1. DataPayload        flushes first (file clusters / data pages)
+///   2. AllocationMetadata flushes second (allocation chains / directory tables / WAL frames)
+///   3. CommitRoot         flushes last after prior tiers succeed (superblock commit)
 enum class BlockDirtyOrderClass : std::uint8_t {
   DataPayload = 0,
   AllocationMetadata = 1,

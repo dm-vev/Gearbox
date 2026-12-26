@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 3 — Environment Daemon (World1) | Module: GbxEnvironment
+ * File:   SettingsStore.cpp
+ * Scoped key/value CRUD, observer invalidation, and two-pass atomic
+ * CheckpointEnvelope restore for SettingsStore. Zero heap allocation.
+ */
 #include "gbx/Environment/SettingsBrokerService/SettingsStore.hpp"
 
 #include <cstring>
@@ -59,7 +67,6 @@ Status SettingsStore::Set(SettingsScope scope, std::string_view key,
     MarkObserversDirty(scope, k);
     return Status::ok();
 }
-
 Expected<std::string_view> SettingsStore::Get(SettingsScope scope,
                                               std::string_view key) const noexcept
 {
@@ -75,7 +82,6 @@ Expected<std::string_view> SettingsStore::Get(SettingsScope scope,
     }
     return m_entries[idx].ValueView();
 }
-
 Status SettingsStore::Remove(SettingsScope scope, std::string_view key) noexcept
 {
     const std::string_view k = AsciiText::TrimWhitespace(key);
@@ -95,7 +101,6 @@ Status SettingsStore::Remove(SettingsScope scope, std::string_view key) noexcept
     MarkObserversDirty(scope, k);
     return Status::ok();
 }
-
 Expected<std::size_t> SettingsStore::RegisterObserver(SettingsScope scope,
                                                       std::string_view prefix) noexcept
 {
@@ -124,7 +129,6 @@ Expected<std::size_t> SettingsStore::RegisterObserver(SettingsScope scope,
     }
     return foundation::unexpected(Status{StatusCode::QuotaExceeded});
 }
-
 Status SettingsStore::UnregisterObserver(std::size_t observerId) noexcept
 {
     if (observerId == 0U || observerId > kMaxObservers)
@@ -138,7 +142,6 @@ Status SettingsStore::UnregisterObserver(std::size_t observerId) noexcept
     m_observers[observerId - 1U] = SettingsObserverSlot{};
     return Status::ok();
 }
-
 Expected<std::size_t> SettingsStore::SaveCheckpoint(std::span<std::uint8_t> destination,
                                                     std::span<std::uint8_t> scratch) const noexcept
 {
@@ -150,7 +153,6 @@ Expected<std::size_t> SettingsStore::SaveCheckpoint(std::span<std::uint8_t> dest
     return CheckpointEnvelope::Seal(kCheckpointMagic, kCheckpointSchemaVersion,
                                     writer.WrittenSpan(), destination);
 }
-
 Status SettingsStore::RestoreCheckpoint(std::span<const std::uint8_t> envelopeBytes) noexcept
 {
     const auto payload =
@@ -213,7 +215,6 @@ Status SettingsStore::RestoreCheckpoint(std::span<const std::uint8_t> envelopeBy
     }
     return Status::ok();
 }
-
 std::size_t SettingsStore::FindIndex(SettingsScope scope, std::string_view key) const noexcept
 {
     for (std::size_t i = 0U; i < kMaxEntries; ++i)
@@ -226,7 +227,6 @@ std::size_t SettingsStore::FindIndex(SettingsScope scope, std::string_view key) 
     }
     return kMaxEntries;
 }
-
 std::size_t SettingsStore::FindFreeSlot() const noexcept
 {
     for (std::size_t i = 0U; i < kMaxEntries; ++i)
@@ -238,7 +238,6 @@ std::size_t SettingsStore::FindFreeSlot() const noexcept
     }
     return kMaxEntries;
 }
-
 void SettingsStore::MarkObserversDirty(SettingsScope scope, std::string_view key) noexcept
 {
     for (SettingsObserverSlot& obs : m_observers)

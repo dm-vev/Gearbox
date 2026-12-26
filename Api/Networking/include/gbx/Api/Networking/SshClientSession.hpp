@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiNetworking
+ * File:   SshClientSession.hpp
+ *
+ * Layer 2 IP, DNS, HTTP, TLS, SSH, WebSocket, and Wi-Fi burst API header for ssh client session.
+ * Primary types: SshKexAlgorithm, SshPacketCipher, SshHostKeyPolicy, SshIoReadinessInterest.
+ *
+ * Invariants:
+ *   - Pure Layer 2 C++20 (-fno-exceptions -fno-rtti); zero Kernel/Hardware includes.
+ *   - Fixed-capacity freestanding contracts; zero unbounded heap allocation.
+ */
+
 #pragma once
 
 #include <array>

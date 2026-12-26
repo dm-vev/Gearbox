@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   DisplayCompositorService.hpp
+ *
+ * World1 display compositor daemon managing client surfaces, dirty-region
+ * coalescing, status bar/toast overlays, and RGB565 frame submission.
+ *
+ * Invariants:
+ *   - Uses Layer 2 Api/ and Libraries/{Foundation,Coroutines} only.
+ *   - Fixed surface table; compositing operates without heap churn.
+ */
+
 #pragma once
 
 #include <array>

@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   OfflineOutboxStore.cpp
+ *
+ * Implementation of the bounded FIFO offline outbox ring buffer with
+ * exponential retry backoff and atomic CRC-32 checkpoint restore. Zero heap.
+ */
 #include "gbx/Environment/CompanionSyncService/OfflineOutboxStore.hpp"
 
 #include <cstring>
@@ -284,6 +295,7 @@ OfflineOutboxStore::ValidateCheckpointPayload(std::span<const std::uint8_t> payl
     {
         return foundation::StatusCode::CheckpointCorrupt;
     }
+    // Validate every entry and reject duplicate IDs before mutating live state.
     OutboxEntry scratch{};
     std::array<std::uint64_t, kCapacity> seenIds{};
     for (std::uint32_t i = 0U; i < count.value(); ++i)

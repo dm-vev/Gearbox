@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   MessageChannel.h
+ *
+ * Deterministic World0 IPC channel ABI: generation-tagged reply tokens,
+ * 32-byte message header, rights-attenuating handle transfer, synchronous
+ * Send-Receive-Reply + partial streaming, and async buffered channel pairs.
+ */
+
 #pragma once
 
 #include <stddef.h>

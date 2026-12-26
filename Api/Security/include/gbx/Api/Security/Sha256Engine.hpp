@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiSecurity
+ * File:   Sha256Engine.hpp
+ *
+ * FIPS 180-4 SHA-256 streaming and one-shot hash engine with optional hardware
+ * block offload, zero heap allocation, and automatic state scrubbing.
+ */
+
 #pragma once
 
 #include <array>
@@ -10,8 +22,8 @@
 namespace gbx::api::security
 {
 
-// FIPS 180-4 SHA-256 streaming and one-shot hash engine.
-// Zero dynamic allocation; scrubs internal block buffer and hash state on Finalize/Wipe/destroy.
+/// @brief FIPS 180-4 SHA-256 streaming and one-shot hash engine.
+/// Zero dynamic allocation; scrubs internal block buffer and hash state on Finalize/Wipe/destroy.
 class Sha256Engine
 {
 public:

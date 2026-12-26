@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   FileSystemWatch.h
+ *
+ * Filesystem change and media-lifecycle watch event kinds, bitmasks, and
+ * fixed 168-byte event record multiplexed via WaitSet.
+ */
+
 #pragma once
 
 #include <stdint.h>

@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Image Loader)
+ * Module: GbxKernelImageLoader
+ * File:   DynamicLibraryRegistry.hpp
+ *
+ * Registry for shared .gbdl dynamic libraries backed by sealed read-only RX
+ * VirtualMemoryObjects. Enforces dependency DAG validation, capability
+ * ceilings, and bounded static attachment tables under SpinLock protection.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -24,8 +37,8 @@ namespace gbx::kernel::loader {
 
 struct LoadedLibraryListTag {};
 
-// System-wide shared .gbdl image residing in a single sealed read-only RX VirtualMemoryObject
-// mapped into multiple Process AddressSpaces without duplicating code pages.
+/// System-wide shared .gbdl image residing in a single sealed read-only RX VirtualMemoryObject
+/// mapped into multiple Process AddressSpaces without duplicating code pages.
 class LoadedDynamicLibrary : public process::KernelObject,
                              public foundation::IntrusiveListNode<LoadedLibraryListTag> {
  public:
@@ -79,8 +92,8 @@ class LoadedDynamicLibrary : public process::KernelObject,
   GbxXipPlacement active_xip_{GBX_XIP_RAM};
 };
 
-// Loader-side tracking record binding a ProcessId to its mapped .gbdl libraries.
-// Stored inside DynamicLibraryRegistry — Process itself stays 100% ignorant of .gbdl!
+/// Loader-side tracking record binding a ProcessId to its mapped .gbdl libraries.
+/// Stored inside DynamicLibraryRegistry so Process remains decoupled from .gbdl state.
 struct ProcessLibraryAttachment {
   GbxProcessId process_id{0};
   GbxHandle process_library_handle{GBX_HANDLE_INVALID};
@@ -91,9 +104,9 @@ struct ProcessLibraryAttachment {
   std::uint32_t local_refcount{1};
 };
 
-// Hardware-independent .gbdl manager: deduplicates sealed RX code VMOs, validates dependency DAG
-// (rejecting cycles or depth > kMaxDependencyDepth), enforces capability ceilings, and delegates
-// CPU-specific relocations strictly to IBinaryRelocator.
+/// Hardware-independent .gbdl manager: deduplicates sealed RX code VMOs, validates dependency DAG
+/// (rejecting cycles or depth > kMaxDependencyDepth), enforces capability ceilings, and delegates
+/// CPU-specific relocations strictly to IBinaryRelocator.
 class DynamicLibraryRegistry {
  public:
   static constexpr std::size_t kMaxDependencyDepth = 8;
@@ -129,10 +142,10 @@ class DynamicLibraryRegistry {
   [[nodiscard]] foundation::Status unload_from_process(process::Process& target_process,
                                                        GbxHandle library_handle) noexcept;
 
-  // Called when a Process exits, suspends to SD, or faults to release its library references cleanly.
+  /// Called when a Process exits, suspends to SD, or faults to release its library references cleanly.
   void detach_all_for_process(GbxProcessId process_id) noexcept;
 
-  // Reclaims cached LoadedDynamicLibrary images with zero active process attachments under OOM.
+  /// Reclaims cached LoadedDynamicLibrary images with zero active process attachments under OOM.
   [[nodiscard]] std::size_t evict_unreferenced_libraries() noexcept;
 
   [[nodiscard]] std::size_t loaded_library_count() const noexcept {

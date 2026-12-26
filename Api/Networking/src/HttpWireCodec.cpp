@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiNetworking
+ * File:   HttpWireCodec.cpp
+ *
+ * Bounded RFC 9110/9112 HTTP/1.1 encoder/decoder rejecting bare CR/LF,
+ * duplicate Content-Length, and Transfer-Encoding+Content-Length smuggling.
+ */
+
 #include "gbx/Api/Networking/HttpWireCodec.hpp"
 
 #include "gbx/Foundation/AsciiText.hpp"
@@ -114,6 +126,7 @@ WriteMessageBody(foundation::BinaryWriter& writer, std::span<const HttpWireHeade
         outHeaders[outCount++] = HttpWireHeader{name, val};
         pos = (eol == std::string_view::npos) ? lines.size() : (eol + 2U);
     }
+    // Reject combined Transfer-Encoding and Content-Length to block request smuggling.
     return (hasTe && outHasLen) ? foundation::Status{foundation::StatusCode::ProtocolError}
                                 : foundation::Status::ok();
 }

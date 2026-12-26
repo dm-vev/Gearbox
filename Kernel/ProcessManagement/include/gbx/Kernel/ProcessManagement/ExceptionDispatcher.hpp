@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Process Management)
+ * Module: GbxKernelProcess
+ * File:   ExceptionDispatcher.hpp
+ *
+ * Hierarchical fault and exception dispatcher (Thread -> Process -> Job ->
+ * persistent crash sink). Captures minidumps, isolates World1 faults from
+ * sibling processes, and gates debugger memory access on capabilities/rights.
+ */
+
 #pragma once
 
 #include <atomic>
@@ -19,9 +32,7 @@
 
 namespace gbx::kernel::process {
 
-// Persistent crash report storage sink (implemented over LittleFS `/flash/sys/crash` and
-// microSD `/sd/sys/crash` so World1 minidumps survive power loss without coupling ProcessManagement
-// to concrete filesystem drivers).
+/// Persistent crash report storage sink decoupling ProcessManagement from concrete VFS drivers.
 class ICrashReportSink {
  public:
   virtual ~ICrashReportSink() = default;
@@ -29,9 +40,9 @@ class ICrashReportSink {
       const GbxCrashMinidump& minidump) noexcept = 0;
 };
 
-// Routes hardware/software faults through the hierarchical exception chain
-// (Thread -> Process -> Job -> persistent CrashLog in LittleFS/SD), supports debugger memory
-// inspection, and isolates World1 faults so sibling processes continue uninterrupted.
+/// Routes hardware/software faults through the hierarchical exception chain
+/// (Thread -> Process -> Job -> persistent CrashLog), supports debugger memory inspection,
+/// and isolates World1 faults so sibling processes continue uninterrupted.
 class ExceptionDispatcher {
  public:
   explicit ExceptionDispatcher(const architecture::IThreadContextBackend& context_backend,
@@ -60,7 +71,7 @@ class ExceptionDispatcher {
   [[nodiscard]] foundation::Status resolve_exception(Thread& suspended_thread,
                                                      GbxExceptionDisposition disposition) noexcept;
 
-  // Debugger cross-process memory read/write gated on GBX_CAP_PROCESS_DEBUG + GBX_RIGHT_CONTROL.
+  /// Debugger cross-process memory read/write gated on GBX_CAP_PROCESS_DEBUG + GBX_RIGHT_CONTROL.
   [[nodiscard]] foundation::Expected<std::size_t> read_process_memory(
       const Process& debugger_process, const Process& target_process,
       std::uintptr_t remote_address, std::span<std::uint8_t> out_buffer,

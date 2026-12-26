@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Process Management)
+ * Module: GbxKernelProcess
+ * File:   Job.hpp
+ *
+ * Hierarchical resource and security policy container grouping child Jobs and
+ * Processes via intrusive lists. Enforces monotonic policy tightening, memory
+ * pressure broadcasting, OOM victim selection, and recursive tree termination.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -19,8 +32,8 @@ namespace gbx::kernel::process {
 
 struct ChildJobListTag {};
 
-// Hierarchical resource & policy container (Zircon Job model):
-// e.g. RootJob -> SystemServicesJob (oom_protected=1) & UserApplicationsJob (LRU suspendable).
+/// Hierarchical resource and policy container separating protected system jobs from
+/// suspendable user application jobs.
 class Job : public KernelObject, public foundation::IntrusiveListNode<ChildJobListTag> {
  public:
   Job(GbxKernelObjectId object_id, GbxJobId job_id, Job* parent, const GbxJobPolicy& policy) noexcept
@@ -34,7 +47,7 @@ class Job : public KernelObject, public foundation::IntrusiveListNode<ChildJobLi
   [[nodiscard]] const GbxJobPolicy& policy() const noexcept { return policy_; }
   [[nodiscard]] bool is_oom_protected() const noexcept { return policy_.oom_protected != 0U; }
 
-  // Monotonically tightens job resource/capability ceilings (cannot exceed parent Job's policy).
+  /// Monotonically tightens job resource/capability ceilings (cannot exceed parent Job's policy).
   [[nodiscard]] foundation::Status update_policy(const GbxJobPolicy& tightened_policy) noexcept;
 
   [[nodiscard]] foundation::Status attach_child_job(Job& child) noexcept;
@@ -62,19 +75,19 @@ class Job : public KernelObject, public foundation::IntrusiveListNode<ChildJobLi
     return exception_channel_;
   }
 
-  // Broadcasts memory pressure trim notifications to non-oom-protected processes in this tree.
+  /// Broadcasts memory pressure trim notifications to non-oom-protected processes in this tree.
   [[nodiscard]] std::size_t broadcast_memory_pressure(
       GbxMemoryPressureLevel level, std::size_t target_reclaim_bytes,
       foundation::Deadline response_deadline) noexcept;
 
-  // Selects the least-recently-used background Process eligible for SD checkpoint under OOM.
+  /// Selects the least-recently-used background Process eligible for checkpointing under OOM.
   [[nodiscard]] Process* select_oom_suspend_victim() noexcept;
 
-  // Enumerates live and checkpointed ProcessInfo records across this Job containment tree.
+  /// Enumerates live and checkpointed ProcessInfo records across this Job containment tree.
   [[nodiscard]] std::size_t enumerate_processes(
       std::span<GbxProcessInfo> out_entries) const noexcept;
 
-  // Recursively terminates all processes and child jobs inside this containment tree.
+  /// Recursively terminates all processes and child jobs inside this containment tree.
   void kill_tree(std::int32_t exit_code) noexcept;
 
   [[nodiscard]] std::size_t aggregate_psram_used_bytes() const noexcept;

@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   SecurityVaultService.hpp
+ *
+ * World1 security vault daemon providing encrypted credential storage,
+ * TOTP generation, SSH agent operations, session unlock, and panic wipe.
+ *
+ * Invariants:
+ *   - Uses Layer 2 Api/ and Libraries/{Foundation,Coroutines} only.
+ *   - Secret buffers remain zeroized on lock, error, or destruction.
+ */
+
 #pragma once
 
 #include <array>

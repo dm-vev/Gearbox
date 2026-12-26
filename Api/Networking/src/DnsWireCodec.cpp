@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiNetworking
+ * File:   DnsWireCodec.cpp
+ *
+ * Bounded RFC 1035 DNS wire encoder/decoder with compression-pointer jump
+ * limits and strict bounds checking. Zero heap allocation.
+ */
+
 #include "gbx/Api/Networking/DnsWireCodec.hpp"
 
 #include <cstring>
@@ -199,6 +211,7 @@ DnsWireCodec::DecodeDomainName(std::span<const std::uint8_t> packet, std::size_t
                 ((pos + 1U) < packet.size())
                     ? ((static_cast<std::size_t>(len & 0x3FU) << 8U) | packet[pos + 1U])
                     : packet.size();
+            // Require backward jumps past the header to prevent compression loops.
             if (jumps >= kMaxPointerJumps || target >= pos || target < kHeaderBytes ||
                 target >= packet.size())
             {

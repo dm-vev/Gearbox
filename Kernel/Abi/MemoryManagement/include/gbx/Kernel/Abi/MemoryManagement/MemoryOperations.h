@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   MemoryOperations.h
+ *
+ * Memory commit/cache operations, address-space map flags, CoW slice/clone
+ * options, DMA pinning requests, pressure events, and 3-stage OOM reclaim
+ * escalation report structures.
+ */
+
 #pragma once
 
 #include <stddef.h>

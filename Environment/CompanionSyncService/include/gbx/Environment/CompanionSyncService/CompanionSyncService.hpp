@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   CompanionSyncService.hpp
+ *
+ * World1 companion bridge sync daemon orchestrating delta cursors, offline
+ * outbox queuing, encrypted backups, and burst-window transport leases.
+ *
+ * Invariants:
+ *   - Uses Layer 2 Api/ and Libraries/{Foundation,Coroutines} only.
+ *   - Bounded retry queues and atomic checkpointed cursor persistence.
+ */
+
 #pragma once
 
 #include <array>

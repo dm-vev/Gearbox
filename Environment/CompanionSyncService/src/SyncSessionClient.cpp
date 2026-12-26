@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   SyncSessionClient.cpp
+ *
+ * Implementation of the zero-heap gearbox-bridge sync session client handling
+ * HELLO auth, PING/PONG checks, outbox flushing, and inbound digest decoding.
+ */
 #include "gbx/Environment/CompanionSyncService/SyncSessionClient.hpp"
 
 #include <cstring>
@@ -42,6 +53,7 @@ SyncSessionClient::SyncSessionClient(ISyncTransport& transport, BurstSyncFsm& fs
 std::uint32_t SyncSessionClient::AllocateSeqId() noexcept
 {
     const std::uint32_t id = m_nextSeqId;
+    // Skip sequence id 0 so callers can distinguish unset IDs from valid ones.
     m_nextSeqId = (m_nextSeqId == 0xFFFFFFFFU) ? 1U : (m_nextSeqId + 1U);
     return id;
 }
@@ -70,6 +82,7 @@ SyncSessionClient::TransactFrame(BridgeMessageType msgType, std::uint32_t seqId,
 
 bool SyncSessionClient::IsAckOk(std::span<const std::uint8_t> ackPayload) noexcept
 {
+    // Non-map ACKs are treated as legacy empty confirmations.
     if (!IsCborMapPrefix(ackPayload))
     {
         return true;

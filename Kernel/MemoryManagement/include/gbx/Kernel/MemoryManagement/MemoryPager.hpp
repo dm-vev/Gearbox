@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Memory Management)
+ * Module: GbxKernelMemory
+ * File:   MemoryPager.hpp
+ *
+ * Demand-paging backend interface (IMemoryPager) and Stage-1 global LRU page
+ * frame reclaimer. Tracks clean/dirty/pinned residency with intrusive list
+ * nodes under SpinLock protection to avoid heap allocation during OOM.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -27,8 +40,7 @@ struct DirtyPageRange {
   std::size_t length_bytes{0};
 };
 
-// Backing provider for demand-paged / memory-mapped files on microSD or World1 user-space pagers.
-// Allows mapping 4 MB Game Boy ROMs or 50 MB offline map tiles inside 8 MB PSRAM.
+/// Backing provider for demand-paged / memory-mapped files on removable storage or user pagers.
 class IMemoryPager {
  public:
   virtual ~IMemoryPager() = default;
@@ -65,8 +77,8 @@ struct EvictablePageRecord : public foundation::IntrusiveListNode<ReclaimablePag
   PageResidencyState state{PageResidencyState::Uncommitted};
 };
 
-// Stage-1 OOM global LRU page reclaimer freeing CleanEvictable / DirtyWriteback frames
-// before escalating to app cache-trim signals or LRU Process SD checkpointing.
+/// Stage-1 OOM global LRU page reclaimer freeing CleanEvictable / DirtyWriteback frames
+/// before escalating to app cache-trim signals or LRU Process checkpointing.
 class PageFrameReclaimer {
  public:
   constexpr PageFrameReclaimer() noexcept = default;
@@ -91,10 +103,10 @@ class PageFrameReclaimer {
   void unregister_page(EvictablePageRecord& record) noexcept;
   void purge_for_memory_object(const VirtualMemoryObject& owner_object) noexcept;
 
-  // Flushes up to `max_pages` DirtyWriteback pages via their owner VMO's IMemoryPager.
+  /// Flushes up to `max_pages` DirtyWriteback pages via their owner VMO's IMemoryPager.
   [[nodiscard]] std::size_t flush_dirty_pages(std::size_t max_pages) noexcept;
 
-  // Attempts to reclaim up to `target_frames` clean/writeback frames back into `frame_allocator`.
+  /// Attempts to reclaim up to `target_frames` clean/writeback frames back into `frame_allocator`.
   [[nodiscard]] std::size_t reclaim_frames(
       std::size_t target_frames,
       gbx::memory::PhysicalFrameAllocator<128>& frame_allocator) noexcept;

@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Process Management)
+ * Module: GbxKernelProcess
+ * File:   TimerObject.hpp
+ *
+ * Tickless TimerObject and intrusive TimerQueue supporting slack coalescing,
+ * periodic re-arming, overrun tracking, and RTC Light Sleep wakeup filtering.
+ * All queue operations are interrupt-safe with zero dynamic allocation.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -14,8 +27,8 @@ namespace gbx::kernel::process {
 
 struct ActiveTimerListTag {};
 
-// Kernel TimerObject supporting slack coalescing, periodic re-arming, overrun tracking, and
-// Light Sleep RTC wakeup. Asserts GBX_SIGNAL_EXPIRED on its KernelObject base so WaitSets wake.
+/// Kernel TimerObject supporting slack coalescing, periodic re-arming, overrun tracking, and
+/// Light Sleep RTC wakeup. Asserts GBX_SIGNAL_EXPIRED on its KernelObject base so WaitSets wake.
 class TimerObject final : public KernelObject,
                           public foundation::IntrusiveListNode<ActiveTimerListTag> {
  public:
@@ -26,7 +39,7 @@ class TimerObject final : public KernelObject,
   void cancel() noexcept;
   void on_expired(foundation::MonotonicTime now) noexcept;
 
-  // Atomically consumes accumulated expiration overruns and clears GBX_SIGNAL_EXPIRED.
+  /// Atomically consumes accumulated expiration overruns and clears GBX_SIGNAL_EXPIRED.
   [[nodiscard]] std::uint32_t acknowledge_expiration() noexcept {
     foundation::ScopedInterruptLock guard(timer_lock_);
     const std::uint32_t count = overrun_count_;
@@ -82,7 +95,7 @@ class TimerObject final : public KernelObject,
   bool armed_{false};
 };
 
-// Tickless kernel timer queue coordinating slack-coalesced TimerObjects and RTC Light Sleep wakeups.
+/// Tickless kernel timer queue coordinating slack-coalesced TimerObjects and RTC Light Sleep wakeups.
 class TimerQueue {
  public:
   constexpr TimerQueue() noexcept = default;
@@ -92,11 +105,11 @@ class TimerQueue {
   void enroll(TimerObject& timer) noexcept;
   void remove(TimerObject& timer) noexcept;
 
-  // Fires all timers expired at `now` and returns the earliest remaining deadline.
+  /// Fires all timers expired at `now` and returns the earliest remaining deadline.
   [[nodiscard]] foundation::Deadline advance(foundation::MonotonicTime now) noexcept;
 
-  // Queries earliest wakeup deadline; when `wake_from_sleep_only` is true, considers only timers
-  // flagged with GBX_TIMER_FLAG_WAKE_FROM_SLEEP for ESP32-S3 RTC Light Sleep programming.
+  /// Queries earliest wakeup deadline; when `wake_from_sleep_only` is true, considers only timers
+  /// flagged with GBX_TIMER_FLAG_WAKE_FROM_SLEEP for RTC Light Sleep programming.
   [[nodiscard]] foundation::Deadline earliest_deadline(
       bool wake_from_sleep_only = false) const noexcept;
 

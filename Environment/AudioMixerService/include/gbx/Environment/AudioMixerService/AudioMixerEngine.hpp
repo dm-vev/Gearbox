@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   AudioMixerEngine.hpp
+ *
+ * Bounded 4-stream PCM mixer interface with saturating s16 output, exact
+ * integer dB-to-permille conversion, master mute, and alert ducking.
+ * Zero-heap fixed-array state; safe for deterministic World1 execution.
+ */
 #pragma once
 
 #include <array>
@@ -11,6 +23,7 @@
 namespace gbx::environment::audio_mixer_service
 {
 
+/// Logical routing category used to apply per-role ducking policy.
 enum class StreamRole : std::uint8_t
 {
     Media = 0U,
@@ -19,16 +32,17 @@ enum class StreamRole : std::uint8_t
     Alert = 3U,
 };
 
+/// Per-slot mixer configuration and activity flags.
 struct MixerStreamState
 {
-    StreamRole role{StreamRole::Media};
-    std::uint16_t gainPermille{1000U};
-    bool muted{false};
-    bool active{false};
+    StreamRole role{StreamRole::Media}; ///< Policy role for automatic alert ducking.
+    std::uint16_t gainPermille{1000U};  ///< Linear stream gain in permille (1000 = unity).
+    bool muted{false};                  ///< Per-stream mute flag.
+    bool active{false};                 ///< True when the stream contributes audio.
 };
 
-// 4-stream bounded PCM mixer with saturating s16 output, exact integer dB-to-permille
-// gain conversion, master mute, and automatic ducking under active alert streams.
+/// 4-stream bounded PCM mixer with saturating s16 output, exact integer
+/// dB-to-permille gain conversion, master mute, and automatic alert ducking.
 class AudioMixerEngine
 {
 public:
@@ -39,6 +53,7 @@ public:
     static constexpr std::int32_t kMinDb = -60;
     static constexpr std::int32_t kMaxDb = 6;
 
+    /// Clamps a 32-bit accumulated PCM sample into signed 16-bit range.
     [[nodiscard]] static constexpr std::int16_t SaturateS16(std::int32_t sample) noexcept
     {
         if (sample > 32767)
@@ -52,6 +67,7 @@ public:
         return static_cast<std::int16_t>(sample);
     }
 
+    /// Converts an integer dB gain value in [kMinDb, kMaxDb] to linear permille.
     [[nodiscard]] static constexpr std::uint16_t DbToPermille(std::int32_t db) noexcept
     {
         if (db <= kMinDb)
@@ -98,12 +114,14 @@ public:
     [[nodiscard]] std::uint16_t AlertDuckPermille() const noexcept { return m_alertDuckPermille; }
     [[nodiscard]] std::uint16_t EffectiveStreamGainPermille(std::size_t index) const noexcept;
 
+    /// Mixes up to kStreamCount active inputs into output with s16 saturation.
     [[nodiscard]] foundation::Expected<std::size_t>
     MixFrames(const std::array<std::span<const std::int16_t>, kStreamCount>& inputs,
               std::span<std::int16_t> output) noexcept;
 
     [[nodiscard]] std::uint64_t MixedSampleCount() const noexcept { return m_mixedSampleCount; }
     [[nodiscard]] std::uint64_t ClippedSampleCount() const noexcept { return m_clippedSampleCount; }
+    /// Resets mixed-sample and clipped-sample telemetry counters to zero.
     void ResetCounters() noexcept;
 
 private:

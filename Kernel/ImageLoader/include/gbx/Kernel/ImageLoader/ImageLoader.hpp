@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Image Loader)
+ * Module: GbxKernelImageLoader
+ * File:   ImageLoader.hpp
+ *
+ * Hardware-independent .gbx package and ELF32 loader. Enforces W^X on PT_LOAD
+ * segments, trust-tier capability ceilings, ASLR/XIP placement, guard-paged
+ * World1 stacks, and embedded symbol lookup without dynamic kernel allocation.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -20,7 +33,7 @@
 
 namespace gbx::kernel::loader {
 
-// Optional cryptographic verifier hook implemented by Security/Keymaster (Ed25519 + SHA-256).
+/// Optional cryptographic verifier hook implemented by Security/Keymaster (Ed25519 + SHA-256).
 class IPackageSignatureVerifier {
  public:
   virtual ~IPackageSignatureVerifier() = default;
@@ -30,6 +43,7 @@ class IPackageSignatureVerifier {
       const GbxPackageSignatureBlock& signature_block) const noexcept = 0;
 };
 
+/// Resolved virtual layout and trust metadata returned after loading a .gbx image.
 struct LoadedImageResult {
   std::uintptr_t entry_virtual_address{0};
   std::uintptr_t code_base_virtual_address{0};
@@ -44,9 +58,9 @@ struct LoadedImageResult {
   std::uint64_t content_hash64{0};
 };
 
-// Hardware-independent .gbx / ELF32 loader sitting cleanly ABOVE ProcessManagement and
-// MemoryManagement. Enforces strict W^X on ELF PT_LOAD segments, trust-tier capability ceilings,
-// ASLR / XIP window placement, guard-paged stack allocation, and on-device backtrace symbolization.
+/// Hardware-independent .gbx / ELF32 loader layered above ProcessManagement and
+/// MemoryManagement. Enforces strict W^X on ELF PT_LOAD segments, trust-tier capability ceilings,
+/// ASLR / XIP window placement, guard-paged stack allocation, and on-device backtrace symbolization.
 class ImageLoader {
  public:
   ImageLoader(gbx::memory::PhysicalFrameAllocator<128>& frame_allocator,
@@ -69,8 +83,8 @@ class ImageLoader {
     signature_verifier_ = verifier;
   }
 
-  // Computes capability ceiling allowed for a given cryptographic trust tier (e.g. unsigned images
-  // never receive GBX_CAP_FLASH_SYSTEM, GBX_CAP_SYSTEM_CONTROL, or GBX_CAP_HARDWARE_INTERRUPT_BIND).
+  /// Computes capability ceiling allowed for a given cryptographic trust tier (unsigned images
+  /// never receive GBX_CAP_FLASH_SYSTEM, GBX_CAP_SYSTEM_CONTROL, or GBX_CAP_HARDWARE_INTERRUPT_BIND).
   [[nodiscard]] static constexpr GbxCapabilityMask capability_ceiling_for_trust_tier(
       GbxTrustTier tier) noexcept {
     if (tier == GBX_TRUST_SYSTEM_SIGNED) {
@@ -88,7 +102,7 @@ class ImageLoader {
   [[nodiscard]] foundation::Expected<GbxPackageHeader> validate_package(
       std::span<const std::uint8_t> package_bytes) const noexcept;
 
-  // Validates ELF32 header, target machine match via IBinaryRelocator, and strict W^X on PT_LOAD.
+  /// Validates ELF32 header, target machine match via IBinaryRelocator, and strict W^X on PT_LOAD.
   [[nodiscard]] foundation::Expected<GbxElf32Header> validate_elf32(
       std::span<const std::uint8_t> elf_bytes) const noexcept;
 
@@ -100,17 +114,17 @@ class ImageLoader {
       std::span<const std::uint8_t> package_bytes, process::Process& target_process,
       const GbxSystemCallTableV1& system_calls) noexcept;
 
-  // Allocates a guard-paged World1 thread stack inside `target_process.address_space()`.
+  /// Allocates a guard-paged World1 thread stack inside `target_process.address_space()`.
   [[nodiscard]] foundation::Expected<std::uintptr_t> allocate_guarded_thread_stack(
       process::Process& target_process, std::size_t requested_stack_bytes) noexcept;
 
-  // Resolves an instruction relative virtual offset to a human-readable function name using
-  // embedded GbxDebugSymbolEntry records for on-device crash reports.
+  /// Resolves an instruction relative virtual offset to a human-readable function name using
+  /// embedded GbxDebugSymbolEntry records for on-device crash reports.
   [[nodiscard]] foundation::Status symbolize_offset(
       std::span<const std::uint8_t> package_bytes, std::uint32_t code_rva,
       std::span<char> out_symbol_name) const noexcept;
 
-  // Detaches dynamic libraries and tears down loaded image mappings when a Process exits/suspends.
+  /// Detaches dynamic libraries and tears down loaded image mappings when a Process exits/suspends.
   void unload_process_image(process::Process& target_process) noexcept;
 
  private:

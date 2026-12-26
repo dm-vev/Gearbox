@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiMeshRadio
+ * File:   MeshCoreCodec.hpp
+ *
+ * MeshCore v1 binary wire codec supporting repeater path hops, optional
+ * transport codes, 184-byte payload cap, UTF-8 validation, and IEEE CRC-32.
+ */
+
 #pragma once
 
 #include <array>
@@ -12,6 +24,7 @@
 namespace gbx::api::mesh_radio
 {
 
+/// @brief Routing mode packed into the low 2 bits of the MeshCore frame header.
 enum class MeshCoreRouteType : std::uint8_t
 {
     Flood = 0U,
@@ -20,6 +33,7 @@ enum class MeshCoreRouteType : std::uint8_t
     TransportDirect = 3U,
 };
 
+/// @brief Logical payload category packed into bits [5:2] of the MeshCore frame header.
 enum class MeshCorePayloadType : std::uint8_t
 {
     Request = 0U,
@@ -33,6 +47,7 @@ enum class MeshCorePayloadType : std::uint8_t
     RawCustom = 8U,
 };
 
+/// @brief Fixed-capacity decoded MeshCore v1 wire frame.
 struct MeshCoreFrame
 {
     static constexpr std::size_t kMaxPathHops = 64U;
@@ -58,6 +73,7 @@ struct MeshCoreFrame
     }
 };
 
+/// @brief Decoded direct text or ACK envelope carried inside a MeshCoreFrame payload.
 struct MeshCoreDirectEnvelope
 {
     static constexpr std::size_t kHeaderBytes = 13U;
@@ -81,7 +97,7 @@ struct MeshCoreDirectEnvelope
     [[nodiscard]] bool IsAck() const noexcept { return (flags & kFlagIsAck) != 0U; }
 };
 
-// MeshCore v1 binary wire codec with repeater path hops, 184B payload cap, and IEEE CRC-32.
+/// @brief MeshCore v1 binary wire codec with repeater path hops, 184B payload cap, and IEEE CRC-32.
 class MeshCoreCodec
 {
 public:

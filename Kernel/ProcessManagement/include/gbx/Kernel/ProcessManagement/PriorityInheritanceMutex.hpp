@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Process Management)
+ * Module: GbxKernelProcess
+ * File:   PriorityInheritanceMutex.hpp
+ *
+ * Bounded-chain priority-inheriting kernel mutex preventing priority inversion
+ * across shared buses and synchronous IPC servers. Uses an intrusive wait queue
+ * and interrupt-safe SpinLock with zero heap allocation.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -12,8 +25,7 @@ namespace gbx::kernel::process {
 
 class Scheduler;
 
-// Priority-Inheriting Mutex preventing priority inversion (critical for shared T-Deck SPI bus
-// across ST7789 display, microSD, and SX1262 LoRa, as well as QNX-style IPC servers).
+/// Priority-Inheriting Mutex preventing priority inversion on shared buses and IPC servers.
 class PriorityInheritanceMutex {
  public:
   static constexpr std::size_t kMaxInheritanceChainDepth = 8;

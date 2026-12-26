@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (ISA Backend — Host CPU)
+ * Module: GbxKernelArchitecture
+ * File:   HostCpuIsaBackend.hpp
+ *
+ * Host CPU ISA backend implementing thread context switching, lazy FPU/SIMD
+ * simulation, debug watchpoint emulation, and ELF relocations for host-based
+ * ASan/UBSan verification without POSIX board peripheral dependencies.
+ */
+
 #pragma once
 
 #include <array>
@@ -15,8 +28,8 @@
 
 namespace gbx::kernel::architecture::isa::host {
 
-// Host CPU ISA backend (x86_64 / arm64 fibers, FPU/SIMD lazy simulation, watchpoint emulation,
-// and ELF relocations) independent of POSIX board peripherals.
+/// Host CPU ISA backend (x86_64 / arm64 fibers, FPU/SIMD lazy simulation, watchpoint emulation,
+/// and ELF relocations) independent of POSIX board peripherals.
 class HostCpuThreadContextBackend final : public IThreadContextBackend {
  public:
   [[nodiscard]] foundation::Status initialize_context(
@@ -40,6 +53,7 @@ class HostCpuThreadContextBackend final : public IThreadContextBackend {
                                 std::uintptr_t tls_base) noexcept override;
 };
 
+/// Simulated FPU and SIMD coprocessor bank implementing lazy switch semantics on host builds.
 class HostCpuCoprocessorContext final : public ICoprocessorContext {
  public:
   static constexpr std::size_t kSimulatedFpuBytes = 80;
@@ -79,6 +93,7 @@ class HostCpuCoprocessorContext final : public ICoprocessorContext {
   CoprocessorMask enabled_mask_{kCoprocessorNone};
 };
 
+/// Simulated hardware breakpoint, watchpoint, and single-step debug unit for host tests.
 class HostCpuHardwareDebugUnit final : public IHardwareDebug {
  public:
   static constexpr std::size_t kSimulatedWatchpointSlots = 4;
@@ -119,6 +134,7 @@ class HostCpuHardwareDebugUnit final : public IHardwareDebug {
   bool single_step_enabled_{false};
 };
 
+/// Host-architecture ELF relocation applier used by ImageLoader during host simulations.
 class HostCpuBinaryRelocator final : public IBinaryRelocator {
  public:
   [[nodiscard]] std::uint16_t supported_elf_machine() const noexcept override;

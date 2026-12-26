@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiNetworking
+ * File:   TlsRecordSession.cpp
+ *
+ * RFC 8446 TLS 1.3 AEAD record layer implementation using AES-256-GCM and
+ * HKDF-Expand-Label with scoped zeroization of ephemeral secrets and nonces.
+ */
+
 #include "gbx/Api/Networking/TlsRecordSession.hpp"
 
 #include <cstring>
@@ -257,6 +269,7 @@ Expected<std::size_t> TlsRecordSession::OpenRecord(std::span<const std::uint8_t>
         return st;
     }
 
+    // Strip trailing zero padding bytes to locate the inner TLS 1.3 content type (RFC 8446 §5.4).
     std::size_t pos = innerLen;
     while (pos > 0U && outPlaintext[pos - 1U] == 0U)
     {

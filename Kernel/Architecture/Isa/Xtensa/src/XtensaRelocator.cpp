@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Architecture / ISA / Xtensa)
+ * Module: GbxKernelArchitecture
+ * File:   XtensaRelocator.cpp
+ *
+ * Implements bounds-checked ELF32 relocation patching for Xtensa LX7 targets,
+ * including DIFF8/16/32 and 32-bit PC-relative fixups. Uses little-endian
+ * Foundation helpers to guarantee strict-aliasing safety; zero heap allocation.
+ */
+
 #include "gbx/Kernel/Architecture/Isa/Xtensa/XtensaRelocator.hpp"
 
 #include <limits>
@@ -116,6 +129,7 @@ foundation::Status XtensaRelocator::apply_relocation(std::uint8_t* segmentWritab
                                bias + addend);
     case GBX_XTENSA_RELOC_32_PCREL:
     {
+        // Widen to 64-bit signed arithmetic so overflow beyond int32 is detected cleanly.
         const std::int64_t place =
             static_cast<std::int64_t>(bias) + static_cast<std::int64_t>(entry.target_offset);
         const std::int64_t delta =

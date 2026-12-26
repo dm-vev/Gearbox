@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (ImageLoader)
+ * Module: GbxKernelImageLoader
+ * File:   PackageVerifier.cpp
+ *
+ * Implements .gbx container verification using Foundation Crc32, AsciiText,
+ * and CheckedMath helpers. Rejects malformed headers, ABI mismatches, and
+ * privilege escalation past allowedCeiling; zero heap allocation.
+ */
+
 #include "gbx/Kernel/ImageLoader/PackageVerifier.hpp"
 
 #include <cstring>

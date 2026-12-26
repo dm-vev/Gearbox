@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (VirtualFileSystem)
+ * Module: GbxKernelVfs
+ * File:   MountTable.hpp
+ *
+ * Declares IVfsMountBackend and MountTable, a fixed-capacity longest-prefix
+ * mount registry for /sd, /flash, /dev, /sys, and /srv trees. Guarded by
+ * SpinLock; zero heap allocation.
+ */
+
 #pragma once
 
 #include <array>
@@ -18,14 +31,16 @@
 namespace gbx::kernel::virtual_file_system
 {
 
+/// File-node metadata returned by IVfsMountBackend::Stat.
 struct VfsStatInfo
 {
-    GbxNodeType type{GBX_NODE_REGULAR_FILE};
-    std::uint64_t sizeBytes{0U};
-    GbxNodePermissions permissions{GBX_PERM_DEFAULT_FILE};
-    GbxNodeAttributeFlags attributeFlags{GBX_NODE_ATTR_FLAG_NONE};
+    GbxNodeType type{GBX_NODE_REGULAR_FILE};                       ///< Node classification.
+    std::uint64_t sizeBytes{0U};                                   ///< Logical byte size.
+    GbxNodePermissions permissions{GBX_PERM_DEFAULT_FILE};         ///< POSIX-style permission bits.
+    GbxNodeAttributeFlags attributeFlags{GBX_NODE_ATTR_FLAG_NONE}; ///< Backend attribute flags.
 };
 
+/// Volume capacity and media-generation metadata returned by StatFs.
 struct VfsVolumeStats
 {
     std::uint64_t totalBytes{0ULL};
@@ -34,7 +49,7 @@ struct VfsVolumeStats
     GbxMediaGeneration mediaGeneration{GBX_MEDIA_GENERATION_NONE};
 };
 
-// Lightweight backend contract dispatched by VfsRouter for mounted trees.
+/// Lightweight backend contract dispatched by VfsRouter for mounted trees.
 class IVfsMountBackend
 {
 public:
@@ -92,6 +107,7 @@ public:
     }
 };
 
+/// Access-control and read-only options supplied when mounting a backend.
 struct MountOptions
 {
     GbxMountFlags flags{GBX_MOUNT_FLAG_NONE};
@@ -101,6 +117,7 @@ struct MountOptions
     bool isolateDomains{false};
 };
 
+/// Registered mount slot inside MountTable.
 struct MountEntry
 {
     bool active{false};
@@ -114,13 +131,14 @@ struct MountEntry
     bool isolateDomains{false};
 };
 
+/// Result of longest-prefix mount resolution containing the entry and relative path.
 struct MountMatch
 {
     MountEntry entry{};
     PathNormalizer::CanonicalPath relativePath{};
 };
 
-// Fixed-capacity longest-prefix mount table for /sd, /flash, /dev, /sys, and /srv trees.
+/// Fixed-capacity longest-prefix mount table for /sd, /flash, /dev, /sys, and /srv trees.
 class MountTable
 {
 public:

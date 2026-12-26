@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Virtual File System)
+ * Module: GbxKernelVfs
+ * File:   FileSystemDriver.hpp
+ *
+ * Filesystem driver factory interface and zero-heap kernel driver registry.
+ * Validates block-device requirements, assigns unique device IDs, and
+ * dispatches mount calls under SpinLock protection.
+ */
+
 #pragma once
 
 #include <array>
@@ -14,7 +27,7 @@
 
 namespace gbx::kernel::virtual_file_system {
 
-// Factory interface implemented by each registered VFS filesystem driver.
+/// Factory interface implemented by each registered VFS filesystem driver.
 class IFileSystemDriver {
  public:
   virtual ~IFileSystemDriver() = default;
@@ -29,7 +42,7 @@ class IFileSystemDriver {
       const MountInstanceParameters& parameters, const OperationCallerContext& caller) noexcept = 0;
 };
 
-// Zero-heap kernel registry and mount factory for registered filesystem drivers.
+/// Zero-heap kernel registry and mount factory for registered filesystem drivers.
 class FileSystemDriverRegistry {
  public:
   static constexpr std::size_t kMaxDrivers = 12;

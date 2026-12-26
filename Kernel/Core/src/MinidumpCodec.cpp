@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Core)
+ * Module: GbxKernelCore
+ * File:   MinidumpCodec.cpp
+ *
+ * Implements CRC-32 sealed serialization and deserialization for
+ * GbxCrashMinidump using Foundation BinaryReader, BinaryWriter, and Crc32.
+ * Strict bounds/schema checks; zero heap allocation.
+ */
+
 #include "gbx/Kernel/Core/MinidumpCodec.hpp"
 
 #include <cstring>

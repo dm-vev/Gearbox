@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Process Management)
+ * Module: GbxKernelProcess
+ * File:   CheckpointManager.hpp
+ *
+ * Orchestrates deterministic World1 process suspend-to-storage checkpoints,
+ * CRC/ABI/hash resume validation, and Stage 2/3 OOM reclamation. Decouples
+ * storage I/O through ICheckpointStorageBackend with zero heap allocation.
+ */
+
 #pragma once
 
 #include <array>
@@ -28,8 +41,8 @@
 
 namespace gbx::kernel::process {
 
-// Abstract atomic persistence port for `/sd/sys/state/<app_id>.chk` containers.
-// Decouples CheckpointManager from concrete FAT32/exFAT/HostFolder VirtualFileSystem backends.
+/// Abstract atomic persistence port for process checkpoint containers.
+/// Decouples CheckpointManager from concrete filesystem VFS backends.
 class ICheckpointStorageBackend {
  public:
   virtual ~ICheckpointStorageBackend() = default;
@@ -51,6 +64,7 @@ class ICheckpointStorageBackend {
       std::string_view canonical_path) noexcept = 0;
 };
 
+/// Lifecycle phase of a tracked checkpoint suspend or resume session slot.
 enum class CheckpointSessionPhase : std::uint8_t {
   Unused = 0,
   AwaitingProcessCommit = 1,
@@ -59,6 +73,7 @@ enum class CheckpointSessionPhase : std::uint8_t {
   ResumingFromStorage = 4,
 };
 
+/// Cumulative telemetry counters for checkpoint suspend, resume, and reclaim.
 struct CheckpointTelemetry {
   std::uint64_t suspend_requests{0};
   std::uint64_t successful_checkpoints{0};
@@ -69,8 +84,8 @@ struct CheckpointTelemetry {
   std::uint64_t total_psram_bytes_reclaimed{0};
 };
 
-// Orchestrates deterministic World1 Process suspend-to-SD (`/sd/sys/state/<app_id>.chk`),
-// cryptographic/CRC-32/ABI resume validation, and Stage 2 + Stage 3 OOM memory reclamation.
+/// Orchestrates deterministic World1 Process suspend-to-storage checkpoints,
+/// CRC-32/ABI resume validation, and Stage 2 + Stage 3 OOM memory reclamation.
 class CheckpointManager final : public memory::IOomReclamationDelegate {
  public:
   static constexpr std::size_t kMaxTrackedSessions = 16;
@@ -94,8 +109,8 @@ class CheckpointManager final : public memory::IOomReclamationDelegate {
   CheckpointManager(const CheckpointManager&) = delete;
   CheckpointManager& operator=(const CheckpointManager&) = delete;
 
-  // Builds and lexically validates `/sd/sys/state/<app_id>.chk` (rejects '/', '\', '.', '..',
-  // control characters, or empty identifiers).
+  /// Builds and lexically validates `<checkpoint_dir>/<app_id>.chk` (rejects '/', '\', '.', '..',
+  /// control characters, or empty identifiers).
   [[nodiscard]] static foundation::Status build_checkpoint_path(
       std::string_view app_id,
       foundation::StaticString<kCanonicalPathCapacity>& out_canonical_path) noexcept {
@@ -112,7 +127,7 @@ class CheckpointManager final : public memory::IOomReclamationDelegate {
                                                   file_component.view(), out_canonical_path);
   }
 
-  // Checks ABI major/minor compatibility and package content hash match on a loaded header.
+  /// Checks ABI major/minor compatibility and package content hash match on a loaded header.
   [[nodiscard]] bool verify_header_compatibility(
       const GbxCheckpointHeader& header, std::string_view expected_app_id,
       std::uint64_t current_package_hash64,
@@ -149,26 +164,24 @@ class CheckpointManager final : public memory::IOomReclamationDelegate {
     return true;
   }
 
-  // Step 1 of Suspend: transitions eligible Process to GBX_PROCESS_SUSPENDING and delivers
-  // GBX_LIFECYCLE_REQUEST_SUSPEND_CHECKPOINT with a strict monotonic deadline.
+  /// Step 1 of Suspend: transitions eligible Process to GBX_PROCESS_SUSPENDING and delivers
+  /// GBX_LIFECYCLE_REQUEST_SUSPEND_CHECKPOINT with a strict monotonic deadline.
   [[nodiscard]] foundation::Status begin_process_suspend(
       Process& target_process, foundation::MonotonicTime now,
       foundation::Duration grace_timeout =
           foundation::Duration::from_milliseconds(kDefaultCommitGraceMilliseconds)) noexcept;
 
-  // Step 2 of Suspend: invoked via GBX_SYSCALL_PROCESS_CHECKPOINT_COMMIT by the suspending Process.
-  // Verifies section bounds & IEEE CRC-32 checksums, atomically writes `/sd/sys/state/<app>.chk`,
-  // parks threads, releases PSRAM TLSF arena + VMO pages, and transitions to SUSPENDED_ON_SD.
+  /// Step 2 of Suspend: verifies section bounds and CRC-32 checksums, atomically writes the
+  /// checkpoint, parks threads, releases external RAM, and transitions to suspended state.
   [[nodiscard]] foundation::Expected<std::size_t> commit_process_checkpoint(
       Process& caller_process, std::span<const GbxCheckpointSectionHeader> sections,
       std::span<const foundation::ConstScatterBuffer> section_payloads,
       foundation::MonotonicTime now) noexcept;
 
-  // Reclaims hung processes that exceeded their GBX_PROCESS_SUSPENDING deadline during OOM.
+  /// Reclaims hung processes that exceeded their GBX_PROCESS_SUSPENDING deadline during OOM.
   [[nodiscard]] std::size_t enforce_suspend_deadlines(foundation::MonotonicTime now) noexcept;
 
-  // Resume pre-flight: validates `/sd/sys/state/<app_id>.chk` header, ABI version, .gbx binary
-  // content_hash64, section layout bounds, per-section CRC-32, and total payload CRC-32.
+  /// Resume pre-flight: validates header, ABI version, package hash, section bounds, and CRC-32s.
   [[nodiscard]] foundation::Expected<GbxCheckpointValidationResult> validate_checkpoint_for_resume(
       std::string_view app_id, std::uint64_t current_package_hash64) const noexcept;
 

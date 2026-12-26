@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   MeshDaemonRx.cpp
+ *
+ * Inbound MeshCore/Meshtastic frame decoding, duplicate suppression, node
+ * directory updates, ACK receipt handling, and Pump() orchestration.
+ */
 #include "gbx/Environment/MeshRadioService/MeshDaemon.hpp"
 
 #include "gbx/Api/MeshRadio/MeshCoreCodec.hpp"
@@ -35,6 +46,7 @@ void MeshDaemon::AcceptIncomingText(mr::MeshProtocolKind proto, std::uint32_t se
     static_cast<void>(m_nodeDirectory.Upsert(rec));
     PushRing(m_inbox, m_inboxHead, m_inboxCount, msg);
     ++m_rxFramesAccepted;
+    // Queue an immediate ACK only for unicast frames requesting confirmation.
     if (wantAck && m_txCount < kMaxTxQueue)
     {
         m_txQueue[m_txCount++] =
@@ -112,6 +124,7 @@ void MeshDaemon::ProcessRxQueue(std::uint64_t nowMs) noexcept
         {
             break;
         }
+        // Skip corrupted frames without invoking protocol decoders.
         if (frame.crcError)
         {
             ++m_rxCrcErrors;

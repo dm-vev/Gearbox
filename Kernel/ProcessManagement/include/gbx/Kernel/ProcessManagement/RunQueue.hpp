@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (ProcessManagement)
+ * Module: GbxKernelProcess
+ * File:   RunQueue.hpp
+ *
+ * Declares RunQueue, an O(1) priority bitmap run queue backed by fixed-size
+ * intrusive index FIFO lists for a single core affinity domain. Zero heap.
+ */
+
 #pragma once
 
 #include <array>
@@ -12,8 +24,8 @@
 namespace gbx::kernel::process
 {
 
-// O(1) priority bitmap run queue backed by fixed-size intrusive index FIFO lists.
-// Each instance serves one core affinity domain (Core 0 realtime or Core 1 general/apps).
+/// O(1) priority bitmap run queue backed by fixed-size intrusive index FIFO lists.
+/// Each instance serves one core affinity domain (Core 0 realtime or Core 1 general/apps).
 class RunQueue
 {
 public:

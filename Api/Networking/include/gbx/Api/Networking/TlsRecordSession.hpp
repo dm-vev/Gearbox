@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiNetworking
+ * File:   TlsRecordSession.hpp
+ *
+ * Zero-heap RFC 8446 TLS 1.3 AEAD record layer using AES-256-GCM and
+ * HKDF-Expand-Label. Fails closed and zeroes output buffers on error.
+ */
+
 #pragma once
 
 #include <array>
@@ -13,6 +25,7 @@
 namespace gbx::api::networking
 {
 
+/// @brief TLS 1.3 inner content type byte appended before AEAD sealing.
 enum class TlsContentType : std::uint8_t
 {
     Invalid = 0U,
@@ -22,8 +35,8 @@ enum class TlsContentType : std::uint8_t
     ApplicationData = 23U,
 };
 
-// Zero-heap RFC 8446 section 5.2/7.3 TLS 1.3 AEAD record layer using AES-256-GCM and
-// HKDF-Expand-Label ("key", "iv", "traffic upd"). Fails closed and zeroes output on error.
+/// @brief Zero-heap RFC 8446 section 5.2/7.3 TLS 1.3 AEAD record layer using AES-256-GCM and
+/// HKDF-Expand-Label ("key", "iv", "traffic upd"). Fails closed and zeroes output on error.
 class TlsRecordSession
 {
 public:
@@ -46,25 +59,25 @@ public:
     TlsRecordSession(TlsRecordSession&&) = delete;
     TlsRecordSession& operator=(TlsRecordSession&&) = delete;
 
-    // Derives send/receive traffic keys and IVs from the 32-byte RFC 8446 traffic secrets.
+    /// @brief Derives send/receive traffic keys and IVs from the 32-byte RFC 8446 traffic secrets.
     [[nodiscard]] foundation::Status Initialize(std::span<const std::uint8_t> clientTrafficSecret,
                                                 std::span<const std::uint8_t> serverTrafficSecret,
                                                 bool isClient) noexcept;
 
-    // Protects plaintext into outRecord: [5B header][encrypted(plaintext || type)][16B tag].
-    // Returns the total TLS record length written to outRecord.
+    /// @brief Protects plaintext into outRecord: [5B header][encrypted(plaintext || type)][16B
+    /// tag]. Returns the total TLS record length written to outRecord.
     [[nodiscard]] foundation::Expected<std::size_t>
     SealRecord(TlsContentType contentType, std::span<const std::uint8_t> plaintext,
                std::span<std::uint8_t> outRecord) noexcept;
 
-    // Authenticates and decrypts a complete TLS 1.3 record into outPlaintext.
-    // outPlaintext must hold at least record.size() - kHeaderBytes - kTagBytes bytes.
-    // Zeroes outPlaintext on any validation or authentication failure.
+    /// @brief Authenticates and decrypts a complete TLS 1.3 record into outPlaintext.
+    /// outPlaintext must hold at least record.size() - kHeaderBytes - kTagBytes bytes.
+    /// Zeroes outPlaintext on any validation or authentication failure.
     [[nodiscard]] foundation::Expected<std::size_t>
     OpenRecord(std::span<const std::uint8_t> record, TlsContentType& outContentType,
                std::span<std::uint8_t> outPlaintext) noexcept;
 
-    // Performs RFC 8446 section 7.2 traffic key rotation and resets the rotated sequence counter.
+    /// @brief Performs RFC 8446 section 7.2 traffic key rotation and resets the rotated sequence.
     [[nodiscard]] foundation::Status KeyUpdate(bool updateSend, bool updateRecv) noexcept;
 
     void Wipe() noexcept;

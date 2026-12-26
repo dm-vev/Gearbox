@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiIpc
+ * File:   Channel.hpp
+ *
+ * Layer 2 inter-process messaging, RPC, pulse, and event-bus API header for channel.
+ * Primary types: ChannelOptions, ChannelStats, ChannelReadMode, ReceivedChannelPacket.
+ *
+ * Invariants:
+ *   - Pure Layer 2 C++20 (-fno-exceptions -fno-rtti); zero Kernel/Hardware includes.
+ *   - Fixed-capacity freestanding contracts; zero unbounded heap allocation.
+ */
+
 #pragma once
 
 #include <cstddef>

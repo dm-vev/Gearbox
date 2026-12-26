@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiCompanion
+ * File:   CborMiniCodec.cpp
+ *
+ * Minimal zero-heap RFC 8949 CBOR codec implementation. Uses sticky error
+ * propagation in CborWriter and bounded recursion depth in CborReader::SkipValue.
+ */
+
 #include "gbx/Api/Companion/CborMiniCodec.hpp"
 
 #include <cstring>
@@ -62,6 +74,7 @@ Status CborWriter::WriteRawBytes(std::span<const std::uint8_t> data) noexcept
 
 Status CborWriter::WriteHead(CborMajorType major, std::uint64_t argument) noexcept
 {
+    // Emit the shortest deterministic big-endian argument encoding per RFC 8949 §4.2.1.
     const auto pfx = static_cast<std::uint8_t>(static_cast<std::uint8_t>(major) << 5U);
     if (argument < 24ULL)
     {
@@ -219,6 +232,7 @@ Expected<std::string_view> CborReader::ReadText() noexcept
 Expected<std::size_t> CborReader::ReadContainerHeader(CborMajorType expectedMajor,
                                                       std::size_t itemWeight) noexcept
 {
+    // Guard against forged huge counts using remaining bytes (1 byte/item for array, 2 for map).
     const auto n = ReadHead(expectedMajor);
     if (!n.has_value() || n.value() > (Remaining() / itemWeight))
     {

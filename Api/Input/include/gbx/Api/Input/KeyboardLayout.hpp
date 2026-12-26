@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiInput
+ * File:   KeyboardLayout.hpp
+ *
+ * Layer 2 keyboard, trackball, touch, hotkey, and IME input API header for keyboard layout.
+ * Primary types: KeyboardLayoutId, AltSymbolLayer, KeyboardLayout.
+ *
+ * Invariants:
+ *   - Pure Layer 2 C++20 (-fno-exceptions -fno-rtti); zero Kernel/Hardware includes.
+ *   - Fixed-capacity freestanding contracts; zero unbounded heap allocation.
+ */
+
 #pragma once
 
 #include <array>

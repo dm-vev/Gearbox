@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Messaging)
+ * Module: GbxKernelMessaging
+ * File:   SynchronousEndpoint.hpp
+ *
+ * Priority-inheriting synchronous Send-Receive-Reply IPC endpoint and zero-heap
+ * scatter-gather cross-address-space transfer engine. Coordinates client/server
+ * blocking, handle transfer, and caller credential stamping with no kernel heap.
+ */
+
 #pragma once
 
 #include <array>
@@ -33,9 +46,9 @@
 
 namespace gbx::kernel::messaging {
 
-// Zero-heap cross-address-space scatter-gather copy engine supporting arbitrary source and
-// destination byte offsets so VirtualFileSystem and ResourceManager payloads stream directly
-// between client and server arenas without intermediate buffers.
+/// Zero-heap cross-address-space scatter-gather copy engine supporting arbitrary source and
+/// destination byte offsets so VirtualFileSystem and ResourceManager payloads stream directly
+/// between client and server arenas without intermediate buffers.
 class ScatterTransferEngine {
  public:
   static constexpr std::size_t kUserCopyChunkBytes = 256;

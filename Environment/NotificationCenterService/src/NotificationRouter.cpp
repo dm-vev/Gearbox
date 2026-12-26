@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   NotificationRouter.cpp
+ *
+ * Implementation of notification coalescing, priority eviction, mute/quiet
+ * gating, lock-screen redaction, and per-app unread counter tracking.
+ */
 #include "gbx/Environment/NotificationCenterService/NotificationRouter.hpp"
 
 #include "gbx/Foundation/AsciiText.hpp"
@@ -255,6 +266,7 @@ NotificationRouter::AllocateOrEvictSlot(AlertPriority incomingPriority) noexcept
         }
     }
     QueueSlot* victim = nullptr;
+    // Never allow a lower-priority incoming notification to evict a higher one.
     for (QueueSlot& slot : m_queue)
     {
         if (static_cast<std::uint8_t>(slot.item.priority) <=
@@ -285,6 +297,7 @@ NotificationDecision NotificationRouter::BuildDecision(const QueueSlot& slot,
     decision.coalesced = coalesced;
     decision.totalUnread = TotalUnreadCount();
 
+    // CriticalSystem alerts bypass mute, quiet mode, and lock-screen redaction.
     const bool isCritical = (slot.item.priority == AlertPriority::CriticalSystem);
     const bool isBadgeOnly = (slot.item.priority == AlertPriority::SilentBadge);
     decision.showBanner = !isBadgeOnly && (isCritical || !m_quietMode);

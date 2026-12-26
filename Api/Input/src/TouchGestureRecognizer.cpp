@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiInput
+ * File:   TouchGestureRecognizer.cpp
+ *
+ * Single-point touch gesture state machine implementation handling slop-bounded
+ * taps, double-tap windowing, long-press suppression, edge swipes, and drags.
+ */
+
 #include "gbx/Api/Input/TouchGestureRecognizer.hpp"
 
 #include <algorithm>
@@ -122,6 +134,7 @@ TouchGestureEvent TouchGestureRecognizer::ClassifyRelease(const TouchPointSample
     const auto dxi = static_cast<std::int16_t>(dx);
     const auto dyi = static_cast<std::int16_t>(dy);
 
+    // Edge swipes take priority over generic swipes so system navigation remains reliable.
     if (m_startX <= kEdgeRightStartMaxX && dx >= kEdgeRightMinDx && absDx >= absDy)
     {
         m_hasLastTap = false;

@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   NetworkManagerService.hpp
+ *
+ * World1 network manager daemon controlling burst-window radio leases,
+ * interface profiles, DNS/NTP coordination, and link-state events.
+ *
+ * Invariants:
+ *   - Uses Layer 2 Api/ and Libraries/{Foundation,Coroutines} only.
+ *   - Radios remain disabled outside explicit burst-lease windows.
+ */
+
 #pragma once
 
 #include <array>

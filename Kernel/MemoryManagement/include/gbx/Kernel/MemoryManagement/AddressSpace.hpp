@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Memory Management)
+ * Module: GbxKernelMemory
+ * File:   AddressSpace.hpp
+ *
+ * Per-process virtual address space enforcing strict W^X protection, VMO seal
+ * rules, guard-page isolation, and deterministic or ASLR range allocation.
+ * Uses intrusive RB-tree nodes and delegates MMU/PMS updates to hardware HAL.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -17,9 +30,9 @@
 
 namespace gbx::kernel::memory {
 
-// Hardware-independent per-Process AddressSpace enforcing strict W^X (Write XOR Execute),
-// shared-memory seal constraints, guard-page isolation, and deterministic/ASLR window allocation.
-// Delegates hardware MMU/MPU/PMS programming strictly through architecture::IAddressSpaceHardware.
+/// Hardware-independent per-Process AddressSpace enforcing strict W^X (Write XOR Execute),
+/// shared-memory seal constraints, guard-page isolation, and deterministic/ASLR window allocation.
+/// Delegates hardware MMU/MPU/PMS programming strictly through architecture::IAddressSpaceHardware.
 class AddressSpace {
  public:
   static constexpr std::size_t kMaxCompiledHardwareMappings = 32;
@@ -29,7 +42,7 @@ class AddressSpace {
   AddressSpace(const AddressSpace&) = delete;
   AddressSpace& operator=(const AddressSpace&) = delete;
 
-  // Validates W^X invariant and VMO seal compatibility before mapping or mprotect.
+  /// Validates W^X invariant and VMO seal compatibility before mapping or mprotect.
   [[nodiscard]] static foundation::Status validate_wx_and_seals(
       const VirtualMemoryObject* backing_object, GbxMemoryProtection protection) noexcept {
     if (gbx_memory_protection_violates_wx(protection)) {
@@ -60,14 +73,14 @@ class AddressSpace {
                                                   std::size_t length_bytes,
                                                   GbxMemoryProtection new_protection) noexcept;
 
-  // Deterministic first-fit aligned virtual address allocator inside [window_base, window_limit).
+  /// Deterministic first-fit aligned virtual address allocator inside [window_base, window_limit).
   [[nodiscard]] foundation::Expected<std::uintptr_t> allocate_virtual_range(
       std::uintptr_t window_base, std::uintptr_t window_limit, std::size_t size_bytes,
       std::size_t alignment_bytes, GbxMemoryMapFlags map_flags = GBX_MEM_MAP_AUTO_PLACE) const
       noexcept;
 
-  // Entropy-randomized ASLR virtual window allocator inside [window_base, window_limit),
-  // falling back deterministically across candidate page slots on collision.
+  /// Entropy-randomized ASLR virtual window allocator inside [window_base, window_limit),
+  /// falling back deterministically across candidate page slots on collision.
   [[nodiscard]] foundation::Expected<std::uintptr_t> allocate_aslr_virtual_range(
       std::uintptr_t window_base, std::uintptr_t window_limit, std::size_t size_bytes,
       std::size_t alignment_bytes, std::uint8_t entropy_bits = 7,
@@ -76,7 +89,7 @@ class AddressSpace {
   [[nodiscard]] VirtualMemoryRegion* find_region_containing(
       std::uintptr_t address) const noexcept;
 
-  // Checks whether `address` falls inside a guard page below/above an adjacent region.
+  /// Checks whether `address` falls inside a guard page below/above an adjacent region.
   [[nodiscard]] bool is_guard_page_hit(std::uintptr_t fault_address,
                                        std::size_t page_size_bytes) const noexcept;
 
@@ -86,7 +99,7 @@ class AddressSpace {
   [[nodiscard]] std::size_t enumerate_mappings(
       std::span<GbxMemoryMappingInfo> out_mappings) const noexcept;
 
-  // Validates whether a user pointer range [address, address + length) is mapped with required_prot.
+  /// Validates whether a user pointer range [address, address + length) is mapped with required_prot.
   [[nodiscard]] foundation::Status validate_user_access(
       std::uintptr_t address, std::size_t length, GbxMemoryProtection required_prot) const noexcept;
 

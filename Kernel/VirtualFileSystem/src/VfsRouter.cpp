@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (VirtualFileSystem)
+ * Module: GbxKernelVfs
+ * File:   VfsRouter.cpp
+ *
+ * Implements VfsRouter descriptor allocation, generation/ownership checks,
+ * capability/domain enforcement, and backend dispatch. Zero heap allocation.
+ */
 #include "gbx/Kernel/VirtualFileSystem/VfsRouter.hpp"
 
 namespace gbx::kernel::virtual_file_system

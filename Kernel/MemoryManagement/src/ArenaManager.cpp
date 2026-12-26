@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (MemoryManagement)
+ * Module: GbxKernelMemory
+ * File:   ArenaManager.cpp
+ *
+ * Implements ArenaManager slot lookup, creation, destruction, and owner-scoped
+ * deallocation across the static kMaxArenas array. Zero heap allocation.
+ */
+
 #include "gbx/Kernel/MemoryManagement/ArenaManager.hpp"
 
 namespace gbx::kernel::memory

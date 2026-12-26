@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiMeshRadio
+ * File:   AckTracker.hpp
+ *
+ * Fixed 32-slot pending ACK tracker with RTT computation, bounded exponential
+ * retry backoff, and terminal exhaustion delivery receipts. Zero heap.
+ */
+
 #pragma once
 
 #include <array>
@@ -11,13 +23,15 @@
 namespace gbx::api::mesh_radio
 {
 
+/// @brief Action returned by AckTracker::PollRetryOrExpire for a due entry.
 enum class AckPollAction : std::uint8_t
 {
-    None = 0U,
-    RetryDue = 1U,
-    Exhausted = 2U,
+    None = 0U,      ///< No tracked packet is due for retry or expiry.
+    RetryDue = 1U,  ///< Caller should retransmit the packet referenced by outReceipt.
+    Exhausted = 2U, ///< Maximum attempts reached; entry has been evicted.
 };
 
+/// @brief State for a single in-flight mesh packet awaiting acknowledgement.
 struct PendingAckEntry
 {
     PacketId packetId{};
@@ -32,8 +46,8 @@ struct PendingAckEntry
     bool active{false};
 };
 
-// Fixed 32-slot pending ACK tracker with RTT calculation, exponential retry backoff,
-// and terminal exhaustion receipts.
+/// @brief Fixed 32-slot pending ACK tracker with RTT calculation, exponential retry backoff,
+/// and terminal exhaustion receipts.
 class AckTracker
 {
 public:

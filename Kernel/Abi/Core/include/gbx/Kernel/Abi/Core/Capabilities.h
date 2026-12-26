@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   Capabilities.h
+ *
+ * 64-bit capability mask (kernel mechanism bits [0..31] and opaque user
+ * service bits [32..63]), scoped access rules, and process capability profile
+ * enforced monotonically by World0 at Call Gate boundaries.
+ */
+
 #pragma once
 
 #include <stdint.h>

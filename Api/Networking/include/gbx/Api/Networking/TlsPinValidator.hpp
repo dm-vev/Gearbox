@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiNetworking
+ * File:   TlsPinValidator.hpp
+ *
+ * Constant-time SPKI SHA-256 certificate pin validator supporting rotation
+ * backup pins, clock-synced expiry enforcement, RF gating, and checkpointing.
+ */
+
 #pragma once
 
 #include <array>
@@ -14,6 +26,7 @@ namespace gbx::api::networking
 
 using SpkiSha256Digest = std::array<std::uint8_t, 32U>;
 
+/// @brief Single pinned SubjectPublicKeyInfo SHA-256 entry with optional validity window.
 struct TlsPinEntry
 {
     SpkiSha256Digest digest{};
@@ -23,6 +36,7 @@ struct TlsPinEntry
     bool active{false};
 };
 
+/// @brief Peer certificate and system state inputs evaluated by TlsPinValidator.
 struct TlsPeerCheckInput
 {
     SpkiSha256Digest peerSpki{};
@@ -33,6 +47,7 @@ struct TlsPeerCheckInput
     bool airplaneModeActive{false};
 };
 
+/// @brief Outcome of a TLS SPKI pin and validity-window check.
 enum class TlsPinVerdict : std::uint8_t
 {
     AcceptedPrimary = 0U,
@@ -46,6 +61,7 @@ enum class TlsPinVerdict : std::uint8_t
     RejectedPinMismatch = 8U,
 };
 
+/// @brief Verdict plus matched slot index returned by TlsPinValidator::Validate.
 struct TlsPinCheckResult
 {
     TlsPinVerdict verdict{TlsPinVerdict::RejectedPinMismatch};
@@ -58,8 +74,8 @@ struct TlsPinCheckResult
     }
 };
 
-// Constant-time SPKI SHA-256 pin validator with rotation backup pins,
-// clock-synced expiry enforcement, Airplane RF gating, and CRC-32 checkpointing.
+/// @brief Constant-time SPKI SHA-256 pin validator with rotation backup pins,
+/// clock-synced expiry enforcement, Airplane RF gating, and CRC-32 checkpointing.
 class TlsPinValidator
 {
 public:

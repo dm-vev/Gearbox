@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (VirtualFileSystem)
+ * Module: GbxKernelVfs
+ * File:   VfsRouter.hpp
+ *
+ * Declares VfsRouter, a capability-checked, domain-isolated VFS dispatcher
+ * managing generation-tagged descriptors over MountTable backends. Guarded by
+ * SpinLock; zero heap allocation.
+ */
+
 #pragma once
 
 #include <array>
@@ -18,7 +31,7 @@ namespace gbx::kernel::virtual_file_system
 using VfsDescriptor = std::uint64_t;
 inline constexpr VfsDescriptor kInvalidVfsDescriptor = 0U;
 
-// Capability-checked, domain-isolated VFS dispatcher over MountTable backends.
+/// Capability-checked, domain-isolated VFS dispatcher over MountTable backends.
 class VfsRouter
 {
 public:
@@ -69,7 +82,7 @@ public:
     [[nodiscard]] foundation::Expected<VfsVolumeStats>
     StatFs(std::string_view rawPath, const messaging::CallerIdentity& caller) noexcept;
 
-    // Crash-safe temp-file write + sync + atomic rename + volume sync.
+    /// Crash-safe temp-file write + sync + atomic rename + volume sync.
     [[nodiscard]] foundation::Status
     WriteFileAtomic(std::string_view rawPath, std::span<const std::uint8_t> data,
                     const messaging::CallerIdentity& caller) noexcept;

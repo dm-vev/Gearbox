@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   InitSupervisorLoop.cpp
+ *
+ * Implementation of Kahn topological boot planning, backoff scheduling,
+ * and crash-loop quarantine for InitSupervisorLoop. Zero heap allocation.
+ */
 #include "gbx/Environment/InitSupervisor/InitSupervisorLoop.hpp"
 
 #include "gbx/Foundation/AsciiText.hpp"
@@ -19,6 +30,7 @@ std::uint64_t BackoffScheduleConfig::ComputeDelayMs(std::uint16_t attemptIndex) 
 {
     const std::uint16_t shift = (attemptIndex < 16U) ? attemptIndex : 16U;
     const std::uint64_t factor = 1ULL << shift;
+    // Guard against uint64_t overflow before multiplying initialBackoffMs * factor.
     if (initialBackoffMs == 0ULL || initialBackoffMs > (maxBackoffMs / factor))
     {
         return maxBackoffMs;
@@ -219,6 +231,7 @@ foundation::Status InitSupervisorLoop::RecordExit(std::string_view unitName, std
         return foundation::StatusCode::ProcessFaulted;
     }
 
+    // Reset crash counter after sustained healthy uptime.
     if (nowMs >= unit.lastStartMs && (nowMs - unit.lastStartMs) >= m_config.healthyResetMs)
     {
         unit.consecutiveRestarts = 0U;

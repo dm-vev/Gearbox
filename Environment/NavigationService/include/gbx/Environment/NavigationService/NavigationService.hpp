@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   NavigationService.hpp
+ *
+ * World1 navigation daemon managing GNSS power leases, fix distribution,
+ * GPX track recording, offline map tiles, and mesh position overlays.
+ *
+ * Invariants:
+ *   - Uses Layer 2 Api/ and Libraries/{Foundation,Coroutines} only.
+ *   - Bounded track/tile caches; GNSS powered only under active lease.
+ */
+
 #pragma once
 
 #include <array>

@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiCompanion
+ * File:   BridgeFrameCodec.cpp
+ *
+ * Implementation of the little-endian companion bridge frame encoder/decoder
+ * using Foundation BinaryReader/BinaryWriter and IEEE CRC-32 validation.
+ */
+
 #include "gbx/Api/Companion/BridgeFrameCodec.hpp"
 
 #include "gbx/Foundation/BinaryReader.hpp"
@@ -16,6 +28,7 @@ BridgeFrameCodec::Encode(BridgeMessageType msgType, std::uint32_t seqId,
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::InvalidArgument});
     }
+    // Guard against truncation when widening size_t to the 32-bit wire payloadLen field.
 #if SIZE_MAX > UINT32_MAX
     if (payload.size() > 0xFFFFFFFFULL)
     {
@@ -112,6 +125,7 @@ BridgeFrameCodec::Decode(std::span<const std::uint8_t> wireBytes) noexcept
         return foundation::unexpected(foundation::Status{foundation::StatusCode::MalformedPayload});
     }
 
+    // Trailing CRC-32 covers the full 16-byte header plus payload bytes.
     const std::span<const std::uint8_t> covered = wireBytes.subspan(0U, wireBytes.size() - 4U);
     if (foundation::Crc32::Compute(covered) != wireCrc.value())
     {

@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (ProcessManagement)
+ * Module: GbxKernelProcess
+ * File:   TicklessTimerQueue.hpp
+ *
+ * Declares TicklessTimerQueue, a monotonic fixed-capacity deadline-sorted
+ * timer queue supporting one-shot, periodic, wake-from-sleep filtering, and
+ * exact overrun counting. Zero heap allocation.
+ */
+
 #pragma once
 
 #include <array>
@@ -12,16 +25,17 @@
 namespace gbx::kernel::process
 {
 
+/// Record emitted for each timer deadline that has elapsed during Advance.
 struct ExpiredTimer
 {
-    std::uint32_t timerId{0U};
-    std::uint64_t ownerId{0U};
-    foundation::Deadline scheduledDeadline{foundation::Deadline::infinite()};
-    std::uint32_t overruns{0U};
+    std::uint32_t timerId{0U}; ///< Timer handle ID.
+    std::uint64_t ownerId{0U}; ///< Owner/task identifier.
+    foundation::Deadline scheduledDeadline{foundation::Deadline::infinite()}; ///< Fired deadline.
+    std::uint32_t overruns{0U}; ///< Missed periodic ticks.
 };
 
-// Monotonic tickless timer queue using a fixed-capacity deadline-sorted array.
-// Supports one-shot and periodic timers, wake-from-sleep filtering, and exact overrun counts.
+/// Monotonic tickless timer queue using a fixed-capacity deadline-sorted array.
+/// Supports one-shot and periodic timers, wake-from-sleep filtering, and exact overrun counts.
 class TicklessTimerQueue
 {
 public:

@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   Esp32S3SoC.h
+ *
+ * Espressif ESP32-S3 SoC silicon constants, External Memory MMU geometry,
+ * canonical 16 MB Flash partition offsets, GDMA/PMS limits, interrupt matrix
+ * source IDs, RTC wakeup masks, and compact crash minidump register records.
+ */
+
 #pragma once
 
 #include <stddef.h>

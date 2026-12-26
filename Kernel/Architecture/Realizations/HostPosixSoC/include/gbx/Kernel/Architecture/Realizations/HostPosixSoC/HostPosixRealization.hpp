@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (SoC Realization — Host POSIX)
+ * Module: GbxKernelArchitecture
+ * File:   HostPosixRealization.hpp
+ *
+ * Simulated SoC realization for the Linux host test harness. Composes
+ * Isa::HostCpu with virtualized 64 KB MMU/PMS, interrupt routing, monotonic/RTC
+ * clock, DMA scatter simulation, SMP barriers, and syscall trampoline.
+ */
+
 #pragma once
 
 #include <array>
@@ -18,8 +31,7 @@
 
 namespace gbx::kernel::architecture::realizations::host {
 
-// Simulated 64 KB MMU + World1 protection engine for Linux Host Simulator (enables deterministic
-// ASan/UBSan testing of Gearbox6 64 KB XIP paging, OOM suspend, and PMS isolation on Linux!).
+/// Simulated 64 KB MMU + World1 protection engine for Linux host simulator testing.
 class HostPosixMemoryProtectionController final : public IAddressSpaceHardware {
  public:
   static constexpr std::uint32_t kSimulatedPageSizeBytes = 65536U;
@@ -56,6 +68,7 @@ class HostPosixMemoryProtectionController final : public IAddressSpaceHardware {
   MmuHardwareStatistics stats_{kSimulatedTotalMmuEntries, 0U, 0U, 0U, 0ULL, 0ULL};
 };
 
+/// Simulated interrupt controller tracking masking, routing, and virtual IRQs on host.
 class HostPosixInterruptController final : public IInterruptController {
  public:
   [[nodiscard]] std::uint8_t current_core_id() const noexcept override;
@@ -82,6 +95,7 @@ class HostPosixInterruptController final : public IInterruptController {
       std::uint32_t peripheral_irq_source) noexcept override;
 };
 
+/// Simulated monotonic clock, UTC wall clock, and tickless timer controller on host.
 class HostPosixClockController final : public IArchitectureClock {
  public:
   [[nodiscard]] foundation::MonotonicTime monotonic_now() const noexcept override;
@@ -115,6 +129,7 @@ class HostPosixClockController final : public IArchitectureClock {
   RtcWakeupReport last_wakeup_{};
 };
 
+/// Simulated DMA channel allocator and cache-coherency stub for host tests.
 class HostPosixDmaSimulator final : public IDmaHardware {
  public:
   [[nodiscard]] DmaConstraints constraints() const noexcept override {
@@ -138,6 +153,7 @@ class HostPosixDmaSimulator final : public IDmaHardware {
   std::uint8_t allocated_channel_bitmap_{0};
 };
 
+/// Simulated dual-core SMP coordinator and shootdown barrier for host tests.
 class HostPosixSmpCoordinator final : public ISmpCoordinator {
  public:
   [[nodiscard]] std::uint32_t online_core_count() const noexcept override {
@@ -166,6 +182,7 @@ class HostPosixSmpCoordinator final : public ISmpCoordinator {
   SmpCoordinatorStatistics stats_{};
 };
 
+/// Guarded user-pointer validation and fault-fixup table implementation for host tests.
 class HostPosixUserMemoryAccess final : public IUserMemoryAccess {
  public:
   static constexpr std::size_t kMaxFixupEntries = 16;
@@ -199,6 +216,7 @@ class HostPosixUserMemoryAccess final : public IUserMemoryAccess {
   foundation::FixedVector<UserAccessFixupEntry, kMaxFixupEntries> fixup_table_{};
 };
 
+/// Simulated World1 -> World0 syscall call-gate trampoline for host tests.
 class HostPosixSystemCallTrampoline final : public ISystemCallTrampoline {
  public:
   [[nodiscard]] foundation::Status install_call_gate(KernelDispatchFn dispatch_fn,
@@ -215,8 +233,8 @@ class HostPosixSystemCallTrampoline final : public ISystemCallTrampoline {
   std::array<PrivilegeLevel, 2> core_world_{PrivilegeLevel::Kernel, PrivilegeLevel::Kernel};
 };
 
-// Concrete Architecture Realization for Linux Host Simulator (composes Isa::HostCpu + simulated
-// 64 KB MMU/PMS, virtual interrupt matrix, monotonic/RTC clock, GDMA simulator, and SMP barrier).
+/// Concrete Architecture Realization for Linux Host Simulator (composes Isa::HostCpu + simulated
+/// 64 KB MMU/PMS, virtual interrupt matrix, monotonic/RTC clock, GDMA simulator, and SMP barrier).
 class HostPosixRealization final : public IArchitectureRealization {
  public:
   [[nodiscard]] std::string_view soc_name() const noexcept override {

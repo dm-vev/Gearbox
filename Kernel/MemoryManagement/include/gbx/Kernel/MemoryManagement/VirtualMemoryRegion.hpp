@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Memory Management)
+ * Module: GbxKernelMemory
+ * File:   VirtualMemoryRegion.hpp
+ *
+ * Intrusive RB-tree interval node representing a mapped [virtual_start, end)
+ * range inside an AddressSpace. Distinguishes logical protection from
+ * effective hardware protection while Copy-on-Write traps are armed.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -14,9 +27,9 @@ namespace gbx::kernel::memory {
 
 struct AddressSpaceRegionTag {};
 
-// Hardware-independent interval node inside AddressSpace representing [virtual_start, virtual_end).
-// Tracks logical vs hardware-effective protection (masking WRITE while Copy-on-Write is armed)
-// and optional guard-page sentinels below/above stacks and arenas.
+/// Hardware-independent interval node inside AddressSpace representing [virtual_start, virtual_end).
+/// Tracks logical vs hardware-effective protection (masking WRITE while Copy-on-Write is armed)
+/// and optional guard-page sentinels below/above stacks and arenas.
 class VirtualMemoryRegion : public foundation::IntrusiveRedBlackNode<AddressSpaceRegionTag> {
  public:
   VirtualMemoryRegion(std::uintptr_t virtual_start, std::size_t size_bytes,
@@ -39,7 +52,7 @@ class VirtualMemoryRegion : public foundation::IntrusiveRedBlackNode<AddressSpac
   [[nodiscard]] GbxMemoryProtection protection() const noexcept { return protection_; }
   [[nodiscard]] GbxMemoryMapFlags map_flags() const noexcept { return map_flags_; }
 
-  // Hardware MMU/PMS protection suppresses WRITE while Copy-on-Write is armed so first store traps.
+  /// Hardware MMU/PMS protection suppresses WRITE while Copy-on-Write is armed so first store traps.
   [[nodiscard]] GbxMemoryProtection effective_hardware_protection() const noexcept {
     if (copy_on_write_active_) {
       return protection_ & ~GBX_MEM_PROT_WRITE;

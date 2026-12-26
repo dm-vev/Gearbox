@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   Mount.h
+ *
+ * Per-process private namespace and union directory bind modes, mount and
+ * unmount flags, and mount table entry descriptors.
+ */
+
 #pragma once
 
 #include <stdint.h>

@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiMeshRadio
+ * File:   MeshCoreCodec.cpp
+ *
+ * MeshCore v1 wire encoder/decoder and direct envelope helpers with strict
+ * CRC-32 verification, path-hop bounds checking, and UTF-8 validation.
+ */
+
 #include "gbx/Api/MeshRadio/MeshCoreCodec.hpp"
 
 #include <cstring>
@@ -102,6 +114,7 @@ fnd::Expected<MeshCoreFrame> MeshCoreCodec::Decode(std::span<const std::uint8_t>
     {
         return fnd::unexpected(fnd::Status{fnd::StatusCode::MalformedPayload});
     }
+    // Verify CRC-32 before parsing header fields so corrupted frames fail fast.
     const std::size_t bodyLen = wire.size() - kTrailerCrcBytes;
     const auto crcRes = fnd::BinaryReader{wire.subspan(bodyLen, kTrailerCrcBytes)}.ReadU32();
     if (!crcRes.has_value() || *crcRes != fnd::Crc32::Compute(wire.subspan(0U, bodyLen)))

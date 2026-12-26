@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   WifiBurstFsm.hpp
+ *
+ * On-demand Wi-Fi burst lifecycle state machine with airplane-mode override,
+ * background lease coalescing, TTL reaping, and SoftAP client cap. Zero heap.
+ */
 #pragma once
 
 #include <array>
@@ -10,6 +21,7 @@
 namespace gbx::environment::network_manager
 {
 
+/// Lifecycle state of the on-demand Wi-Fi radio controller.
 enum class WifiBurstState : std::uint8_t
 {
     Off = 0U,
@@ -21,12 +33,14 @@ enum class WifiBurstState : std::uint8_t
     AirplaneBlocked = 6U,
 };
 
+/// Scheduling urgency controlling whether background wake coalescing applies.
 enum class WifiLeasePriority : std::uint8_t
 {
     Background = 0U,
     Interactive = 1U,
 };
 
+/// Timeout, coalescing, and SoftAP capacity limits for WifiBurstFsm.
 struct WifiBurstConfig
 {
     std::uint64_t scanTimeoutMs{5000ULL};
@@ -37,6 +51,7 @@ struct WifiBurstConfig
     std::uint8_t maxSoftApClients{4U};
 };
 
+/// Active lease slot tracking owner PID, priority, and expiry timestamp.
 struct WifiLeaseRecord
 {
     std::uint32_t id{0U};
@@ -47,6 +62,7 @@ struct WifiLeaseRecord
     bool active{false};
 };
 
+/// Result returned when RequestLease() grants or coalesces a radio lease.
 struct WifiLeaseGrant
 {
     std::uint32_t leaseId{0U};
@@ -55,6 +71,7 @@ struct WifiLeaseGrant
     WifiBurstState stateAfter{WifiBurstState::Off};
 };
 
+/// Monotonic counters summarizing Wi-Fi burst lifecycle events.
 struct WifiBurstMetrics
 {
     std::uint32_t leasesGranted{0U};
@@ -69,9 +86,9 @@ struct WifiBurstMetrics
     std::uint32_t sleepEntries{0U};
 };
 
-// On-demand Wi-Fi burst lifecycle FSM:
-// Off -> Scanning -> Connecting -> Connected -> BurstLease -> Sleeping -> Off
-// with AirplaneBlocked override, lease coalescing, TTL reaping, and SoftAP client cap.
+/// On-demand Wi-Fi burst lifecycle FSM:
+/// Off -> Scanning -> Connecting -> Connected -> BurstLease -> Sleeping -> Off
+/// with AirplaneBlocked override, lease coalescing, TTL reaping, and SoftAP cap.
 class WifiBurstFsm
 {
 public:

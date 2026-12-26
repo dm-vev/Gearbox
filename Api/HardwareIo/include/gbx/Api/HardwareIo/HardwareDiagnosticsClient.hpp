@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiHardwareIo
+ * File:   HardwareDiagnosticsClient.hpp
+ *
+ * Layer 2 GPIO, I2C, serial UART, and USB mode control API header for hardware diagnostics client.
+ * Primary types: SharedSpiDevice, SpiDeviceContentionMetrics, SharedSpiContentionReport, SiliconThermalStatus.
+ *
+ * Invariants:
+ *   - Pure Layer 2 C++20 (-fno-exceptions -fno-rtti); zero Kernel/Hardware includes.
+ *   - Fixed-capacity freestanding contracts; zero unbounded heap allocation.
+ */
+
 #pragma once
 
 #include <array>

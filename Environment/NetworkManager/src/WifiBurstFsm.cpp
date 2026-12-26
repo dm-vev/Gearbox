@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   WifiBurstFsm.cpp
+ *
+ * State transition implementation for WifiBurstFsm lease coalescing, timeout
+ * recovery, airplane-mode teardown, and SoftAP client tracking. Zero heap.
+ */
 #include "gbx/Environment/NetworkManager/WifiBurstFsm.hpp"
 
 namespace gbx::environment::network_manager
@@ -76,6 +87,7 @@ foundation::Expected<WifiLeaseGrant> WifiBurstFsm::RequestLease(std::uint32_t ow
             SetState(WifiBurstState::BurstLease, nowMs);
         }
     }
+    // Coalesce background wakeups when the radio is asleep to save battery.
     else if (priority == WifiLeasePriority::Background && m_config.coalesceWindowMs > 0ULL)
     {
         grant.coalesced = m_coalesceArmed;
@@ -213,6 +225,7 @@ foundation::Status WifiBurstFsm::Tick(std::uint64_t nowMs) noexcept
         (nowMs >= m_stateEnteredMs) ? (nowMs - m_stateEnteredMs) : 0ULL;
     const std::uint64_t sleepElapsed =
         (nowMs >= m_sleepEnteredMs) ? (nowMs - m_sleepEnteredMs) : 0ULL;
+    // Rearm coalescing on timeout if active leases still require connectivity.
     if (m_state == WifiBurstState::Scanning && stateElapsed >= m_config.scanTimeoutMs)
     {
         ++m_metrics.scanTimeouts;

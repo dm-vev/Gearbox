@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiCompanion
+ * File:   BridgeMessageCodec.cpp
+ *
+ * Bounds-checked little-endian payload codec implementations for companion
+ * bridge messages. Rejects trailing bytes and oversized fields deterministically.
+ */
+
 #include "gbx/Api/Companion/BridgeMessageCodec.hpp"
 
 #include "gbx/Foundation/AsciiText.hpp"
@@ -102,6 +114,7 @@ BridgeMessageCodec::DecodeTelegramDigest(std::span<const std::uint8_t> payload) 
     {
         return foundation::unexpected(st);
     }
+    // Enforce trailing-byte rejection so truncated or padded payloads fail cleanly.
     if (!reader.IsAtEnd())
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::MalformedPayload});
@@ -145,6 +158,7 @@ BridgeMessageCodec::DecodeMailDigest(std::span<const std::uint8_t> payload) noex
     {
         return foundation::unexpected(st);
     }
+    // Enforce trailing-byte rejection so truncated or padded payloads fail cleanly.
     if (!reader.IsAtEnd())
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::MalformedPayload});
@@ -193,6 +207,7 @@ BridgeMessageCodec::DecodeRssItem(std::span<const std::uint8_t> payload) noexcep
     {
         return foundation::unexpected(st);
     }
+    // Enforce trailing-byte rejection so truncated or padded payloads fail cleanly.
     if (!reader.IsAtEnd())
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::MalformedPayload});
@@ -230,6 +245,7 @@ BridgeMessageCodec::DecodeAiChunk(std::span<const std::uint8_t> payload) noexcep
     {
         return foundation::unexpected(st);
     }
+    // Enforce trailing-byte rejection so truncated or padded payloads fail cleanly.
     if (!reader.IsAtEnd())
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::MalformedPayload});

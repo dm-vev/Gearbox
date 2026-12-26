@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiSecurity
+ * File:   EntropyMonitor.cpp
+ *
+ * NIST SP 800-90B RCT/APT continuous health monitor and ratcheting SHA-256
+ * counter DRBG implementation. Fails closed by wiping state on health faults.
+ */
+
 #include "gbx/Api/Security/EntropyMonitor.hpp"
 
 #include <cstring>
@@ -214,6 +226,7 @@ foundation::Status EntropyMonitor::Reseed(std::span<const std::uint8_t> entropy)
 
 void EntropyMonitor::RatchetKey() noexcept
 {
+    // Domain-separate key ratcheting with 0xFF tag for forward secrecy after each Generate call.
     static constexpr std::uint8_t kRatchetTag = 0xFFU;
     std::array<std::uint8_t, 8U> ctrBytes{};
     foundation::write_big_endian_u64(ctrBytes.data(), m_drbgCounter);

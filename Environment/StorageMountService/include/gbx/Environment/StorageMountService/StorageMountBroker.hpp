@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   StorageMountBroker.hpp
+ *
+ * Mount/unmount state machine with safe SD eject gating, read-only fallback
+ * on repeated write faults, and free-space threshold alerting. Zero heap.
+ */
 #pragma once
 
 #include <cstdint>
@@ -8,6 +19,7 @@
 namespace gbx::environment::storage_mount_service
 {
 
+/// Lifecycle state of the managed removable storage volume.
 enum class MountState : std::uint8_t
 {
     Unmounted = 0U,
@@ -18,6 +30,7 @@ enum class MountState : std::uint8_t
     Faulted = 5U,
 };
 
+/// Free-space warning tier derived from configured byte thresholds.
 enum class SpaceAlertLevel : std::uint8_t
 {
     Normal = 0U,
@@ -25,6 +38,7 @@ enum class SpaceAlertLevel : std::uint8_t
     Critical = 2U,
 };
 
+/// Space-alert byte thresholds and write-error limit before read-only lock.
 struct StorageMountConfig
 {
     std::uint64_t lowFreeBytesThreshold{16ULL * 1024ULL * 1024ULL};
@@ -32,6 +46,7 @@ struct StorageMountConfig
     std::uint32_t maxWriteErrorsBeforeReadOnly{3U};
 };
 
+/// Read-only point-in-time summary of mount state, handles, and capacity.
 struct VolumeSnapshot
 {
     MountState state{MountState::Unmounted};
@@ -45,8 +60,8 @@ struct VolumeSnapshot
     bool safeToEject{false};
 };
 
-// Mount/unmount state machine with safe SD eject gating, read-only fallback on
-// repeated write faults, and free-space threshold alerting.
+/// Mount/unmount state machine with safe SD eject gating, read-only fallback on
+/// repeated write faults, and free-space threshold alerting.
 class StorageMountBroker
 {
 public:
@@ -58,7 +73,7 @@ public:
     [[nodiscard]] foundation::Status ReleaseHandle(bool isWriter) noexcept;
     [[nodiscard]] foundation::Status UpdateFreeSpace(std::uint64_t freeBytes) noexcept;
 
-    // Returns true if error threshold triggered a transition into MountedReadOnly.
+    /// Returns true if error threshold triggered a transition into MountedReadOnly.
     [[nodiscard]] foundation::Expected<bool> RecordWriteError() noexcept;
 
     [[nodiscard]] foundation::Status BeginSafeEject() noexcept;

@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   StorageMountService.hpp
+ *
+ * World1 storage mount daemon managing flash/SD volume mounts, USB mode
+ * coordination, session directory layout, and mount-state events.
+ *
+ * Invariants:
+ *   - Uses Layer 2 Api/ and Libraries/{Foundation,Coroutines} only.
+ *   - Serializes mount/unmount transitions to protect open handles.
+ */
+
 #pragma once
 
 #include <array>

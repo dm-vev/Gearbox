@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   PowerGovernor.hpp
+ *
+ * Dynamic power governor mapping idle duration, profile, battery state, and
+ * workload hints onto MCU frequency, display, radio, and light-sleep targets.
+ */
 #pragma once
 
 #include <cstdint>
@@ -7,6 +18,7 @@
 namespace gbx::environment::power_profile_service
 {
 
+/// Progressive power-saving tier selected by PowerGovernor::Evaluate().
 enum class PowerTier : std::uint8_t
 {
     Active = 0U,
@@ -16,6 +28,7 @@ enum class PowerTier : std::uint8_t
     DeepStandby = 4U,
 };
 
+/// Requested LoRa radio duty-cycle mode for the current power tier.
 enum class GovernorLoraMode : std::uint8_t
 {
     Off = 0U,
@@ -25,6 +38,7 @@ enum class GovernorLoraMode : std::uint8_t
     BoostedRx = 4U,
 };
 
+/// Caller-supplied snapshot of idle timing, workload, and battery telemetry.
 struct PowerGovernorInputs
 {
     std::uint64_t nowMs{0ULL};
@@ -39,6 +53,7 @@ struct PowerGovernorInputs
     bool criticalBatteryShutdown{false};
 };
 
+/// Hardware target recommendations computed for a single governor evaluation.
 struct PowerTargetState
 {
     PowerTier tier{PowerTier::Active};
@@ -58,6 +73,7 @@ struct PowerTargetState
     std::uint32_t estimatedRemainingMinutes{2000U};
 };
 
+/// Cumulative time spent in each power tier and wake transition counter.
 struct PowerAutonomyStats
 {
     std::uint64_t activeMs{0ULL};
@@ -67,8 +83,8 @@ struct PowerAutonomyStats
     std::uint32_t wakeTransitions{0U};
 };
 
-// Dynamic power governor mapping idle duration, profile, battery, and workload
-// onto ESP32-S3 frequency, display, radio, and light-sleep targets.
+/// Dynamic power governor mapping idle duration, profile, battery, and workload
+/// onto MCU frequency, display, radio, and light-sleep targets.
 class PowerGovernor
 {
 public:

@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiNetworking
+ * File:   RadioOsiShim.cpp
+ *
+ * Implementation of RadioOsiShim binding/affinity checks and the static-pool
+ * HostRadioOsiBackend fake runtime with deterministic timer firing.
+ */
+
 #include "gbx/Api/Networking/RadioOsiShim.hpp"
 
 #include <cstring>
@@ -290,6 +302,7 @@ std::uint32_t HostRadioOsiBackend::AdvanceClockUs(std::uint64_t deltaUs) noexcep
 {
     const std::uint64_t targetUs = m_stats.nowUs + deltaUs;
     std::uint32_t fires = 0U;
+    // Cap timer dispatches per advance call to guard against runaway periodic callbacks.
     while (fires < 64U)
     {
         std::size_t best = kMaxTimers;

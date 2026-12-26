@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Messaging)
+ * Module: GbxKernelMessaging
+ * File:   PubSubBroker.cpp
+ *
+ * Implements PubSubBroker topic lifecycle, capability/domain enforcement,
+ * reference-counted slab fan-out, backpressure eviction, and process cleanup.
+ */
 #include "gbx/Kernel/Messaging/PubSubBroker.hpp"
 
 #include <cstring>
@@ -254,6 +265,7 @@ PubSubBroker::PublishInternal(TopicId topicId, const CallerIdentity& caller,
     const std::size_t enqueued = EnqueueToSubscribersLocked(*topic, proto);
     if (slabIndex < kSlabBlockCount && m_slabSlots[slabIndex].refCount == 0U)
     {
+        // No active subscriber retained the slab; drop immediately to prevent leaks.
         m_slabSlots[slabIndex].refCount = 1U;
         ReleaseSlabLocked(slabIndex);
     }

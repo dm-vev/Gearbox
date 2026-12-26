@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Messaging)
+ * Module: GbxKernelMessaging
+ * File:   PubSubBroker.hpp
+ *
+ * Declares PubSubBroker, a static SRAM-backed typed pub/sub broker supporting
+ * reference-counted slab copies and zero-copy descriptors. Guarded by SpinLock.
+ */
 #pragma once
 
 #include <array>
@@ -21,38 +32,43 @@ using SubscriptionId = std::uint32_t;
 inline constexpr TopicId kInvalidTopicId = 0U;
 inline constexpr SubscriptionId kInvalidSubscriptionId = 0U;
 
+/// Backpressure behavior when a subscriber's fixed queue is full.
 enum class BackpressurePolicy : std::uint8_t
 {
-    DropNewest = 0U,
-    DropOldest = 1U,
+    DropNewest = 0U, ///< Discard the incoming message.
+    DropOldest = 1U, ///< Evict the oldest queued message and release its slab.
 };
 
+/// Payload transport representation stored in a subscriber queue entry.
 enum class PayloadStorageKind : std::uint8_t
 {
-    Empty = 0U,
-    SlabCopy = 1U,
-    ZeroCopyDescriptor = 2U,
+    Empty = 0U,              ///< Zero-length notification message.
+    SlabCopy = 1U,           ///< Reference-counted block in m_payloadPool.
+    ZeroCopyDescriptor = 2U, ///< External buffer descriptor with generation/CRC.
 };
 
+/// Descriptor referencing a caller-owned buffer for zero-copy publication.
 struct ZeroCopyDescriptor
 {
-    std::uint64_t bufferId{0U};
-    const std::uint8_t* data{nullptr};
-    std::size_t length{0U};
-    std::uint32_t generation{0U};
-    std::uint32_t crc32{0U};
+    std::uint64_t bufferId{0U};        ///< Caller-assigned buffer identifier.
+    const std::uint8_t* data{nullptr}; ///< Pointer to readable payload bytes.
+    std::size_t length{0U};            ///< Payload byte length.
+    std::uint32_t generation{0U};      ///< Lifetime/reuse generation tag.
+    std::uint32_t crc32{0U};           ///< Optional CRC-32 (computed if zero).
 };
 
+/// Access-control and delivery policy configured when registering a topic.
 struct TopicConfig
 {
-    std::uint32_t schemaTypeId{0U};
-    GbxSecurityDomainId ownerDomain{GBX_SECURITY_DOMAIN_SYSTEM};
-    GbxCapabilityMask publishCap{GBX_CAP_IPC_ENDPOINT_BIND};
-    GbxCapabilityMask subscribeCap{GBX_CAP_IPC_ENDPOINT_CONNECT};
-    bool isolateDomains{true};
-    BackpressurePolicy policy{BackpressurePolicy::DropNewest};
+    std::uint32_t schemaTypeId{0U};                               ///< Optional schema identifier.
+    GbxSecurityDomainId ownerDomain{GBX_SECURITY_DOMAIN_SYSTEM};  ///< Owning security domain.
+    GbxCapabilityMask publishCap{GBX_CAP_IPC_ENDPOINT_BIND};      ///< Required publish cap.
+    GbxCapabilityMask subscribeCap{GBX_CAP_IPC_ENDPOINT_CONNECT}; ///< Required subscribe cap.
+    bool isolateDomains{true};                                    ///< Enforce domain matching.
+    BackpressurePolicy policy{BackpressurePolicy::DropNewest};    ///< Full-queue policy.
 };
 
+/// Per-topic delivery, backpressure, and authorization counters.
 struct TopicStats
 {
     std::uint64_t publishedCount{0U};
@@ -63,7 +79,7 @@ struct TopicStats
     std::size_t subscriberCount{0U};
 };
 
-// Static SRAM-backed typed pub/sub broker supporting slab-copied and zero-copy descriptors.
+/// Static SRAM-backed typed pub/sub broker supporting slab-copied and zero-copy descriptors.
 class PubSubBroker
 {
 public:

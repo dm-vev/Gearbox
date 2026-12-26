@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Process Management)
+ * Module: GbxKernelProcess
+ * File:   Thread.hpp
+ *
+ * Hardware-independent schedulable Thread kernel object participating in
+ * intrusive process, run-queue, wait-queue, and timer lists. Accesses CPU
+ * register state strictly through architecture::ThreadContextHandle.
+ */
+
 #pragma once
 
 #include <cstdint>
@@ -25,9 +38,9 @@ struct SchedulerRunQueueTag {};
 struct WaitQueueListTag {};
 struct TimerWheelListTag {};
 
-// Hardware-independent schedulable Thread entity.
-// NEVER owns or inspects CPU register frames directly; hardware context is accessed strictly
-// through architecture::ThreadContextHandle & architecture::IThreadContextBackend.
+/// Hardware-independent schedulable Thread entity.
+/// Never owns or inspects CPU register frames directly; hardware context is accessed strictly
+/// through architecture::ThreadContextHandle & architecture::IThreadContextBackend.
 class Thread : public KernelObject,
                public foundation::IntrusiveListNode<ProcessThreadListTag>,
                public foundation::IntrusiveListNode<SchedulerRunQueueTag>,

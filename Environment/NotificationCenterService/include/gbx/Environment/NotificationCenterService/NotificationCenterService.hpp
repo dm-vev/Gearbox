@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   NotificationCenterService.hpp
+ *
+ * World1 notification center daemon brokering app alerts, priority filtering,
+ * profile-aware quiet policies, and status/toast delivery channels.
+ *
+ * Invariants:
+ *   - Uses Layer 2 Api/ and Libraries/{Foundation,Coroutines} only.
+ *   - Fixed ring queue of notifications; deterministic eviction policy.
+ */
+
 #pragma once
 
 #include <array>

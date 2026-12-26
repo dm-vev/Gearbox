@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   MeshStackPersister.cpp
+ *
+ * Binary serialization and CheckpointEnvelope verification for MeshDaemon
+ * protocol state and opaque MeshCore/Meshtastic blobs. Zero heap.
+ */
 #include "gbx/Environment/MeshRadioService/MeshStackPersister.hpp"
 
 #include "gbx/Foundation/BinaryReader.hpp"
@@ -82,6 +93,7 @@ foundation::Status MeshStackPersister::ReadSnapshot(foundation::BinaryReader& re
         return foundation::Status{foundation::StatusCode::MalformedPayload};
     }
 
+    // Decode into a staged snapshot so malformed data never mutates outSnap.
     MeshStackSnapshot staged{};
     staged.activeProtocol = static_cast<api::mesh_radio::MeshProtocolKind>(*proto);
     staged.activeRegion = static_cast<api::mesh_radio::RadioRegionCode>(*region);

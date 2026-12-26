@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Virtual File System)
+ * Module: GbxKernelVfs
+ * File:   DirectoryEntryCache.hpp
+ *
+ * Fixed-size positive and negative directory-entry LRU cache accelerating
+ * repeated path and dynamic-library lookups over slow storage buses. Keyed by
+ * parent device/node/media generation and synchronized with a SpinLock.
+ */
+
 #pragma once
 
 #include <array>
@@ -26,9 +39,8 @@ enum class DirectoryEntryState : std::uint8_t {
 
 struct DirectoryEntryLruTag {};
 
-// Full descriptive DirectoryEntry record (never POSIX `dentry`).
-// Caches both positive parent->child VirtualNode resolutions and negative (NotFound) lookups so
-// repeated dynamic library (.gbdl) and PATH probes do not stall the shared SPI microSD bus.
+/// Descriptive DirectoryEntry record caching positive parent->child VirtualNode resolutions
+/// and negative (NotFound) lookups to avoid redundant slow-bus probes.
 struct DirectoryEntry : public foundation::IntrusiveListNode<DirectoryEntryLruTag> {
   std::uint32_t slot_index{0};
   DirectoryEntryState state{DirectoryEntryState::Empty};

@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Process Management)
+ * Module: GbxKernelProcess
+ * File:   Process.hpp
+ *
+ * Hardware-independent World1 process container owning an AddressSpace, TLSF
+ * user heap handle, capability profile, handle table, lifecycle event ring,
+ * and intrusive thread list. Decoupled from ELF/.gbx/.gbdl formats and ISA.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -30,7 +43,7 @@ class Scheduler;
 
 struct JobProcessListTag {};
 
-// Enforces 64-bit GbxCapabilityMask + fine-grained path/service/host/setting/intent scope rules.
+/// Enforces 64-bit GbxCapabilityMask + fine-grained path/service/host/setting/intent scope rules.
 class CapabilityEnforcer {
  public:
   void load_profile(const GbxCapabilityProfile& profile, GbxCapabilityMask job_ceiling) noexcept;
@@ -50,9 +63,8 @@ class CapabilityEnforcer {
   GbxCapabilityProfile profile_{};
 };
 
-// Pure hardware-independent execution container.
-// Knows NOTHING about ELF, .gbx packages, .gbdl libraries, or CPU registers.
-// Binary loading is performed externally by Kernel/ImageLoader into this Process's AddressSpace.
+/// Pure hardware-independent execution container decoupled from binary formats and CPU registers.
+/// Binary loading is performed externally by Kernel/ImageLoader into this Process's AddressSpace.
 class Process : public KernelObject, public foundation::IntrusiveListNode<JobProcessListTag> {
  public:
   static constexpr std::size_t kLifecycleEventQueueCapacity = 8;
@@ -190,7 +202,7 @@ class Process : public KernelObject, public foundation::IntrusiveListNode<JobPro
   void suspend_all_threads(Scheduler& scheduler) noexcept;
   void resume_all_threads(Scheduler& scheduler) noexcept;
 
-  // Deterministic state machine transition (validating allowed lifecycle edges).
+  /// Deterministic state machine transition (validating allowed lifecycle edges).
   [[nodiscard]] foundation::Status transition_state(GbxProcessState next_state) noexcept;
   [[nodiscard]] foundation::Status handle_fault(const GbxCrashMinidump& dump) noexcept;
   void reclaim_memory_for_checkpoint() noexcept;

@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   DeviceControl.h
+ *
+ * Structured 32-bit DeviceControl (ioctl) command encoding and payload
+ * contracts for /dev device nodes (display, LoRa, GNSS, audio, input, serial,
+ * battery, USB, and removable block storage).
+ */
+
 #pragma once
 
 #include <stdint.h>
@@ -61,9 +74,7 @@ typedef enum GbxDeviceControlDomain : uint8_t {
   GBX_IOCTL_DOMAIN_BLOCK_STORAGE = 0x0C,  // /dev/sd0         (SPI microSD removable block storage)
 } GbxDeviceControlDomain;
 
-// ============================================================================
 // 0. Generic Device Introspection (supported by all /dev/* nodes)
-// ============================================================================
 
 typedef struct GbxGenericDeviceIdentity {
   uint32_t struct_size;
@@ -78,9 +89,7 @@ typedef struct GbxGenericDeviceIdentity {
 #define GBX_IOCTL_GENERIC_GET_IDENTITY \
   GBX_IOCTL_READ_TYPE(GBX_IOCTL_DOMAIN_GENERIC, 0x01U, GbxGenericDeviceIdentity)
 
-// ============================================================================
 // 1. /dev/display0 — 320x240 RGB565 Display & Backlight
-// ============================================================================
 
 typedef enum GbxDisplayPixelEncoding : uint8_t {
   GBX_DISPLAY_PIXEL_RGB565_LE = 0,
@@ -137,9 +146,7 @@ typedef struct GbxDisplayBacklightControl {
 #define GBX_IOCTL_DISPLAY_SET_ROTATION \
   GBX_IOCTL_WRITE_TYPE(GBX_IOCTL_DOMAIN_DISPLAY, 0x05U, uint32_t)
 
-// ============================================================================
 // 2. /dev/lora0 — Sub-GHz LoRa Transceiver Device Control
-// ============================================================================
 
 typedef enum GbxLoraRadioOperatingState : uint8_t {
   GBX_LORA_STATE_SLEEP = 0,
@@ -195,9 +202,7 @@ typedef struct GbxLoraRadioStatus {
 #define GBX_IOCTL_LORA_GET_STATUS \
   GBX_IOCTL_READ_TYPE(GBX_IOCTL_DOMAIN_LORA, 0x05U, GbxLoraRadioStatus)
 
-// ============================================================================
 // 3. /dev/gnss0 — GNSS Receiver Device Control
-// ============================================================================
 
 typedef enum GbxGnssPowerMode : uint8_t {
   GBX_GNSS_POWER_BACKUP_OFF = 0,       // Zero RF draw in backup standby
@@ -234,9 +239,7 @@ typedef struct GbxGnssControlRequest {
   GBX_IOCTL_READ_TYPE(GBX_IOCTL_DOMAIN_GNSS, 0x03U, GbxGnssControlRequest)
 #define GBX_IOCTL_GNSS_COLD_START GBX_IOCTL_NO_DATA(GBX_IOCTL_DOMAIN_GNSS, 0x04U)
 
-// ============================================================================
 // 4. /dev/audio_out0 & 5. /dev/audio_in0 — I2S Speaker & Microphone
-// ============================================================================
 
 typedef struct GbxAudioStreamConfig {
   uint32_t struct_size;
@@ -278,9 +281,7 @@ typedef struct GbxAudioCaptureGainControl {
 #define GBX_IOCTL_AUDIO_IN_START GBX_IOCTL_NO_DATA(GBX_IOCTL_DOMAIN_AUDIO_IN, 0x04U)
 #define GBX_IOCTL_AUDIO_IN_STOP GBX_IOCTL_NO_DATA(GBX_IOCTL_DOMAIN_AUDIO_IN, 0x05U)
 
-// ============================================================================
 // 6. /dev/keyboard0 — 35-Key Physical QWERTY (EN / RU Phonetic / RU ЙЦУКЕН)
-// ============================================================================
 
 typedef enum GbxKeyboardLayoutMode : uint8_t {
   GBX_KEYBOARD_LAYOUT_EN_QWERTY = 0,
@@ -303,9 +304,7 @@ typedef struct GbxKeyboardDeviceConfig {
   GBX_IOCTL_WRITE_TYPE(GBX_IOCTL_DOMAIN_KEYBOARD, 0x02U, GbxKeyboardDeviceConfig)
 #define GBX_IOCTL_KEYBOARD_FLUSH_EVENTS GBX_IOCTL_NO_DATA(GBX_IOCTL_DOMAIN_KEYBOARD, 0x03U)
 
-// ============================================================================
 // 7. /dev/trackball0 — 4-Direction Optical Trackball + Click
-// ============================================================================
 
 typedef struct GbxTrackballDeviceConfig {
   uint32_t struct_size;
@@ -329,9 +328,7 @@ typedef struct GbxTrackballDeltaSample {
 #define GBX_IOCTL_TRACKBALL_READ_DELTA \
   GBX_IOCTL_READ_TYPE(GBX_IOCTL_DOMAIN_TRACKBALL, 0x03U, GbxTrackballDeltaSample)
 
-// ============================================================================
 // 8. /dev/touch0 — GT911 Capacitive Touch Panel (320x240)
-// ============================================================================
 
 #define GBX_TOUCH_MAX_POINTS 5U
 
@@ -366,9 +363,7 @@ typedef struct GbxTouchFrameSnapshot {
 #define GBX_IOCTL_TOUCH_READ_SNAPSHOT \
   GBX_IOCTL_READ_TYPE(GBX_IOCTL_DOMAIN_TOUCH, 0x03U, GbxTouchFrameSnapshot)
 
-// ============================================================================
 // 9. /dev/serial0 — External UART Serial Monitor & Hardware Debug Port
-// ============================================================================
 
 typedef enum GbxSerialParity : uint8_t {
   GBX_SERIAL_PARITY_NONE = 0,
@@ -404,9 +399,7 @@ typedef struct GbxSerialQueueStatus {
 #define GBX_IOCTL_SERIAL_SEND_BREAK \
   GBX_IOCTL_WRITE_TYPE(GBX_IOCTL_DOMAIN_SERIAL, 0x05U, uint32_t)
 
-// ============================================================================
 // 10. /dev/battery0 — LiPo ~2000 mAh Telemetry & Low-Voltage Alerts
-// ============================================================================
 
 typedef struct GbxBatteryTelemetry {
   uint32_t struct_size;
@@ -425,9 +418,7 @@ typedef struct GbxBatteryTelemetry {
 #define GBX_IOCTL_BATTERY_SET_WARNING_MV \
   GBX_IOCTL_WRITE_TYPE(GBX_IOCTL_DOMAIN_BATTERY, 0x02U, uint32_t)
 
-// ============================================================================
 // 11. /dev/usb0 — USB-C Controller (Charging / Mass Storage SD / CDC Console)
-// ============================================================================
 
 typedef enum GbxUsbMode : uint8_t {
   GBX_USB_MODE_CHARGING_ONLY = 0,
@@ -452,9 +443,7 @@ typedef struct GbxUsbControllerStatus {
   GBX_IOCTL_WRITE_TYPE(GBX_IOCTL_DOMAIN_USB, 0x02U, uint32_t)
 #define GBX_IOCTL_USB_DETACH_MASS_STORAGE GBX_IOCTL_NO_DATA(GBX_IOCTL_DOMAIN_USB, 0x03U)
 
-// ============================================================================
 // 12. /dev/sd0 — SPI microSD Block Storage & BlockBufferCache Telemetry
-// ============================================================================
 
 typedef struct GbxBlockStorageInfo {
   uint32_t struct_size;

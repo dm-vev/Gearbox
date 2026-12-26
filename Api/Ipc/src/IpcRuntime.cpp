@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiIpc
+ * File:   IpcRuntime.cpp
+ *
+ * Unattached World1 IPC runtime stubs for Channel, PulseSender/PulseReceiver,
+ * and ServiceDirectory. Validates handles and arguments locally before
+ * returning NotSupported when no kernel syscall backend is attached.
+ */
+
 #include "gbx/Api/Ipc/Channel.hpp"
 #include "gbx/Api/Ipc/PulseReceiver.hpp"
 #include "gbx/Api/Ipc/ServiceDirectory.hpp"
@@ -15,7 +28,7 @@ namespace
 
 } // namespace
 
-// --- Channel unattached kernel call gates ---
+// Channel unattached kernel call gates
 
 foundation::Expected<Channel::ConnectedPair>
 Channel::create_pair(const ChannelOptions& options) noexcept
@@ -78,7 +91,7 @@ foundation::Status Channel::signal_peer(system::SignalMask, system::SignalMask) 
     return UnattachedIpcCall();
 }
 
-// --- PulseSender / PulseReceiver unattached kernel call gates ---
+// PulseSender / PulseReceiver unattached kernel call gates
 
 foundation::Status PulseSender::send(const Pulse&) const noexcept
 {
@@ -125,7 +138,7 @@ foundation::Expected<PulseQueueStats> PulseReceiver::query_stats() const noexcep
     return foundation::unexpected(UnattachedIpcCall());
 }
 
-// --- ServiceRegistrationLease / ServiceAvailabilityWatcher / ServiceDirectory ---
+// ServiceRegistrationLease / ServiceAvailabilityWatcher / ServiceDirectory
 
 foundation::Status ServiceRegistrationLease::report_heartbeat(ServiceHealthState) const noexcept
 {

@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   ProcessLifecycle.h
+ *
+ * Pure kernel execution lifecycle directives (resume, throttle, suspend
+ * checkpoint, graceful termination, memory pressure) delivered to processes.
+ */
+
 #pragma once
 
 #include <stdint.h>

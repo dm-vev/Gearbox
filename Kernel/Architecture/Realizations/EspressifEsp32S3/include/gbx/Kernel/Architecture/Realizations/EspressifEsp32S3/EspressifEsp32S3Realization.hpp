@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (SoC Realization — Espressif ESP32-S3)
+ * Module: GbxKernelArchitecture
+ * File:   EspressifEsp32S3Realization.hpp
+ *
+ * Concrete ESP32-S3 SoC realization composing Isa::Xtensa with External Memory
+ * MMU/PMS isolation, Interrupt Matrix, SysTimer/RTC wakeup, GDMA, dual-core
+ * SMP shootdowns, guarded user-memory fixups, and the World0 call gate.
+ */
+
 #pragma once
 
 #include <array>
@@ -18,7 +31,7 @@
 
 namespace gbx::kernel::architecture::realizations::esp32s3 {
 
-// ESP32-S3 SoC-specific External Memory MMU (512 * 64 KB pages) + World0/World1 PMS Controller.
+/// ESP32-S3 SoC-specific External Memory MMU (512 * 64 KB pages) + World0/World1 PMS Controller.
 class Esp32S3MemoryProtectionController final : public IAddressSpaceHardware {
  public:
   [[nodiscard]] GbxMemoryGeometry memory_geometry() const noexcept override {
@@ -66,7 +79,7 @@ class Esp32S3MemoryProtectionController final : public IAddressSpaceHardware {
   std::array<bool, GBX_ESP32S3_CPU_CORE_COUNT> violation_pending_{};
 };
 
-// ESP32-S3 Interrupt Matrix routing 99 peripheral sources across PRO_CPU (Core 0) & APP_CPU (Core 1).
+/// ESP32-S3 Interrupt Matrix routing 99 peripheral sources across PRO_CPU (Core 0) & APP_CPU (Core 1).
 class Esp32S3InterruptMatrix final : public IInterruptController {
  public:
   [[nodiscard]] std::uint8_t current_core_id() const noexcept override;
@@ -93,7 +106,7 @@ class Esp32S3InterruptMatrix final : public IInterruptController {
       std::uint32_t peripheral_irq_source) noexcept override;
 };
 
-// ESP32-S3 52-bit 16 MHz SysTimer + RTC Timer / EXT0 / EXT1 Light & Deep Sleep wakeup controller.
+/// ESP32-S3 52-bit 16 MHz SysTimer + RTC Timer / EXT0 / EXT1 Light & Deep Sleep wakeup controller.
 class Esp32S3ClockController final : public IArchitectureClock {
  public:
   [[nodiscard]] foundation::MonotonicTime monotonic_now() const noexcept override;
@@ -125,7 +138,7 @@ class Esp32S3ClockController final : public IArchitectureClock {
   RtcWakeupReport last_wakeup_{};
 };
 
-// ESP32-S3 5-channel GDMA + External PSRAM EDMA alignment & DCACHE writeback/invalidate manager.
+/// ESP32-S3 5-channel GDMA + External PSRAM EDMA alignment & DCACHE writeback/invalidate manager.
 class Esp32S3GdmaController final : public IDmaHardware {
  public:
   [[nodiscard]] DmaConstraints constraints() const noexcept override {
@@ -157,8 +170,8 @@ class Esp32S3GdmaController final : public IDmaHardware {
   std::uint8_t allocated_channel_bitmap_{0};
 };
 
-// ESP32-S3 Dual-Core SMP coordinator using SYSTEM_CPU_INTR_FROM_CPU_n cross-core interrupts,
-// MMU/ICACHE shootdown barriers, and IRAM Core 1 parking during internal SPI Flash operations.
+/// ESP32-S3 Dual-Core SMP coordinator using SYSTEM_CPU_INTR_FROM_CPU_n cross-core interrupts,
+/// MMU/ICACHE shootdown barriers, and IRAM Core 1 parking during internal SPI Flash operations.
 class Esp32S3SmpCoordinator final : public ISmpCoordinator {
  public:
   [[nodiscard]] std::uint32_t online_core_count() const noexcept override {
@@ -188,7 +201,7 @@ class Esp32S3SmpCoordinator final : public ISmpCoordinator {
   SmpCoordinatorStatistics stats_{};
 };
 
-// ESP32-S3 World1 -> World0 guarded user-pointer access & exception fixup table.
+/// ESP32-S3 World1 -> World0 guarded user-pointer access & exception fixup table.
 class Esp32S3UserMemoryAccess final : public IUserMemoryAccess {
  public:
   static constexpr std::size_t kMaxFixupEntries = 16;
@@ -222,7 +235,7 @@ class Esp32S3UserMemoryAccess final : public IUserMemoryAccess {
   foundation::FixedVector<UserAccessFixupEntry, kMaxFixupEntries> fixup_table_{};
 };
 
-// ESP32-S3 World Controller IRAM Call Gate (ENTRY 1..14) bridging World1 -> World0.
+/// ESP32-S3 World Controller IRAM Call Gate (ENTRY 1..14) bridging World1 -> World0.
 class Esp32S3WorldCallGateTrampoline final : public ISystemCallTrampoline {
  public:
   [[nodiscard]] foundation::Status install_call_gate(KernelDispatchFn dispatch_fn,
@@ -240,10 +253,9 @@ class Esp32S3WorldCallGateTrampoline final : public ISystemCallTrampoline {
       PrivilegeLevel::Kernel, PrivilegeLevel::Kernel};
 };
 
-// Concrete Architecture Realization for Espressif ESP32-S3 SoC:
-// Composes Isa::Xtensa (CPU core) + ESP32-S3 MMU/PMS, Interrupt Matrix, SysTimer/RTC, GDMA,
-// Dual-Core SMP shootdowns, User Memory Fixups, and World Controller Call Gate.
-// Knows NOTHING about LilyGO T-Deck Plus PCB wiring, ST7789 LCD, or SX1262 LoRa!
+/// Concrete Architecture Realization for Espressif ESP32-S3 SoC.
+/// Composes Isa::Xtensa with MMU/PMS, Interrupt Matrix, SysTimer/RTC, GDMA, SMP shootdowns,
+/// user-memory fixups, and the World Controller call gate. Board-agnostic by contract.
 class EspressifEsp32S3Realization final : public IArchitectureRealization {
  public:
   [[nodiscard]] std::string_view soc_name() const noexcept override { return "Espressif ESP32-S3"; }

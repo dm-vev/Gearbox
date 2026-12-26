@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (ProcessManagement)
+ * Module: GbxKernelProcess
+ * File:   RunQueue.cpp
+ *
+ * Implements O(1) priority-bitmap RunQueue enqueue/dequeue/unlink operations
+ * over fixed-size intrusive doubly-linked index buckets. Zero heap allocation.
+ */
+
 #include "gbx/Kernel/ProcessManagement/RunQueue.hpp"
 
 namespace gbx::kernel::process

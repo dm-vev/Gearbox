@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (ProcessManagement)
+ * Module: GbxKernelProcess
+ * File:   DualCoreScheduler.cpp
+ *
+ * Implements DualCoreScheduler task lifecycle, core-affinity dispatch,
+ * time-slice accounting, timer wakeups, and preemption. Zero heap allocation.
+ */
+
 #include "gbx/Kernel/ProcessManagement/DualCoreScheduler.hpp"
 
 namespace gbx::kernel::process
@@ -277,6 +289,7 @@ void DualCoreScheduler::EvaluateCoreDispatch(std::uint8_t coreId,
         running.sliceRemaining = running.quantum;
     }
     const std::uint16_t id = core.runningTask;
+    // Time-slice expiry rotates to the back; higher-priority preemption keeps front spot.
     const auto enq = sliceExpired
                          ? core.runQueue.Enqueue(id, running.priority, running.affinity)
                          : core.runQueue.EnqueueFront(id, running.priority, running.affinity);

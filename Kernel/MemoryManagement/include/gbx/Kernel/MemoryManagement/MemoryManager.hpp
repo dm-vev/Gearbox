@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Memory Management)
+ * Module: GbxKernelMemory
+ * File:   MemoryManager.hpp
+ *
+ * Hardware-independent memory orchestrator managing physical frames, VMO
+ * lifecycle, Copy-on-Write cloning, sealing, DMA pinning quotas, W^X/ASLR
+ * mapping, demand-paging faults, and the 3-stage OOM reclamation pipeline.
+ */
+
 #pragma once
 
 #include <atomic>
@@ -27,20 +40,20 @@ struct PageFaultContext {
   GbxMemoryProtection attempted_access{GBX_MEM_PROT_NONE};
 };
 
-// Downward-decoupled hook implemented by ProcessManagement::CheckpointManager so MemoryManager
-// can drive Stage 2 (app cache-trim signal) and Stage 3 (LRU Process SD checkpointing) without
-// introducing an upward dependency from MemoryManagement onto ProcessManagement.
+/// Downward-decoupled hook implemented by ProcessManagement::CheckpointManager so MemoryManager
+/// can drive Stage 2 (app cache-trim signal) and Stage 3 (LRU Process SD checkpointing) without
+/// introducing an upward dependency from MemoryManagement onto ProcessManagement.
 class IOomReclamationDelegate {
  public:
   virtual ~IOomReclamationDelegate() = default;
 
-  // Stage 2: Signals World1 processes to trim decommittable caches (map tiles, decoded images).
-  // Returns the number of processes signaled.
+  /// Stage 2: Signals World1 processes to trim decommittable caches (map tiles, decoded images).
+  /// Returns the number of processes signaled.
   [[nodiscard]] virtual std::size_t broadcast_cache_trim_signal(
       GbxMemoryPressureLevel level, std::size_t target_reclaim_bytes) noexcept = 0;
 
-  // Stage 3: Selects the least-recently-used background Process and checkpoints it to
-  // /sd/sys/state/<app_id>.chk, returning the number of PSRAM bytes reclaimed.
+  /// Stage 3: Selects the least-recently-used background Process and checkpoints it to
+  /// /sd/sys/state/<app_id>.chk, returning the number of PSRAM bytes reclaimed.
   [[nodiscard]] virtual foundation::Expected<std::size_t> checkpoint_lru_process_to_sd(
       std::size_t target_reclaim_bytes) noexcept = 0;
 };
@@ -51,9 +64,9 @@ struct DmaPinGlobalLimits {
   std::size_t minimum_dma_alignment_bytes{4};
 };
 
-// Hardware-independent MemoryManager orchestrating physical frames, VMO creation, Copy-on-Write
-// (`clone_cow`), shared memory sealing, DMA scatter-gather pinning quotas, W^X & ASLR address
-// space placement, demand-paging, and 3-stage OOM reclamation.
+/// Hardware-independent MemoryManager orchestrating physical frames, VMO creation, Copy-on-Write
+/// (`clone_cow`), shared memory sealing, DMA scatter-gather pinning quotas, W^X & ASLR address
+/// space placement, demand-paging, and 3-stage OOM reclamation.
 class MemoryManager {
  public:
   MemoryManager(gbx::memory::PhysicalFrameAllocator<128>& ram_frames,
@@ -82,8 +95,8 @@ class MemoryManager {
   [[nodiscard]] FlashXipCache& flash_xip_cache() noexcept { return xip_cache_; }
   [[nodiscard]] PageFrameReclaimer& page_reclaimer() noexcept { return page_reclaimer_; }
 
-  // Allocates `frame_count` physical frames, automatically triggering the 3-stage OOM ladder if
-  // free PSRAM frames fall below `frame_count`.
+  /// Allocates `frame_count` physical frames, automatically triggering the 3-stage OOM ladder if
+  /// free external RAM frames fall below `frame_count`.
   [[nodiscard]] foundation::Expected<gbx::memory::PhysicalFrame> allocate_frames_with_reclaim(
       std::size_t frame_count = 1) noexcept;
 
@@ -109,7 +122,7 @@ class MemoryManager {
       VirtualMemoryObject& object, std::size_t released_bytes,
       std::size_t& in_out_process_pinned_bytes) noexcept;
 
-  // Enforces W^X, VMO seals, guard-page gaps, and ASLR or fixed-window virtual range placement.
+  /// Enforces W^X, VMO seals, guard-page gaps, and ASLR or fixed-window virtual range placement.
   [[nodiscard]] foundation::Expected<std::uintptr_t> map_into_address_space(
       AddressSpace& target_space, VirtualMemoryObject& object, VirtualMemoryRegion& region_slot,
       const GbxMemoryMapRequest& request) noexcept;
@@ -123,16 +136,13 @@ class MemoryManager {
 
   [[nodiscard]] GbxMemoryPressureLevel evaluate_memory_pressure() const noexcept;
 
-  // Executes the deterministic 3-stage OOM reclamation pipeline until `target_free_frames` are
-  // available:
-  //   1. PageFrameReclaimer (clean/writeback demand-paged ROM/map/book frames)
-  //   2. IOomReclamationDelegate::broadcast_cache_trim_signal (World1 app cache decommit)
-  //   3. IOomReclamationDelegate::checkpoint_lru_process_to_sd (/sd/sys/state/<app_id>.chk)
+  /// Executes the deterministic 3-stage OOM reclamation pipeline until `target_free_frames` are
+  /// available (Stage 1 reclaimer, Stage 2 cache-trim signal, Stage 3 LRU checkpointing).
   [[nodiscard]] foundation::Expected<GbxOomReclaimReport> reclaim_under_oom_pressure(
       std::size_t target_free_frames) noexcept;
 
-  // Resolves CoW write faults and IMemoryPager demand-commits, or classifies fatal access faults
-  // (guard-page stack overflow, W^X violation, unmapped pointer).
+  /// Resolves CoW write faults and IMemoryPager demand-commits, or classifies fatal access faults
+  /// (guard-page stack overflow, W^X violation, unmapped pointer).
   [[nodiscard]] foundation::Expected<GbxFaultReason> handle_page_fault(
       AddressSpace& address_space, const PageFaultContext& fault) noexcept;
 

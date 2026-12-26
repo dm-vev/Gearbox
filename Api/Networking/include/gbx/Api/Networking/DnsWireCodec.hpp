@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiNetworking
+ * File:   DnsWireCodec.hpp
+ *
+ * Bounded RFC 1035 DNS wire-format codec with hostname validation and
+ * compression-pointer loop guards. Zero heap allocation.
+ */
+
 #pragma once
 
 #include <array>
@@ -16,6 +28,7 @@
 namespace gbx::api::networking
 {
 
+/// @brief Supported RFC 1035 DNS resource record types.
 enum class DnsRecordType : std::uint16_t
 {
     A = 1U,
@@ -26,11 +39,13 @@ enum class DnsRecordType : std::uint16_t
     Aaaa = 28U,
 };
 
+/// @brief DNS query/record class.
 enum class DnsClass : std::uint16_t
 {
     Internet = 1U,
 };
 
+/// @brief Decoded 12-byte RFC 1035 DNS message header.
 struct DnsWireHeader
 {
     std::uint16_t id{0U};
@@ -48,6 +63,7 @@ struct DnsWireHeader
     }
 };
 
+/// @brief Single DNS question section entry.
 struct DnsWireQuestion
 {
     foundation::StaticString<253U> name{};
@@ -55,6 +71,7 @@ struct DnsWireQuestion
     DnsClass rrClass{DnsClass::Internet};
 };
 
+/// @brief Single decoded or encoded DNS answer resource record.
 struct DnsWireAnswer
 {
     foundation::StaticString<253U> name{};
@@ -67,6 +84,7 @@ struct DnsWireAnswer
     std::uint16_t rdataLength{0U};
 };
 
+/// @brief Fixed-capacity decoded DNS message container.
 struct DnsWireMessage
 {
     static constexpr std::size_t kMaxQuestions = 2U;
@@ -79,7 +97,7 @@ struct DnsWireMessage
     std::uint8_t answerCount{0U};
 };
 
-// Bounded RFC 1035 DNS wire-format codec with compression-pointer loop guard.
+/// @brief Bounded RFC 1035 DNS wire-format codec with compression-pointer loop guard.
 class DnsWireCodec
 {
 public:

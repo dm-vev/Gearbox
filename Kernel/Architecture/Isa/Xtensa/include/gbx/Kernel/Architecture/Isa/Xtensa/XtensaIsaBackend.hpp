@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (ISA Backend — Xtensa LX7)
+ * Module: GbxKernelArchitecture
+ * File:   XtensaIsaBackend.hpp
+ *
+ * Pure Xtensa LX7 ISA backend exposing the saved CPU register frame, windowed
+ * context switching, lazy FPU/PIE coprocessor state, OCD debug unit, and ELF
+ * relocations. Contains zero SoC-specific MMU, PMS, or peripheral state.
+ */
+
 #pragma once
 
 #include <array>
@@ -15,7 +28,7 @@
 
 namespace gbx::kernel::architecture::isa::xtensa {
 
-// Pure Xtensa LX7 ISA execution state (contains zero SoC-specific MMU/PMS/GPIO state).
+/// Pure Xtensa LX7 ISA execution state (contains zero SoC-specific MMU/PMS/GPIO state).
 struct alignas(16) XtensaCpuFrame {
   GbxXtensaIsaRegisters registers{};
   std::uint32_t threadptr_tls{0};
@@ -25,6 +38,7 @@ struct alignas(16) XtensaCpuFrame {
   std::uint32_t stack_canary_value{0x5A3C96E1U};
 };
 
+/// Xtensa LX7 context initialization, switching, unwinding, and TLS base backend.
 class XtensaThreadContextBackend final : public IThreadContextBackend {
  public:
   [[nodiscard]] foundation::Status initialize_context(
@@ -48,8 +62,8 @@ class XtensaThreadContextBackend final : public IThreadContextBackend {
                                 std::uintptr_t tls_base) noexcept override;
 };
 
-// Lazy IEEE-754 Single-Precision FPU (CP0) + 128-bit PIE SIMD (CP3) coprocessor context switching
-// for Xtensa LX7 cores using CPENABLE trap-on-first-use.
+/// Lazy IEEE-754 Single-Precision FPU (CP0) + 128-bit PIE SIMD (CP3) coprocessor context switching
+/// for Xtensa LX7 cores using CPENABLE trap-on-first-use.
 class XtensaCoprocessorContext final : public ICoprocessorContext {
  public:
   static constexpr std::size_t kMaxSupportedCores = 2;
@@ -87,8 +101,8 @@ class XtensaCoprocessorContext final : public ICoprocessorContext {
   std::array<CoprocessorMask, kMaxSupportedCores> live_mask_per_core_{};
 };
 
-// Xtensa LX7 OCD hardware debug unit (CCOUNT cycle counter, 2 IBREAKA instruction breakpoints,
-// 2 DBREAKA/DBREAKC masked address/access watchpoints, and ICOUNT single-step support).
+/// Xtensa LX7 OCD hardware debug unit (CCOUNT cycle counter, 2 IBREAKA instruction breakpoints,
+/// 2 DBREAKA/DBREAKC masked address/access watchpoints, and ICOUNT single-step support).
 class XtensaHardwareDebugUnit final : public IHardwareDebug {
  public:
   static constexpr std::size_t kMaxSupportedCores = 2;
@@ -122,6 +136,7 @@ class XtensaHardwareDebugUnit final : public IHardwareDebug {
   std::array<bool, kMaxSupportedCores> trap_pending_{};
 };
 
+/// Xtensa ELF32 relocation applier invoked by ImageLoader when loading .gbx/.gbdl segments.
 class XtensaBinaryRelocator final : public IBinaryRelocator {
  public:
   [[nodiscard]] std::uint16_t supported_elf_machine() const noexcept override {

@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Virtual File System)
+ * Module: GbxKernelVfs
+ * File:   OpenFileDescription.hpp
+ *
+ * Kernel-wide OpenFileDescription (GBX_OBJ_OPEN_FILE) tracking shared file
+ * offset, open/mount flags, WaitSet readiness signals, and byte-range lock
+ * cleanup independently of per-process FileDescriptorTable indices.
+ */
+
 #pragma once
 
 #include <atomic>
@@ -24,8 +37,8 @@
 
 namespace gbx::kernel::virtual_file_system {
 
-// Kernel-wide OpenFileDescription (GBX_OBJ_OPEN_FILE).
-// Strictly separated from per-process FileDescriptorTable slot indices.
+/// Kernel-wide OpenFileDescription (GBX_OBJ_OPEN_FILE).
+/// Strictly separated from per-process FileDescriptorTable slot indices.
 class OpenFileDescription : public process::KernelObject {
  public:
   using ReclaimCallback = void (*)(void* pool_context, OpenFileDescription* instance) noexcept;

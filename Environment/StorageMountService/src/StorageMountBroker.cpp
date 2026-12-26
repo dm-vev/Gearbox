@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   StorageMountBroker.cpp
+ *
+ * Implementation of safe eject gating, handle accounting, read-only fault
+ * fallback, and CRC-32 volume snapshot checksumming. Zero heap.
+ */
 #include "gbx/Environment/StorageMountService/StorageMountBroker.hpp"
 
 #include <array>
@@ -112,6 +123,7 @@ foundation::Expected<bool> StorageMountBroker::RecordWriteError() noexcept
     {
         m_writeErrorCount += 1U;
     }
+    // Escalate permanently to read-only until unmount once write faults hit threshold.
     if (m_writeErrorCount >= m_config.maxWriteErrorsBeforeReadOnly)
     {
         m_readOnlyLocked = true;

@@ -1,3 +1,19 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   InitSupervisor.hpp
+ *
+ * World1 init supervisor daemon bootstrapping environment services, monitoring
+ * health heartbeats, enforcing restart backoff, and publishing readiness.
+ *
+ * Invariants:
+ *   - Uses Layer 2 Api/ and Libraries/{Foundation,Coroutines} only.
+ *   - Static service registry; deterministic dependency start ordering.
+ */
+
 #pragma once
 
 #include <array>

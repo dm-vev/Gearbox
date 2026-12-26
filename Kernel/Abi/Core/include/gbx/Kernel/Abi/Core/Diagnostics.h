@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   Diagnostics.h
+ *
+ * Fixed 32-byte lock-free kernel trace event records, trace categories/phases,
+ * log severity levels, and structured kernel log ring entries.
+ */
+
 #pragma once
 
 #include <stdint.h>

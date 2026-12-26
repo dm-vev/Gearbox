@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   MeshDaemon.hpp
+ *
+ * Isolated dual-stack meshd daemon enforcing cap:mesh.radio_raw, <200 ms
+ * hot-switches, airtime duty-cycle pacing, CAD backoff, and MeshCore/Meshtastic
+ * framing over fixed zero-heap queues.
+ */
 #pragma once
 
 #include <array>
@@ -25,6 +37,7 @@
 namespace gbx::environment::mesh_radio_service
 {
 
+/// Startup configuration and capability credentials for MeshDaemon.
 struct MeshDaemonConfig
 {
     std::uint32_t localNodeNum{0x10000001U};
@@ -38,6 +51,7 @@ struct MeshDaemonConfig
         api::mesh_radio::ModemPresetKind::MeshCoreStandard};
 };
 
+/// Decoded inbound UTF-8 text message queued in the daemon inbox ring.
 struct MeshReceivedText
 {
     api::mesh_radio::MeshProtocolKind protocol{api::mesh_radio::MeshProtocolKind::MeshCore};
@@ -50,6 +64,7 @@ struct MeshReceivedText
     foundation::StaticString<api::mesh_radio::kMaxPacketPayloadBytes> utf8Text{};
 };
 
+/// Outbound text or ACK frame waiting for CAD clearance and airtime budget.
 struct MeshQueuedTx
 {
     api::mesh_radio::MeshProtocolKind protocol{api::mesh_radio::MeshProtocolKind::MeshCore};
@@ -64,6 +79,7 @@ struct MeshQueuedTx
     foundation::StaticString<api::mesh_radio::kMaxPacketPayloadBytes> utf8Text{};
 };
 
+/// Point-in-time diagnostic telemetry snapshot exported by MeshDaemon.
 struct MeshDaemonStats
 {
     api::mesh_radio::MeshProtocolKind activeProtocol{api::mesh_radio::MeshProtocolKind::MeshCore};
@@ -81,8 +97,8 @@ struct MeshDaemonStats
     std::uint64_t cadBackoffCount{0ULL};
 };
 
-// Isolated dual-stack meshd daemon enforcing cap:mesh.radio_raw, <200 ms hot-switches,
-// airtime duty-cycle pacing, CAD backoff, and 2-node MeshCore/Meshtastic pumping.
+/// Isolated dual-stack meshd daemon enforcing cap:mesh.radio_raw, <200 ms hot-switches,
+/// airtime duty-cycle pacing, CAD backoff, and 2-node MeshCore/Meshtastic pumping.
 class MeshDaemon
 {
 public:

@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   VirtualLoraPipe.hpp
+ *
+ * In-memory virtual LoRa RF medium matching center frequency, bandwidth,
+ * spreading factor, and sync word with fault injection and CRC-32 UDP
+ * datagram serialization ("GBLP"). Zero heap allocation.
+ */
 #pragma once
 
 #include <array>
@@ -11,6 +23,7 @@
 namespace gbx::environment::mesh_radio_service
 {
 
+/// RF tuning parameters that must match for two endpoints to exchange frames.
 struct LoraRfParams
 {
     std::uint32_t centerFreqHz{869525000U};
@@ -25,6 +38,7 @@ struct LoraRfParams
     }
 };
 
+/// Deterministic packet-drop, CRC-error, and channel-busy fault injection knobs.
 struct PipeFaultConfig
 {
     std::uint32_t dropEveryNth{0U};
@@ -34,6 +48,7 @@ struct PipeFaultConfig
     bool forceChannelBusy{false};
 };
 
+/// Single received LoRa frame plus link-quality metadata and CRC status.
 struct PipeRxFrame
 {
     static constexpr std::size_t kMaxFrameBytes = 255U;
@@ -51,8 +66,8 @@ struct PipeRxFrame
     }
 };
 
-// In-memory virtual LoRa RF medium matching freq/BW/SF/sync-word with fault injection
-// and CRC-32 framed UDP datagram serialization ("GBLP").
+/// In-memory virtual LoRa RF medium matching freq/BW/SF/sync-word with fault injection
+/// and CRC-32 framed UDP datagram serialization ("GBLP").
 class VirtualLoraPipe
 {
 public:

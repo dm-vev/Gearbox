@@ -1,3 +1,15 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Frozen C2x Kernel ABI (World1 <-> World0)
+ * Module: GbxKernelAbi
+ * File:   MemoryTypes.h
+ *
+ * Portable memory geometry, W^X-enforced protection bits, monotonic sealing
+ * flags, backing/cache/XIP policies, pressure levels, and arena heap stats.
+ */
+
 #pragma once
 
 #include <stdbool.h>

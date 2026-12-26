@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiStorage
+ * File:   StorageRuntime.cpp
+ *
+ * Unattached World1 storage runtime stubs for File, Directory, ScopedFileLock,
+ * AtomicFileCommitter, and FileSystemWatcher. Validates paths and handles
+ * locally before returning NotSupported when no kernel backend is attached.
+ */
+
 #include "gbx/Api/Storage/AdvisoryFileLock.hpp"
 #include "gbx/Api/Storage/AtomicFileCommitter.hpp"
 #include "gbx/Api/Storage/Directory.hpp"
@@ -28,7 +41,7 @@ namespace
 
 } // namespace
 
-// --- File unattached kernel call gates ---
+// File unattached kernel call gates
 
 foundation::Expected<File> File::open(const Path& filePath, const OpenOptions&) noexcept
 {
@@ -126,7 +139,7 @@ foundation::Status File::try_sync_nonblocking_raw(system::BorrowedHandle openFil
     return GateHandle(openFile.is_valid());
 }
 
-// --- Directory unattached kernel call gates ---
+// Directory unattached kernel call gates
 
 foundation::Expected<Directory> Directory::open(const Path& directoryPath) noexcept
 {
@@ -175,7 +188,7 @@ Directory::try_read_directory_batch_nonblocking_raw(system::BorrowedHandle dirHa
     return foundation::unexpected(GateHandle(dirHandle.is_valid()));
 }
 
-// --- ScopedFileLock / AtomicFileCommitter / FileSystemWatcher ---
+// ScopedFileLock / AtomicFileCommitter / FileSystemWatcher
 
 foundation::Status ScopedFileLock::apply_advisory_lock_raw(system::BorrowedHandle openFile,
                                                            LockMode, FileLockRange, bool,

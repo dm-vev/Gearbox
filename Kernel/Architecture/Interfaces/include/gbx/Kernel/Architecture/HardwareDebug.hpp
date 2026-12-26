@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Architecture Interfaces)
+ * Module: GbxKernelArchitecture
+ * File:   HardwareDebug.hpp
+ *
+ * Portable interface to hardware instruction breakpoints, data watchpoints,
+ * single-step traps, and cycle counters for kernel diagnostics and fault
+ * isolation without dynamic allocation.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -7,6 +20,7 @@
 
 namespace gbx::kernel::architecture {
 
+/// Access kind matched by a hardware watchpoint or breakpoint slot.
 enum class WatchpointAccess : std::uint8_t {
   ExecuteInstruction = 0,
   DataRead = 1,
@@ -14,6 +28,7 @@ enum class WatchpointAccess : std::uint8_t {
   DataReadWrite = 3,
 };
 
+/// Latched hardware debug exception report returned to the fault dispatcher.
 struct HardwareDebugTrapReport {
   std::uintptr_t faulting_instruction_pointer{0};
   std::uintptr_t matched_data_address{0};
@@ -24,8 +39,8 @@ struct HardwareDebugTrapReport {
   bool is_single_step{false};
 };
 
-// Hardware debug registers (instruction breakpoints, data watchpoints for catching stack/arena
-// corruption, single-step trap mode, and CPU cycle / performance counters).
+/// Hardware debug registers (instruction breakpoints, data watchpoints for catching stack/arena
+/// corruption, single-step trap mode, and CPU cycle / performance counters).
 class IHardwareDebug {
  public:
   virtual ~IHardwareDebug() = default;

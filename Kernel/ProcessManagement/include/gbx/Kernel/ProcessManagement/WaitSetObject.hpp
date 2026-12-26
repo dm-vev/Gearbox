@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Kernel (Process Management)
+ * Module: GbxKernelProcess
+ * File:   WaitSetObject.hpp
+ *
+ * Polymorphic kernel WaitSet multiplexing readiness signals from KernelObjects
+ * alongside a fixed-capacity lock-free pulse ring for non-blocking ISR-safe
+ * notifications. Uses interrupt-safe SpinLocks with zero heap allocation.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -18,9 +31,8 @@
 
 namespace gbx::kernel::process {
 
-// Kernel WaitSet object multiplexing readiness signals from heterogeneous KernelObjects
-// (Channels, OpenFiles, Timers, Events, EventPairs, Semaphores, Interrupts, Processes)
-// plus zero-allocation non-blocking QNX-style Pulses from ISRs/kernel subsystems.
+/// Kernel WaitSet object multiplexing readiness signals from heterogeneous KernelObjects
+/// plus zero-allocation non-blocking pulses from ISRs and kernel subsystems.
 class WaitSetObject final : public KernelObject {
  public:
   static constexpr std::size_t kMaxWatchedObjects = 32;
@@ -33,7 +45,7 @@ class WaitSetObject final : public KernelObject {
       foundation::ReferencePointer<KernelObject> target, const GbxWaitItem& item) noexcept;
   [[nodiscard]] foundation::Status remove_watch(GbxHandle handle) noexcept;
 
-  // Non-blocking ISR-safe pulse enqueue (wakes waiting thread immediately without allocation).
+  /// Non-blocking ISR-safe pulse enqueue (wakes waiting thread immediately without allocation).
   [[nodiscard]] foundation::Status post_pulse(std::uint16_t pulse_code, std::uint32_t pulse_value,
                                               std::uint64_t user_key,
                                               foundation::MonotonicTime now,
@@ -43,7 +55,7 @@ class WaitSetObject final : public KernelObject {
       Thread& caller, Scheduler& scheduler, std::span<GbxWaitEvent> out_events,
       foundation::Deadline deadline, foundation::MonotonicTime now) noexcept;
 
-  // Wakes all currently blocked threads with StatusCode::Canceled during teardown or cancellation.
+  /// Wakes all currently blocked threads with StatusCode::Canceled during teardown or cancellation.
   void cancel_all_waiters(Scheduler& scheduler) noexcept;
   void clear_pulses() noexcept;
 

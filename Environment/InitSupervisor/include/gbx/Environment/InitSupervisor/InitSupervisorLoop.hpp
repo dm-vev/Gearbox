@@ -1,3 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 3 — Environment Daemon (World1)
+ * Module: GbxEnvironment
+ * File:   InitSupervisorLoop.hpp
+ *
+ * Ordered service boot DAG supervisor interface with Kahn topological sort,
+ * exponential restart backoff, and crash-loop quarantine. Zero-heap fixed table.
+ */
 #pragma once
 
 #include <array>
@@ -13,6 +24,7 @@
 namespace gbx::environment::init_supervisor
 {
 
+/// Current lifecycle phase of a supervised daemon unit.
 enum class SupervisedState : std::uint8_t
 {
     Pending = 0U,
@@ -23,6 +35,7 @@ enum class SupervisedState : std::uint8_t
     Stopped = 5U,
 };
 
+/// Restart policy assigned to each supervised unit.
 enum class UnitCriticality : std::uint8_t
 {
     Essential = 0U,
@@ -30,6 +43,7 @@ enum class UnitCriticality : std::uint8_t
     OnDemand = 2U,
 };
 
+/// Exponential backoff and crash-loop quarantine thresholds.
 struct BackoffScheduleConfig
 {
     std::uint64_t initialBackoffMs{150ULL};
@@ -37,10 +51,13 @@ struct BackoffScheduleConfig
     std::uint64_t healthyResetMs{60000ULL};
     std::uint16_t maxConsecutiveRestarts{4U};
 
+    /// Validates non-zero timing bounds and ordering invariants.
     [[nodiscard]] foundation::Status Validate() const noexcept;
+    /// Returns capped exponential delay for the zero-based restart attempt.
     [[nodiscard]] std::uint64_t ComputeDelayMs(std::uint16_t attemptIndex) const noexcept;
 };
 
+/// Static registration metadata for a supervised service unit.
 struct ServiceUnitDescriptor
 {
     static constexpr std::size_t kMaxNameBytes = 31U;
@@ -53,6 +70,7 @@ struct ServiceUnitDescriptor
     bool autoStart{true};
 };
 
+/// Live supervisor state tracked for a single registered unit.
 struct ServiceUnitRuntime
 {
     ServiceUnitDescriptor descriptor{};
@@ -64,6 +82,7 @@ struct ServiceUnitRuntime
     std::uint64_t nextRestartAtMs{0ULL};
 };
 
+/// Snapshot of aggregate unit counts grouped by lifecycle category.
 struct SupervisorCounters
 {
     std::uint16_t totalUnits{0U};
@@ -72,7 +91,7 @@ struct SupervisorCounters
     std::uint16_t quarantinedUnits{0U};
 };
 
-// Ordered service boot DAG with exponential restart backoff and crash-loop quarantine.
+/// Ordered service boot DAG with exponential restart backoff and crash-loop quarantine.
 class InitSupervisorLoop
 {
 public:
@@ -84,7 +103,7 @@ public:
     [[nodiscard]] foundation::Status AddDependency(std::string_view unitName,
                                                    std::string_view dependencyName) noexcept;
 
-    // Computes topological boot order using Kahn's algorithm; rejects missing deps or cycles.
+    /// Computes topological boot order using Kahn's algorithm; rejects missing deps or cycles.
     [[nodiscard]] foundation::Expected<std::size_t>
     PlanBootOrder(std::span<std::uint16_t> outIndices) const noexcept;
 

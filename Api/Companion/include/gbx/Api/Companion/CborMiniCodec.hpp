@@ -1,3 +1,16 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiCompanion
+ * File:   CborMiniCodec.hpp
+ *
+ * Zero-heap RFC 8949 deterministic CBOR reader/writer matching the companion
+ * bridge wire format. Bounds-checks all lengths, container counts, and
+ * recursion depth before returning slices into the caller's buffer.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -11,18 +24,19 @@
 namespace gbx::api::companion
 {
 
+/// @brief Supported RFC 8949 CBOR major types (tag type 6 is intentionally omitted).
 enum class CborMajorType : std::uint8_t
 {
-    Unsigned = 0U,
-    Negative = 1U,
-    ByteString = 2U,
-    TextString = 3U,
-    Array = 4U,
-    Map = 5U,
-    Simple = 7U,
+    Unsigned = 0U,   ///< Unsigned integer (0..2^64-1).
+    Negative = 1U,   ///< Negative integer (-1..-2^64).
+    ByteString = 2U, ///< Raw byte string.
+    TextString = 3U, ///< UTF-8 text string.
+    Array = 4U,      ///< Definite-length array.
+    Map = 5U,        ///< Definite-length key/value map.
+    Simple = 7U,     ///< Simple values (bool, null).
 };
 
-// Zero-heap RFC 8949 deterministic CBOR encoder matching CompanionBridge/cbor_codec.py.
+/// @brief Zero-heap RFC 8949 deterministic CBOR encoder matching CompanionBridge/cbor_codec.py.
 class CborWriter
 {
 public:
@@ -71,7 +85,7 @@ private:
     foundation::Status m_status{foundation::Status::ok()};
 };
 
-// Zero-heap RFC 8949 CBOR decoder matching CompanionBridge/cbor_codec.py.
+/// @brief Zero-heap RFC 8949 CBOR decoder matching CompanionBridge/cbor_codec.py.
 class CborReader
 {
 public:
