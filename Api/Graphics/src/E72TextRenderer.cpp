@@ -11,6 +11,12 @@ namespace
 constexpr std::array<std::uint8_t, 4U> kAlpha2Bit{0U, 85U, 170U, 255U};
 constexpr std::uint16_t kEllipsisCp = 0x2026U;
 
+[[nodiscard]] const E72FontMeta& FontMeta(E72FontFace face) noexcept
+{
+    const auto fi = std::min<std::size_t>(static_cast<std::size_t>(face), kE72Fonts.size() - 1U);
+    return kE72Fonts[fi];
+}
+
 [[nodiscard]] std::uint16_t DecodeUtf8(std::string_view text, std::size_t& pos) noexcept
 {
     const auto b0 = static_cast<std::uint8_t>(text[pos++]);
@@ -104,10 +110,19 @@ void DrawGlyphMask(Rgb565Canvas& canvas, std::int32_t dstX, std::int32_t dstY,
 
 } // namespace
 
+std::int32_t E72Renderer::CapHeight(E72FontFace face) noexcept
+{
+    return FontMeta(face).capHeight;
+}
+
+std::int32_t E72Renderer::LineHeight(E72FontFace face) noexcept
+{
+    return FontMeta(face).lineHeight;
+}
+
 std::int32_t E72Renderer::MeasureText(std::string_view utf8, E72FontFace face) noexcept
 {
-    const auto fi = std::min<std::size_t>(static_cast<std::size_t>(face), kE72Fonts.size() - 1U);
-    const E72FontMeta& font = kE72Fonts[fi];
+    const E72FontMeta& font = FontMeta(face);
     std::int32_t width = 0;
     std::size_t pos = 0U;
     while (pos < utf8.size())
@@ -124,11 +139,9 @@ std::int32_t E72Renderer::DrawText(Rgb565Canvas& canvas, std::int32_t x, std::in
                                    std::string_view utf8, ColorRgb565 color, E72FontFace face,
                                    std::int32_t maxWidth, std::uint8_t alpha) noexcept
 {
-    const auto fi = std::min<std::size_t>(static_cast<std::size_t>(face), kE72Fonts.size() - 1U);
-    const E72FontMeta& font = kE72Fonts[fi];
+    const E72FontMeta& font = FontMeta(face);
     const auto* ell = FindGlyph(font, kEllipsisCp);
     const std::int32_t ellW = (ell != nullptr) ? ell->advance : 6;
-    const std::int32_t topY = baselineY - font.ascent;
     const bool needsEllipsis = MeasureText(utf8, face) > maxWidth;
     std::int32_t curX = x;
     std::size_t pos = 0U;
@@ -143,12 +156,14 @@ std::int32_t E72Renderer::DrawText(Rgb565Canvas& canvas, std::int32_t x, std::in
         {
             if (ell != nullptr)
             {
-                DrawGlyphMask(canvas, curX + ell->xOffset, topY + ell->yOffset, *ell, color, alpha);
+                DrawGlyphMask(canvas, curX + ell->xOffset, baselineY + ell->yOffset, *ell, color,
+                              alpha);
                 curX += ell->advance;
             }
             break;
         }
-        DrawGlyphMask(canvas, curX + g->xOffset, topY + g->yOffset, *g, color, alpha);
+        // glyph.yOffset is baseline-relative (negative = above baseline).
+        DrawGlyphMask(canvas, curX + g->xOffset, baselineY + g->yOffset, *g, color, alpha);
         curX += g->advance;
     }
     return curX - x;
@@ -170,6 +185,26 @@ void E72Renderer::DrawTextRight(Rgb565Canvas& canvas, std::int32_t rightX, std::
 {
     const std::int32_t w = std::min<std::int32_t>(MeasureText(utf8, face), maxWidth);
     static_cast<void>(DrawText(canvas, rightX - w, baselineY, utf8, color, face, maxWidth, alpha));
+}
+
+void E72Renderer::DrawTextVertCentered(Rgb565Canvas& canvas, std::int32_t anchorX,
+                                       std::int32_t boxY, std::int32_t boxH, std::string_view utf8,
+                                       ColorRgb565 color, E72FontFace face, std::int32_t maxWidth,
+                                       E72TextAlign align, std::uint8_t alpha) noexcept
+{
+    const std::int32_t baselineY = boxY + (boxH + CapHeight(face)) / 2;
+    if (align == E72TextAlign::Center)
+    {
+        DrawTextCentered(canvas, anchorX, baselineY, utf8, color, face, maxWidth, alpha);
+    }
+    else if (align == E72TextAlign::End)
+    {
+        DrawTextRight(canvas, anchorX, baselineY, utf8, color, face, maxWidth, alpha);
+    }
+    else
+    {
+        static_cast<void>(DrawText(canvas, anchorX, baselineY, utf8, color, face, maxWidth, alpha));
+    }
 }
 
 } // namespace gbx::api::graphics::e72

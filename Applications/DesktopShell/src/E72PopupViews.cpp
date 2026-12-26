@@ -1,19 +1,22 @@
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 
+#include <algorithm>
 #include <array>
-
-#include "gbx/Applications/DesktopShell/E72Chrome.hpp"
 
 namespace gbx::apps::desktop_shell
 {
 namespace
 {
 
-using api::graphics::Rgb565Canvas;
+using api::graphics::e72::E72ThemeId;
+using api::user_interface::tree::NodeId;
+using api::user_interface::tree::UiBuilder;
+using api::user_interface::tree::UiNodeKind;
+using api::user_interface::tree::UiSizeMode;
 using e72_ui::E72HomeMode;
 using e72_ui::E72MenuStyle;
-using e72_ui::E72ThemeId;
-using e72_ui::E72ThemePalette;
+
+std::array<std::string_view, 6U> g_popupItems{};
 
 } // namespace
 
@@ -65,10 +68,9 @@ void DesktopShell::HandleModalInput(const ShellInputEvent& ev, std::uint64_t now
     }
 }
 
-void DesktopShell::RenderModalOverlay(Rgb565Canvas& canvas) const noexcept
+void DesktopShell::BuildModalNodes(UiBuilder& b, NodeId screen) const noexcept
 {
-    const E72ThemePalette& th = e72_ui::ThemeForId(m_e72Theme);
-    const std::array<std::string_view, 6U> items{{
+    g_popupItems = {{
         Tr("Open", "Открыть"),
         (m_menuStyle == E72MenuStyle::Grid) ? Tr("List view", "Список") : Tr("Grid view", "Сетка"),
         (m_homeMode == E72HomeMode::Business) ? Tr("Personal mode", "Личный режим")
@@ -81,9 +83,82 @@ void DesktopShell::RenderModalOverlay(Rgb565Canvas& canvas) const noexcept
                               : Tr("Effects: Off", "Эффекты: Выкл"),
         IsRussian() ? std::string_view{"Language: RU"} : std::string_view{"Language: EN"},
     }};
-    e72_ui::DrawE72OptionsPopup(canvas, th, items, m_modalCursor, m_animator.PopupOffsetY(),
-                                m_animator.PopupAlpha(), Tr("Select", "Выбрать"),
-                                Tr("Cancel", "Отмена"));
+    const std::int32_t py = 54 + m_animator.PopupOffsetY();
+    const NodeId pop =
+        b.AddAbsolute(screen, UiNodeKind::PopupMenu, 76, static_cast<std::int16_t>(py), 197, 152);
+    auto& pn = b.Tree().Node(pop);
+    pn.alpha = m_animator.PopupAlpha();
+    pn.i0 = static_cast<std::int32_t>(g_popupItems.size());
+    pn.i1 = static_cast<std::int32_t>(m_modalCursor);
+    pn.userData = g_popupItems.data();
+    const NodeId bar = b.AddAbsolute(screen, UiNodeKind::SoftKeyBar, 0, 216, 320, 24);
+    if (bar != api::user_interface::tree::kInvalidNode)
+    {
+        auto& bn = b.Tree().Node(bar);
+        bn.flags |= api::user_interface::tree::kFlagDarkBg;
+        b.SetTexts(bar, Tr("Select", "Выбрать"), "", Tr("Cancel", "Отмена"));
+    }
+}
+
+void DesktopShell::HandleSearchInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
+{
+    std::array<launcher::SearchResult, launcher::LauncherModel::kCatalogSize> hits{};
+    const std::size_t n = m_launcher.Search(m_searchQuery.view(), hits);
+    if (ev.key == ShellKey::Back)
+    {
+        m_viewMode = ShellViewMode::HomeGrid;
+    }
+    else if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
+    {
+        m_searchCursor = (ev.key == ShellKey::Up)
+                             ? (m_searchCursor > 0U ? m_searchCursor - 1U : 0U)
+                             : (m_searchCursor + 1U < n ? m_searchCursor + 1U : m_searchCursor);
+    }
+    else if (ev.key == ShellKey::Backspace)
+    {
+        const auto v = m_searchQuery.view();
+        v.empty() ? (m_viewMode = ShellViewMode::HomeGrid, false)
+                  : m_searchQuery.assign(v.substr(0U, v.size() - 1U));
+        m_searchCursor = 0U;
+    }
+    else if (ev.key == ShellKey::Char && ev.ascii >= 32 && ev.ascii <= 126)
+    {
+        static_cast<void>(m_searchQuery.append_char(ev.ascii));
+        m_searchCursor = 0U;
+    }
+    else if (ev.key == ShellKey::Enter && n > 0U)
+    {
+        const auto* e = m_launcher.EntryAt(hits[std::min(m_searchCursor, n - 1U)].catalogIndex);
+        OpenCatalogApp(e != nullptr ? e->id : std::string_view{}, nowMs);
+    }
+}
+
+void DesktopShell::BuildSearchNodes(UiBuilder& b, NodeId body) const noexcept
+{
+    const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
+    auto& pn = b.Tree().Node(paper);
+    pn.padX = 4;
+    pn.padY = 4;
+    pn.gap = 2;
+    std::array<launcher::SearchResult, launcher::LauncherModel::kCatalogSize> hits{};
+    const std::size_t n = m_launcher.Search(m_searchQuery.view(), hits);
+    for (std::size_t i = 0U; i < std::min<std::size_t>(n, 6U); ++i)
+    {
+        const NodeId r = b.AddNode(paper, UiNodeKind::ListRow, 24, UiSizeMode::Fixed);
+        auto& rn = b.Tree().Node(r);
+        rn.font = api::graphics::e72::E72FontFace::Title16;
+        rn.flags |= (i == m_searchCursor) ? api::user_interface::tree::kFlagSelected
+                                          : api::user_interface::tree::kFlagDarkBg;
+        rn.i0 = 1;
+        b.SetTexts(r, m_launcher.TitleFor(hits[i].catalogIndex));
+    }
+    if (n == 0U)
+    {
+        const NodeId emp = b.AddNode(paper, UiNodeKind::Label, 24, UiSizeMode::Fixed);
+        b.SetTexts(emp, Tr("No matching apps", "Нет совпадений"));
+        b.Tree().Node(emp).customColor = 0x4208U;
+    }
+    b.SetTexts(b.AddNode(body, UiNodeKind::SearchBar, 30, UiSizeMode::Fixed), m_searchQuery.view());
 }
 
 } // namespace gbx::apps::desktop_shell

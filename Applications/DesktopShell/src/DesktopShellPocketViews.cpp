@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <array>
 
-#include "gbx/Api/Graphics/GlyphAtlas.hpp"
+#include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 #include "gbx/Applications/NativeGames/ArcadeGameEngine.hpp"
 #include "gbx/Applications/Roguelike/DungeonEngine.hpp"
 #include "gbx/Applications/Terminal/Vt100TerminalCore.hpp"
@@ -14,110 +14,136 @@ namespace gbx::apps::desktop_shell::views
 namespace
 {
 
-using api::graphics::ColorRgb565;
-using api::graphics::GlyphAtlas;
 using api::graphics::Rgb565Canvas;
-using api::user_interface::ThemePalette;
+using api::graphics::e72::E72IconId;
+using api::user_interface::tree::kFlagAccent;
+using api::user_interface::tree::kInvalidNode;
+using api::user_interface::tree::PixelViewportCallback;
 
-[[nodiscard]] ColorRgb565 AnsiToColor(terminal::AnsiColor c, const ThemePalette& t) noexcept
-{
-    const std::array<ColorRgb565, 8U> kPalette{
-        t.m_textPrimary, ColorRgb565::from_raw(0xF9A6U), t.m_readyOk,    t.m_pendingAmber,
-        t.m_focusTop,    ColorRgb565::from_raw(0xD39FU), t.m_accentLink, t.m_textMuted};
-    return kPalette[std::min<std::size_t>(static_cast<std::size_t>(c), 7U)];
-}
+std::array<foundation::StaticString<54U>, 12U> g_pocketScratch{};
+std::array<std::string_view, 12U> g_pocketLines{};
+foundation::StaticString<40U> g_pocketHud{};
 
-void DrawGames(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
+void DrawArcadeViewport(const void* ctx, Rgb565Canvas& canvas, std::int32_t, std::int32_t y,
+                        std::int32_t, std::int32_t h) noexcept
 {
-    const auto* g = shell.ActiveStateAs<native_games::ArcadeGameEngine>();
-    const ThemePalette& t = shell.Theme();
-    if (g != nullptr)
-    {
-        std::span<std::uint16_t> dst{canvas.MutableRowPixels(44U).data(), 320U * 174U};
-        (void)g->DrawToBuffer(dst, 320U, 174U);
-        std::array<char, 40U> hud{};
-        foundation::BufferWriter w{hud};
-        w.write(g->Mode() == native_games::ArcadeMode::Snake ? "SNAKE" : "BRICK");
-        w.write(" S:").write_u64(g->Score()).write(" T:").write_u64(g->Ticks());
-        DrawClippedText(canvas, {6, 46, 200U, 10U}, w.view(), t.m_accentLink);
-    }
-    DrawSoftKeys(canvas, "Back:Home", "Enter:Start/Rst", "Tab:Mode", t);
-}
-
-void DrawRoguelike(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
-{
-    const auto* d = shell.ActiveStateAs<roguelike::DungeonEngine>();
-    const ThemePalette& t = shell.Theme();
-    if (d == nullptr)
+    const auto* g = static_cast<const native_games::ArcadeGameEngine*>(ctx);
+    if (g == nullptr || y < 0 || y >= canvas.Height())
     {
         return;
     }
-    for (std::uint8_t y = 0U; y < roguelike::DungeonEngine::kMapHeight; ++y)
+    const std::int32_t dstH = std::min<std::int32_t>(std::min<std::int32_t>(h, 160), 216 - y);
+    if (dstH <= 0)
     {
-        for (std::uint8_t x = 0U; x < roguelike::DungeonEngine::kMapWidth; ++x)
-        {
-            const std::int32_t px = 6 + static_cast<std::int32_t>(x) * 6;
-            const std::int32_t py = 46 + static_cast<std::int32_t>(y) * 7;
-            if (x == d->PlayerX() && y == d->PlayerY())
-            {
-                (void)GlyphAtlas::DrawGlyph(canvas, px, py, U'@', t.m_readyOk);
-            }
-            else if (d->IsExplored(x, y))
-            {
-                const bool stairs = (x == d->StairsX() && y == d->StairsY());
-                const bool wall = (d->TileAt(x, y) == roguelike::TileKind::Wall);
-                const char32_t ch = stairs ? U'>' : (wall ? U'#' : U'.');
-                const auto col =
-                    stairs ? t.m_accentLink
-                           : (wall ? t.m_textMuted
-                                   : (d->IsVisible(x, y) ? t.m_textPrimary : t.m_divider));
-                (void)GlyphAtlas::DrawGlyph(canvas, px, py, ch, col);
-            }
-        }
+        return;
     }
-    std::array<char, 40U> hud{};
-    foundation::BufferWriter hw{hud};
-    hw.write("HP:").write_i64(d->PlayerHp()).write("/").write_i64(d->PlayerMaxHp());
-    DrawClippedText(canvas, {204, 48, 110U, 10U}, hw.view(), t.m_readyOk);
-    hud.fill('\0');
-    foundation::BufferWriter gw{hud};
-    gw.write("D:").write_u64(d->Depth()).write(" G:").write_u64(d->Gold());
-    DrawClippedText(canvas, {204, 62, 110U, 10U}, gw.view(), t.m_pendingAmber);
-    if (d->LogCount() > 0U)
-    {
-        DrawClippedText(canvas, {6, 196, 308U, 12U}, d->LogEntry(d->LogCount() - 1U),
-                        t.m_accentLink);
-    }
-    DrawSoftKeys(canvas, "Back:Home", "Arrows:Move", "Enter:New", t);
+    std::span<std::uint16_t> dst{canvas.MutableRowPixels(static_cast<std::uint16_t>(y)).data(),
+                                 static_cast<std::size_t>(320 * dstH)};
+    (void)g->DrawToBuffer(dst, 320U, static_cast<std::uint16_t>(dstH));
 }
 
-void DrawTerminal(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
+PixelViewportCallback g_arcadeCallback{DrawArcadeViewport, nullptr};
+
+void BuildGamesNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
-    const auto* term = shell.ActiveStateAs<terminal::Vt100TerminalCore>();
-    const ThemePalette& t = shell.Theme();
-    if (term != nullptr)
+    const auto* g = shell.ActiveStateAs<native_games::ArcadeGameEngine>();
+    const NodeId hdr = b.AddNode(body, UiNodeKind::ChatHeader, 24, UiSizeMode::Fixed);
+    if (hdr != kInvalidNode)
     {
-        const std::size_t rows = std::min<std::size_t>(term->GetTotalLines(), 14U);
-        for (std::size_t r = 0U; r < rows; ++r)
+        b.Tree().Node(hdr).icon = E72IconId::Games;
+        if (g != nullptr)
         {
-            const std::size_t back = rows - 1U - r;
-            const std::int32_t py = 48 + static_cast<std::int32_t>(r) * 11;
-            for (std::size_t c = 0U; c < terminal::Vt100TerminalCore::kColumns; ++c)
-            {
-                const auto cell = term->GetCell(back, c);
-                if (cell.has_value() && cell.value().GetGlyph() != U' ')
-                {
-                    (void)GlyphAtlas::DrawGlyph(canvas, 6 + static_cast<std::int32_t>(c) * 6, py,
-                                                cell.value().GetGlyph(),
-                                                AnsiToColor(cell.value().GetColor(), t));
-                }
-            }
+            std::array<char, 40U> buf{};
+            foundation::BufferWriter w{buf};
+            w.write("S:").write_u64(g->Score()).write(" T:").write_u64(g->Ticks());
+            (void)g_pocketHud.assign(w.view());
+            b.SetTexts(hdr, g->Mode() == native_games::ArcadeMode::Snake ? "Snake" : "Breakout",
+                       g_pocketHud.view());
         }
-        const std::int32_t cx = 6 + static_cast<std::int32_t>(term->GetCursorColumn()) * 6;
-        const std::int32_t cy = 48 + static_cast<std::int32_t>(rows - 1U) * 11 + 8;
-        canvas.FillRect(MakeRect(cx, cy, 5, 2), t.m_readyOk);
+        else
+        {
+            b.SetTexts(hdr, "Arcade", "Ready");
+        }
     }
-    DrawSoftKeys(canvas, "Back:Home", "Type:VT100", "Enter:NL", t);
+    const NodeId vp = b.AddNode(body, UiNodeKind::PixelViewport, 0, UiSizeMode::Fill);
+    if (vp != kInvalidNode && g != nullptr)
+    {
+        g_arcadeCallback.ctx = g;
+        auto& vn = b.Tree().Node(vp);
+        vn.flags |= kFlagAccent;
+        vn.userData = &g_arcadeCallback;
+    }
+}
+
+void BuildRoguelikeNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
+{
+    const auto* d = shell.ActiveStateAs<roguelike::DungeonEngine>();
+    const NodeId hdr = b.AddNode(body, UiNodeKind::ChatHeader, 24, UiSizeMode::Fixed);
+    if (hdr != kInvalidNode)
+    {
+        b.Tree().Node(hdr).icon = E72IconId::Games;
+        if (d != nullptr)
+        {
+            std::array<char, 40U> buf{};
+            foundation::BufferWriter w{buf};
+            w.write("HP:")
+                .write_i64(d->PlayerHp())
+                .write("/")
+                .write_i64(d->PlayerMaxHp())
+                .write(" D:")
+                .write_u64(d->Depth())
+                .write(" G:")
+                .write_u64(d->Gold());
+            (void)g_pocketHud.assign(w.view());
+            b.SetTexts(hdr, "Roguelike", g_pocketHud.view());
+        }
+        else
+        {
+            b.SetTexts(hdr, "Roguelike", "");
+        }
+    }
+    const NodeId pane = b.AddNode(body, UiNodeKind::TerminalPane, 0, UiSizeMode::Fill);
+    if (d == nullptr || pane == kInvalidNode)
+    {
+        return;
+    }
+    const std::size_t rows = std::min<std::size_t>(roguelike::DungeonEngine::kMapHeight, 9U);
+    const std::size_t cols = std::min<std::size_t>(roguelike::DungeonEngine::kMapWidth, 42U);
+    for (std::size_t y = 0U; y < rows; ++y)
+    {
+        std::array<char, 48U> rowBuf{};
+        for (std::size_t x = 0U; x < cols; ++x)
+        {
+            char ch = ' ';
+            if (x == d->PlayerX() && y == d->PlayerY())
+            {
+                ch = '@';
+            }
+            else if (d->IsExplored(static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(y)))
+            {
+                const bool stairs = (x == d->StairsX() && y == d->StairsY());
+                const bool wall =
+                    (d->TileAt(static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(y)) ==
+                     roguelike::TileKind::Wall);
+                ch = stairs ? '>' : (wall ? '#' : '.');
+            }
+            rowBuf[x] = ch;
+        }
+        (void)g_pocketScratch[y].assign({rowBuf.data(), cols});
+        g_pocketLines[y] = g_pocketScratch[y].view();
+    }
+    if (d->LogCount() > 0U)
+    {
+        (void)g_pocketScratch[rows].assign(d->LogEntry(d->LogCount() - 1U));
+        g_pocketLines[rows] = g_pocketScratch[rows].view();
+    }
+    else
+    {
+        g_pocketLines[rows] = "Arrows:Move  Enter:New";
+    }
+    auto& pn = b.Tree().Node(pane);
+    pn.userData = g_pocketLines.data();
+    pn.i0 = static_cast<std::int32_t>(rows + 1U);
 }
 
 void HandleGameInput(DesktopShell& shell, const ShellInputEvent& ev) noexcept
@@ -251,8 +277,7 @@ void TickPocketView(DesktopShell& shell, std::uint64_t nowMs) noexcept
     const auto dt32 = static_cast<std::uint32_t>(std::min<std::uint64_t>(dt, 500ULL));
     if (shell.CurrentApp() == ActiveAppId::NativeGames)
     {
-        auto* g = shell.ActiveStateAs<native_games::ArcadeGameEngine>();
-        if (g != nullptr)
+        if (auto* g = shell.ActiveStateAs<native_games::ArcadeGameEngine>(); g != nullptr)
         {
             (void)g->AdvanceMs(dt32);
         }
@@ -267,28 +292,32 @@ void TickPocketView(DesktopShell& shell, std::uint64_t nowMs) noexcept
     }
 }
 
-void RenderPocketView(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
+void BuildPocketViewNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const ActiveAppId app = shell.CurrentApp();
     if (app == ActiveAppId::NativeGames)
     {
-        return DrawGames(shell, canvas);
+        BuildGamesNodes(shell, b, body);
+        return;
     }
     if (app == ActiveAppId::Roguelike)
     {
-        return DrawRoguelike(shell, canvas);
+        BuildRoguelikeNodes(shell, b, body);
+        return;
     }
     if (app == ActiveAppId::Emulators)
     {
-        return RenderEmulatorView(shell, canvas);
+        BuildEmulatorViewNodes(shell, b, body);
+        return;
     }
     if (app == ActiveAppId::Terminal)
     {
-        return DrawTerminal(shell, canvas);
+        BuildTerminalNodes(shell, b, body);
+        return;
     }
     (app == ActiveAppId::MeshCommunicator || app == ActiveAppId::TelegramCommunicator)
-        ? RenderFeedView(shell, canvas)
-        : RenderUtilityView(shell, canvas);
+        ? BuildFeedViewNodes(shell, b, body)
+        : BuildUtilityViewNodes(shell, b, body);
 }
 
 } // namespace gbx::apps::desktop_shell::views

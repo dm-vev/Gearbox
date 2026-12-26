@@ -23,13 +23,13 @@ constexpr std::array<std::int16_t, 36U> kSinDeg10Q8{
     const E72IconRecord& rec = kE72Icons[idx];
     if (sizeSlot == E72IconSize::S44)
     {
-        return (rec.s44.dataLength > 0U) ? rec.s44 : rec.s29;
+        return (rec.s44.dataLength > 0U) ? rec.s44 : rec.s32;
     }
-    if (sizeSlot == E72IconSize::S29)
+    if (sizeSlot == E72IconSize::S32)
     {
-        return (rec.s29.dataLength > 0U) ? rec.s29 : rec.s16;
+        return (rec.s32.dataLength > 0U) ? rec.s32 : rec.s16;
     }
-    return (rec.s16.dataLength > 0U) ? rec.s16 : rec.s29;
+    return (rec.s16.dataLength > 0U) ? rec.s16 : rec.s32;
 }
 
 [[nodiscard]] std::int32_t CornerInset(std::int32_t row, std::int32_t h,

@@ -2,9 +2,9 @@
 """Bake byte-exact Nokia E72 (Symbian S60v3 FP2) assets from design/mockups.html.
 
 Generates zero-heap freestanding C++20 constexpr headers in Api/Graphics/include/gbx/Api/Graphics/:
-  - E72ThemesData.hpp  (exact 3-theme RGB565 palettes + wallpaper gradient LUT)
-  - E72IconsData.hpp   (RGBA palette + byte-RLE icons straight from Codex mockups.html)
-  - E72FontsData.hpp   (2-bit/4-bit anti-aliased Nokia Sans / Condensed bitmap fonts, EN+RU)
+  - E72ThemesData.hpp  (exact 3-theme RGB565 palettes + wallpaper gradient RGB)
+  - E72IconsData.hpp   (RGBA palette + byte-RLE icons: 44x44, 32x32, 16x16)
+  - E72FontsData.hpp   (2-bit AA Codex-Astra-matched DejaVu Sans Condensed/Mono, EN+RU, capHeight)
 
 Usage:
   /home/tikhon/.local/share/hyprland-mint/profile/bin/python3 scripts/bake_e72_assets.py
@@ -19,7 +19,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from PIL import Image, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
 MOCKUPS_HTML = ROOT / "design" / "mockups.html"
@@ -30,12 +30,10 @@ SKIA_NODE_PATH = (
     "/home/tikhon/.cache/codex-runtimes/codex-primary-runtime/"
     "dependencies/node/node_modules/@oai/artifact-tool/node_modules/skia-canvas"
 )
-FONT_REG = "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed.ttf"
-FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf"
+FONT_REG = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 FONT_MONO = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
 
-# Exact icon sets per logical slot to stay well under ESP32-S3 256 KB DROM limit
-# while rendering every single visible icon at crisp native size.
 MAIN_MENU_ICONS = [
     "calendar", "contacts", "mesh", "log", "telegram", "internet",
     "messaging", "media", "aichat", "store", "office", "email",
@@ -55,11 +53,6 @@ SMALL_ICONS = [
 
 def rgb888_to_565(r: int, g: int, b: int) -> int:
     return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
-
-
-def hex_to_565(h: str) -> int:
-    h = h.lstrip("#")
-    return rgb888_to_565(int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
 
 
 def export_icons_via_node(tmp_dir: Path, icon_ids: list[str], sizes: list[int]) -> None:
@@ -136,41 +129,35 @@ for (const id of icons) {{
     subprocess.run([node_bin, "-e", js], check=True)
 
 
-def quantize_and_rle(img: Image.Image, max_colors: int = 47) -> tuple[list[tuple[int, int]], bytes]:
-    """Quantize RGBA image into (rgb565, alpha8) palette (index 0 = transparent) + RLE stream.
+def get_pixels(img: Image.Image) -> list:
+    fn = getattr(img, "get_flattened_data", None)
+    return list(fn()) if fn is not None else list(img.getdata())
 
-    RLE commands:
-      0x00..0x3F: skip (b + 1) transparent pixels (index 0)
-      0x40..0x7F: repeat next 1 byte (palette index) ((b & 0x3F) + 1) times
-      0x80..0xBF: literal ((b & 0x3F) + 1) index bytes follow
-    """
+
+def quantize_and_rle(img: Image.Image, max_colors: int = 47) -> tuple[list[tuple[int, int]], bytes]:
     rgba = img.convert("RGBA")
     w, h = rgba.size
-    pixels = list(rgba.getdata())
+    pixels = get_pixels(rgba)
 
-    # Alpha cutoff for truly transparent background pixels
     clean_rgba = []
-    opaque_pixels = []
+    has_opaque = False
     for r, g, b, a in pixels:
         if a < 20:
             clean_rgba.append((0, 0, 0, 0))
         else:
-            # Snap near-opaque to 255 for crisp edges and smaller palette
             aa = 255 if a >= 235 else a
             clean_rgba.append((r, g, b, aa))
-            opaque_pixels.append((r, g, b, aa))
+            has_opaque = True
 
-    if not opaque_pixels:
+    if not has_opaque:
         return [], b""
 
-    # Quantize with Pillow FASTOCTREE on RGBA directly (keeps alpha intact!)
     q_img = Image.new("RGBA", (w, h))
     q_img.putdata(clean_rgba)
     pal_img = q_img.quantize(colors=max_colors, method=Image.Quantize.FASTOCTREE, dither=0)
     pal_raw = pal_img.getpalette("RGBA") or []
-    idx_data = list(pal_img.getdata())
+    idx_data = get_pixels(pal_img)
 
-    # Remap palette entries so index 0 is transparent and all non-zero are unique (rgb565, alpha8)
     remap: dict[int, int] = {}
     palette: list[tuple[int, int]] = []
     color_to_idx: dict[tuple[int, int], int] = {}
@@ -190,7 +177,6 @@ def quantize_and_rle(img: Image.Image, max_colors: int = 47) -> tuple[list[tuple
                 key = (rgb888_to_565(r, g, b), aa)
                 if key not in color_to_idx:
                     if len(palette) >= 254:
-                        # Fallback to closest existing entry
                         best_k = min(
                             range(len(palette)),
                             key=lambda k: abs((palette[k][0] >> 11) - (key[0] >> 11)) * 2
@@ -205,7 +191,6 @@ def quantize_and_rle(img: Image.Image, max_colors: int = 47) -> tuple[list[tuple
                 remap[p_i] = color_to_idx[key]
         out_indices.append(remap[p_i])
 
-    # RLE encode out_indices
     stream = bytearray()
     n = len(out_indices)
     i = 0
@@ -232,7 +217,6 @@ def quantize_and_rle(img: Image.Image, max_colors: int = 47) -> tuple[list[tuple
                     cur = out_indices[i + lit_len]
                     if cur == 0:
                         break
-                    # Stop if a repeat run of >=3 starts here
                     if (
                         i + lit_len + 2 < n
                         and out_indices[i + lit_len + 1] == cur
@@ -308,24 +292,18 @@ def write_themes_header(spec: dict) -> int:
         def rgb_arr(h: str) -> str:
             h = h.lstrip("#")
             return f"{{{int(h[0:2],16)}U, {int(h[2:4],16)}U, {int(h[4:6],16)}U}}"
-        lines.append("    {")
         keys = [
             "base", "metal", "sheen", "ink", "dots", "rim", "slot", "value",
             "accent", "top", "bottom", "selected", "inner", "paper", "popup",
         ]
         vals = ", ".join(f"{r16[k]}U" for k in keys)
+        lines.append("    {")
         lines.append(f"        {vals},")
         lines.append(f"        {rgb_arr(r8['base'])}, {rgb_arr(r8['metal'])}, {rgb_arr(r8['sheen'])},")
         lines.append(f"        {'true' if tid == 'silver_white' else 'false'},")
         lines.append("    },")
-    lines += [
-        "}};",
-        "",
-        "} // namespace gbx::api::graphics::e72",
-        "",
-    ]
-    out_path = OUT_DIR / "E72ThemesData.hpp"
-    out_path.write_text("\n".join(lines), encoding="utf-8")
+    lines += ["}};", "", "} // namespace gbx::api::graphics::e72", ""]
+    (OUT_DIR / "E72ThemesData.hpp").write_text("\n".join(lines), encoding="utf-8")
     return 3 * (15 * 2 + 10)
 
 
@@ -339,8 +317,7 @@ def write_icons_header(tmp_dir: Path, spec: dict) -> tuple[int, int]:
         src = tmp_dir / f"{icon_id}_{size}.png"
         if not src.exists():
             return (0, 0, 0, 0)
-        im = Image.open(src)
-        pal, rle = quantize_and_rle(im, max_colors=max_colors)
+        pal, rle = quantize_and_rle(Image.open(src), max_colors=max_colors)
         p_off = len(pal_pool)
         pal_pool.extend(pal)
         r_off = len(rle_pool)
@@ -348,10 +325,10 @@ def write_icons_header(tmp_dir: Path, spec: dict) -> tuple[int, int]:
         return (p_off, len(pal), r_off, len(rle))
 
     for icon_id in all_ids:
-        v44 = add_variant(icon_id, 44, 52) if icon_id in MAIN_MENU_ICONS else (0, 0, 0, 0)
-        v29 = add_variant(icon_id, 29, 40) if icon_id in SMALL_ICONS else (0, 0, 0, 0)
-        v16 = add_variant(icon_id, 16, 30) if icon_id in SMALL_ICONS else (0, 0, 0, 0)
-        entries.append((icon_id, v44, v29, v16))
+        v44 = add_variant(icon_id, 44, 48) if icon_id in MAIN_MENU_ICONS else (0, 0, 0, 0)
+        v32 = add_variant(icon_id, 32, 40) if icon_id in SMALL_ICONS else (0, 0, 0, 0)
+        v16 = add_variant(icon_id, 16, 28) if icon_id in SMALL_ICONS else (0, 0, 0, 0)
+        entries.append((icon_id, v44, v32, v16))
 
     lines = [
         "#pragma once",
@@ -360,7 +337,7 @@ def write_icons_header(tmp_dir: Path, spec: dict) -> tuple[int, int]:
         "#include <cstdint>",
         "",
         "// Generated by scripts/bake_e72_assets.py from design/mockups.html.",
-        "// Byte-exact RGBA palette + RLE sprites. Do NOT edit manually.",
+        "// Byte-exact RGBA palette + RLE sprites (44x44, 32x32, 16x16). Do NOT edit manually.",
         "",
         "namespace gbx::api::graphics::e72",
         "{",
@@ -392,54 +369,32 @@ def write_icons_header(tmp_dir: Path, spec: dict) -> tuple[int, int]:
         "struct E72IconRecord",
         "{",
         "    E72SpriteSlice s44;",
-        "    E72SpriteSlice s29;",
+        "    E72SpriteSlice s32;",
         "    E72SpriteSlice s16;",
         "};",
         "",
         f"inline constexpr std::array<E72PaletteColor, {len(pal_pool)}U> kE72IconPalette{{{{",
     ]
     for i in range(0, len(pal_pool), 6):
-        chunk = ", ".join(f"{{0x{c:04X}U, 0x{a:02X}U}}" for c, a in pal_pool[i : i + 6])
-        lines.append(f"    {chunk},")
-    lines += [
-        "}};",
-        "",
-        f"inline constexpr std::array<std::uint8_t, {len(rle_pool)}U> kE72IconRle{{{{",
-    ]
+        lines.append("    " + ", ".join(f"{{0x{c:04X}U, 0x{a:02X}U}}" for c, a in pal_pool[i : i + 6]) + ",")
+    lines += ["}};", "", f"inline constexpr std::array<std::uint8_t, {len(rle_pool)}U> kE72IconRle{{{{"]
     for i in range(0, len(rle_pool), 16):
-        chunk = ", ".join(f"0x{b:02X}U" for b in rle_pool[i : i + 16])
-        lines.append(f"    {chunk},")
-    lines += [
-        "}};",
-        "",
-        f"inline constexpr std::array<E72IconRecord, {len(entries)}U> kE72Icons{{{{",
-    ]
-    for icon_id, v44, v29, v16 in entries:
+        lines.append("    " + ", ".join(f"0x{b:02X}U" for b in rle_pool[i : i + 16]) + ",")
+    lines += ["}};", "", f"inline constexpr std::array<E72IconRecord, {len(entries)}U> kE72Icons{{{{"]
+    for icon_id, v44, v32, v16 in entries:
         def fmt_sl(v: tuple[int, int, int, int], sz: int) -> str:
             return f"{{{v[0]}U, {v[1]}U, {sz}U, {v[2]}U, {v[3]}U}}"
-        lines.append(
-            f"    {{{fmt_sl(v44, 44)}, {fmt_sl(v29, 29)}, {fmt_sl(v16, 16)}}}, // {icon_id}"
-        )
-    lines += [
-        "}};",
-        "",
-        "} // namespace gbx::api::graphics::e72",
-        "",
-    ]
-    out_path = OUT_DIR / "E72IconsData.hpp"
-    out_path.write_text("\n".join(lines), encoding="utf-8")
-    pal_bytes = len(pal_pool) * 4
-    rle_bytes = len(rle_pool)
-    return pal_bytes, rle_bytes
+        lines.append(f"    {{{fmt_sl(v44, 44)}, {fmt_sl(v32, 32)}, {fmt_sl(v16, 16)}}}, // {icon_id}")
+    lines += ["}};", "", "} // namespace gbx::api::graphics::e72", ""]
+    (OUT_DIR / "E72IconsData.hpp").write_text("\n".join(lines), encoding="utf-8")
+    return len(pal_pool) * 4, len(rle_pool)
 
 
 def build_charset() -> list[int]:
     cps = list(range(0x20, 0x7F))
-    # Russian Cyrillic
     cps.extend(range(0x0410, 0x0450))
     cps.extend([0x0401, 0x0451])
-    # Common UI punctuation/symbols
-    for ch in "·•×°…↑↓→←±—–▸«»№©−":
+    for ch in "·•×°…↑↓→←±—–▸▾«»№©−":
         cp = ord(ch)
         if cp not in cps:
             cps.append(cp)
@@ -448,51 +403,66 @@ def build_charset() -> list[int]:
 
 def write_fonts_header() -> int:
     charset = build_charset()
-    # Match Nokia E72 S60v3 FP2 crisp anti-aliased Condensed Sans proportions
+    # Exact Codex Astra design/e72_theme_spec.json proportions:
+    # (name, font_path, px_size, scale_x)
     faces = [
-        ("Title14", FONT_REG, 14, 15, 12, 1.00),
-        ("Bold13", FONT_BOLD, 12, 14, 11, 1.00),
-        ("Grid12", FONT_REG, 12, 13, 10, 1.00),
-        ("Small11", FONT_REG, 11, 12, 9, 1.00),
-        ("Mono12", FONT_MONO, 12, 14, 11, 1.00),
+        ("Title16", FONT_REG, 16, 0.83),
+        ("Row17", FONT_REG, 17, 0.90),
+        ("Soft16", FONT_REG, 16, 0.79),
+        ("Time14", FONT_REG, 14, 0.88),
+        ("Grid14", FONT_REG, 14, 0.74),
+        ("Bold14", FONT_BOLD, 14, 0.68),
+        ("Small13", FONT_REG, 13, 0.86),
+        ("Mono14", FONT_MONO, 13, 1.00),
     ]
     all_bitmap = bytearray()
     glyph_records = []
     face_records = []
 
-    for face_name, font_path, px_size, line_h, ascent, _ in faces:
+    for face_name, font_path, px_size, scale_x in faces:
         font = ImageFont.truetype(font_path, px_size)
+        asc, desc = font.getmetrics()
+        line_h = int(asc + desc)
+        h_bbox = font.getbbox("H")
+        cap_h = max(6, int(h_bbox[3] - h_bbox[1])) if h_bbox else int(round(px_size * 0.72))
+        base_y = int(h_bbox[3]) if h_bbox else asc
         g_start = len(glyph_records)
+
         for cp in charset:
             ch = chr(cp)
-            adv = max(1, int(round(font.getlength(ch))))
+            raw_adv = max(1.0, float(font.getlength(ch)))
+            adv = max(1, int(round(raw_adv * scale_x)))
             bbox = font.getbbox(ch)
             if bbox is None:
                 glyph_records.append((cp, 0, 0, 0, 0, adv, 0))
                 continue
             bx0, by0, bx1, by1 = bbox
-            gw = max(0, bx1 - bx0)
-            gh = max(0, by1 - by0)
-            if gw == 0 or gh == 0:
+            raw_w = max(0, bx1 - bx0)
+            raw_h = max(0, by1 - by0)
+            if raw_w == 0 or raw_h == 0:
                 glyph_records.append((cp, 0, 0, 0, 0, adv, 0))
                 continue
-            # Render 1 glyph tightly into grayscale mask (8-bit alpha -> 2-bit packed: 4 levels!)
-            canvas = Image.new("L", (gw, gh), 0)
-            from PIL import ImageDraw
-            dr = ImageDraw.Draw(canvas)
-            dr.text((-bx0, -by0), ch, fill=255, font=font)
-            px = list(canvas.getdata())
+            # Render at exact vertical size, then condense horizontally via LANCZOS to match Astra.
+            canvas = Image.new("L", (raw_w, raw_h), 0)
+            ImageDraw.Draw(canvas).text((-bx0, -by0), ch, fill=255, font=font)
+            if abs(scale_x - 1.0) > 0.01:
+                gw = max(1, int(round(raw_w * scale_x)))
+                canvas = canvas.resize((gw, raw_h), Image.Resampling.LANCZOS)
+            else:
+                gw = raw_w
+            xo = int(round(bx0 * scale_x))
+            # yOffset is relative to the BASELINE (negative = above baseline)!
+            yo = int(by0 - base_y)
+            px = get_pixels(canvas)
             off = len(all_bitmap)
-            # Pack 4 pixels per byte (2 bits per pixel: 0=0, 1=85, 2=170, 3=255)
-            # Slightly boost contrast for razor-sharp Symbian S60 legibility!
             acc = 0
             shift = 0
             for val in px:
-                if val < 40:
+                if val < 36:
                     q = 0
-                elif val < 115:
+                elif val < 108:
                     q = 1
-                elif val < 190:
+                elif val < 185:
                     q = 2
                 else:
                     q = 3
@@ -504,9 +474,8 @@ def write_fonts_header() -> int:
                     shift = 0
             if shift != 0:
                 all_bitmap.append(acc)
-            # y_offset relative to top of line box
-            glyph_records.append((cp, bx0, by0, gw, gh, adv, off))
-        face_records.append((face_name, line_h, ascent, g_start, len(glyph_records) - g_start))
+            glyph_records.append((cp, xo, yo, gw, raw_h, adv, off))
+        face_records.append((face_name, line_h, base_y, cap_h, g_start, len(glyph_records) - g_start))
 
     lines = [
         "#pragma once",
@@ -514,8 +483,8 @@ def write_fonts_header() -> int:
         "#include <array>",
         "#include <cstdint>",
         "",
-        "// Generated by scripts/bake_e72_assets.py (2-bit AA DejaVu Sans Condensed, EN+RU).",
-        "// Do NOT edit manually.",
+        "// Generated by scripts/bake_e72_assets.py (2-bit AA DejaVu Sans, exact Codex Astra scaleX).",
+        "// glyph.yOffset is relative to baseline (negative = above baseline). Do NOT edit manually.",
         "",
         "namespace gbx::api::graphics::e72",
         "{",
@@ -545,6 +514,8 @@ def write_fonts_header() -> int:
         "{",
         "    std::uint8_t lineHeight;",
         "    std::uint8_t ascent;",
+        "    std::uint8_t capHeight;",
+        "    std::uint8_t reserved;",
         "    std::uint16_t firstGlyph;",
         "    std::uint16_t glyphCount;",
         "};",
@@ -552,33 +523,16 @@ def write_fonts_header() -> int:
         f"inline constexpr std::array<std::uint8_t, {len(all_bitmap)}U> kE72FontPixels{{{{",
     ]
     for i in range(0, len(all_bitmap), 16):
-        chunk = ", ".join(f"0x{b:02X}U" for b in all_bitmap[i : i + 16])
-        lines.append(f"    {chunk},")
-    lines += [
-        "}};",
-        "",
-        f"inline constexpr std::array<E72Glyph, {len(glyph_records)}U> kE72Glyphs{{{{",
-    ]
+        lines.append("    " + ", ".join(f"0x{b:02X}U" for b in all_bitmap[i : i + 16]) + ",")
+    lines += ["}};", "", f"inline constexpr std::array<E72Glyph, {len(glyph_records)}U> kE72Glyphs{{{{"]
     for cp, xo, yo, gw, gh, adv, off in glyph_records:
-        lines.append(
-            f"    {{0x{cp:04X}U, {xo}, {yo}, {gw}U, {gh}U, {adv}U, 0U, {off}U}},"
-        )
-    lines += [
-        "}};",
-        "",
-        f"inline constexpr std::array<E72FontMeta, {len(face_records)}U> kE72Fonts{{{{",
-    ]
-    for name, lh, asc, gs, gc in face_records:
-        lines.append(f"    {{{lh}U, {asc}U, {gs}U, {gc}U}}, // {name}")
-    lines += [
-        "}};",
-        "",
-        "} // namespace gbx::api::graphics::e72",
-        "",
-    ]
-    out_path = OUT_DIR / "E72FontsData.hpp"
-    out_path.write_text("\n".join(lines), encoding="utf-8")
-    return len(all_bitmap) + len(glyph_records) * 12 + len(face_records) * 6
+        lines.append(f"    {{0x{cp:04X}U, {xo}, {yo}, {gw}U, {gh}U, {adv}U, 0U, {off}U}},")
+    lines += ["}};", "", f"inline constexpr std::array<E72FontMeta, {len(face_records)}U> kE72Fonts{{{{"]
+    for name, lh, asc, ch, gs, gc in face_records:
+        lines.append(f"    {{{lh}U, {asc}U, {ch}U, 0U, {gs}U, {gc}U}}, // {name}")
+    lines += ["}};", "", "} // namespace gbx::api::graphics::e72", ""]
+    (OUT_DIR / "E72FontsData.hpp").write_text("\n".join(lines), encoding="utf-8")
+    return len(all_bitmap) + len(glyph_records) * 12 + len(face_records) * 8
 
 
 def main() -> int:
@@ -586,7 +540,7 @@ def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="gbx_e72_bake_") as tmp:
         tmp_dir = Path(tmp)
-        export_icons_via_node(tmp_dir, list(spec["icons"]), [44, 29, 16])
+        export_icons_via_node(tmp_dir, list(spec["icons"]), [44, 32, 16])
         theme_bytes = write_themes_header(spec)
         pal_bytes, rle_bytes = write_icons_header(tmp_dir, spec)
     font_bytes = write_fonts_header()

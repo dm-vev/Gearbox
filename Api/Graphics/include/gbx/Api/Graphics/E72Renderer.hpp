@@ -15,8 +15,15 @@ namespace gbx::api::graphics::e72
 enum class E72IconSize : std::uint8_t
 {
     S44 = 0U,
-    S29 = 1U,
+    S32 = 1U,
     S16 = 2U,
+};
+
+enum class E72TextAlign : std::uint8_t
+{
+    Start = 0U,
+    Center = 1U,
+    End = 2U,
 };
 
 // Zero-heap Nokia E72 Symbian S60v3 FP2 rasterizer backed by DROM-baked assets.
@@ -58,6 +65,8 @@ public:
                                 std::int32_t cx, std::int32_t cy, std::uint16_t angleDeg,
                                 std::uint8_t alpha = 255U) noexcept;
 
+    [[nodiscard]] static std::int32_t CapHeight(E72FontFace face) noexcept;
+    [[nodiscard]] static std::int32_t LineHeight(E72FontFace face) noexcept;
     [[nodiscard]] static std::int32_t MeasureText(std::string_view utf8, E72FontFace face) noexcept;
     static std::int32_t DrawText(Rgb565Canvas& canvas, std::int32_t x, std::int32_t baselineY,
                                  std::string_view utf8, ColorRgb565 color, E72FontFace face,
@@ -68,6 +77,11 @@ public:
     static void DrawTextRight(Rgb565Canvas& canvas, std::int32_t rightX, std::int32_t baselineY,
                               std::string_view utf8, ColorRgb565 color, E72FontFace face,
                               std::int32_t maxWidth = 320, std::uint8_t alpha = 255U) noexcept;
+    static void DrawTextVertCentered(Rgb565Canvas& canvas, std::int32_t anchorX, std::int32_t boxY,
+                                     std::int32_t boxH, std::string_view utf8, ColorRgb565 color,
+                                     E72FontFace face, std::int32_t maxWidth = 320,
+                                     E72TextAlign align = E72TextAlign::Start,
+                                     std::uint8_t alpha = 255U) noexcept;
 };
 
 } // namespace gbx::api::graphics::e72

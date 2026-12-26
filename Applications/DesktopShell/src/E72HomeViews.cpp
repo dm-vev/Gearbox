@@ -4,20 +4,19 @@
 #include <array>
 
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
-#include "gbx/Applications/DesktopShell/E72Chrome.hpp"
 
 namespace gbx::apps::desktop_shell
 {
 namespace
 {
 
-using api::graphics::Rgb565Canvas;
-using e72_ui::E72FontFace;
+using api::graphics::e72::E72IconId;
+using api::user_interface::tree::kFlagSelected;
+using api::user_interface::tree::kFlagUseLightText;
+using api::user_interface::tree::NodeId;
+using api::user_interface::tree::UiBuilder;
+using api::user_interface::tree::UiNodeKind;
 using e72_ui::E72HomeMode;
-using e72_ui::E72IconId;
-using e72_ui::E72IconSize;
-using e72_ui::E72Renderer;
-using e72_ui::E72ThemePalette;
 
 struct StandbyRowSpec
 {
@@ -25,6 +24,12 @@ struct StandbyRowSpec
     std::string_view en;
     std::string_view ru;
     ActiveAppId app;
+};
+
+struct TaskEntry
+{
+    E72IconId icon;
+    std::string_view label;
 };
 
 constexpr std::array<E72IconId, 6U> kBizShortcuts{
@@ -63,6 +68,8 @@ constexpr std::array<StandbyRowSpec, 5U> kPersRows{{
     {E72IconId::WifiOff, "WLAN scanning off", "Поиск WLAN выкл.", ActiveAppId::Profiles},
 }};
 
+std::array<TaskEntry, 4U> g_taskEntries{};
+
 [[nodiscard]] E72IconId TaskIconForApp(ActiveAppId app) noexcept
 {
     switch (app)
@@ -93,6 +100,18 @@ constexpr std::array<StandbyRowSpec, 5U> kPersRows{{
 
 [[nodiscard]] std::string_view TaskLabelForApp(ActiveAppId app, bool ru) noexcept
 {
+    if (app == ActiveAppId::TelegramCommunicator)
+    {
+        return ru ? "Телеграм" : "Telegram";
+    }
+    if (app == ActiveAppId::MeshCommunicator)
+    {
+        return ru ? "Сеть" : "Mesh";
+    }
+    if (app == ActiveAppId::PocketPim)
+    {
+        return ru ? "Календарь" : "Calendar";
+    }
     for (const auto& entry : views::kApps)
     {
         if (entry.app == app)
@@ -100,17 +119,17 @@ constexpr std::array<StandbyRowSpec, 5U> kPersRows{{
             return ru ? entry.ru : entry.en;
         }
     }
-    return ru ? "Приложение" : "App";
+    return ru ? "Прилож." : "App";
 }
 
 [[nodiscard]] e72_ui::AnimRect StandbyFocusRect(std::size_t focus) noexcept
 {
     if (focus < 6U)
     {
-        return {static_cast<std::int16_t>(76 + static_cast<std::int32_t>(focus) * 39), 24, 39, 35};
+        return {static_cast<std::int16_t>(76 + static_cast<std::int32_t>(focus) * 39), 25, 39, 36};
     }
-    const std::size_t row = focus - 6U;
-    return {65, static_cast<std::int16_t>(62 + static_cast<std::int32_t>(row) * 23), 254, 23};
+    return {65, static_cast<std::int16_t>(64 + static_cast<std::int32_t>(focus - 6U) * 23), 254,
+            23};
 }
 
 [[nodiscard]] ActiveAppId ResolveStandbyApp(E72HomeMode mode, std::size_t focus) noexcept
@@ -212,107 +231,86 @@ void DesktopShell::HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowM
     }
 }
 
-void DesktopShell::RenderStandbyContent(Rgb565Canvas& canvas, E72HomeMode mode,
-                                        std::int32_t offsetX) const noexcept
+void DesktopShell::BuildStandbyNodes(UiBuilder& b, NodeId body, E72HomeMode mode,
+                                     std::int32_t offsetX) const noexcept
 {
     if (mode == E72HomeMode::Basic)
     {
         return;
     }
-    const E72ThemePalette& th = e72_ui::ThemeForId(m_e72Theme);
-    const std::uint8_t sec = static_cast<std::uint8_t>((m_lastNowMs / 1000ULL) % 60ULL);
-    e72_ui::DrawE72AnalogClock(canvas, 3 + offsetX, 26, m_statusBar.m_hour, m_statusBar.m_minute,
-                               sec);
+    const NodeId clk = b.AddAbsolute(body, UiNodeKind::AnalogClock,
+                                     static_cast<std::int16_t>(3 + offsetX), 28, 58, 57);
+    b.Tree().Node(clk).i0 = m_statusBar.m_hour;
+    b.Tree().Node(clk).i1 = m_statusBar.m_minute;
 
     const auto& shortcuts = (mode == E72HomeMode::Business) ? kBizShortcuts : kPersShortcuts;
-    const auto focusAnim = m_animator.CurrentFocusRect(StandbyFocusRect(m_standbyFocus));
     for (std::size_t i = 0U; i < 6U; ++i)
     {
-        E72Renderer::FillRoundRect(canvas, 77 + static_cast<std::int32_t>(i) * 39 + offsetX, 25, 37,
-                                   33, 2, E72Renderer::C565(th.slot), 215U);
+        const NodeId sc = b.AddAbsolute(
+            body, UiNodeKind::StandbyShortcut,
+            static_cast<std::int16_t>(76 + static_cast<std::int32_t>(i) * 39 + offsetX), 25, 39,
+            36);
+        auto& sn = b.Tree().Node(sc);
+        sn.icon = shortcuts[i];
+        if (m_standbyFocus == i)
+        {
+            sn.flags |= kFlagSelected;
+        }
     }
-    if (m_standbyFocus < 6U)
-    {
-        e72_ui::DrawE72SelectionCard(canvas, focusAnim.x + offsetX, focusAnim.y, focusAnim.w,
-                                     focusAnim.h, th);
-    }
-    for (std::size_t i = 0U; i < 6U; ++i)
-    {
-        E72Renderer::DrawIcon(canvas, shortcuts[i], E72IconSize::S29,
-                              81 + static_cast<std::int32_t>(i) * 39 + offsetX, 27);
-    }
-    E72Renderer::FillRectAlpha(canvas, 65 + offsetX, 63, 254, 112,
-                               th.isLight ? E72Renderer::C565(0xFFFFU) : E72Renderer::C565(0x0000U),
-                               th.isLight ? 48U : 51U);
+
+    const NodeId tray = b.AddAbsolute(body, UiNodeKind::Panel,
+                                      static_cast<std::int16_t>(65 + offsetX), 65, 254, 114);
+    b.Tree().Node(tray).alpha = 51U;
+
     const auto& rows = (mode == E72HomeMode::Business) ? kBizRows : kPersRows;
     for (std::size_t i = 0U; i < rows.size(); ++i)
     {
-        e72_ui::DrawE72DottedHLine(canvas, 65 + offsetX, 319 + offsetX,
-                                   61 + static_cast<std::int32_t>(i) * 23,
-                                   E72Renderer::C565(th.dots));
+        const NodeId r = b.AddAbsolute(
+            body, UiNodeKind::StandbyRow, static_cast<std::int16_t>(65 + offsetX),
+            static_cast<std::int16_t>(64 + static_cast<std::int32_t>(i) * 23), 254, 23);
+        auto& rn = b.Tree().Node(r);
+        rn.icon = rows[i].icon;
+        if (m_standbyFocus == (6U + i))
+        {
+            rn.flags |= kFlagSelected;
+        }
+        b.SetTexts(r, Tr(rows[i].en, rows[i].ru));
     }
-    if (m_standbyFocus >= 6U)
-    {
-        e72_ui::DrawE72SelectionCard(canvas, focusAnim.x + offsetX, focusAnim.y, focusAnim.w,
-                                     focusAnim.h, th);
-    }
-    for (std::size_t i = 0U; i < rows.size(); ++i)
-    {
-        const std::int32_t ry = 62 + static_cast<std::int32_t>(i) * 23;
-        E72Renderer::DrawIcon(canvas, rows[i].icon, E72IconSize::S16, 68 + offsetX, ry + 3);
-        const auto fg =
-            (m_standbyFocus == (6U + i)) ? E72Renderer::C565(0x0000U) : E72Renderer::C565(th.ink);
-        static_cast<void>(E72Renderer::DrawText(canvas, 91 + offsetX, ry + 17,
-                                                Tr(rows[i].en, rows[i].ru), fg,
-                                                E72FontFace::Title14, 224));
-    }
-    E72Renderer::FillRoundRect(canvas, 234 + offsetX, 196, 76, 23, 6, E72Renderer::C565(th.value));
-    E72Renderer::StrokeRoundRect(canvas, 234 + offsetX, 196, 76, 23, 6, E72Renderer::C565(th.ink));
-    E72Renderer::DrawIcon(canvas, E72IconId::VoicemailPill, E72IconSize::S29, 257 + offsetX, 193);
+
+    static_cast<void>(b.AddAbsolute(body, UiNodeKind::VoicemailPill,
+                                    static_cast<std::int16_t>(234 + offsetX), 190, 76, 22));
 }
 
-void DesktopShell::RenderHomeGrid(Rgb565Canvas& canvas) const noexcept
+void DesktopShell::BuildHomeNodes(UiBuilder& b, NodeId body) const noexcept
 {
     const std::int32_t slideX = m_animator.ModeSlideOffsetX();
     if (slideX == 0)
     {
-        RenderStandbyContent(canvas, m_homeMode, 0);
+        BuildStandbyNodes(b, body, m_homeMode, 0);
         return;
     }
     const E72HomeMode other =
         (m_homeMode == E72HomeMode::Personal) ? E72HomeMode::Business : E72HomeMode::Personal;
-    const std::int32_t prevX = (slideX > 0) ? (slideX - 320) : (slideX + 320);
-    RenderStandbyContent(canvas, other, prevX);
-    RenderStandbyContent(canvas, m_homeMode, slideX);
+    BuildStandbyNodes(b, body, other, (slideX > 0) ? (slideX - 320) : (slideX + 320));
+    BuildStandbyNodes(b, body, m_homeMode, slideX);
 }
 
-void DesktopShell::RenderTaskSwitcher(Rgb565Canvas& canvas) const noexcept
+void DesktopShell::BuildTaskSwitcherNodes(UiBuilder& b, NodeId screen) const noexcept
 {
-    const E72ThemePalette& th = e72_ui::ThemeForId(m_e72Theme);
-    RenderMainMenu(canvas);
-    E72Renderer::FillRectAlpha(canvas, 0, 0, 320, 240, E72Renderer::C565(0x0000U), 102U);
-    E72Renderer::FillRoundRect(canvas, 22, 62, 276, 113, 3, E72Renderer::C565(0xFFFFU));
-    E72Renderer::FillRect(canvas, 23, 63, 274, 111, E72Renderer::C565(th.popup));
-    E72Renderer::FillRect(canvas, 23, 63, 274, 24, E72Renderer::C565(th.base));
-    static_cast<void>(E72Renderer::DrawText(canvas, 30, 80,
-                                            Tr("Open applications", "Открытые приложения"),
-                                            E72Renderer::C565(0xFFFFU), E72FontFace::Title14, 256));
     for (std::size_t i = 0U; i < 4U; ++i)
     {
-        const std::int32_t cx = 30 + static_cast<std::int32_t>(i) * 66;
-        const bool sel = (i == m_taskCursor);
-        if (sel)
-        {
-            e72_ui::DrawE72SelectionCard(canvas, cx, 90, 61, 79, th);
-        }
-        E72Renderer::DrawIcon(canvas, TaskIconForApp(m_recentApps[i]), E72IconSize::S29, cx + 16,
-                              99);
-        E72Renderer::DrawTextCentered(canvas, cx + 30, 155,
-                                      TaskLabelForApp(m_recentApps[i], IsRussian()),
-                                      E72Renderer::C565(0x0000U), E72FontFace::Grid12, 58);
+        g_taskEntries[i] = {TaskIconForApp(m_recentApps[i]),
+                            TaskLabelForApp(m_recentApps[i], IsRussian())};
     }
-    e72_ui::DrawE72SoftkeyBar(canvas, th, Tr("Select", "Выбрать"), "", Tr("Cancel", "Отмена"),
-                              false, true);
+    const NodeId tc = b.AddAbsolute(screen, UiNodeKind::TaskCarousel, 22, 58, 276, 120);
+    auto& tn = b.Tree().Node(tc);
+    tn.i0 = 4;
+    tn.i1 = static_cast<std::int32_t>(m_taskCursor);
+    tn.userData = g_taskEntries.data();
+    if (IsRussian())
+    {
+        tn.flags |= kFlagUseLightText;
+    }
 }
 
 void DesktopShell::HandleTaskInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept

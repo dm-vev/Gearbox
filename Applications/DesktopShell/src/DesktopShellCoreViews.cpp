@@ -12,8 +12,6 @@ namespace gbx::apps::desktop_shell::views
 namespace
 {
 
-using api::graphics::Rgb565Canvas;
-using api::user_interface::ThemePalette;
 using api::user_interface::UiThemeMode;
 
 struct ShellViewState
@@ -50,6 +48,9 @@ struct ShellViewState
         }
     }
 };
+
+std::array<std::string_view, 12U> g_shellLines{};
+foundation::StaticString<72U> g_shellPrompt{};
 
 bool HandleSysBuiltin(DesktopShell& shell, ShellViewState& st, std::string_view cmd) noexcept
 {
@@ -152,68 +153,29 @@ void HandleShellKey(DesktopShell& shell, ShellViewState& st, const ShellInputEve
     }
 }
 
-void RenderShell(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
+void BuildShellNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const auto* st = shell.ActiveStateAs<ShellViewState>();
-    const ThemePalette& t = shell.Theme();
-    if (st != nullptr)
+    const NodeId pane = b.AddNode(body, UiNodeKind::TerminalPane, 0, UiSizeMode::Fill);
+    if (st != nullptr && pane != api::user_interface::tree::kInvalidNode)
     {
-        for (std::size_t i = 0U; i < st->logCount; ++i)
+        const std::size_t count = std::min(st->logCount, g_shellLines.size());
+        const std::size_t start = st->logCount - count;
+        for (std::size_t i = 0U; i < count; ++i)
         {
-            DrawClippedText(canvas, MakeRect(6, 48 + static_cast<std::int32_t>(i) * 12, 308, 11),
-                            st->log[i].view(), t.m_textPrimary);
+            g_shellLines[i] = st->log[start + i].view();
         }
-        DrawInputLine(canvas, {6, 194, 308U, 20U}, "$ ", {st->input.data(), st->inputLen}, t);
-    }
-    DrawSoftKeys(canvas, "Back:Home", "Enter:Run", "help/fastboot", t);
-}
+        auto& pn = b.Tree().Node(pane);
+        pn.userData = g_shellLines.data();
+        pn.i0 = static_cast<std::int32_t>(count);
 
-void RenderFiles(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
-{
-    const auto* fb = shell.ActiveStateAs<file_manager::FileBrowserModel>();
-    const ThemePalette& t = shell.Theme();
-    if (fb != nullptr)
-    {
-        DrawClippedText(canvas, {8, 48, 304U, 12U}, fb->CurrentPath(), t.m_accentLink);
-        const std::size_t total = fb->VisibleCount();
-        const std::size_t sel = std::min(shell.ActiveCursor(), total > 0U ? total - 1U : 0U);
-        const std::size_t top = (sel >= 6U) ? (sel - 5U) : 0U;
-        for (std::size_t row = 0U; row < 6U && (top + row) < total; ++row)
-        {
-            const auto* e = fb->VisibleEntryAt(top + row);
-            if (e == nullptr)
-            {
-                continue;
-            }
-            std::array<char, 16U> meta{};
-            foundation::BufferWriter mw{meta};
-            (e->kind == file_manager::FileKind::Directory)
-                ? mw.write("<DIR>")
-                : (e->kind == file_manager::FileKind::Device
-                       ? mw.write("<DEV>")
-                       : mw.write_u64(e->sizeBytes).write("B"));
-            DrawFocusRow(canvas, MakeRect(6, 64 + static_cast<std::int32_t>(row) * 24, 308, 22),
-                         e->name.view(), mw.view(), (top + row) == sel, t);
-        }
+        std::array<char, 72U> pbuf{};
+        foundation::BufferWriter pw{pbuf};
+        pw.write("gbx$ ").write({st->input.data(), st->inputLen}).write("_");
+        (void)g_shellPrompt.assign(pw.view());
+        const NodeId inp = b.AddNode(body, UiNodeKind::TextInput, 26, UiSizeMode::Fixed);
+        b.SetTexts(inp, g_shellPrompt.view());
     }
-    DrawSoftKeys(canvas, "Back:Up/Home", "Enter:Open", "Arrows:Nav", t);
-}
-
-void RenderProfiles(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
-{
-    const ThemePalette& t = shell.Theme();
-    const auto active = shell.Profiles().ActiveProfile();
-    for (std::size_t i = 0U; i < profiles::ProfileSwitcherModel::kProfileCount; ++i)
-    {
-        const auto id = static_cast<profiles::ProfileId>(i);
-        const auto& pol = profiles::ProfileSwitcherModel::PolicyFor(id);
-        const std::string_view badge =
-            (id == active) ? "ACTIVE" : (pol.loraRxEnabled ? "RF ON" : "RF OFF");
-        DrawFocusRow(canvas, MakeRect(8, 52 + static_cast<std::int32_t>(i) * 28, 304, 24),
-                     shell.IsRussian() ? pol.nameRu : pol.nameEn, badge, i == shell.ActiveCursor(),
-                     t);
-    }
-    DrawSoftKeys(canvas, "Back:Home", "Enter:Apply", "Arrows:Pick", t);
 }
 
 } // namespace
@@ -224,7 +186,7 @@ void InitCoreView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) n
     {
         auto* st = shell.EmplaceActiveState<ShellViewState>();
         st->PushLine("Gearbox6 Shell v0.6 ready.");
-        st->PushLine("Type 'help' or 'fastboot'.");
+        st->PushLine("Type 'help', 'profile', or 'fastboot'.");
     }
     else if (appId == ActiveAppId::FileManager)
     {
@@ -245,8 +207,7 @@ void HandleCoreInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     const ActiveAppId app = shell.CurrentApp();
     if (app == ActiveAppId::Shell)
     {
-        auto* st = shell.ActiveStateAs<ShellViewState>();
-        if (st != nullptr)
+        if (auto* st = shell.ActiveStateAs<ShellViewState>(); st != nullptr)
         {
             HandleShellKey(shell, *st, ev, nowMs);
         }
@@ -276,15 +237,8 @@ void HandleCoreInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
         }
         if (ev.key == ShellKey::Back)
         {
-            if (fb->CurrentPath() == "/")
-            {
-                shell.ReturnHome();
-            }
-            else
-            {
-                (void)fb->NavigateUp();
-                shell.SetActiveCursor(0U);
-            }
+            (fb->CurrentPath() == "/") ? shell.ReturnHome()
+                                       : ((void)fb->NavigateUp(), shell.SetActiveCursor(0U));
         }
         else if (ev.key == ShellKey::Enter)
         {
@@ -308,24 +262,24 @@ void HandleCoreInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
 
 void TickCoreView(DesktopShell&, std::uint64_t) noexcept {}
 
-void RenderCoreView(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
+void BuildCoreViewNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const ActiveAppId app = shell.CurrentApp();
     if (app == ActiveAppId::Shell)
     {
-        RenderShell(shell, canvas);
+        BuildShellNodes(shell, b, body);
     }
     else if (app == ActiveAppId::FileManager)
     {
-        RenderFiles(shell, canvas);
+        BuildFilesNodes(shell, b, body);
     }
     else if (app == ActiveAppId::Profiles)
     {
-        RenderProfiles(shell, canvas);
+        BuildProfilesNodes(shell, b, body);
     }
     else
     {
-        RenderFeedView(shell, canvas);
+        BuildFeedViewNodes(shell, b, body);
     }
 }
 

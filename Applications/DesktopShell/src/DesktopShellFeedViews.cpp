@@ -8,14 +8,18 @@
 #include "gbx/Applications/MeshCommunicator/MeshChatController.hpp"
 #include "gbx/Applications/RssReader/RssFeedStore.hpp"
 #include "gbx/Applications/TelegramCommunicator/TelegramChatController.hpp"
+#include "gbx/Foundation/Format.hpp"
 
 namespace gbx::apps::desktop_shell::views
 {
 namespace
 {
 
-using api::graphics::Rgb565Canvas;
-using api::user_interface::ThemePalette;
+using api::graphics::e72::E72FontFace;
+using api::graphics::e72::E72IconId;
+using api::graphics::e72::E72IconSize;
+using api::user_interface::tree::kFlagSelected;
+using api::user_interface::tree::kInvalidNode;
 
 struct AiViewState
 {
@@ -24,10 +28,9 @@ struct AiViewState
     std::size_t inputLen{0U};
 };
 
-void RenderMail(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
+void BuildMailNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const auto* mail = shell.ActiveStateAs<mail_client::MailInboxModel>();
-    const ThemePalette& t = shell.Theme();
     std::array<std::uint32_t, mail_client::MailInboxModel::kMaxMessages> ids{};
     const std::size_t n =
         (mail != nullptr) ? mail->ListFolder(mail_client::MailFolder::Inbox, ids) : 0U;
@@ -36,28 +39,44 @@ void RenderMail(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
         const auto* m = mail->FindMessage(ids[std::min(shell.ActiveCursor(), n - 1U)]);
         if (m != nullptr)
         {
-            DrawDetailCard(canvas, m->subject.view(), m->sender.view(), m->snippet.view(), "Inbox",
-                           t);
+            AddDetailPaper(b, body, m->subject.view(), m->sender.view(), m->snippet.view());
             return;
         }
     }
-    for (std::size_t i = 0U; i < std::min<std::size_t>(n, 6U); ++i)
+    const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
+    const NodeId filt = b.AddNode(paper, UiNodeKind::MailFilterBar, 26, UiSizeMode::Fixed);
+    b.SetTexts(filt, shell.IsRussian() ? "Входящие" : "Inbox", shell.IsRussian() ? "Дата" : "Date");
+    const NodeId grp = b.AddNode(paper, UiNodeKind::MailGroupHeader, 22, UiSizeMode::Fixed);
+    b.SetTexts(grp, shell.IsRussian() ? "Сегодня · 27.11.2009" : "Today · 27/11/2009");
+    for (std::size_t i = 0U; i < std::min<std::size_t>(n, 3U); ++i)
     {
         const auto* m = mail->FindMessage(ids[i]);
-        if (m != nullptr)
+        if (m == nullptr)
         {
-            DrawFocusRow(canvas, MakeRect(6, 50 + static_cast<std::int32_t>(i) * 26, 308, 24),
-                         m->subject.view(), m->IsRead() ? "READ" : "NEW", i == shell.ActiveCursor(),
-                         t);
+            continue;
+        }
+        const NodeId r = b.AddNode(paper, UiNodeKind::MailItemRow, 42, UiSizeMode::Fixed);
+        if (r != kInvalidNode)
+        {
+            if (i == shell.ActiveCursor())
+            {
+                b.Tree().Node(r).flags |= kFlagSelected;
+            }
+            b.SetTexts(r, m->sender.view(), m->IsRead() ? "READ" : "NEW", m->subject.view());
         }
     }
-    DrawSoftKeys(canvas, "Back:Home", "Enter:Read", "IMAP Cache", t);
+    const NodeId sb = b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 74, 6, 138);
+    if (sb != kInvalidNode)
+    {
+        b.Tree().Node(sb).i0 = 3;
+        b.Tree().Node(sb).i1 = static_cast<std::int32_t>(std::max<std::size_t>(n, 3U));
+        b.Tree().Node(sb).i2 = 0;
+    }
 }
 
-void RenderRss(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
+void BuildRssNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const auto* rss = shell.ActiveStateAs<rss_reader::RssFeedStore>();
-    const ThemePalette& t = shell.Theme();
     std::array<std::uint32_t, rss_reader::RssFeedStore::kMaxArticles> ids{};
     const std::size_t n = (rss != nullptr) ? rss->FilterArticles(rss_reader::RssFilter{}, ids) : 0U;
     if (shell.ActiveDetailOpen() && n > 0U)
@@ -65,31 +84,56 @@ void RenderRss(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
         const auto* a = rss->FindArticle(ids[std::min(shell.ActiveCursor(), n - 1U)]);
         if (a != nullptr)
         {
-            DrawDetailCard(canvas, a->title.view(), "", a->snippet.view(), "RSS", t);
+            AddDetailPaper(b, body, a->title.view(), "Atom/RSS", a->snippet.view());
             return;
         }
     }
-    for (std::size_t i = 0U; i < std::min<std::size_t>(n, 6U); ++i)
+    const NodeId hdr = b.AddNode(body, UiNodeKind::ChatHeader, 26, UiSizeMode::Fixed);
+    if (hdr != kInvalidNode)
+    {
+        b.Tree().Node(hdr).icon = E72IconId::Rss;
+        b.SetTexts(hdr, "Gearbox Dev Feed", "RSS 2.0");
+    }
+    const NodeId list = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
+    for (std::size_t i = 0U; i < std::min<std::size_t>(n, 5U); ++i)
     {
         const auto* a = rss->FindArticle(ids[i]);
-        if (a != nullptr)
+        if (a == nullptr)
         {
-            DrawFocusRow(canvas, MakeRect(6, 50 + static_cast<std::int32_t>(i) * 26, 308, 24),
-                         a->title.view(), a->IsRead() ? "READ" : "NEW", i == shell.ActiveCursor(),
-                         t);
+            continue;
+        }
+        const NodeId r = b.AddNode(list, UiNodeKind::ListRow, 32, UiSizeMode::Fixed);
+        if (r != kInvalidNode)
+        {
+            auto& rn = b.Tree().Node(r);
+            rn.icon = E72IconId::Rss;
+            rn.iconSize = E72IconSize::S16;
+            rn.font = E72FontFace::Title16;
+            rn.i0 = 1;
+            rn.i1 = 1;
+            if (i == shell.ActiveCursor())
+            {
+                rn.flags |= kFlagSelected;
+            }
+            b.SetTexts(r, a->title.view(), a->IsRead() ? "READ" : "NEW");
         }
     }
-    DrawSoftKeys(canvas, "Back:Home", "Enter:Read", "Atom/RSS", t);
 }
 
-void RenderAi(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
+void BuildAiNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const auto* st = shell.ActiveStateAs<AiViewState>();
-    const ThemePalette& t = shell.Theme();
+    const NodeId hdr = b.AddNode(body, UiNodeKind::ChatHeader, 26, UiSizeMode::Fixed);
+    if (hdr != kInvalidNode)
+    {
+        b.Tree().Node(hdr).icon = E72IconId::Aichat;
+        b.SetTexts(hdr, shell.IsRussian() ? "ИИ Ассистент" : "AI Assist", "Offline");
+    }
+    const NodeId feed = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
     if (st != nullptr)
     {
         const std::size_t count = st->model.TurnCount();
-        const std::size_t start = (count > 5U) ? (count - 5U) : 0U;
+        const std::size_t start = (count > 3U) ? (count - 3U) : 0U;
         for (std::size_t i = start; i < count; ++i)
         {
             const auto* turn = st->model.GetTurnAt(i);
@@ -97,116 +141,15 @@ void RenderAi(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
             {
                 continue;
             }
-            const std::int32_t y = 50 + static_cast<std::int32_t>(i - start) * 26;
+            const NodeId msg = b.AddNode(feed, UiNodeKind::ChatMessage, 40, UiSizeMode::Fixed);
             const bool isUser = (turn->role == ai_assistant::AiRole::User);
-            DrawClippedText(canvas, MakeRect(8, y, 28, 11),
-                            isUser ? "You:" : "AI:", isUser ? t.m_pendingAmber : t.m_accentLink);
-            DrawClippedText(canvas, MakeRect(38, y, 274, 11), turn->text.view(), t.m_textPrimary);
+            b.SetTexts(msg, isUser ? "You" : "AI", isUser ? "TX" : "LOCAL", turn->text.view());
         }
-        DrawInputLine(canvas, {6, 194, 308U, 20U}, "AI> ", {st->input.data(), st->inputLen}, t);
-    }
-    DrawSoftKeys(canvas, "Back:Home", "Enter:Queue", "Offline AI", t);
-}
-
-void RenderTelegram(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
-{
-    const auto* tg = shell.ActiveStateAs<telegram_communicator::TelegramChatController>();
-    const ThemePalette& t = shell.Theme();
-    if (tg != nullptr)
-    {
-        for (std::size_t i = 0U; i < tg->DialogCount() && i < 5U; ++i)
-        {
-            const auto* dlg = tg->DialogAt(i);
-            if (dlg != nullptr)
-            {
-                DrawFocusRow(canvas, MakeRect(6, 52 + static_cast<std::int32_t>(i) * 28, 308, 24),
-                             dlg->title.view(), dlg->unreadCount > 0U ? "UNREAD" : "OK",
-                             i == shell.ActiveCursor(), t);
-            }
-        }
-    }
-    DrawSoftKeys(canvas, "Back:Home", "MTProto Cache", "Arrows:Nav", t);
-}
-
-void RenderMesh(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
-{
-    using api::mesh_radio::MeshProtocolKind;
-    const auto* mesh = shell.ActiveStateAs<mesh_communicator::MeshChatController>();
-    const ThemePalette& t = shell.Theme();
-    if (mesh != nullptr)
-    {
-        std::array<char, 64U> hdr{};
-        foundation::BufferWriter hw{hdr};
-        hw.write(mesh->ActiveProtocol() == MeshProtocolKind::MeshCore ? "MC EU868" : "MT LF")
-            .write(" SW:")
-            .write_u64(mesh->SwitchCount())
-            .write(" ACK:")
-            .write_u64(mesh->PendingAckCount());
-        DrawClippedText(canvas, {8, 34, 304U, 16U}, hw.view(), t.m_accentLink);
-        for (std::size_t i = 0U; i < mesh->ThreadCount() && i < 3U; ++i)
-        {
-            const auto* th = mesh->ThreadAt(i);
-            const std::string_view badge =
-                th->parked ? "PARKED" : (th->protocol == MeshProtocolKind::MeshCore ? "MC" : "MT");
-            DrawFocusRow(canvas, MakeRect(6, 60 + static_cast<std::int32_t>(i) * 28, 308, 25),
-                         th->title.view(), badge, i == mesh->SelectedThreadIndex(), t);
-        }
-        if (const auto* active = mesh->ActiveThread(); active != nullptr)
-        {
-            std::array<char, 96U> line{};
-            foundation::BufferWriter lw{line};
-            lw.write(active->parked ? "[PARKED] " : "LAST> ");
-            lw.write(active->lastPreview.view().empty() ? "(empty)" : active->lastPreview.view());
-            DrawClippedText(canvas, {8, 152, 304U, 14U}, lw.view(),
-                            active->parked ? t.m_pendingAmber : t.m_readyOk);
-            const std::string_view prompt =
-                active->parked ? "PARK> "
-                               : (active->protocol == MeshProtocolKind::MeshCore ? "MC> " : "MT> ");
-            DrawInputLine(canvas, {6, 194, 308U, 20U}, prompt, active->draftUtf8.view(), t);
-        }
-    }
-    DrawSoftKeys(canvas, "Back:Home", "Tab:Stack", "Enter:Send", t);
-}
-
-void HandleMeshInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
-{
-    auto* mesh = shell.ActiveStateAs<mesh_communicator::MeshChatController>();
-    if (mesh == nullptr)
-    {
-        return;
-    }
-    const std::size_t sel = mesh->SelectedThreadIndex();
-    if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
-    {
-        const std::size_t next = (ev.key == ShellKey::Up)
-                                     ? (sel > 0U ? sel - 1U : 0U)
-                                     : (sel + 1U < mesh->ThreadCount() ? sel + 1U : sel);
-        (void)mesh->SelectThread(next);
-        shell.SetActiveCursor(next);
-    }
-    else if (ev.key == ShellKey::Tab)
-    {
-        (void)mesh->HotSwitchProtocol();
-    }
-    else if (ev.key == ShellKey::Enter)
-    {
-        const auto* th = mesh->ActiveThread();
-        if (th != nullptr && !th->draftUtf8.view().empty())
-        {
-            std::array<std::uint8_t, 256U> wire{};
-            (void)mesh->ComposeWireMessage(th->draftUtf8.view(), wire, nowMs);
-            mesh->MarkActiveRead();
-        }
-    }
-    else if (const auto* th = mesh->ActiveThread(); th != nullptr)
-    {
-        std::array<char, mesh_communicator::MeshThreadRecord::kMaxDraftBytes + 1U> buf{};
-        std::size_t len = th->draftUtf8.size();
-        std::copy_n(th->draftUtf8.view().data(), len, buf.data());
-        if (EditLineInput(buf.data(), buf.size(), len, ev))
-        {
-            (void)mesh->SetThreadDraft(sel, {buf.data(), len});
-        }
+        std::array<char, 72U> inpBuf{};
+        foundation::BufferWriter iw{inpBuf};
+        iw.write("AI> ").write({st->input.data(), st->inputLen}).write("_");
+        const NodeId inp = b.AddNode(body, UiNodeKind::TextInput, 26, UiSizeMode::Fixed);
+        b.SetTexts(inp, iw.view());
     }
 }
 
@@ -223,8 +166,9 @@ void InitFeedView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) n
         (void)msg.snippet.assign("All 3 nodes synced over EU868 LoRa.");
         msg.timestampMs = nowMs;
         (void)m->AddMessage(msg);
-        (void)msg.subject.assign("Firmware Wave E");
-        (void)msg.snippet.assign("Interactive 320x240 shell booted.");
+        (void)msg.sender.assign("build@gearbox.local");
+        (void)msg.subject.assign("Firmware E72 Tree UI");
+        (void)msg.snippet.assign("Unified Layer 2 UiTree stack verified.");
         (void)m->AddMessage(msg);
     }
     else if (appId == ActiveAppId::RssReader)
@@ -233,7 +177,8 @@ void InitFeedView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) n
         const auto fid = r->SubscribeFeed("Gearbox Dev", "https://gbx.local/rss");
         if (fid.has_value())
         {
-            (void)r->PushArticle(fid.value(), "Zero-Heap UI Shell", "Pure C++20 RGB565.", nowMs);
+            (void)r->PushArticle(fid.value(), "Zero-Heap UiTree API", "Unified S60v3 widgets.",
+                                 nowMs);
             (void)r->PushArticle(fid.value(), "LoRa Field Notes", "Range reached 4.2 km.", nowMs);
         }
     }
@@ -288,14 +233,7 @@ void HandleFeedInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     }
     if (ev.key == ShellKey::Back)
     {
-        if (shell.ActiveDetailOpen())
-        {
-            shell.SetActiveDetailOpen(false);
-        }
-        else
-        {
-            shell.ReturnHome();
-        }
+        shell.ActiveDetailOpen() ? shell.SetActiveDetailOpen(false) : shell.ReturnHome();
     }
     else if (ev.key == ShellKey::Enter &&
              (app == ActiveAppId::MailClient || app == ActiveAppId::RssReader))
@@ -308,24 +246,24 @@ void HandleFeedInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     }
 }
 
-void RenderFeedView(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
+void BuildFeedViewNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     switch (shell.CurrentApp())
     {
     case ActiveAppId::MailClient:
-        RenderMail(shell, canvas);
+        BuildMailNodes(shell, b, body);
         break;
     case ActiveAppId::RssReader:
-        RenderRss(shell, canvas);
+        BuildRssNodes(shell, b, body);
         break;
     case ActiveAppId::AiAssistant:
-        RenderAi(shell, canvas);
+        BuildAiNodes(shell, b, body);
         break;
     case ActiveAppId::TelegramCommunicator:
-        RenderTelegram(shell, canvas);
+        BuildTelegramNodes(shell, b, body);
         break;
     default:
-        RenderMesh(shell, canvas);
+        BuildMeshNodes(shell, b, body);
         break;
     }
 }

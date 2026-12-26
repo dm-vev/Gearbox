@@ -3,8 +3,11 @@
 #include <algorithm>
 #include <array>
 
+#include "gbx/Api/Graphics/Rgb565Canvas.hpp"
+#include "gbx/Api/UserInterface/UiLayoutEngine.hpp"
+#include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
-#include "gbx/Applications/DesktopShell/E72Chrome.hpp"
+#include "gbx/Foundation/Format.hpp"
 
 namespace gbx::apps::desktop_shell
 {
@@ -13,9 +16,33 @@ namespace
 
 using api::graphics::Rgb565Canvas;
 using api::user_interface::ThemePalette;
-using e72_ui::E72FontFace;
-using e72_ui::E72Renderer;
-using e72_ui::E72ThemePalette;
+using api::user_interface::tree::NodeId;
+using api::user_interface::tree::UiBuilder;
+using api::user_interface::tree::UiLayoutEngine;
+using api::user_interface::tree::UiNodeKind;
+using api::user_interface::tree::UiRenderPipeline;
+using api::user_interface::tree::UiSizeMode;
+using api::user_interface::tree::UiTree;
+
+// Static .bss scene graph buffer (zero MCU stack bloat, zero heap).
+UiTree g_uiTree{};
+
+void FormatClock(std::uint8_t hour, std::uint8_t minute, bool ru24h,
+                 std::span<char, 16U> out) noexcept
+{
+    foundation::BufferWriter w{out};
+    const std::uint8_t h =
+        ru24h ? hour : ((hour % 12U == 0U) ? 12U : static_cast<std::uint8_t>(hour % 12U));
+    if (ru24h && h < 10U)
+    {
+        w.write("0");
+    }
+    w.write_u64(h).write(minute < 10U ? ":0" : ":").write_u64(minute);
+    if (!ru24h)
+    {
+        w.write(hour >= 12U ? " pm" : " am");
+    }
+}
 
 } // namespace
 
@@ -64,6 +91,21 @@ std::string_view DesktopShell::ActiveTitle() const noexcept
     if (m_viewMode == ShellViewMode::UniversalSearch)
     {
         return Tr("Search", "Поиск");
+    }
+    if (m_activeApp == ActiveAppId::TelegramCommunicator)
+    {
+        return Tr("Telegram", "Телеграм");
+    }
+    if (m_activeApp == ActiveAppId::MeshCommunicator)
+    {
+        return Tr("LoRa Mesh", "LoRa Mesh");
+    }
+    for (const auto& entry : views::kApps)
+    {
+        if (entry.app == m_activeApp && entry.subTab == m_activeSubTab)
+        {
+            return IsRussian() ? entry.ru : entry.en;
+        }
     }
     for (const auto& entry : views::kApps)
     {
@@ -195,39 +237,6 @@ void DesktopShell::HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) n
     SyncStatusBar(nowMs);
 }
 
-void DesktopShell::HandleSearchInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
-{
-    std::array<launcher::SearchResult, launcher::LauncherModel::kCatalogSize> hits{};
-    const std::size_t n = m_launcher.Search(m_searchQuery.view(), hits);
-    if (ev.key == ShellKey::Back)
-    {
-        m_viewMode = ShellViewMode::HomeGrid;
-    }
-    else if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
-    {
-        m_searchCursor = (ev.key == ShellKey::Up)
-                             ? (m_searchCursor > 0U ? m_searchCursor - 1U : 0U)
-                             : (m_searchCursor + 1U < n ? m_searchCursor + 1U : m_searchCursor);
-    }
-    else if (ev.key == ShellKey::Backspace)
-    {
-        const auto v = m_searchQuery.view();
-        v.empty() ? (m_viewMode = ShellViewMode::HomeGrid, false)
-                  : m_searchQuery.assign(v.substr(0U, v.size() - 1U));
-        m_searchCursor = 0U;
-    }
-    else if (ev.key == ShellKey::Char && ev.ascii >= 32 && ev.ascii <= 126)
-    {
-        static_cast<void>(m_searchQuery.append_char(ev.ascii));
-        m_searchCursor = 0U;
-    }
-    else if (ev.key == ShellKey::Enter && n > 0U)
-    {
-        const auto* e = m_launcher.EntryAt(hits[std::min(m_searchCursor, n - 1U)].catalogIndex);
-        OpenCatalogApp(e != nullptr ? e->id : std::string_view{}, nowMs);
-    }
-}
-
 void DesktopShell::Tick(std::uint64_t nowMs) noexcept
 {
     m_lastNowMs = nowMs;
@@ -247,95 +256,60 @@ void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
     {
         return;
     }
-    Rgb565Canvas canvas{framebuffer320x240, kDisplayWidth, kDisplayHeight};
-    const E72ThemePalette& th = e72_ui::ThemeForId(m_e72Theme);
-    e72_ui::DrawE72Wallpaper(canvas, m_e72Theme);
-
+    g_uiTree.Reset();
+    UiBuilder b{g_uiTree, m_e72Theme};
+    const NodeId screen = b.BeginScreen();
     std::array<char, 16U> clkBuf{};
-    e72_ui::FormatE72Clock12Or24(m_statusBar.m_hour, m_statusBar.m_minute, IsRussian(), clkBuf);
+    FormatClock(m_statusBar.m_hour, m_statusBar.m_minute, IsRussian(), clkBuf);
     const std::string_view clk{clkBuf.data()};
     const bool flight = (m_profiles.ActiveProfile() == profiles::ProfileId::Airplane);
-    const std::uint8_t batBars = static_cast<std::uint8_t>(
-        std::min<std::uint16_t>((m_batteryPercent * 7U + 50U) / 100U, 7U));
+    const std::string_view rightDate =
+        (m_viewMode == ShellViewMode::HomeGrid) ? Tr("Fri 27/11/2009", "Пт 27.11.2009") : "";
+
+    b.AddStatusHeader(screen, ActiveTitle(), rightDate, "LoRa", flight, flight ? 0U : 4U,
+                      m_batteryPercent);
+    const NodeId body = b.AddNode(screen, UiNodeKind::VStack, 0, UiSizeMode::Fill);
 
     if (m_viewMode == ShellViewMode::HomeGrid)
     {
-        RenderHomeGrid(canvas);
-        e72_ui::DrawE72SoftkeyBar(canvas, th, Tr("Menu", "Меню"), clk, Tr("Camera", "Камера"),
-                                  false);
+        BuildHomeNodes(b, body);
+        b.AddSoftKeyBar(screen, Tr("Menu", "Меню"), clk, Tr("Camera", "Камера"), false, true);
     }
     else if (m_viewMode == ShellViewMode::MainMenu)
     {
-        RenderMainMenu(canvas);
-        e72_ui::DrawE72SoftkeyBar(canvas, th, Tr("Options", "Функции"), clk, Tr("Exit", "Выйти"),
-                                  false);
+        BuildMainMenuNodes(b, body);
+        b.AddSoftKeyBar(screen, Tr("Options", "Функции"), clk, Tr("Exit", "Выйти"), false, true);
     }
     else if (m_viewMode == ShellViewMode::TaskSwitcher)
     {
-        RenderTaskSwitcher(canvas);
+        BuildMainMenuNodes(b, body);
+        b.AddSoftKeyBar(screen, Tr("Select", "Выбрать"), "", Tr("Cancel", "Отмена"), true, false);
+        BuildTaskSwitcherNodes(b, screen);
     }
     else if (m_viewMode == ShellViewMode::UniversalSearch)
     {
-        RenderUniversalSearch(canvas);
-        e72_ui::DrawE72SoftkeyBar(canvas, th, Tr("Options", "Функции"), clk, Tr("Exit", "Выйти"),
-                                  false, true);
+        BuildSearchNodes(b, body);
+        b.AddSoftKeyBar(screen, Tr("Options", "Функции"), clk, Tr("Exit", "Выйти"), true, false);
     }
     else
     {
-        views::IsCoreApp(m_activeApp) ? views::RenderCoreView(*this, canvas)
-                                      : views::RenderPocketView(*this, canvas);
+        views::IsCoreApp(m_activeApp) ? views::BuildCoreViewNodes(*this, b, body)
+                                      : views::BuildPocketViewNodes(*this, b, body);
+        const bool dark =
+            (m_activeApp == ActiveAppId::MailClient || m_activeApp == ActiveAppId::PocketPim ||
+             m_activeApp == ActiveAppId::BookReader);
+        b.AddSoftKeyBar(screen, Tr("Options", "Функции"), clk, Tr("Back", "Назад"), dark, false);
     }
 
-    const std::string_view rightDate =
-        (m_viewMode == ShellViewMode::HomeGrid) ? Tr("Fri 27/11/2009", "Пт 27.11.2009") : "";
-    e72_ui::DrawE72StatusPane(canvas, th, ActiveTitle(), rightDate, "LoRa", flight,
-                              flight ? 0U : 6U, batBars);
     if (m_modalKind != MenuModalKind::None)
     {
-        RenderModalOverlay(canvas);
+        BuildModalNodes(b, screen);
     }
+
+    UiLayoutEngine::ComputeLayout(g_uiTree, {0, 0, kDisplayWidth, kDisplayHeight});
+    Rgb565Canvas canvas{framebuffer320x240, kDisplayWidth, kDisplayHeight};
+    UiRenderPipeline::Render(g_uiTree, canvas);
     ++m_frameCounter;
-}
-
-void DesktopShell::RenderChrome(Rgb565Canvas& canvas) const noexcept
-{
-    const E72ThemePalette& th = e72_ui::ThemeForId(m_e72Theme);
-    const bool flight = (m_profiles.ActiveProfile() == profiles::ProfileId::Airplane);
-    e72_ui::DrawE72StatusPane(canvas, th, ActiveTitle(), "", "LoRa", flight, flight ? 0U : 6U, 7U);
-}
-
-void DesktopShell::RenderUniversalSearch(Rgb565Canvas& canvas) const noexcept
-{
-    const E72ThemePalette& th = e72_ui::ThemeForId(m_e72Theme);
-    E72Renderer::FillRect(canvas, 0, 21, 320, 167, E72Renderer::C565(0xFFFFU));
-    std::array<launcher::SearchResult, launcher::LauncherModel::kCatalogSize> hits{};
-    const std::size_t n = m_launcher.Search(m_searchQuery.view(), hits);
-    for (std::size_t i = 0U; i < std::min<std::size_t>(n, 6U); ++i)
-    {
-        const std::size_t idx = hits[i].catalogIndex;
-        const std::int32_t ry = 28 + static_cast<std::int32_t>(i) * 25;
-        const bool sel = (i == m_searchCursor);
-        if (sel)
-        {
-            e72_ui::DrawE72SelectionCard(canvas, 4, ry, 305, 24, th);
-        }
-        static_cast<void>(E72Renderer::DrawText(canvas, 12, ry + 17, m_launcher.TitleFor(idx),
-                                                E72Renderer::C565(0x0000U), E72FontFace::Title14,
-                                                270));
-    }
-    if (n == 0U)
-    {
-        static_cast<void>(
-            E72Renderer::DrawText(canvas, 12, 48, Tr("No matching apps", "Нет совпадений"),
-                                  E72Renderer::C565(0x4208U), E72FontFace::Title14, 280));
-    }
-    E72Renderer::FillRect(canvas, 0, 189, 320, 30, E72Renderer::C565(0xFFFFU));
-    E72Renderer::DrawIcon(canvas, e72_ui::E72IconId::SearchGlass, e72_ui::E72IconSize::S16, 6, 196);
-    E72Renderer::StrokeRoundRect(canvas, 26, 191, 240, 26, 2, E72Renderer::C565(th.rim));
-    static_cast<void>(E72Renderer::DrawText(canvas, 33, 209, m_searchQuery.view(),
-                                            E72Renderer::C565(0x0000U), E72FontFace::Title14, 224));
-    static_cast<void>(E72Renderer::DrawText(canvas, 286, 209, "Abc", E72Renderer::C565(0x0000U),
-                                            E72FontFace::Small11, 30));
 }
 
 } // namespace gbx::apps::desktop_shell

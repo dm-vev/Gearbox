@@ -151,9 +151,9 @@ bool TestHomeHotkeysTasksMenu() noexcept
 {
     ResetShell();
     g_shell.SetThemeEffectsEnabled(true);
-    g_shell.SetE72Theme(gbx::apps::desktop_shell::e72_ui::E72ThemeId::TopazBrown);
+    g_shell.SetE72Theme(gbx::api::graphics::e72::E72ThemeId::TopazBrown);
     const std::uint32_t crcTopaz = RenderCrc();
-    g_shell.SetE72Theme(gbx::apps::desktop_shell::e72_ui::E72ThemeId::ZodiumGraphite);
+    g_shell.SetE72Theme(gbx::api::graphics::e72::E72ThemeId::ZodiumGraphite);
     const std::uint32_t crcGraphite = RenderCrc();
     if (!Expect(crcTopaz != crcGraphite, "Topaz Brown differs from Zodium Graphite"))
     {

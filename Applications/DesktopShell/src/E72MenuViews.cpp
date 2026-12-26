@@ -3,21 +3,23 @@
 #include <algorithm>
 #include <array>
 
-#include "gbx/Applications/DesktopShell/E72Chrome.hpp"
-
 namespace gbx::apps::desktop_shell
 {
 namespace
 {
 
-using api::graphics::Rgb565Canvas;
+using api::graphics::e72::E72FontFace;
+using api::graphics::e72::E72IconId;
+using api::graphics::e72::E72IconSize;
+using api::user_interface::tree::kFlagAccent;
+using api::user_interface::tree::kFlagActive;
+using api::user_interface::tree::kFlagNone;
+using api::user_interface::tree::kFlagSelected;
+using api::user_interface::tree::NodeId;
+using api::user_interface::tree::UiBuilder;
+using api::user_interface::tree::UiNodeKind;
 using e72_ui::E72FolderId;
-using e72_ui::E72FontFace;
-using e72_ui::E72IconId;
-using e72_ui::E72IconSize;
 using e72_ui::E72MenuStyle;
-using e72_ui::E72Renderer;
-using e72_ui::E72ThemePalette;
 
 struct MenuSlot
 {
@@ -27,8 +29,8 @@ struct MenuSlot
     ActiveAppId app;
     E72FolderId folder;
     bool running;
-    std::int8_t dx;
-    std::int8_t dy;
+    std::int16_t dx;
+    std::int16_t dy;
 };
 
 constexpr std::array<MenuSlot, 12U> kRootMenu{{
@@ -119,10 +121,7 @@ constexpr std::array<MenuSlot, 6U> kControlFolder{{
 {
     const std::int32_t c = static_cast<std::int32_t>(idx % 4U);
     const std::int32_t r = static_cast<std::int32_t>(idx / 4U);
-    constexpr std::array<std::int32_t, 3U> kRowPad{0, 0, 3};
-    const std::int32_t rp = (r < 3) ? kRowPad[static_cast<std::size_t>(r)] : 0;
-    return {static_cast<std::int16_t>(c * 80 + 1), static_cast<std::int16_t>(24 + r * 62 + 1 + rp),
-            78, 64};
+    return {static_cast<std::int16_t>(c * 80 + 1), static_cast<std::int16_t>(26 + r * 62), 78, 61};
 }
 
 } // namespace
@@ -256,81 +255,90 @@ void DesktopShell::HandleMenuInput(const ShellInputEvent& ev, std::uint64_t nowM
     }
 }
 
-void DesktopShell::RenderMainMenu(Rgb565Canvas& canvas) const noexcept
+namespace
 {
-    const E72ThemePalette& th = e72_ui::ThemeForId(m_e72Theme);
+
+void AppendMenuListNodes(UiBuilder& b, NodeId body, std::span<const MenuSlot> slots,
+                         std::size_t cursor, std::uint16_t swirlDeg, bool ru) noexcept
+{
+    const std::size_t n = slots.size();
+    constexpr std::size_t kVisible = 5U;
+    const std::size_t first = (cursor >= kVisible) ? (cursor - kVisible + 1U) : 0U;
+    for (std::size_t row = 0U; row < std::min(kVisible, n); ++row)
+    {
+        const std::size_t idx = first + row;
+        const NodeId r = b.AddAbsolute(
+            body, UiNodeKind::ListRow, 2,
+            static_cast<std::int16_t>(28 + static_cast<std::int32_t>(row) * 36), 307, 36);
+        auto& rn = b.Tree().Node(r);
+        rn.icon = slots[idx].icon;
+        rn.iconSize = E72IconSize::S32;
+        rn.font = E72FontFace::Row17;
+        rn.i1 = 1;
+        rn.angleDeg = swirlDeg;
+        rn.flags |= (idx == cursor ? kFlagSelected : kFlagNone) |
+                    (slots[idx].running ? kFlagActive : kFlagNone);
+        b.SetTexts(r, ru ? slots[idx].ru : slots[idx].en);
+    }
+    const NodeId sb = b.AddAbsolute(body, UiNodeKind::Scrollbar, 311, 28, 6, 182);
+    b.Tree().Node(sb).i0 = static_cast<std::int32_t>(kVisible);
+    b.Tree().Node(sb).i1 = static_cast<std::int32_t>(n);
+    b.Tree().Node(sb).i2 = static_cast<std::int32_t>(first);
+}
+
+} // namespace
+
+void DesktopShell::BuildMainMenuNodes(UiBuilder& b, NodeId body) const noexcept
+{
     const auto slots = SlotsForFolder(m_activeFolder);
     const std::size_t n = slots.size();
-    const auto ink = E72Renderer::C565(th.ink);
-
     if (m_menuStyle == E72MenuStyle::List)
     {
-        constexpr std::size_t kVisible = 5U;
-        const std::size_t first = (m_homeCursor >= kVisible) ? (m_homeCursor - kVisible + 1U) : 0U;
-        for (std::size_t row = 0U; row < std::min(kVisible, n); ++row)
-        {
-            const std::size_t idx = first + row;
-            const std::int32_t ry = 27 + static_cast<std::int32_t>(row) * 36;
-            const bool sel = (idx == m_homeCursor);
-            if (sel)
-            {
-                e72_ui::DrawE72SelectionCard(canvas, 2, ry, 307, 36, th);
-            }
-            E72Renderer::DrawIcon(canvas, slots[idx].icon, E72IconSize::S29, 38, ry + 3);
-            if (slots[idx].running)
-            {
-                E72Renderer::DrawIconRotated(canvas, E72IconId::SwirlBadge, E72IconSize::S16, 80,
-                                             ry + 8, m_animator.SwirlAngleDeg());
-            }
-            static_cast<void>(E72Renderer::DrawText(
-                canvas, 103, ry + 24, Tr(slots[idx].en, slots[idx].ru),
-                sel ? E72Renderer::C565(0x0000U) : ink, E72FontFace::Title14, 200));
-        }
-        e72_ui::DrawE72Scrollbar(canvas, th, 311, 27, 183, kVisible, n, first);
+        AppendMenuListNodes(b, body, slots, m_homeCursor, m_animator.SwirlAngleDeg(), IsRussian());
         return;
     }
 
-    // Authentic Nokia E72 4x3 Main Menu Grid + Kastor 180ms burst/zoom!
     const std::uint16_t progQ8 = m_animator.MenuIsOpenAnim() ? m_animator.MenuProgressQ8() : 256U;
     const std::uint16_t scaleQ8 =
         static_cast<std::uint16_t>(82U + ((174U * static_cast<std::uint32_t>(progQ8)) >> 8));
     const std::uint8_t alpha = static_cast<std::uint8_t>(std::min<std::uint32_t>(progQ8, 255U));
     const std::uint16_t spreadQ8 =
         static_cast<std::uint16_t>(46U + ((210U * static_cast<std::uint32_t>(progQ8)) >> 8));
-    constexpr std::array<std::int32_t, 3U> kLabelOff{59, 61, 64};
+
+    if (progQ8 >= 200U)
+    {
+        const auto cardRect = m_animator.CurrentFocusRect(GridCardRect(m_homeCursor));
+        const NodeId card = b.AddAbsolute(body, UiNodeKind::SelectionCard, cardRect.x, cardRect.y,
+                                          cardRect.w, cardRect.h);
+        if (card != api::user_interface::tree::kInvalidNode)
+        {
+            b.Tree().Node(card).alpha = alpha;
+        }
+    }
 
     for (std::size_t i = 0U; i < n; ++i)
     {
-        const std::int32_t c = static_cast<std::int32_t>(i % 4U);
-        const std::int32_t r = static_cast<std::int32_t>(i / 4U);
-        const std::int32_t baseX = c * 80;
-        const std::int32_t baseY = 24 + r * 62;
-        const std::int32_t cx = 160 + (((baseX + 40 - 160) * spreadQ8) >> 8);
-        const std::int32_t cy = 117 + (((baseY + 31 - 117) * spreadQ8) >> 8);
-        const bool sel = (i == m_homeCursor);
-        const bool cardShown = sel && (progQ8 >= 200U);
-        if (cardShown)
-        {
-            const auto target = GridCardRect(i);
-            const auto anim = m_animator.CurrentFocusRect(target);
-            e72_ui::DrawE72SelectionCard(canvas, anim.x, anim.y, anim.w, anim.h, th, alpha);
-        }
-        const std::int32_t iconCx = cx + slots[i].dx;
-        const std::int32_t iconCy = cy - 8 + 2 * r + slots[i].dy;
-        E72Renderer::DrawIconScaled(canvas, slots[i].icon, E72IconSize::S44, iconCx, iconCy,
-                                    scaleQ8, alpha);
-        if (slots[i].running && progQ8 >= 180U)
-        {
-            E72Renderer::DrawIconRotated(canvas, E72IconId::SwirlBadge, E72IconSize::S16,
-                                         baseX + 65, baseY + 7 + 3 * r, m_animator.SwirlAngleDeg(),
-                                         alpha);
-        }
-        const std::int32_t lblY =
-            baseY + kLabelOff[static_cast<std::size_t>(std::min<std::int32_t>(r, 2))];
-        E72Renderer::DrawTextCentered(canvas, cx, lblY, Tr(slots[i].en, slots[i].ru),
-                                      cardShown ? E72Renderer::C565(0x0000U) : ink,
-                                      cardShown ? E72FontFace::Bold13 : E72FontFace::Grid12, 76,
-                                      alpha);
+        const auto target = GridCardRect(i);
+        const std::int32_t tx = target.x + target.w / 2;
+        const std::int32_t ty = target.y + target.h / 2;
+        const std::int32_t cx = 160 + (((tx - 160) * spreadQ8) >> 8);
+        const std::int32_t cy = 117 + (((ty - 117) * spreadQ8) >> 8);
+        const auto rect =
+            e72_ui::AnimRect{static_cast<std::int16_t>(cx - target.w / 2),
+                             static_cast<std::int16_t>(cy - target.h / 2), target.w, target.h};
+        const NodeId item =
+            b.AddAbsolute(body, UiNodeKind::MenuGridItem, rect.x, rect.y, rect.w, rect.h);
+        auto& mn = b.Tree().Node(item);
+        mn.icon = slots[i].icon;
+        mn.scaleQ8 = scaleQ8;
+        mn.alpha = alpha;
+        mn.angleDeg = m_animator.SwirlAngleDeg();
+        mn.i0 = slots[i].dx;
+        mn.i1 = slots[i].dy;
+        mn.flags |= static_cast<std::uint8_t>(
+            ((i == m_homeCursor && progQ8 >= 200U) ? (kFlagSelected | kFlagAccent) : kFlagNone) |
+            (slots[i].running ? kFlagActive : kFlagNone));
+        b.SetTexts(item, Tr(slots[i].en, slots[i].ru));
     }
 }
 

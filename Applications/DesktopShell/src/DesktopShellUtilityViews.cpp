@@ -15,20 +15,56 @@ namespace gbx::apps::desktop_shell::views
 namespace
 {
 
-using api::graphics::Rgb565Canvas;
-using api::user_interface::ThemePalette;
+using api::graphics::e72::E72FontFace;
+using api::graphics::e72::E72IconId;
+using api::graphics::e72::E72IconSize;
+using api::user_interface::tree::kFlagDarkBg;
+using api::user_interface::tree::kFlagSelected;
+using api::user_interface::tree::kInvalidNode;
 
 constexpr std::array<std::uint8_t, 16U> kVaultDemoSalt{0x11U, 0x22U, 0x33U, 0x44U, 0x55U, 0x66U,
                                                        0x77U, 0x88U, 0x99U, 0xAAU, 0xBBU, 0xCCU,
                                                        0xDDU, 0xEEU, 0xFFU, 0x01U};
 
-void RenderPim(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
+void BuildPimNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const auto* p = shell.ActiveStateAs<pocket_pim::PimNotebookModel>();
-    const ThemePalette& t = shell.Theme();
     const std::uint8_t tab = shell.ActiveSubTab() % 4U;
-    static constexpr std::array<std::string_view, 4U> kTabs{"Contacts", "Notes", "Tasks", "Events"};
-    DrawClippedText(canvas, {8, 48, 220U, 12U}, kTabs[tab], t.m_accentLink);
+    if (tab == 3U)
+    {
+        const NodeId grid = b.AddNode(body, UiNodeKind::CalendarGrid, 0, UiSizeMode::Fill);
+        if (grid != kInvalidNode)
+        {
+            b.Tree().Node(grid).i0 = static_cast<std::int32_t>(shell.ActiveCursor() % 5U);
+            foundation::StaticString<48U> evTitle{"Mesh Sync Check"};
+            if (p != nullptr)
+            {
+                if (const auto ev = p->GetEventAt(0U); ev.has_value())
+                {
+                    (void)evTitle.assign(ev.value().title.view());
+                }
+            }
+            b.SetTexts(grid, evTitle.view());
+        }
+        return;
+    }
+    if (tab == 1U)
+    {
+        foundation::StaticString<48U> title{"Field Plan"};
+        foundation::StaticString<160U> noteBody{"Check LoRa antenna SWR"};
+        if (p != nullptr)
+        {
+            if (const auto n = p->GetNoteAt(0U); n.has_value())
+            {
+                (void)title.assign(n.value().title.view());
+                (void)noteBody.assign(n.value().body.view());
+            }
+        }
+        AddDetailPaper(b, body, title.view(), shell.IsRussian() ? "Заметка" : "Note",
+                       noteBody.view());
+        return;
+    }
+    const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
     for (std::size_t i = 0U; p != nullptr && i < 4U; ++i)
     {
         foundation::StaticString<48U> line{};
@@ -41,131 +77,46 @@ void RenderPim(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
                 (void)meta.assign(c.value().phone.view());
             }
         }
-        else if (tab == 1U)
+        else if (const auto tk = p->GetTaskAt(i); tk.has_value())
         {
-            if (const auto n = p->GetNoteAt(i); n.has_value())
-            {
-                (void)line.assign(n.value().title.view());
-                (void)meta.assign("NOTE");
-            }
+            (void)line.assign(tk.value().title.view());
+            (void)meta.assign(tk.value().completed ? "DONE" : "TODO");
         }
-        else if (tab == 2U)
+        if (line.empty())
         {
-            if (const auto tk = p->GetTaskAt(i); tk.has_value())
-            {
-                (void)line.assign(tk.value().title.view());
-                (void)meta.assign(tk.value().completed ? "DONE" : "TODO");
-            }
+            continue;
         }
-        else if (const auto ev = p->GetEventAt(i); ev.has_value())
+        const NodeId r = b.AddNode(paper, UiNodeKind::ListRow, 36, UiSizeMode::Fixed);
+        if (r != kInvalidNode)
         {
-            (void)line.assign(ev.value().title.view());
-            (void)meta.assign("EVENT");
-        }
-        if (!line.empty())
-        {
-            DrawFocusRow(canvas, MakeRect(6, 66 + static_cast<std::int32_t>(i) * 28, 308, 24),
-                         line.view(), meta.view(), i == shell.ActiveCursor(), t);
+            auto& rn = b.Tree().Node(r);
+            rn.icon = (tab == 0U) ? E72IconId::Contacts : E72IconId::Notes;
+            rn.iconSize = E72IconSize::S32;
+            rn.font = E72FontFace::Row17;
+            rn.i0 = 1;
+            rn.i1 = 1;
+            rn.flags |= (i == shell.ActiveCursor()) ? kFlagSelected : kFlagDarkBg;
+            b.SetTexts(r, line.view(), meta.view());
         }
     }
-    DrawSoftKeys(canvas, "Back:Home", "Tab:Section", "PIM", t);
+    if (tab == 0U)
+    {
+        const NodeId sb = b.AddNode(body, UiNodeKind::SearchBar, 30, UiSizeMode::Fixed);
+        b.SetTexts(sb, "");
+    }
 }
 
-void RenderBooks(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
+void BuildBooksNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
-    const auto* b = shell.ActiveStateAs<book_reader::BookReaderEngine>();
-    const ThemePalette& t = shell.Theme();
-    if (b != nullptr)
+    const auto* bk = shell.ActiveStateAs<book_reader::BookReaderEngine>();
+    if (bk == nullptr)
     {
-        DrawClippedText(canvas, {8, 48, 220U, 12U}, b->GetTitle(), t.m_accentLink);
-        std::array<char, 24U> pg{};
-        foundation::BufferWriter w{pg};
-        w.write("P")
-            .write_u64(b->GetCurrentPageIndex() + 1U)
-            .write("/")
-            .write_u64(b->GetPageCount());
-        DrawClippedText(canvas, {250, 48, 62U, 12U}, w.view(), t.m_pendingAmber);
-        const std::string_view txt = b->GetPageText(b->GetCurrentPageIndex());
-        std::int32_t y = 66;
-        for (std::size_t pos = 0U; pos < txt.size() && y < 204; pos += 48U, y += 11)
-        {
-            DrawClippedText(canvas, MakeRect(8, y, 304, 11), txt.substr(pos, 48U), t.m_textPrimary);
-        }
+        return;
     }
-    DrawSoftKeys(canvas, "Back:Home", "L/R:Page", "UTF-8", t);
-}
-
-void RenderVault(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
-{
-    auto* v = const_cast<security_vault::TotpVaultModel*>(
-        shell.ActiveStateAs<security_vault::TotpVaultModel>());
-    const ThemePalette& t = shell.Theme();
-    if (v != nullptr)
-    {
-        const std::uint64_t sec = shell.LastNowMs() / 1000ULL;
-        for (std::size_t i = 0U; i < v->VisibleEntryCount() && i < 4U; ++i)
-        {
-            security_vault::CredentialRecord rec{};
-            if (!v->ReadEntry(i, rec, shell.LastNowMs()).is_ok())
-            {
-                continue;
-            }
-            const auto c = v->ComputeEntryTotp(i, sec, shell.LastNowMs());
-            std::array<char, 16U> cb{};
-            foundation::BufferWriter cw{cb};
-            c.has_value() ? cw.write_u64(c.value()) : cw.write("LOCKED");
-            DrawFocusRow(canvas, MakeRect(6, 52 + static_cast<std::int32_t>(i) * 32, 308, 26),
-                         rec.label.view(), cw.view(), i == shell.ActiveCursor(), t);
-            rec.Clear();
-        }
-        if (v->State() == security_vault::VaultState::Locked)
-        {
-            DrawClippedText(canvas, {16, 110, 288U, 14U}, "VAULT LOCKED - Enter to unlock",
-                            t.m_pendingAmber);
-        }
-        DrawProgressBar(canvas, {8, 198, 304U, 8U}, 30U - (sec % 30U), 30U, t);
-    }
-    DrawSoftKeys(canvas, "Back:Home", "Enter:Lock/Unlk", "RFC6238", t);
-}
-
-void RenderMaps(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
-{
-    const auto* m = shell.ActiveStateAs<offline_maps::MapTileViewer>();
-    const ThemePalette& t = shell.Theme();
-    canvas.FillRect({6, 48, 308U, 144U}, t.m_chromeBackground);
-    for (std::int32_t gx = 6; gx <= 314; gx += 32)
-    {
-        canvas.DrawVLine(gx, 48, 144, t.m_divider);
-    }
-    for (std::int32_t gy = 48; gy <= 192; gy += 32)
-    {
-        canvas.DrawHLine(6, gy, 308, t.m_divider);
-    }
-    canvas.FillRect({156, 116, 8U, 8U}, t.m_readyOk);
-    canvas.FillRect({120, 92, 6U, 6U}, t.m_pendingAmber);
-    if (m != nullptr)
-    {
-        std::array<char, 44U> coords{};
-        foundation::BufferWriter cw{coords};
-        cw.write("Z").write_u64(m->GetZoom()).write(" LAT:").write_i64(m->GetCenterLatE7() / 10000);
-        DrawClippedText(canvas, {8, 198, 304U, 12U}, cw.view(), t.m_accentLink);
-    }
-    DrawSoftKeys(canvas, "Back:Home", "Enter:Zoom+", "Arrows:Pan", t);
-}
-
-void RenderMedia(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
-{
-    const auto* d = shell.ActiveStateAs<media_player::MediaDeckModel>();
-    const ThemePalette& t = shell.Theme();
-    if (d != nullptr && d->CurrentTrack().has_value())
-    {
-        const auto tr = d->CurrentTrack().value();
-        DrawClippedText(canvas, {12, 64, 296U, 14U}, tr.title.view(), t.m_textPrimary);
-        DrawProgressBar(canvas, {12, 108, 296U, 12U}, d->PositionMs(), tr.durationMs, t);
-        const bool playing = (d->GetPlaybackState() == media_player::PlaybackState::Playing);
-        DrawClippedText(canvas, {12, 134, 296U, 12U}, playing ? "PLAYING" : "PAUSED", t.m_readyOk);
-    }
-    DrawSoftKeys(canvas, "Back:Home", "Enter:Play/Ps", "R:Next", t);
+    std::array<char, 24U> pg{};
+    foundation::BufferWriter w{pg};
+    w.write("P").write_u64(bk->GetCurrentPageIndex() + 1U).write("/").write_u64(bk->GetPageCount());
+    AddDetailPaper(b, body, bk->GetTitle(), w.view(), bk->GetPageText(bk->GetCurrentPageIndex()));
 }
 
 } // namespace
@@ -176,25 +127,25 @@ void InitUtilityView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs
     {
         auto* p = shell.EmplaceActiveState<pocket_pim::PimNotebookModel>();
         (void)p->AddContact("Alex Node", "@alex", "+1-555-0101");
+        (void)p->AddContact("Elena Mesh", "@elena", "+1-555-0142");
         (void)p->AddNote("Field Plan", "Check LoRa antenna SWR", 1U);
         (void)p->AddTask("Verify OTA flash", 1U, 1U);
         (void)p->AddEvent(1U, 600U, 30U, "Mesh Sync Check");
     }
     else if (appId == ActiveAppId::BookReader)
     {
-        auto* b = shell.EmplaceActiveState<book_reader::BookReaderEngine>();
-        (void)b->LoadDocument("Gearbox6 Guide",
-                              "# Overview\nPortable C++20 bare-metal OS for T-Deck Plus.\n"
-                              "Static pools only. Zero heap fragmentation.\n"
-                              "Use arrows to navigate and Tab for RU/EN.");
+        auto* bk = shell.EmplaceActiveState<book_reader::BookReaderEngine>();
+        (void)bk->LoadDocument("Gearbox6 Guide",
+                               "# Overview\nPortable C++20 bare-metal OS for T-Deck Plus.\n"
+                               "Static pools only. Zero heap fragmentation.\n"
+                               "Use arrows to navigate and Tab for RU/EN.");
     }
     else if (appId == ActiveAppId::SecurityVault)
     {
         auto* v = shell.EmplaceActiveState<security_vault::TotpVaultModel>();
         const std::string_view pass{"gearbox"};
-        const std::span<const std::uint8_t> passBytes{
-            reinterpret_cast<const std::uint8_t*>(pass.data()), pass.size()};
-        (void)v->Initialize(passBytes, kVaultDemoSalt, 1U, 60000ULL, nowMs);
+        (void)v->Initialize({reinterpret_cast<const std::uint8_t*>(pass.data()), pass.size()},
+                            kVaultDemoSalt, 1U, 60000ULL, nowMs);
         std::array<std::uint8_t, 20U> sec{};
         const auto slen = security_vault::TotpVaultModel::DecodeBase32("JBSWY3DPEHPK3PXP", sec);
         if (slen.has_value())
@@ -229,14 +180,14 @@ void HandleUtilityInput(DesktopShell& shell, const ShellInputEvent& ev,
     }
     else if (app == ActiveAppId::BookReader)
     {
-        auto* b = shell.ActiveStateAs<book_reader::BookReaderEngine>();
-        if (b != nullptr && (ev.key == ShellKey::Right || ev.key == ShellKey::Down))
+        auto* bk = shell.ActiveStateAs<book_reader::BookReaderEngine>();
+        if (bk != nullptr && (ev.key == ShellKey::Right || ev.key == ShellKey::Down))
         {
-            (void)b->NextPage();
+            (void)bk->NextPage();
         }
-        else if (b != nullptr && (ev.key == ShellKey::Left || ev.key == ShellKey::Up))
+        else if (bk != nullptr && (ev.key == ShellKey::Left || ev.key == ShellKey::Up))
         {
-            (void)b->PrevPage();
+            (void)bk->PrevPage();
         }
     }
     else if (app == ActiveAppId::SecurityVault && ev.key == ShellKey::Enter)
@@ -300,40 +251,38 @@ void TickUtilityView(DesktopShell& shell, std::uint64_t nowMs) noexcept
 {
     if (shell.CurrentApp() == ActiveAppId::MediaPlayer)
     {
-        auto* d = shell.ActiveStateAs<media_player::MediaDeckModel>();
-        if (d != nullptr)
+        if (auto* d = shell.ActiveStateAs<media_player::MediaDeckModel>(); d != nullptr)
         {
             d->AdvanceMs(16U);
         }
     }
     else if (shell.CurrentApp() == ActiveAppId::SecurityVault)
     {
-        auto* v = shell.ActiveStateAs<security_vault::TotpVaultModel>();
-        if (v != nullptr)
+        if (auto* v = shell.ActiveStateAs<security_vault::TotpVaultModel>(); v != nullptr)
         {
             (void)v->Tick(nowMs);
         }
     }
 }
 
-void RenderUtilityView(const DesktopShell& shell, Rgb565Canvas& canvas) noexcept
+void BuildUtilityViewNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     switch (shell.CurrentApp())
     {
     case ActiveAppId::PocketPim:
-        RenderPim(shell, canvas);
+        BuildPimNodes(shell, b, body);
         break;
     case ActiveAppId::BookReader:
-        RenderBooks(shell, canvas);
+        BuildBooksNodes(shell, b, body);
         break;
     case ActiveAppId::SecurityVault:
-        RenderVault(shell, canvas);
+        BuildVaultNodes(shell, b, body);
         break;
     case ActiveAppId::OfflineMaps:
-        RenderMaps(shell, canvas);
+        BuildMapsNodes(shell, b, body);
         break;
     case ActiveAppId::MediaPlayer:
-        RenderMedia(shell, canvas);
+        BuildMediaNodes(shell, b, body);
         break;
     default:
         break;
