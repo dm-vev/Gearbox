@@ -361,15 +361,27 @@ def check_file(
 
     # [GOD-FILE]
     if is_legacy:
-        limit = baseline[rel]
-        if line_count > limit:
-            add_finding(
-                findings,
-                "GOD-FILE",
-                rel,
-                line_count,
-                f"Legacy file grew from {limit} to {line_count} lines; extract new code into focused modules",
-            )
+        cap = MAX_TEST_LINES if is_test else MAX_IMPL_LINES
+        base_limit = baseline[rel]
+        if line_count > cap:
+            allowed_total = base_limit + 32
+            code_lines = sum(1 for ln in clean.splitlines() if ln.strip())
+            if line_count > allowed_total:
+                add_finding(
+                    findings,
+                    "GOD-FILE",
+                    rel,
+                    line_count,
+                    f"Legacy file grew from {base_limit} to {line_count} lines (max {allowed_total} incl. +32 header/doc allowance); extract new code into focused modules",
+                )
+            elif code_lines > base_limit:
+                add_finding(
+                    findings,
+                    "GOD-FILE",
+                    rel,
+                    line_count,
+                    f"Legacy file has {code_lines} non-comment code lines (exceeds baseline {base_limit}); extract new code into focused modules",
+                )
     elif not is_frozen:
         limit = MAX_TEST_LINES if is_test else MAX_IMPL_LINES
         if line_count > limit:
