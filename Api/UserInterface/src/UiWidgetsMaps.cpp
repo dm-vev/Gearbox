@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiUserInterface
+ * File:   UiWidgetsMaps.cpp
+ * Offline OSM tile viewport, route polyline, teardrop pins, and GPS compass.
+ */
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 
 #include <algorithm>
@@ -39,15 +47,22 @@ void PaintMapPins(const UiNode& node, const MapOverlayData* overlay, Rgb565Canva
         const ColorRgb565 fill = (pin.kind == 0U) ? E72Renderer::C565(0x2C85U)
                                                   : ((pin.kind == 1U) ? E72Renderer::C565(0xD122U)
                                                                       : E72Renderer::C565(0x13FFU));
-        E72Renderer::FillRoundRect(canvas, px - 6, py - 6, 12, 12, 6, E72Renderer::C565(0xFFFFU));
-        E72Renderer::FillRoundRect(canvas, px - 4, py - 4, 8, 8, 4, fill);
+        E72Renderer::FillRoundRect(canvas, px - 5, py + 2, 10, 4, 2, E72Renderer::C565(0x18E3U),
+                                   110U);
+        E72Renderer::DrawLine(canvas, px, py + 3, px - 6, py - 9, E72Renderer::C565(0x2945U), 3);
+        E72Renderer::DrawLine(canvas, px, py + 3, px + 6, py - 9, E72Renderer::C565(0x2945U), 3);
+        E72Renderer::DrawLine(canvas, px, py + 1, px - 5, py - 9, fill, 2);
+        E72Renderer::DrawLine(canvas, px, py + 1, px + 5, py - 9, fill, 2);
+        E72Renderer::FillRoundRect(canvas, px - 8, py - 21, 16, 16, 8, E72Renderer::C565(0x2945U));
+        E72Renderer::FillRoundRect(canvas, px - 7, py - 20, 14, 14, 7, fill);
+        E72Renderer::FillRoundRect(canvas, px - 3, py - 16, 6, 6, 3, E72Renderer::C565(0xFFFFU));
         if (!pin.label.empty())
         {
             const std::int32_t lw = std::min<std::int32_t>(
                 58, E72Renderer::MeasureText(pin.label, E72FontFace::Bold14) + 10);
-            DrawBevelBox(canvas, px + 8, py - 8, lw, 16, 2, E72Renderer::C565(0xFFFFU),
+            DrawBevelBox(canvas, px + 10, py - 21, lw, 16, 2, E72Renderer::C565(0xFFFFU),
                          E72Renderer::C565(0xEF7DU), E72Renderer::C565(0x2945U));
-            E72Renderer::DrawTextVertCentered(canvas, px + 13, py - 8, 16, pin.label,
+            E72Renderer::DrawTextVertCentered(canvas, px + 15, py - 21, 16, pin.label,
                                               E72Renderer::C565(0x1082U), E72FontFace::Bold14,
                                               lw - 8);
         }
@@ -114,11 +129,17 @@ void PaintMapOverlay(const UiTree& tree, const UiNode& node, const MapOverlayDat
             (overlay != nullptr) ? overlay->sdBadge : "SD:/maps/osm z14",
             E72Renderer::C565(0xEF7DU), E72FontFace::Small13, 140, E72TextAlign::End);
     }
-    E72Renderer::FillRoundRect(canvas, node.x + 8, node.y + 34, 24, 24, 12,
-                               E72Renderer::C565(0x18E3U), 215U);
-    E72Renderer::DrawTextVertCentered(canvas, node.x + 20, node.y + 34, 24, "N",
-                                      E72Renderer::C565(0xFFFFU), E72FontFace::Bold14, 18,
+    E72Renderer::FillRoundRect(canvas, node.x + 6, node.y + 30, 28, 28, 14,
+                               E72Renderer::C565(0x18E3U), 220U);
+    E72Renderer::StrokeRoundRect(canvas, node.x + 6, node.y + 30, 28, 28, 14,
+                                 E72Renderer::C565(0xFFFFU));
+    E72Renderer::DrawTextVertCentered(canvas, node.x + 20, node.y + 31, 12, "N",
+                                      E72Renderer::C565(0xFFFFU), E72FontFace::Small13, 14,
                                       E72TextAlign::Center);
+    E72Renderer::DrawLine(canvas, node.x + 20, node.y + 42, node.x + 24, node.y + 52,
+                          E72Renderer::C565(0xE1C3U), 2);
+    E72Renderer::DrawLine(canvas, node.x + 20, node.y + 42, node.x + 16, node.y + 52,
+                          E72Renderer::C565(0xFFFFU), 2);
     const std::int32_t zx = node.x + node.w - 20;
     const std::int32_t zy = node.y + 36;
     E72Renderer::FillRoundRect(canvas, zx, zy, 16, 76, 3, E72Renderer::C565(0x18E3U), 210U);

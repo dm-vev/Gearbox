@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiUserInterface
+ * File:   UiRenderPipeline.hpp
+ * Declarative UiTree overlays, widget data descriptors, and paint hooks.
+ */
 #pragma once
 
 #include <array>
@@ -151,6 +159,10 @@ void PaintE72MusicDeck(const UiTree& tree, const UiNode& node,
                        graphics::Rgb565Canvas& canvas) noexcept;
 void PaintE72Keypad(const UiNode& node, graphics::Rgb565Canvas& canvas) noexcept;
 void PaintMapNode(const UiTree& tree, const UiNode& node, graphics::Rgb565Canvas& canvas) noexcept;
+void PaintChatCard(const UiTree& tree, const UiNode& node, graphics::Rgb565Canvas& canvas) noexcept;
+void DrawPaperclipGlyph(graphics::Rgb565Canvas& canvas, std::int32_t x, std::int32_t y) noexcept;
+void DrawRssBadgeGlyph(graphics::Rgb565Canvas& canvas, std::int32_t x, std::int32_t y,
+                       std::uint16_t idx) noexcept;
 
 } // namespace detail
 

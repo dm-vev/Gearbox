@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellMediaView.cpp
+ * Media player and voice recorder state machine, EQ presets, and Back handling.
+ */
 #include "DesktopShellMediaState.hpp"
 
 #include <algorithm>
@@ -179,6 +187,11 @@ void HandleMediaInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
         {
             shell.SetActiveDetailOpen(false);
         }
+        return;
+    }
+    if (ev.key == ShellKey::Back)
+    {
+        shell.ReturnHome();
         return;
     }
     if (ev.key == ShellKey::Menu)

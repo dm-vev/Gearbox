@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellMapsView.cpp
+ * Offline Maps lifecycle, pan/zoom/waypoint actions, and Back popup dismissal.
+ */
 #include "DesktopShellMapsState.hpp"
 
 #include <algorithm>
@@ -175,10 +183,15 @@ void HandleMapsInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
         {
             ExecuteMapOption(shell, *st);
         }
-        else if (ev.key == ShellKey::Backspace)
+        else if (ev.key == ShellKey::Back || ev.key == ShellKey::Backspace)
         {
             st->popupOpen = false;
         }
+        return;
+    }
+    if (ev.key == ShellKey::Back)
+    {
+        shell.ReturnHome();
         return;
     }
     if (ev.key == ShellKey::Tab)

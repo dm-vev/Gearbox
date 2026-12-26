@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiUserInterface
+ * File:   UiWidgetsMenus.cpp
+ * Standby rows, grid menu items, list rows, avatars, RSS badges, and popups.
+ */
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 
 #include <algorithm>
@@ -188,6 +196,12 @@ void PaintListRowTrailing(const UiNode& node, Rgb565Canvas& canvas, std::string_
             R::DrawTextVertCentered(canvas, node.x + node.w - 10, node.y + 3, 16, badge, subFg,
                                     F::Small13, 46, A::End);
         }
+        if (node.icon == E72IconId::Rss && node.customColor != 0U &&
+            (node.flags & kFlagAccent) != 0U && node.i2 == 0)
+        {
+            R::FillRoundRect(canvas, node.x + node.w - 14, node.y + 7, 7, 7, 3, R::C565(0x4BF6U));
+            R::StrokeRoundRect(canvas, node.x + node.w - 14, node.y + 7, 7, 7, 3, R::C565(0x19ECU));
+        }
         if (hasPill)
         {
             std::array<char, 8U> pBuf{};
@@ -202,6 +216,12 @@ void PaintListRowTrailing(const UiNode& node, Rgb565Canvas& canvas, std::string_
                                     pw - 2, A::Center);
         }
         return;
+    }
+    if (node.icon == E72IconId::Rss && node.customColor != 0U && (node.flags & kFlagAccent) != 0U &&
+        node.i2 == 0)
+    {
+        R::FillRoundRect(canvas, node.x + node.w - 14, node.y + 7, 7, 7, 3, R::C565(0x4BF6U));
+        R::StrokeRoundRect(canvas, node.x + node.w - 14, node.y + 7, 7, 7, 3, R::C565(0x19ECU));
     }
     if (hasPill)
     {
@@ -243,7 +263,14 @@ void PaintListRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
         const std::int32_t sz = (node.iconSize == E72IconSize::S16)
                                     ? 16
                                     : ((node.iconSize == E72IconSize::S24) ? 24 : 32);
-        R::DrawIcon(canvas, node.icon, node.iconSize, node.x + 8, node.y + (node.h - sz) / 2);
+        if (node.icon == E72IconId::Rss && node.customColor >= 1U && node.customColor <= 5U)
+        {
+            DrawRssBadgeGlyph(canvas, node.x + 8, node.y + (node.h - 24) / 2, node.customColor);
+        }
+        else
+        {
+            R::DrawIcon(canvas, node.icon, node.iconSize, node.x + 8, node.y + (node.h - sz) / 2);
+        }
         if ((node.flags & kFlagActive) != 0U)
         {
             R::DrawIconRotated(canvas, E72IconId::SwirlBadge, E72IconSize::S16,
@@ -273,7 +300,6 @@ void PaintListRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
     }
     PaintListRowTrailing(node, canvas, badge, fg, subFg, tgAvatar, hasPill);
 }
-
 } // namespace
 
 void PaintMenuNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept

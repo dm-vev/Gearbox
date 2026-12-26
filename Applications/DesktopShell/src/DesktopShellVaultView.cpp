@@ -1,3 +1,12 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellVaultView.cpp
+ * Security Vault unlock dialog, TOTP 2FA codes, logins, and policy tabs.
+ */
+#include "DesktopShellAppSeeds.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
 #include <algorithm>
@@ -15,26 +24,7 @@ using namespace api::user_interface::tree;
 using security_vault::TotpVaultModel;
 using security_vault::VaultState;
 
-struct VaultEntryMeta
-{
-    std::string_view service, username, notes, secretB32;
-    E72IconId icon;
-};
-
-constexpr std::array<VaultEntryMeta, 4U> kVaultMeta{{
-    {"GitHub", "ops@gearbox.local", "SSH key on SD", "JBSWY3DPEHPK3PXP", E72IconId::Terminal},
-    {"Proton Mail", "ops@proton.me", "PGP hardware key", "KRSXG5CTMVRXEZLU", E72IconId::Email},
-    {"Gearbox Bridge", "bridge@local", "TLS client cert", "MFRGGZDFMZTWQ2LK", E72IconId::Internet},
-    {"Cloudflare", "dns@gearbox.local", "Zero Trust API", "NB2W45DFOIZA443U", E72IconId::Security},
-}};
-
-constexpr std::array<std::uint8_t, 16U> kVaultDemoSalt{0x11U, 0x22U, 0x33U, 0x44U, 0x55U, 0x66U,
-                                                       0x77U, 0x88U, 0x99U, 0xAAU, 0xBBU, 0xCCU,
-                                                       0xDDU, 0xEEU, 0xFFU, 0x01U};
-constexpr std::string_view kDefaultPass{"gearbox"};
-constexpr std::array<std::string_view, 3U> kAutoLockOpts{"1 minute", "2 minutes", "5 minutes"};
-constexpr std::array<std::string_view, 3U> kClipOpts{"15 seconds", "30 seconds", "60 seconds"};
-constexpr std::array<std::string_view, 3U> kWipeOpts{"5 tries", "10 tries", "Off"};
+using namespace app_seeds;
 
 struct VaultUiState
 {
@@ -180,11 +170,8 @@ void BuildTotpCodesTab(const DesktopShell& shell, std::size_t count, UiBuilder& 
         (void)sc.labels[i].assign(cb.data());
         const NodeId row = b.AddNode(body, UiNodeKind::ListRow, 34, UiSizeMode::Fixed);
         auto& rn = b.Tree().Node(row);
-        rn.icon = kVaultMeta[i].icon;
-        rn.iconSize = E72IconSize::S24;
-        rn.font = E72FontFace::Row17;
-        rn.i0 = 1;
-        rn.i1 = 1;
+        rn.icon = kVaultMeta[i].icon, rn.iconSize = E72IconSize::S24, rn.font = E72FontFace::Row17;
+        rn.i0 = 1, rn.i1 = 1,
         rn.flags |= (i == sel) ? static_cast<std::uint8_t>(kFlagSelected) : 0U;
         b.SetTexts(row, kVaultMeta[i].service, sc.labels[i].view());
     }
@@ -198,6 +185,8 @@ void BuildTotpCodesTab(const DesktopShell& shell, std::size_t count, UiBuilder& 
     foundation::BufferWriter rw{remBuf};
     rw.write_u64(remSec).write(" s");
     AddStyledLabel(b, foot, 24, rw.view(), E72FontFace::Time14, 0U, 0U, E72TextAlign::End, 42);
+    auto& sn = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 48, 6, 138));
+    sn.i0 = 4, sn.i1 = 10, sn.i2 = 0;
 }
 
 void BuildLoginsTab(const DesktopShell& shell, std::size_t count, UiBuilder& b,
@@ -235,6 +224,8 @@ void BuildPolicyTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noexce
         b.Tree().Node(r).flags |= (i == cur) ? static_cast<std::uint8_t>(kFlagSelected) : 0U;
         b.SetTexts(r, rows[i].first, rows[i].second);
     }
+    auto& sn = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 48, 6, 166));
+    sn.i0 = 4, sn.i1 = 8, sn.i2 = 0;
 }
 
 } // namespace
@@ -264,6 +255,10 @@ void HandleVaultInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
     if (v == nullptr)
     {
         return;
+    }
+    if (ev.key == ShellKey::Back)
+    {
+        return shell.ReturnHome();
     }
     if (v->State() != VaultState::Unlocked)
     {

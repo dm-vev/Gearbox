@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellBooksView.cpp
+ * BookReader lifecycle, page navigation, Back dismissal, and Night mode popup.
+ */
 #include "DesktopShellBooksState.hpp"
 
 #include <algorithm>
@@ -74,10 +82,15 @@ void HandleBooksInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
             st->tab = kTabSepia;
             st->popupOpen = false;
         }
-        else if (ev.key == ShellKey::Backspace)
+        else if (ev.key == ShellKey::Back || ev.key == ShellKey::Backspace)
         {
             st->popupOpen = false;
         }
+        return;
+    }
+    if (ev.key == ShellKey::Back)
+    {
+        shell.ReturnHome();
         return;
     }
     if (ev.key == ShellKey::Tab)

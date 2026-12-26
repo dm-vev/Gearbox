@@ -1,9 +1,18 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellMailView.cpp
+ * Mail inbox, scrollable reader, compose form, and Options popup.
+ */
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
 #include <algorithm>
 #include <array>
 #include <span>
 
+#include "DesktopShellSeeds.hpp"
 #include "gbx/Applications/MailClient/MailInboxModel.hpp"
 #include "gbx/Foundation/Format.hpp"
 
@@ -11,48 +20,20 @@ namespace gbx::apps::desktop_shell::views
 {
 namespace
 {
-
 using namespace api::graphics::e72;
 using namespace api::user_interface::tree;
 using namespace mail_client;
 using SV = std::string_view;
-
 constexpr std::uint8_t kReadBit = static_cast<std::uint8_t>(MailFlag::Read);
 constexpr std::uint8_t kStarBit = static_cast<std::uint8_t>(MailFlag::Starred);
-constexpr std::uint64_t kDayMs = 86400000ULL;
-constexpr std::array<SV, 7U> kMailOpts{"Reply",       "Reply all", "Forward", "New email",
-                                       "Mark unread", "Delete",    "Sync now"};
-
-struct MailSeed
-{
-    MailFolder f;
-    std::uint8_t fl;
-    std::uint64_t ts;
-    SV s, r, subj, snip;
-};
-
-constexpr std::array<MailSeed, 6U> kSeeds{{
-    {MailFolder::Inbox, kReadBit, kDayMs + 592ULL * 60000ULL, "Mira Chen <mira@example.org>",
-     "Alex Morgan", "Ridge relay log",
-     "Hi Alex, Ridge relay is back online. Attached morning log. Check lookout signal?"},
-    {MailFolder::Inbox, 0U, kDayMs + 511ULL * 60000ULL, "Jon Bell <jon@example.org>", "Alex Morgan",
-     "Spare battery for Saturday?", "Bringing two spare 18650 cells for the ridge hike."},
-    {MailFolder::Inbox, static_cast<std::uint8_t>(kReadBit | kStarBit), 1166ULL * 60000ULL,
-     "North Loop Club <club@northloop.org>", "Alex Morgan", "Winter trail map",
-     "Updated offline OSM tiles for the North Loop trail are ready on SD:/maps."},
-    {MailFolder::Inbox, 0U, 968ULL * 60000ULL, "Lena Ortiz <lena@example.org>", "Alex Morgan",
-     "Photos from the lookout", "Uploaded six lookout panoramas and relay alignment notes."},
-    {MailFolder::Drafts, 0U, kDayMs + 605ULL * 60000ULL, "Alex Morgan", "team@northloop.org",
-     "Daily LoRa Checkin", "T-Deck Plus link nominal, 18h battery left."},
-    {MailFolder::Sent, kReadBit, kDayMs + 550ULL * 60000ULL, "Alex Morgan",
-     "Mira Chen <mira@example.org>", "Re: Night Watch Schedule",
-     "Confirmed 02:00 UTC relay check. Latency under 180 ms."},
-}};
+constexpr std::uint64_t kDayMs = seeds::kSeedDayMs;
+constexpr auto& kMailOpts = seeds::kMailOpts;
+constexpr auto& kSeeds = seeds::kMailSeeds;
 
 struct MailViewState
 {
     MailInboxModel model{};
-    std::uint8_t folderIdx{0U}, composeField{0U};
+    std::uint8_t folderIdx{0U}, composeField{0U}, readerScroll{0U};
     bool composeOpen{false}, optionsOpen{false};
     std::size_t optionsCursor{0U};
     std::array<std::array<char, 160U>, 4U> fld{};
@@ -147,7 +128,7 @@ void HandleCompose(DesktopShell& shell, MailViewState& st, const ShellInputEvent
     }
 }
 
-void BuildReaderNodes(const MailMessage& m, UiBuilder& b, NodeId body) noexcept
+void BuildReaderNodes(const MailMessage& m, std::uint8_t scroll, UiBuilder& b, NodeId body) noexcept
 {
     const NodeId hdr = b.AddNode(body, UiNodeKind::Paper, 98, UiSizeMode::Fixed);
     std::array<char, 16U> tBuf{};
@@ -166,21 +147,25 @@ void BuildReaderNodes(const MailMessage& m, UiBuilder& b, NodeId body) noexcept
     cn.wMode = UiSizeMode::Fixed, cn.fixedW = 166, cn.flags |= kFlagExpanded;
     b.SetTexts(c, "relay_log.txt (4 KB)");
     const NodeId cnt = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
-    b.Tree().Node(cnt).padX = 10;
-    b.Tree().Node(cnt).padY = 6;
-    b.Tree().Node(cnt).gap = 2;
+    b.Tree().Node(cnt).padX = 10, b.Tree().Node(cnt).padY = 6, b.Tree().Node(cnt).gap = 2;
     const SV txt = m.snippet.view();
-    for (std::size_t line = 0U, pos = 0U; line < 5U && pos < txt.size(); ++line)
+    std::size_t lc = 0U, shown = 0U;
+    for (std::size_t pos = 0U; pos < txt.size() && lc < 16U; ++lc)
     {
         std::size_t len = std::min<std::size_t>(40U, txt.size() - pos);
         const std::size_t sp =
             (pos + len < txt.size()) ? txt.substr(pos, len).rfind(' ') : SV::npos;
         len = (sp != SV::npos && sp > 12U) ? sp : len;
-        const NodeId ln = b.AddNode(cnt, UiNodeKind::Label, 15, UiSizeMode::Fixed);
-        b.Tree().Node(ln).flags |= kFlagDarkBg;
-        b.SetTexts(ln, txt.substr(pos, len));
+        if (lc >= scroll && shown < 5U)
+        {
+            const NodeId ln = b.AddNode(cnt, UiNodeKind::Label, 15, UiSizeMode::Fixed);
+            b.Tree().Node(ln).flags |= kFlagDarkBg;
+            b.SetTexts(ln, txt.substr(pos, len));
+            ++shown;
+        }
         pos += len + ((pos + len < txt.size() && txt[pos + len] == ' ') ? 1U : 0U);
     }
+    AddAppScrollbar(b, body, 25, 189, 5U, lc, scroll);
 }
 
 void BuildInboxNodes(const DesktopShell& shell, const MailViewState& st, UiBuilder& b, NodeId body,
@@ -217,11 +202,11 @@ void BuildInboxNodes(const DesktopShell& shell, const MailViewState& st, UiBuild
     if (ids.empty())
     {
         const NodeId e = b.AddNode(paper, UiNodeKind::Label, 32, UiSizeMode::Fixed);
-        auto& en = b.Tree().Node(e);
-        en.flags |= kFlagDarkBg;
-        en.align = E72TextAlign::Center;
+        b.Tree().Node(e).flags |= kFlagDarkBg;
+        b.Tree().Node(e).align = E72TextAlign::Center;
         b.SetTexts(e, shell.IsRussian() ? "Нет писем" : "No messages");
     }
+    AddAppScrollbar(b, body, 47, 167, 4U, ids.size(), first);
 }
 
 void ExecOpt(DesktopShell& shell, MailViewState& st, const MailMessage* cur, std::uint32_t id,
@@ -249,9 +234,15 @@ void InitMailView(DesktopShell& shell, std::uint64_t /*nowMs*/) noexcept
     auto* st = shell.EmplaceActiveState<MailViewState>();
     for (const auto& s : kSeeds)
     {
-        MailMessage msg{0U, s.f, s.fl, s.ts, {}, {}, {}, {}};
-        (void)(msg.sender.assign(s.s) && msg.recipient.assign(s.r) && msg.subject.assign(s.subj) &&
-               msg.snippet.assign(s.snip) && st->model.AddMessage(msg).is_ok());
+        const MailFolder mf = (s.folder == 2U)
+                                  ? MailFolder::Drafts
+                                  : ((s.folder == 1U) ? MailFolder::Sent : MailFolder::Inbox);
+        const std::uint8_t fl = static_cast<std::uint8_t>(((s.flags & 1U) ? kReadBit : 0U) |
+                                                          ((s.flags & 4U) ? kStarBit : 0U));
+        MailMessage msg{0U, mf, fl, s.ts, {}, {}, {}, {}};
+        (void)(msg.sender.assign(s.sender) && msg.recipient.assign(s.recipient) &&
+               msg.subject.assign(s.subject) && msg.snippet.assign(s.snippet) &&
+               st->model.AddMessage(msg).is_ok());
     }
 }
 
@@ -303,46 +294,55 @@ void HandleMailInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
                          : (ev.ascii == '*' && cur ? static_cast<void>(st->model.ToggleStar(id))
                                                    : static_cast<void>(0)));
     }
-    else if (!shell.ActiveDetailOpen())
+    else if (shell.ActiveDetailOpen())
+    {
+        (k == ShellKey::Down && st->readerScroll < 4U) ? static_cast<void>(++st->readerScroll)
+        : (k == ShellKey::Up && st->readerScroll > 0U) ? static_cast<void>(--st->readerScroll)
+                                                       : static_cast<void>(0);
+    }
+    else
     {
         (k == ShellKey::Left || k == ShellKey::Right || k == ShellKey::Tab)
             ? (st->folderIdx = static_cast<std::uint8_t>(
                    (st->folderIdx + (k == ShellKey::Left ? 3U : 1U)) % 4U),
                shell.SetActiveCursor(0U))
-            : ((k == ShellKey::Enter && cur) ? (static_cast<void>(st->model.SetRead(id, true)),
-                                                shell.SetActiveDetailOpen(true))
-                                             : StepCursor(shell, k, n));
+            : ((k == ShellKey::Enter && cur)
+                   ? (static_cast<void>(st->model.SetRead(id, true)), st->readerScroll = 0U,
+                      shell.SetActiveDetailOpen(true))
+                   : StepCursor(shell, k, n));
     }
 }
 
 void BuildMailNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
-    if (const auto* st = shell.ActiveStateAs<MailViewState>(); st)
+    const auto* st = shell.ActiveStateAs<MailViewState>();
+    if (!st)
     {
-        if (st->composeOpen)
-        {
-            const NodeId p = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
-            AddFormRow(b, p, "To:", st->Field(0U), "recipient@example.org", st->composeField == 0U,
-                       58, true, 26);
-            AddFormRow(b, p, "Cc:", st->Field(1U), "", st->composeField == 1U, 58, true, 26);
-            AddFormRow(b, p, "Subject:", st->Field(2U), "Subject", st->composeField == 2U, 58, true,
-                       26);
-            AddSymbianInput(b, p, st->Field(3U), "Write email...", st->composeField == 3U);
-        }
-        else
-        {
-            std::array<std::uint32_t, MailInboxModel::kMaxMessages> ids{};
-            const std::size_t n = CollectMailIds(*st, ids);
-            const std::size_t curIdx = n ? std::min(shell.ActiveCursor(), n - 1U) : 0U;
-            const MailMessage* m =
-                (shell.ActiveDetailOpen() && n) ? st->model.FindMessage(ids[curIdx]) : nullptr;
-            m ? BuildReaderNodes(*m, b, body)
-              : BuildInboxNodes(shell, *st, b, body, {ids.data(), n}, curIdx);
-        }
-        if (st->optionsOpen)
-        {
-            AddPopupOverlay(b, body, kMailOpts, st->optionsCursor, 4, 164);
-        }
+        return;
+    }
+    if (st->composeOpen)
+    {
+        const NodeId p = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
+        AddFormRow(b, p, "To:", st->Field(0U), "recipient@example.org", st->composeField == 0U, 58,
+                   true, 26);
+        AddFormRow(b, p, "Cc:", st->Field(1U), "", st->composeField == 1U, 58, true, 26);
+        AddFormRow(b, p, "Subject:", st->Field(2U), "Subject", st->composeField == 2U, 58, true,
+                   26);
+        AddSymbianInput(b, p, st->Field(3U), "Write email...", st->composeField == 3U);
+    }
+    else
+    {
+        std::array<std::uint32_t, MailInboxModel::kMaxMessages> ids{};
+        const std::size_t n = CollectMailIds(*st, ids);
+        const std::size_t curIdx = n ? std::min(shell.ActiveCursor(), n - 1U) : 0U;
+        const MailMessage* m =
+            (shell.ActiveDetailOpen() && n) ? st->model.FindMessage(ids[curIdx]) : nullptr;
+        m ? BuildReaderNodes(*m, st->readerScroll, b, body)
+          : BuildInboxNodes(shell, *st, b, body, {ids.data(), n}, curIdx);
+    }
+    if (st->optionsOpen)
+    {
+        AddPopupOverlay(b, body, kMailOpts, st->optionsCursor, 4, 164);
     }
 }
 

@@ -1,3 +1,12 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellTouch.cpp
+ * Gesture-driven touch dispatch across Home, Menu, Calc, Media, Maps, and apps.
+ */
+#include "DesktopShellAppSeeds.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 
 #include <algorithm>
@@ -10,21 +19,14 @@ namespace gbx::apps::desktop_shell
 {
 namespace
 {
-
 using K = api::input::TouchGestureKind;
 using SK = ShellKey;
 using Ev = api::input::TouchGestureEvent;
-using e72_ui::E72FolderId;
-using e72_ui::E72HomeMode;
-using e72_ui::E72MenuStyle;
+using namespace e72_ui;
 using i32 = std::int32_t;
 using sz = std::size_t;
 using u8 = std::uint8_t;
 using u64 = std::uint64_t;
-
-constexpr std::array<char, 16U> kCalcPadKeys{
-    '7', '8', '9', '/', '4', '5', '6', '*', '1', '2', '3', '-', '0', '.', 'n', '+',
-};
 
 [[nodiscard]] constexpr i32 AbsI32(i32 v) noexcept
 {
@@ -191,19 +193,16 @@ struct TouchDispatch
         {
             return false;
         }
-        if ((sh.m_activeSubTab % 3U) == 0U)
+        if ((sh.m_activeSubTab % 3U) == 0U && InRect(g.x, g.y, 4, 96, 319, 215))
         {
-            if (InRect(g.x, g.y, 4, 98, 319, 215))
-            {
-                const sz k = ClampSz((g.y - 98) / 29, 3) * 4U + ClampSz((g.x - 4) / 63, 3);
-                SendKey(sh, SK::Char, (g.x >= 256) ? ((g.y < 154) ? 'C' : '=') : kCalcPadKeys[k],
-                        nowMs);
-            }
-            return true;
+            const sz k = ClampSz((g.y - 96) / 29, 3) * 4U + ClampSz((g.x - 4) / 63, 3);
+            SendKey(sh, SK::Char,
+                    (g.x >= 256) ? ((g.y < 152) ? 'C' : '=') : views::app_seeds::kCalcPadKeys[k],
+                    nowMs);
         }
-        return InRect(g.x, g.y, 0, 22, 319, 45)
-                   ? (sh.SetActiveSubTab(static_cast<u8>(ClampSz((g.x * 3) / 320, 2))), true)
-                   : false;
+        return (sh.m_activeSubTab % 3U) == 0U ||
+               (InRect(g.x, g.y, 0, 22, 319, 45) &&
+                (sh.SetActiveSubTab(static_cast<u8>(ClampSz((g.x * 3) / 320, 2))), true));
     }
 
     static bool Media(DesktopShell& sh, const Ev& g, u64 nowMs) noexcept
@@ -215,13 +214,13 @@ struct TouchDispatch
         {
             return false;
         }
-        if (tap && InRect(g.x, g.y, 0, 22, 319, 45))
+        if (tap && st->tab != md::kTabLibrary && InRect(g.x, g.y, 0, 22, 319, 45))
         {
             return (st->tab = static_cast<u8>(ClampSz(g.x / 80, 3)), sh.SetActiveCursor(0U), true);
         }
-        if (st->tab == md::kTabLibrary && tap && InRect(g.x, g.y, 0, 46, 319, 213))
+        if (st->tab == md::kTabLibrary && tap && InRect(g.x, g.y, 0, 26, 319, 213))
         {
-            return ActivateRow(sh, ClampSz((g.y - 46) / 28, 5), nowMs), true;
+            return ActivateRow(sh, ClampSz((g.y - 26) / 30, 5), nowMs), true;
         }
         if (st->tab == md::kTabPlaying && InRect(g.x, g.y, 44, 135, 276, 165))
         {

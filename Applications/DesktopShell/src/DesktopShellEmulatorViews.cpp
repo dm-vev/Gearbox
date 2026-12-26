@@ -1,3 +1,13 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellEmulatorViews.cpp
+ * Games hub, Breakout, Roguelike, and retro emulator runtime views.
+ */
+#include "DesktopShellAppSeeds.hpp"
+#include "DesktopShellEmulatorGfx.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
 #include <algorithm>
@@ -17,15 +27,13 @@ namespace
 using Cv = api::graphics::Rgb565Canvas;
 using namespace api::graphics::e72;
 using namespace api::user_interface::tree;
+using namespace app_seeds;
 using namespace demo_roms;
+using namespace emu_gfx;
 using namespace emulators;
 using R = E72Renderer;
 using F = E72FontFace;
-using u8 = std::uint8_t;
-using u16 = std::uint16_t;
-constexpr u16 kDmg[4]{0xD772U, 0x9DEAU, 0x4BC8U, 0x1165U};
-constexpr u16 kBkT[6]{0xFB8BU, 0xFDA8U, 0xFFADU, 0xB7A9U, 0x577FU, 0xBC9FU};
-constexpr u16 kBkB[6]{0xC084U, 0xE280U, 0xE4C0U, 0x24C3U, 0x03B9U, 0x59BAU};
+using i32 = std::int32_t;
 struct EmuUi
 {
     std::array<u16, 6U> brk{0x7FFU, 0x7FFU, 0x77FU, 0x63BU, 0x729U, 0x401U};
@@ -34,45 +42,6 @@ struct EmuUi
     int score{1450}, bkLv{2}, lives{3}, hp{18}, fl{3}, gold{140}, dgLv{2};
     bool paused{false};
 } g_ui{};
-void Box(Cv& c, int x, int y, int w, int h, u16 k, u8 a = 255U) noexcept
-{
-    R::FillRectAlpha(c, x, y, w, h, R::C565(k), a);
-}
-void Rnd(Cv& c, int x, int y, int w, int h, int r, u16 k, u8 a = 255U) noexcept
-{
-    R::FillRoundRect(c, x, y, w, h, r, R::C565(k), a);
-}
-void Grd(Cv& c, int x, int y, int w, int h, int r, u16 t, u16 b) noexcept
-{
-    R::FillRoundGradV(c, x, y, w, h, r, R::C565(t), R::C565(b));
-}
-void Txt(Cv& c, int x, int y, int h, std::string_view s, u16 k, int mw, int fm = 0) noexcept
-{
-    R::DrawTextVertCentered(c, x, y, h, s, R::C565(k), fm ? F::Mono14 : F::Time14, mw,
-                            fm == 2 ? E72TextAlign::Start : E72TextAlign::Center);
-}
-void DrawBezel(Cv& c, int x, int y, int w, int h) noexcept
-{
-    Rnd(c, x - 7, y - 7, w + 14, h + 15, 6, 0x18E4U);
-    Grd(c, x - 6, y - 6, w + 12, h + 12, 5, 0xF7DFU, 0x738FU);
-    Grd(c, x - 5, y - 5, w + 10, h + 10, 4, 0xAD76U, 0x52ABU);
-    Grd(c, x - 3, y - 3, w + 6, h + 6, 3, 0x1082U, 0xE73DU);
-    Box(c, x - 1, y - 1, w + 2, h + 2, 0x10A2U);
-}
-void DrawChrome(Cv& c, int x, int y, int w, int h, std::string_view rom) noexcept
-{
-    const int my = y + h / 2 - 2;
-    for (int s = 0; s < 12; ++s)
-    {
-        const int cx = s < 6 ? x + 37 : x + w - 37, j = (s % 6) - 3 + (s % 6 >= 3 ? 1 : 0);
-        const int gw = 25 - 4 * (j < 0 ? -j : j), gy = my + (j < 0 ? -13 : 13) + j * 5;
-        Box(c, cx - gw / 2, gy, gw, 1, 0x2125U), Box(c, cx - gw / 2, gy + 1, gw, 1, 0xAD55U);
-    }
-    Txt(c, x + 37, my - 7, 16, g_ui.paused ? "PAUSED" : "60 FPS", 0xFFFFU, 59);
-    Txt(c, x + w - 37, my - 7, 16, "Slot 1", 0xFFFFU, 59);
-    Txt(c, x + w / 2, y + h - 16, 15, rom, 0xFFFFU, 180);
-}
-using i32 = std::int32_t;
 void DrawBreakout(const void*, Cv& c, i32 x, i32 y, i32 w, i32 h) noexcept
 {
     const int px = x + 10, py = y + 7, pw = w - 20, ph = h - 15;
@@ -85,7 +54,8 @@ void DrawBreakout(const void*, Cv& c, i32 x, i32 y, i32 w, i32 h) noexcept
         if (i < 66 && ((g_ui.brk[static_cast<std::size_t>(i / 11)] >> (i % 11)) & 1U))
         {
             const int x0 = px + 8 + (i % 11) * 26, y0 = py + 7 + (i / 11) * 12, r = i / 11;
-            Box(c, x0, y0 + 1, 24, 10, 0x0021U), Grd(c, x0, y0, 24, 10, 1, kBkT[r], kBkB[r]);
+            Box(c, x0, y0 + 1, 24, 10, 0x0021U),
+                Grd(c, x0, y0, 24, 10, 1, kBrickTop[r], kBrickBot[r]);
             Box(c, x0 + 1, y0, 22, 1, 0xFFFFU, 192U), Box(c, x0 + 1, y0 + 1, 22, 3, 0xFFFFU, 42U);
         }
         const int k = 71 - i, rd = std::max(2, 6 - k), tx = bx - k * g_ui.vx - rd;
@@ -101,12 +71,12 @@ void DrawDungeon(const void*, Cv& c, i32 x, i32 y, i32 w, i32 h) noexcept
     const int px = x + 10, py = y + 7, oy = py + 4;
     DrawBezel(c, px, py, w - 20, h - 15), Box(c, px, py, w - 20, h - 15, 0x0862U);
     const char* m = g_ui.map.data();
-    constexpr u8 kT[8]{3U, 0U, 17U, 5U, 8U, 7U, 22U, 7U};
     for (int idx = 0; idx < 329; ++idx)
     {
         if (idx >= 325)
         {
-            const int fx = px + 6 + kT[idx * 2 - 650] * 12, fy = oy + 6 + kT[idx * 2 - 649] * 11;
+            const int fx = px + 6 + kTorchCoords[idx * 2 - 650] * 12;
+            const int fy = oy + 6 + kTorchCoords[idx * 2 - 649] * 11;
             Rnd(c, fx - 18, fy - 18, 36, 36, 18, 0xFD88U, 36U);
             Rnd(c, fx - 9, fy - 9, 18, 18, 9, 0xFD88U, 62U), Box(c, fx - 1, fy, 3, 5, 0x5163U);
             Box(c, fx - 2, fy - 4, 5, 4, 0xFBC0U), Box(c, fx - 1, fy - 5, 3, 4, 0xFF92U);
@@ -160,10 +130,10 @@ void DrawEmuRuntime(const void* ctx, Cv& c, i32 x, i32 y, i32 w, i32 h) noexcept
         }
         Box(c, x, y, sx - x, h, 0x39E7U), Box(c, sx + 160, y, w - sx + x - 160, h, 0x39E7U);
         Box(c, sx, y, 160, sy - y, 0x39E7U), Box(c, sx, sy + 144, 160, y + h - sy - 144, 0x39E7U);
-        DrawChrome(c, x, y, w, h, kRom[2]);
+        DrawChrome(c, x, y, w, h, kRom[2], g_ui.paused);
         return R::StrokeRoundRect(c, sx - 5, sy - 5, 170, 154, 4, R::C565(0xF7DFU));
     }
-    DrawChrome(c, x, y, w, h, kRom[core]), DrawBezel(c, sx, sy, 160, 144);
+    DrawChrome(c, x, y, w, h, kRom[core], g_ui.paused), DrawBezel(c, sx, sy, 160, 144);
     if (const auto* gb = sh->ActiveStateAs<GameBoyVm>();
         core == 1U && gb && sx >= 0 && sy >= 0 && sx + 160 <= c.Width() && sy + 144 <= c.Height())
     {
@@ -176,7 +146,8 @@ void DrawEmuRuntime(const void* ctx, Cv& c, i32 x, i32 y, i32 w, i32 h) noexcept
             const int o = ((lc & 16) ? tl : 256 + static_cast<std::int8_t>(tl)) * 16 + (my & 7) * 2;
             const int b0 = (rd(0x8000 + (o & 0x1FFF)) >> (7 - (mx & 7))) & 1;
             const int b1 = (rd(0x8000 + ((o + 1) & 0x1FFF)) >> (7 - (mx & 7))) & 1;
-            const u16 px = (lc & 129) == 129 ? kDmg[(bgp >> ((b0 | (b1 << 1)) * 2)) & 3] : kDmg[0];
+            const u16 px =
+                (lc & 129) == 129 ? kDmgPal[(bgp >> ((b0 | (b1 << 1)) * 2)) & 3] : kDmgPal[0];
             c.MutableRowPixels(static_cast<u16>(sy + y0)).data()[sx + x0] = px;
         }
         return;
@@ -215,10 +186,12 @@ void HandleEmulatorInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint6
     const bool arr = k >= ShellKey::Up && k <= ShellKey::Right, ent = k == ShellKey::Enter,
                tab = k == ShellKey::Tab;
     const int d = arr ? (static_cast<int>(k) - 1) : 0;
-    constexpr int kDx[4]{0, 0, -1, 1}, kDy[4]{-1, 1, 0, 0};
-    constexpr u8 kHc[4]{1U, 2U, 0U, 3U}, kC8[4]{2U, 8U, 4U, 6U};
     auto rst = [&](int f)
     { std::copy_n(kDgTpl.data(), 325U, u.map.data()), u.px = 11, u.py = 8, u.fl = f; };
+    if (k == ShellKey::Back)
+    {
+        return scr != 1U ? sh.SetActiveSubTab(1U) : sh.ReturnHome();
+    }
     if ((k == ShellKey::Char && (ev.ascii == 'p' || ev.ascii == 'P')) ||
         (k == ShellKey::Menu && scr != 1U))
     {
@@ -232,17 +205,17 @@ void HandleEmulatorInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint6
             return tab ? sh.SetActiveSubTab(0U) : StepCursor(sh, k, 6U);
         }
         u.paused = false;
-        cur < 2U ? (cur == 0U ? (u = {}, rst(3)) : rst(3)) : LoadCore(sh, kHc[cur - 2U]);
+        cur < 2U ? (cur == 0U ? (u = {}, rst(3)) : rst(3)) : LoadCore(sh, kHubCores[cur - 2U]);
         return sh.SetActiveSubTab(cur < 2U ? static_cast<u8>(cur + 2U) : 0U);
     }
     if (scr == 2U)
     {
-        u.padX = std::clamp(u.padX + (arr ? kDx[d] * 12 : 0), 4, 230);
+        u.padX = std::clamp(u.padX + (arr ? kEmuDx[d] * 12 : 0), 4, 230);
         return ent ? (u = {}, rst(3)) : (tab ? sh.SetActiveSubTab(3U) : void());
     }
     if (scr == 3U)
     {
-        const int nx = u.px + (arr ? kDx[d] : 0), ny = u.py + (arr ? kDy[d] : 0);
+        const int nx = u.px + (arr ? kEmuDx[d] : 0), ny = u.py + (arr ? kEmuDy[d] : 0);
         const int dst = ny * 25 + nx;
         const char t = (arr && nx >= 0 && ny >= 0 && nx < 25 && ny < 13) ? u.map.data()[dst] : '#';
         if (arr && t != '#')
@@ -263,7 +236,7 @@ void HandleEmulatorInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint6
     auto* v1 = (arr && c == 1U) ? sh.ActiveStateAs<GameBoyVm>() : nullptr;
     auto* v2 = (arr && c == 2U) ? sh.ActiveStateAs<NesVm>() : nullptr;
     const u16 rg = d >= 2 ? 0xFF43U : 0xFF42U;
-    v0 ? v0->SetKeyState(kC8[d], true)
+    v0 ? v0->SetKeyState(kChip8Arrows[d], true)
        : (v1 ? v1->WriteByte(rg, static_cast<u8>(v1->ReadByte(rg) + ((d & 1) ? 4 : -4)))
              : (v2 ? (v2->SetButton(static_cast<NesButton>(4 + d), true),
                       v2->WritePalette(1U, static_cast<u8>((v2->StepCount() + 17U) & 63U)))

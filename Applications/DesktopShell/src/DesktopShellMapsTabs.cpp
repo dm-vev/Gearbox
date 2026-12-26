@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellMapsTabs.cpp
+ * Offline Maps viewport, route overlay, pins list with scrollbar, and GPS tab.
+ */
 #include "DesktopShellMapsState.hpp"
 
 #include <algorithm>
@@ -122,6 +130,10 @@ void BuildPinsTabNodes(const DesktopShell& shell, const MapsViewState& st, UiBui
             b.SetTexts(row, cp.name.view(), "0 m C", cp.coords.view());
         }
     }
+    auto& sn = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 48, 6, 166));
+    sn.i0 = static_cast<std::int32_t>(kVisiblePinRows);
+    sn.i1 = static_cast<std::int32_t>(std::max<std::size_t>(total, kVisiblePinRows));
+    sn.i2 = static_cast<std::int32_t>(first);
 }
 
 void BuildGpsTabNodes(const MapsViewState& st, UiBuilder& b, NodeId body) noexcept

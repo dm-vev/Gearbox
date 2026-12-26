@@ -1,3 +1,12 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellRssAiViews.cpp
+ * RSS reader feed badges, unread dots, article scroll, and offline options.
+ */
+#include "DesktopShellAppSeeds.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
 #include <algorithm>
@@ -22,30 +31,10 @@ using I32 = std::int32_t;
 using BW = foundation::BufferWriter;
 using K = ShellKey;
 
-struct ArtSeed
-{
-    U8 feedIdx, flags;
-    SV title, age, body;
-};
-
-constexpr std::array<SV, 5U> kFeedNames{"Gearbox6 OS", "Hackaday", "Embedded FM", "ESP32 News",
-                                        "Linux Weekly"};
-constexpr std::array<U8, 5U> kFeedExtra{2U, 7U, 1U, 3U, 1U};
-constexpr std::array<ArtSeed, 8U> kArts{{
-    {0U, 0U, "Offline maps for the T-Deck", "2h ago",
-     "The last cell tower is two miles\nbehind us. At the fork in the trail,\nthe T-Deck still "
-     "shows both paths.\n\nBefore we left, we copied the map\ntiles to a microSD card. Now a "
-     "turn\nof the trackball brings the next\nstretch of trail into view."},
-    {1U, 0U, "A pocket radio from scrap", "3h ago", "SX1262 + 18650 relay:\n4.2 km LOS at 1.8 mA."},
-    {2U, 0U, "Inside a tiny flight recorder", "4h ago", "SRAM ring logs 1 kHz\nIMU frames to SD."},
-    {3U, 0U, "Deep sleep on the ESP32-S3", "6h ago", "PSRAM gating trims draw\nto 1.8 mA standby."},
-    {1U, 3U, "Building a solar weather station", "25 Dec", "5W solar + LiFePO4\nLoRa node."},
-    {0U, 3U, "Getting started with packet radio", "23 Dec", "EU868 presets for\nurban relays."},
-    {4U, 3U, "A closer look at the Linux kernel", "20 Dec", "Capability IPC &\nstatic pools."},
-    {3U, 3U, "Measuring current in sleep mode", "18 Dec", "Shunt probes catch\nSPI spikes."},
-}};
-constexpr std::array<SV, 7U> kRssOpts{"Read article", "Save offline",  "Open link", "Mark all read",
-                                      "Add feed",     "Refresh feeds", "Remove"};
+constexpr auto& kFeedNames = app_seeds::kRssFeedNames;
+constexpr auto& kFeedExtra = app_seeds::kRssFeedExtra;
+constexpr auto& kArts = app_seeds::kRssArts;
+constexpr auto& kRssOpts = app_seeds::kRssOpts;
 
 struct RssViewState
 {
@@ -78,13 +67,14 @@ void AddLbl(UiBuilder& b, NodeId p, std::int16_t h, SV txt, E72FontFace f, std::
 }
 
 void AddRow(UiBuilder& b, NodeId p, std::int16_t h, E72FontFace f, U8 fl, I32 pill, SV t0, SV t1,
-            SV t2) noexcept
+            SV t2, std::uint16_t feedBadge = 0U) noexcept
 {
     if (const NodeId r = b.AddNode(p, UiNodeKind::ListRow, h, UiSizeMode::Fixed); r != kInvalidNode)
     {
         auto& rn = b.Tree().Node(r);
         rn.icon = E72IconId::Rss, rn.iconSize = E72IconSize::S24, rn.font = f;
         rn.i0 = (h > 34) ? 1 : 0, rn.i1 = 1, rn.i2 = pill, rn.flags |= fl;
+        rn.customColor = feedBadge;
         b.SetTexts(r, t0, t1, t2);
     }
 }
@@ -191,8 +181,11 @@ void BuildRssList(const DesktopShell& sh, const RssViewState& st, UiBuilder& b, 
             const U8 fl = static_cast<U8>((i == cur ? kFlagSelected : kFlagNone) |
                                           (u > 0U ? kFlagAccent : kFlagNone));
             AddRow(b, body, 34, E72FontFace::Row17, fl, static_cast<I32>(u),
-                   f ? f->title.view() : "Feed", (u > 0U) ? BW{cb}.write_u64(u).view() : SV{}, {});
+                   f ? f->title.view() : "Feed", (u > 0U) ? BW{cb}.write_u64(u).view() : SV{}, {},
+                   static_cast<std::uint16_t>((i % 5U) + 1U));
         }
+        auto& sb = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 47, 6, 167));
+        sb.i0 = 5, sb.i1 = std::max<I32>(static_cast<I32>(n), 5), sb.i2 = static_cast<I32>(first);
         return;
     }
     const NodeId col = b.AddNode(b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill),
@@ -222,9 +215,12 @@ void BuildRssList(const DesktopShell& sh, const RssViewState& st, UiBuilder& b, 
             sw.write(f ? f->title.view() : "RSS")
                 .write(" · ")
                 .write(si < kArts.size() ? kArts[si].age : "Now");
+            const std::uint16_t fcol = static_cast<std::uint16_t>(
+                ((si < kArts.size() ? kArts[si].feedIdx : 0U) % 5U) + 1U);
             AddRow(b, col, 38, isSaved ? E72FontFace::Title16 : E72FontFace::Bold14,
-                   static_cast<U8>(kFlagDarkBg | (i == cur ? kFlagSelected : kFlagNone)), 0,
-                   a->title.view(), {}, sw.view());
+                   static_cast<U8>(kFlagDarkBg | (i == cur ? kFlagSelected : kFlagNone) |
+                                   (!isSaved ? kFlagAccent : kFlagNone)),
+                   0, a->title.view(), {}, sw.view(), fcol);
         }
     }
     (n == 0U) ? AddLbl(b, col, 36, sh.Tr("No articles", "Нет статей"), E72FontFace::Title16, 0U,
@@ -298,9 +294,9 @@ void HandleRssAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t
                    : (st->filterFeedId != 0U
                           ? static_cast<void>(st->filterFeedId = 0U, sh.SetActiveCursor(0U))
                           : sh.ReturnHome()))
-        : (k == K::Up && sc)        ? static_cast<void>(--st->readerScroll)
-        : (k == K::Down && sc < 4U) ? static_cast<void>(++st->readerScroll)
-                                    : static_cast<void>(0);
+        : (k == K::Up && sc)         ? static_cast<void>(--st->readerScroll)
+        : (k == K::Down && sc < 12U) ? static_cast<void>(++st->readerScroll)
+                                     : static_cast<void>(0);
         return;
     }
     const auto* a = (st->tabIdx != 1U && n > 0U) ? st->store.FindArticle(ids[cur]) : nullptr;

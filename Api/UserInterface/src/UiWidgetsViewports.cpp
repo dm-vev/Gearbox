@@ -1,3 +1,11 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 2 — Platform API (World1)
+ * Module: GbxApiUserInterface
+ * File:   UiWidgetsViewports.cpp
+ * Calendar grid/week, multi-line chat cards, terminal bezel, and pixel viewports.
+ */
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 
 #include <algorithm>
@@ -75,13 +83,18 @@ void PaintCalendarGrid(const UiTree& tree, const UiNode& node, Rgb565Canvas& can
         node.y + ((overlay != nullptr && !overlay->dayLabel.empty()) ? 22 : 0);
     if (topY > node.y)
     {
-        E72Renderer::FillRect(canvas, node.x, node.y, node.w, 22, E72Renderer::C565(0xE71CU));
+        E72Renderer::FillRoundGradV(canvas, node.x, node.y, node.w, 22, 0,
+                                    E72Renderer::C565(0xF7BEU), E72Renderer::C565(0xD69AU));
         E72Renderer::FillRect(canvas, node.x, node.y + 21, node.w, 1, E72Renderer::C565(0x9492U));
         E72Renderer::DrawTextVertCentered(canvas, node.x + 8, node.y, 22, overlay->dayLabel,
                                           E72Renderer::C565(0x1082U), E72FontFace::Row17,
-                                          node.w - 16);
+                                          node.w - 90);
     }
     const std::int32_t rowH = std::max<std::int32_t>((node.y + node.h - topY) / 4, 24);
+    E72Renderer::FillRect(canvas, node.x, topY, 57, node.y + node.h - topY,
+                          E72Renderer::C565(0xEF7DU));
+    E72Renderer::FillRect(canvas, node.x + 57, topY, 1, node.y + node.h - topY,
+                          E72Renderer::C565(0xA514U));
     const std::size_t n = (overlay != nullptr)
                               ? std::min<std::size_t>(overlay->eventCount, overlay->events.size())
                               : 0U;
@@ -91,18 +104,25 @@ void PaintCalendarGrid(const UiTree& tree, const UiNode& node, Rgb565Canvas& can
         const std::int32_t ry = topY + static_cast<std::int32_t>(i) * rowH;
         if (static_cast<std::int32_t>(i) == node.i0)
         {
-            DrawSelectionCard(canvas, node.x + 2, ry + 1, node.w - 4, rowH - 2, th);
+            DrawSelectionCard(canvas, node.x + 60, ry + 1, node.w - 64, rowH - 2, th);
         }
         else if (i > 0U)
         {
-            E72Renderer::FillRect(canvas, node.x + 6, ry, node.w - 12, 1,
-                                  E72Renderer::C565(0xD6BAU));
+            E72Renderer::FillRect(canvas, node.x + 4, ry, node.w - 8, 1,
+                                  E72Renderer::C565(0xC618U));
         }
-        E72Renderer::FillRect(canvas, node.x + 56, ry + 6, 4, rowH - 12,
+        const std::string_view full = ev.title;
+        const std::size_t sp = full.find(' ');
+        const std::string_view tm = (sp != std::string_view::npos) ? full.substr(0U, sp) : "";
+        const std::string_view lbl = (sp != std::string_view::npos) ? full.substr(sp + 1U) : full;
+        E72Renderer::DrawTextVertCentered(canvas, node.x + 50, ry, rowH, tm,
+                                          E72Renderer::C565(0x1082U), E72FontFace::Small13, 46,
+                                          E72TextAlign::End);
+        E72Renderer::FillRect(canvas, node.x + 66, ry + 6, 4, rowH - 12,
                               E72Renderer::C565(ev.color565));
-        E72Renderer::DrawTextVertCentered(canvas, node.x + 66, ry, rowH, ev.title,
+        E72Renderer::DrawTextVertCentered(canvas, node.x + 76, ry, rowH, lbl,
                                           E72Renderer::C565(0x1082U), E72FontFace::Row17,
-                                          node.w - 78);
+                                          node.w - 86);
     }
     if (n == 0U)
     {
@@ -206,7 +226,73 @@ void PaintPixelViewport(const UiNode& node, Rgb565Canvas& canvas) noexcept
     }
 }
 
+void DrawWrappedText(Rgb565Canvas& c, std::int32_t x, std::int32_t y, std::int32_t w,
+                     std::int32_t h, std::string_view text, ColorRgb565 fg,
+                     E72FontFace face) noexcept
+{
+    const std::int32_t lh = E72Renderer::LineHeight(face) + 1;
+    for (std::size_t pos = 0U, cy = static_cast<std::size_t>(y);
+         pos < text.size() && static_cast<std::int32_t>(cy) + lh <= y + h + 4;
+         cy += static_cast<std::size_t>(lh))
+    {
+        std::size_t best = 0U, cur = 0U;
+        while (pos + cur < text.size())
+        {
+            const std::size_t sp = text.find(' ', pos + cur);
+            const std::size_t end = (sp == std::string_view::npos) ? text.size() : sp;
+            if (E72Renderer::MeasureText(text.substr(pos, end - pos), face) > w && best > 0U)
+            {
+                break;
+            }
+            best = end - pos;
+            if (sp == std::string_view::npos)
+            {
+                break;
+            }
+            cur = best + 1U;
+        }
+        best = best ? best : (text.size() - pos);
+        E72Renderer::DrawTextVertCentered(c, x, static_cast<std::int32_t>(cy), lh,
+                                          text.substr(pos, best), fg, face, w);
+        pos += best + ((pos + best < text.size() && text[pos + best] == ' ') ? 1U : 0U);
+    }
+}
+
 } // namespace
+
+void PaintChatCard(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
+{
+    using F = E72FontFace;
+    using R = E72Renderer;
+    const auto& th = PaletteFor(node.theme);
+    const bool isAi = (node.flags & kFlagSelected) != 0U;
+    isAi ? DrawSelectionCard(canvas, node.x + 6, node.y + 2, node.w - 12, node.h - 4, th)
+         : DrawBevelBox(canvas, node.x + 6, node.y + 2, node.w - 12, node.h - 4, 4,
+                        R::C565(0x52AAU), R::C565(0x4208U), R::C565(0x2945U));
+    const ColorRgb565 fg = isAi ? R::C565(0x1082U) : R::C565(0xFFFFU);
+    const ColorRgb565 meta = isAi ? R::C565(0x52AAU) : R::C565(0xDEDBU);
+    const std::string_view hdr = tree.TextOf(node.text0);
+    const std::size_t sep = hdr.find(" · ");
+    if (sep != std::string_view::npos)
+    {
+        const std::string_view call = hdr.substr(0U, sep), pill = hdr.substr(sep + 3U);
+        R::DrawTextVertCentered(canvas, node.x + 14, node.y + 5, 14, call, fg, F::Bold14, 70);
+        const std::int32_t px = node.x + 18 + R::MeasureText(call, F::Bold14);
+        const std::int32_t pw = std::min<std::int32_t>(R::MeasureText(pill, F::Small13) + 12, 140);
+        DrawBevelBox(canvas, px, node.y + 4, pw, 16, 2, R::C565(0x630CU), R::C565(0x4A49U),
+                     R::C565(0x8C51U));
+        R::DrawTextVertCentered(canvas, px + pw / 2, node.y + 4, 16, pill, R::C565(0xFFFFU),
+                                F::Small13, pw - 6, E72TextAlign::Center);
+    }
+    else
+    {
+        R::DrawTextVertCentered(canvas, node.x + 14, node.y + 5, 14, hdr, fg, F::Bold14, 150);
+    }
+    R::DrawTextVertCentered(canvas, node.x + node.w - 14, node.y + 5, 14, tree.TextOf(node.text1),
+                            meta, F::Small13, 80, E72TextAlign::End);
+    DrawWrappedText(canvas, node.x + 14, node.y + 21, node.w - 28, node.h - 24,
+                    tree.TextOf(node.text2), fg, F::Title16);
+}
 
 void PaintViewportNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
 {

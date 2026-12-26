@@ -1,5 +1,14 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   E72MenuViews.cpp
+ * Main menu grid/list rendering, folder navigation, and frame-0 visibility.
+ */
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 
+#include "DesktopShellMenuDefs.hpp"
 #include <algorithm>
 #include <array>
 
@@ -21,84 +30,12 @@ using api::user_interface::tree::UiNodeKind;
 using e72_ui::E72FolderId;
 using e72_ui::E72MenuStyle;
 
-struct MenuSlot
-{
-    E72IconId icon;
-    std::string_view en;
-    std::string_view ru;
-    ActiveAppId app;
-    E72FolderId folder;
-    bool running;
-    std::int16_t dx;
-    std::int16_t dy;
-};
-
-constexpr std::array<MenuSlot, 12U> kRootMenu{{
-    {E72IconId::Calendar, "Calendar", "Календарь", ActiveAppId::PocketPim, E72FolderId::Root, false,
-     0, -1},
-    {E72IconId::Contacts, "Contacts", "Контакты", ActiveAppId::PocketPim, E72FolderId::Root, false,
-     0, -1},
-    {E72IconId::Mesh, "Mesh", "Сеть", ActiveAppId::MeshCommunicator, E72FolderId::Root, false, -1,
-     -1},
-    {E72IconId::Telegram, "Telegram", "Телеграм", ActiveAppId::TelegramCommunicator,
-     E72FolderId::Root, true, -3, 1},
-    {E72IconId::Messaging, "Messaging", "Сообщения", ActiveAppId::MailClient, E72FolderId::Root,
-     false, 0, 0},
-    {E72IconId::Media, "Media", "Медиа", ActiveAppId::None, E72FolderId::Media, false, 1, 0},
-    {E72IconId::Aichat, "AI Assist", "Ассистент", ActiveAppId::AiAssistant, E72FolderId::Root,
-     false, -2, 0},
-    {E72IconId::Office, "Office", "Офис", ActiveAppId::None, E72FolderId::Office, false, -4, 2},
-    {E72IconId::Email, "Email", "Почта", ActiveAppId::MailClient, E72FolderId::Root, false, 0, 2},
-    {E72IconId::ControlPanel, "Ctrl. panel", "Пан. упр.", ActiveAppId::None,
-     E72FolderId::ControlPanel, false, -1, 2},
-    {E72IconId::Terminal, "Terminal", "Терминал", ActiveAppId::Shell, E72FolderId::Root, false, -2,
-     2},
-    {E72IconId::Games, "Applications", "Приложения", ActiveAppId::None, E72FolderId::Games, true,
-     -2, 3},
-}};
-
-constexpr std::array<MenuSlot, 6U> kOfficeFolder{{
-    {E72IconId::Files, "Files", "Файлы", ActiveAppId::FileManager, E72FolderId::Root, false, 0, 0},
-    {E72IconId::Notes, "Notes", "Заметки", ActiveAppId::PocketPim, E72FolderId::Root, false, 0, 0},
-    {E72IconId::Reader, "Reader", "Читалка", ActiveAppId::BookReader, E72FolderId::Root, false, 0,
-     0},
-    {E72IconId::Rss, "RSS Reader", "RSS-ридер", ActiveAppId::RssReader, E72FolderId::Root, false, 0,
-     0},
-    {E72IconId::Calc, "Calculator", "Калькул.", ActiveAppId::Calculator, E72FolderId::Root, false,
-     0, 0},
-    {E72IconId::Folder, "Converter", "Конвертер", ActiveAppId::Calculator, E72FolderId::Root, false,
-     0, 0},
-}};
-
-constexpr std::array<MenuSlot, 4U> kMediaFolder{{
-    {E72IconId::Music, "Music", "Музыка", ActiveAppId::MediaPlayer, E72FolderId::Root, false, 0, 0},
-    {E72IconId::Maps, "Maps", "Карты", ActiveAppId::OfflineMaps, E72FolderId::Root, false, 0, 0},
-    {E72IconId::Clock, "Clock", "Часы", ActiveAppId::Clock, E72FolderId::Root, false, 0, 0},
-    {E72IconId::SearchGlass, "Search", "Поиск", ActiveAppId::None, E72FolderId::Root, false, 0, 0},
-}};
-
-constexpr std::array<MenuSlot, 3U> kGamesFolder{{
-    {E72IconId::Games, "Emulators", "Эмуляторы", ActiveAppId::Emulators, E72FolderId::Root, false,
-     0, 0},
-    {E72IconId::Games, "Arcade", "Аркады", ActiveAppId::NativeGames, E72FolderId::Root, false, 0,
-     0},
-    {E72IconId::Games, "Roguelike", "Рогалик", ActiveAppId::Roguelike, E72FolderId::Root, false, 0,
-     0},
-}};
-
-constexpr std::array<MenuSlot, 6U> kControlFolder{{
-    {E72IconId::Profiles, "Profiles", "Профили", ActiveAppId::Profiles, E72FolderId::Root, false, 0,
-     0},
-    {E72IconId::ControlPanel, "Theme", "Тема", ActiveAppId::None, E72FolderId::ControlPanel, false,
-     0, 0},
-    {E72IconId::ControlPanel, "Effects", "Эффекты", ActiveAppId::None, E72FolderId::ControlPanel,
-     false, 0, 0},
-    {E72IconId::ControlPanel, "Language", "Язык", ActiveAppId::None, E72FolderId::ControlPanel,
-     false, 0, 0},
-    {E72IconId::Security, "Security 2FA", "Защита 2FA", ActiveAppId::SecurityVault,
-     E72FolderId::Root, false, 0, 0},
-    {E72IconId::Terminal, "Shell", "Консоль", ActiveAppId::Shell, E72FolderId::Root, false, 0, 0},
-}};
+using menu_defs::kControlFolder;
+using menu_defs::kGamesFolder;
+using menu_defs::kMediaFolder;
+using menu_defs::kOfficeFolder;
+using menu_defs::kRootMenu;
+using menu_defs::MenuSlot;
 
 [[nodiscard]] std::span<const MenuSlot> SlotsForFolder(E72FolderId folder) noexcept
 {
@@ -302,12 +239,13 @@ void DesktopShell::BuildMainMenuNodes(UiBuilder& b, NodeId body) const noexcept
         return;
     }
 
-    const std::uint16_t progQ8 = m_animator.MenuIsOpenAnim() ? m_animator.MenuProgressQ8() : 256U;
+    const std::uint16_t rawQ8 = m_animator.MenuIsOpenAnim() ? m_animator.MenuProgressQ8() : 256U;
+    const std::uint16_t progQ8 = std::max<std::uint16_t>(rawQ8, 200U);
     const std::uint16_t scaleQ8 =
-        static_cast<std::uint16_t>(82U + ((174U * static_cast<std::uint32_t>(progQ8)) >> 8));
+        static_cast<std::uint16_t>(180U + ((76U * static_cast<std::uint32_t>(progQ8)) >> 8));
     const std::uint8_t alpha = static_cast<std::uint8_t>(std::min<std::uint32_t>(progQ8, 255U));
     const std::uint16_t spreadQ8 =
-        static_cast<std::uint16_t>(46U + ((210U * static_cast<std::uint32_t>(progQ8)) >> 8));
+        static_cast<std::uint16_t>(180U + ((76U * static_cast<std::uint32_t>(progQ8)) >> 8));
 
     if (progQ8 >= 200U)
     {
