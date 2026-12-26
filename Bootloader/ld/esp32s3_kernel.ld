@@ -11,6 +11,7 @@
 INCLUDE "esp32s3_rom_symbols.ld"
 
 ENTRY(call_start_cpu0)
+EXTERN(gbx_xtensa_vector_table)
 
 MEMORY
 {
@@ -44,9 +45,10 @@ SECTIONS
     _irom_end = ABSOLUTE(.);
   } > irom0_0_seg
 
-  .iram0.text : ALIGN(16)
+  .iram0.text : ALIGN(1024)
   {
     _iram_start = ABSOLUTE(.);
+    KEEP(*(.iram0.vectors .iram0.vectors.*))
     *(.entry.text)
     *(.iram1 .iram1.*)
     *(.iram0.literal .iram0.text .iram0.text.*)
@@ -72,7 +74,11 @@ SECTIONS
     _bss_end = ABSOLUTE(.);
   } > dram0_0_seg
 
+  _core0_stack_bottom = 0x3FCC8000;
   _stack_top = 0x3FCD0000;
+  _psram_sys_start = 0x3C800000;
+  _psram_app_start = 0x3C900000;
+  _psram_end = 0x3D000000;
 
   /DISCARD/ :
   {
@@ -86,3 +92,4 @@ ASSERT((_rodata_end - _rodata_start) <= 0x040000, "Kernel DROM overflow (> 256 K
 ASSERT((_irom_end - _irom_start) <= 0x180000, "Kernel IROM overflow (> 1.5 MB)")
 ASSERT((_iram_end - _iram_start) <= 0x008000, "Kernel IRAM overflow (> 32 KB)")
 ASSERT((_bss_end - _data_start) <= 0x040000, "Kernel DRAM overflow (> 256 KB)")
+ASSERT(_bss_end <= _core0_stack_bottom, "Kernel DRAM leaves < 32 KB for Core 0 stack")
