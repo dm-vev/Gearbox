@@ -14,15 +14,12 @@
 
 #include <new>
 
-#include "gbx/Api/System/Clock.hpp"
-
 namespace gbx::system_image
 {
 namespace
 {
 
 namespace init_ns = gbx::environment::init_supervisor;
-namespace pkg_ns = gbx::environment::package_registry_service;
 namespace xip_ns = gbx::kernel::architecture::realizations::esp32s3;
 
 struct DaemonSpec
@@ -80,9 +77,14 @@ TDeckLiveServices::TDeckLiveServices(TDeckKernelRuntime& kernel, TDeckStorageClo
 {
     // Place non-DMA MeshDaemon protocol state machine in PSRAM workspace after ArenaManager.
     constexpr std::size_t kMeshOffset = 64U * 1024U;
+    constexpr std::size_t kPkgScratchOffset = 128U * 1024U;
+    static_assert(sizeof(kernel::memory::ArenaManager) <= kMeshOffset,
+                  "ArenaManager overlaps MeshDaemon slot in loaderSnapshotScratch");
     static_assert(kMeshOffset + sizeof(environment::mesh_radio_service::MeshDaemon) <=
-                      SystemPsramWorkspace::kLoaderSnapshotBytes,
-                  "MeshDaemon exceeds loaderSnapshotScratch PSRAM slot");
+                      kPkgScratchOffset,
+                  "MeshDaemon overlaps package scratch slot in loaderSnapshotScratch");
+    static_assert(kPkgScratchOffset < SystemPsramWorkspace::kLoaderSnapshotBytes,
+                  "Package scratch offset exceeds loaderSnapshotScratch");
     m_mesh = new (m_psramWorkspace.loaderSnapshotScratch.data() + kMeshOffset)
         environment::mesh_radio_service::MeshDaemon();
 }
@@ -163,6 +165,20 @@ void TDeckLiveServices::SetFastbootLatchCallback(
     m_usb.RegisterFastbootLatchCallback(cb, ctx);
 }
 
+foundation::Status TDeckLiveServices::EnableUsbMassStorageSd() noexcept
+{
+    auto* sdDev = m_storageClock.ActiveSdDevice();
+    if (sdDev == nullptr || !sdDev->is_media_present())
+    {
+        return foundation::StatusCode::DeviceOffline;
+    }
+    hardware::abstract::UsbMassStorageLunBinding lun{};
+    lun.backing_storage = sdDev;
+    lun.read_only = sdDev->is_write_protected();
+    lun.expected_media_generation = sdDev->media_generation();
+    return m_usb.configure_mode(hardware::abstract::UsbDeviceMode::MassStorageBlockBridge, &lun);
+}
+
 bool TDeckLiveServices::HasActiveWakeDemand() const noexcept
 {
     return IsWifiBurstActive() || IsAudioStreamActive() || IsUsbMscActive();
@@ -211,66 +227,6 @@ bool TDeckLiveServices::RegisterAllDaemons() noexcept
         }
     }
     return true;
-}
-
-void TDeckLiveServices::ScanPackages() noexcept
-{
-    pkg_ns::PackageScanFsCallbacks callbacks{};
-    callbacks.context = this;
-    callbacks.listDirectory = [](void* /*ctx*/, std::string_view /*dir*/,
-                                 std::span<pkg_ns::ScannedFileEntry> /*out*/) noexcept
-        -> foundation::Expected<std::size_t> { return static_cast<std::size_t>(0U); };
-    callbacks.readFileBytes =
-        [](void* ctx, std::string_view path,
-           std::span<std::uint8_t> out) noexcept -> foundation::Expected<std::size_t>
-    {
-        auto* self = static_cast<TDeckLiveServices*>(ctx);
-        if (path.starts_with("/flash/"))
-        {
-            return self->m_storageClock.Storage().ReadFlash(path.substr(7U), out);
-        }
-        if (path.starts_with("/sd/"))
-        {
-            return self->m_storageClock.Storage().ReadSd(path.substr(4U), out);
-        }
-        return foundation::unexpected(foundation::Status{foundation::StatusCode::NotFound});
-    };
-    // Use remaining 128 KiB tail of loaderSnapshotScratch (after ArenaManager & MeshDaemon).
-    constexpr std::size_t kPkgScratchOffset = 128U * 1024U;
-    (void)m_pkgScanner.ScanAll(
-        callbacks,
-        std::span<std::uint8_t>{m_psramWorkspace.loaderSnapshotScratch.data() + kPkgScratchOffset,
-                                SystemPsramWorkspace::kLoaderSnapshotBytes - kPkgScratchOffset});
-}
-
-void TDeckLiveServices::PumpGnssClock(std::uint64_t nowMs) noexcept
-{
-    const auto pumped = m_gnss.pump_serial_stream();
-    if (!pumped.has_value() || pumped.value() == 0U)
-    {
-        return;
-    }
-    hardware::abstract::GnssRawFix raw{};
-    if (!m_gnss.poll_latest_fix(raw).is_ok() || !raw.fix_valid || raw.fix_dimension == 0U)
-    {
-        return;
-    }
-    environment::navigation_service::GnssFixSample sample{};
-    sample.position.latE7 = raw.latitude_e7;
-    sample.position.lonE7 = raw.longitude_e7;
-    sample.position.altMm = raw.altitude_mm;
-    sample.position.hasAltitude = true;
-    sample.fixTimestampMs = nowMs;
-    sample.hdopHundredths = raw.hdop_hundredths;
-    sample.satellitesUsed = raw.satellites_used;
-    sample.valid = true;
-    (void)m_navigation.UpdateFix(sample);
-    if (raw.utc_unix_seconds >=
-        environment::settings_broker_service::WallClockManager::kMinValidSyncUnixSec)
-    {
-        const api::system::UtcTimestamp utc{raw.utc_unix_seconds, 0U};
-        (void)m_storageClock.Clock().ApplyGnssSync(utc, false, &m_storageClock.RtcAdapter());
-    }
 }
 
 foundation::Status TDeckLiveServices::HookStartDaemon(void* ctx, std::string_view name,
@@ -322,10 +278,6 @@ void TDeckLiveServices::HookEvictXipOwner(void* ctx, GbxProcessId ownerId) noexc
 {
     auto* self = static_cast<TDeckLiveServices*>(ctx);
     (void)self->m_xipMmu.EvictOwner(ownerId);
-}
-
-void TDeckLiveServices::HookFlushXipCaches(void* /*ctx*/, bool /*flushI*/, bool /*flushD*/) noexcept
-{
 }
 
 std::uint64_t TDeckLiveServices::HookOsiNowUs(void* ctx) noexcept

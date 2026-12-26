@@ -30,6 +30,7 @@
 #include "TDeckPsramWorkspace.hpp"
 #include "gbx/Foundation/Expected.hpp"
 #include "gbx/Foundation/Status.hpp"
+#include "gbx/Foundation/Synchronization.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3FlashBlockDevice.hpp"
 #include "gbx/Kernel/Architecture/Realizations/EspressifEsp32S3/Esp32S3InterruptTimerRuntime.hpp"
 #include "gbx/Kernel/Core/DualCoreWatchdog.hpp"
@@ -145,6 +146,9 @@ public:
     /// @brief Runs the Core 1 kernel loop (called by `Core1KernelMain()`).
     void RunCore1Entry() noexcept;
 
+    /// @brief Executes one Core 1 scheduler iteration and feeds Core 1 watchdog (`TIMG1`).
+    void RunCore1Step(std::uint64_t nowMs) noexcept;
+
     /// @brief Returns a diagnostic snapshot of current kernel runtime health.
     [[nodiscard]] KernelRuntimeStatus QueryStatus() const noexcept;
 
@@ -191,6 +195,7 @@ private:
     kernel::architecture::realizations::esp32s3::Esp32S3InterruptTimerRuntime m_socRuntime{};
     kernel::process::DualCoreScheduler m_scheduler{};
     kernel::process::DualCoreRuntime m_dualCore;
+    mutable foundation::InterruptSafeSpinLock m_wdtLock{};
     kernel::core::DualCoreWatchdog m_watchdog{};
     kernel::core::MinidumpWriter m_minidump{};
     kernel::core::WorldCallGate m_callGate{};

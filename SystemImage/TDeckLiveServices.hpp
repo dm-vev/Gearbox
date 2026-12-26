@@ -103,6 +103,12 @@ public:
     void SetFastbootLatchCallback(hardware::realizations::FastbootBcbLatchCallback cb,
                                   void* ctx) noexcept;
 
+    /// @brief Switches USB-C into Mass Storage mode backed by the mounted `/sd` block device.
+    [[nodiscard]] foundation::Status EnableUsbMassStorageSd() noexcept;
+
+    /// @brief Re-runs dynamic `.gbx` package discovery across `/flash/apps` and `/sd/apps`.
+    void ScanPackages() noexcept;
+
     /// @brief Returns true if any active subsystem requires keeping the CPU awake (no Light Sleep).
     [[nodiscard]] bool HasActiveWakeDemand() const noexcept;
 
@@ -179,7 +185,6 @@ private:
     static std::uint64_t HookOsiNowUs(void* ctx) noexcept;
 
     [[nodiscard]] bool RegisterAllDaemons() noexcept;
-    void ScanPackages() noexcept;
     void PumpGnssClock(std::uint64_t nowMs) noexcept;
 
     TDeckStorageClock& m_storageClock;

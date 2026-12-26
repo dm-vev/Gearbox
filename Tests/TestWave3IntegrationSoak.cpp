@@ -229,8 +229,12 @@ void TestSoakLiveServices(SoakEnv& env) noexcept
     {
         nowMs += 3600000ULL;
         env.rtcPort.m_nowUs = nowMs * 1000ULL;
+        const std::uint64_t hbBefore = env.kernel.Watchdog().LastHeartbeatMs(1U);
+        env.kernel.RunCore1Step(nowMs);
+        Check(env.kernel.Watchdog().LastHeartbeatMs(1U) >= hbBefore &&
+                  env.kernel.Watchdog().LastHeartbeatMs(1U) == nowMs,
+              "Core 1 self-fed watchdog heartbeat");
         Check(env.kernel.FeedCore0Watchdog(nowMs).is_ok() &&
-                  env.kernel.FeedCore1Watchdog(nowMs).is_ok() &&
                   env.kernel.CheckWatchdogs(nowMs).is_ok(),
               "Soak WDT health");
         services.TickAll(nowMs);
@@ -296,6 +300,26 @@ void TestPowerCutSdRoundTrip() noexcept
     Check(rd.has_value() && rd.value() == note.size() &&
               std::memcmp(readBuf.data(), note.data(), note.size()) == 0,
           "Read back intact note from /sd");
+
+    // Verify real VfsRouter::ReadDir package scanning & USB-MSC /sd LUN binding.
+    Check(sc.Storage().EnsureFlashDirectory("apps").is_ok(), "Created /flash/apps dir");
+    std::array<std::uint8_t, 128U> appBin{};
+    appBin.fill(0x5AU);
+    Check(sc.Storage().WriteFlashAtomic("apps/demo.gbx", appBin).is_ok(),
+          "Wrote /flash/apps/demo.gbx");
+    sys::SystemPsramWorkspace* ws = sys::detail::ResolveSystemPsramWorkspace();
+    std::array<std::uint8_t, 8U * 65536U> poolMem{};
+    sys::TDeckKernelRuntime kRuntime{};
+    sys::KernelRuntimeConfig kCfg{};
+    kCfg.psramWorkspace = ws;
+    kCfg.psramAppBaseOverride = poolMem.data();
+    kCfg.psramAppBytesOverride = poolMem.size();
+    kCfg.launchHardwareCore1 = false;
+    Check(kRuntime.Boot(kCfg).is_ok(), "Booted local kernel for package scan");
+    sys::TDeckLiveServices svc(kRuntime, sc, *ws);
+    Check(svc.StartAll(0ULL).packagesRegistered >= 1U,
+          "ScanPackages discovered real /flash/apps/demo.gbx via VfsRouter::ReadDir");
+    Check(svc.EnableUsbMassStorageSd().is_ok(), "Bound mounted /sd device to USB-MSC LUN");
 }
 
 } // namespace

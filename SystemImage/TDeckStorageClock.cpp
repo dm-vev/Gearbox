@@ -193,7 +193,12 @@ bool TDeckStorageClock::MountSdVolume(const StorageClockConfig& config) noexcept
     {
         return false;
     }
+    m_activeSdDevice = sdDev;
     m_sdMounted = m_storage.MountSdCard(false).is_ok();
+    if (!m_sdMounted)
+    {
+        m_activeSdDevice = nullptr;
+    }
     return m_sdMounted;
 }
 
@@ -222,6 +227,12 @@ foundation::Status TDeckStorageClock::HookWriteRawPanic(std::uint32_t offset,
     auto* self = static_cast<TDeckStorageClock*>(ctx);
     if (offset == kernel::core::kPanicReservedFlashOffset)
     {
+        const hardware::realizations::ScopedFlashPeerCorePark parkGuard(
+            self->m_flashDevice.CoreParkHooks());
+        if (!parkGuard.ParkStatus().is_ok())
+        {
+            return parkGuard.ParkStatus();
+        }
         const std::uint32_t sectorBase = (offset / self->m_romFlashPort.EraseSectorBytes()) *
                                          self->m_romFlashPort.EraseSectorBytes();
         bootloader::esp32s3::FlashStorage raw(true);
@@ -246,6 +257,12 @@ foundation::Status TDeckStorageClock::HookReadRawPanic(std::uint32_t offset,
     auto* self = static_cast<TDeckStorageClock*>(ctx);
     if (offset == kernel::core::kPanicReservedFlashOffset)
     {
+        const hardware::realizations::ScopedFlashPeerCorePark parkGuard(
+            self->m_flashDevice.CoreParkHooks());
+        if (!parkGuard.ParkStatus().is_ok())
+        {
+            return parkGuard.ParkStatus();
+        }
         bootloader::esp32s3::FlashStorage raw(true);
         raw.Init();
         return raw.Read(offset, outData.data(), outData.size());

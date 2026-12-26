@@ -189,16 +189,19 @@ hardware::realizations::FlashCoreParkHooks TDeckKernelRuntime::MakeFlashCorePark
 
 foundation::Status TDeckKernelRuntime::FeedCore0Watchdog(std::uint64_t nowMs) noexcept
 {
+    const foundation::ScopedInterruptLock guard(m_wdtLock);
     return m_watchdog.HeartbeatCore(0U, nowMs);
 }
 
 foundation::Status TDeckKernelRuntime::FeedCore1Watchdog(std::uint64_t nowMs) noexcept
 {
+    const foundation::ScopedInterruptLock guard(m_wdtLock);
     return m_watchdog.HeartbeatCore(1U, nowMs);
 }
 
 foundation::Status TDeckKernelRuntime::CheckWatchdogs(std::uint64_t nowMs) noexcept
 {
+    const foundation::ScopedInterruptLock guard(m_wdtLock);
     return m_watchdog.CheckHealth(nowMs);
 }
 
@@ -230,6 +233,12 @@ TDeckKernelRuntime::HarvestPendingPanic() noexcept
     return m_minidump.HarvestPendingKernelPanic();
 }
 
+void TDeckKernelRuntime::RunCore1Step(std::uint64_t nowMs) noexcept
+{
+    (void)m_dualCore.RunCore1Iteration();
+    (void)FeedCore1Watchdog(nowMs);
+}
+
 void TDeckKernelRuntime::RunCore1Entry() noexcept
 {
     if (!m_dualCore.StartCore1Runtime().is_ok())
@@ -237,7 +246,20 @@ void TDeckKernelRuntime::RunCore1Entry() noexcept
         return;
     }
 #if defined(__XTENSA__)
-    m_dualCore.RunCore1Loop();
+    // Periodically feed TIMG1 & software heartbeat so Core 1 never triggers WDT panic.
+    std::uint64_t lastFeedMs = 0ULL;
+    while (m_dualCore.IsCore1Running())
+    {
+        const std::uint64_t nowMs = m_socRuntime.ReadSystimerNanoseconds() / 1000000ULL;
+        (void)m_dualCore.RunCore1Iteration();
+        if (lastFeedMs == 0ULL || (nowMs - lastFeedMs) >= 100ULL)
+        {
+            lastFeedMs = nowMs;
+            (void)FeedCore1Watchdog(nowMs);
+        }
+    }
+#else
+    RunCore1Step(m_socRuntime.ReadSystimerNanoseconds() / 1000000ULL);
 #endif
 }
 

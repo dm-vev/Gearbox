@@ -94,8 +94,10 @@ public:
     [[nodiscard]] foundation::Expected<environment::storage_mount_service::StorageVolumeGeometry>
     QueryVolumeGeometry(std::string_view mountRoot) noexcept override;
 
-private:
+    /// @brief Returns privileged system VFS identity used by internal OS services.
     [[nodiscard]] static kernel::messaging::CallerIdentity SystemCaller() noexcept;
+
+private:
     kernel::virtual_file_system::VfsRouter& m_vfs;
 };
 
@@ -175,6 +177,10 @@ public:
 
     [[nodiscard]] bool IsFlashMounted() const noexcept { return m_flashMounted; }
     [[nodiscard]] bool IsSdMounted() const noexcept { return m_sdMounted; }
+    [[nodiscard]] hardware::abstract::IBlockStorageDevice* ActiveSdDevice() const noexcept
+    {
+        return m_sdMounted ? m_activeSdDevice : nullptr;
+    }
     [[nodiscard]] hardware::realizations::Spi2DefaultDeviceSlots Spi2Slots() const noexcept
     {
         return m_spiSlots;
@@ -231,6 +237,7 @@ private:
     alignas(hardware::realizations::Esp32S3SdSpiDevice) std::array<
         std::uint8_t, sizeof(hardware::realizations::Esp32S3SdSpiDevice)> m_sdSpiStorage{};
     hardware::realizations::Esp32S3SdSpiDevice* m_sdSpiDevice{nullptr};
+    hardware::abstract::IBlockStorageDevice* m_activeSdDevice{nullptr};
     hardware::realizations::Esp32S3RtcClock m_rtcClock{};
     RtcClockAdapter m_rtcAdapter;
     kernel::virtual_file_system::LittleFsVolume m_littleFs{};
