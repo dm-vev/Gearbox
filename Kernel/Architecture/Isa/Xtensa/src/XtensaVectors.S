@@ -44,9 +44,11 @@ gbx_xtensa_level_masks:
 .equ FRAME_LEND,     16
 .equ FRAME_LCOUNT,   20
 .equ FRAME_EXCCAUSE, 24
-.equ FRAME_EXCVADDR, 28
-.equ FRAME_A0,       32
-.equ FRAME_SIZE,     96
+.equ FRAME_EXCVADDR,    28
+.equ FRAME_A0,          32
+.equ FRAME_SIZE,        96
+.equ FRAME_SAVE_GAP,    48 /* Preserve interrupted caller Base+Extra Save Areas [SP-48..SP-1] */
+.equ FRAME_STACK_BYTES, 144
 
 /* PS bitfields: WOE=1 (1<<18), UM=1 (1<<5), EXCM=1 (1<<4) */
 .equ PS_WOE_UM_MASK, 0x00040020
@@ -242,7 +244,7 @@ gbx_xtensa_vector_table:
 
     .align 4
 .Lgbx_common_exception_stub:
-    addi    a1, a1, -FRAME_SIZE
+    addi    a1, a1, -FRAME_STACK_BYTES
     s32i    a2, a1, FRAME_A0 + 8
     s32i    a3, a1, FRAME_A0 + 12
     rsr.exccause a2
@@ -256,16 +258,50 @@ gbx_xtensa_vector_table:
     rsr.excsave1 a3
     s32i    a3, a1, FRAME_A0
     GBX_SAVE_SHARED_REGS
+    addi    a3, a1, FRAME_STACK_BYTES
+    s32i    a3, a1, FRAME_A0 + 4
 
-    /* Clear PS.EXCM (WOE=1, UM=1, INTLEVEL=1) before calling windowed C++. */
-    movi    a3, PS_WOE_UM_MASK | 1
-    wsr.ps  a3
+    /* Clear PS.EXCM (WOE=1, UM=1, INTLEVEL=1) and spill all older live windows
+     * using the unmodified interrupted SP so callers spill into real ABI save areas. */
+    mov     a3, a2
+    mov     a2, a1
+    addi    a1, a1, FRAME_STACK_BYTES
+    movi    a4, PS_WOE_UM_MASK | 1
+    wsr.ps  a4
     rsync
+    call12  .Lgbx_spill_win1
 
-    beqi    a2, 4, .Lgbx_dispatch_irq1
+    /* All older windows are now spilled; mark stub window call4-safe and switch to frame SP. */
+    movi    a0, 0x40000000
+    mov     a1, a2
+
+    beqi    a3, 4, .Lgbx_dispatch_irq1
     mov     a6, a1
     call4   gbx_xtensa_dispatch_exception
     j       .Lgbx_restore_exception_frame
+
+    /* 4-deep call12 chain (windows +3,+6,+9,+12) + a12 touch spills all 15 older windows
+     * without overflowing the current stub window (0). */
+    .align 4
+.Lgbx_spill_win1:
+    entry   a1, 0
+    call12  .Lgbx_spill_win2
+    retw
+    .align 4
+.Lgbx_spill_win2:
+    entry   a1, 0
+    call12  .Lgbx_spill_win3
+    retw
+    .align 4
+.Lgbx_spill_win3:
+    entry   a1, 0
+    call12  .Lgbx_spill_win4
+    retw
+    .align 4
+.Lgbx_spill_win4:
+    entry   a1, 0
+    movi    a12, 0
+    retw
 
 .Lgbx_dispatch_irq1:
     movi    a4, gbx_xtensa_level_masks + 4
@@ -285,10 +321,12 @@ gbx_xtensa_vector_table:
     l32i    a3, a1, FRAME_PC
     wsr.epc1 a3
     l32i    a3, a1, FRAME_PS
+    movi    a4, PS_EXCM_BIT
+    or      a3, a3, a4
     wsr.ps  a3
-    GBX_RESTORE_SHARED_REGS
-    addi    a1, a1, FRAME_SIZE
     rsync
+    GBX_RESTORE_SHARED_REGS
+    addi    a1, a1, FRAME_STACK_BYTES
     rfe
 
     .align 4

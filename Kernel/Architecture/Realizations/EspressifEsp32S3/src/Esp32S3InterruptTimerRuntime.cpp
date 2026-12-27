@@ -14,6 +14,15 @@
 
 namespace gbx::kernel::architecture::realizations::esp32s3
 {
+namespace
+{
+
+inline constexpr std::uint32_t kSystemPeripClkEn0Reg = 0x600C0018U;
+inline constexpr std::uint32_t kSystemPeripRstEn0Reg = 0x600C0020U;
+inline constexpr std::uint32_t kSystemTimg0ClkEnBit = 1U << 13U;
+inline constexpr std::uint32_t kSystemTimg1ClkEnBit = 1U << 15U;
+
+} // namespace
 
 void Esp32S3InterruptTimerRuntime::SetRegisterBus(
     isa::xtensa::IInterruptRouterRegisterBus* bus) noexcept
@@ -169,6 +178,9 @@ Esp32S3InterruptTimerRuntime::ConfigureTimerWatchdog(std::uint8_t coreId,
     {
         return foundation::StatusCode::InvalidArgument;
     }
+    const std::uint32_t clkBit = (coreId == 0U) ? kSystemTimg0ClkEnBit : kSystemTimg1ClkEnBit;
+    WriteReg(kSystemPeripClkEn0Reg, ReadReg(kSystemPeripClkEn0Reg) | clkBit);
+    WriteReg(kSystemPeripRstEn0Reg, ReadReg(kSystemPeripRstEn0Reg) & ~clkBit);
     const std::uint32_t base = TimerGroupBase(coreId);
     WriteReg(base + soc_regs::kTimgWdtWProtectOffset, soc_regs::kTimgWdtWKey);
     WriteReg(base + soc_regs::kTimgWdtConfig1Offset,
