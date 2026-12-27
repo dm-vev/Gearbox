@@ -59,6 +59,7 @@ fnd::Status TDeckWifiLinkPump::Start(std::uint64_t nowMs) noexcept
     m_dhcp = net::BareMetalDhcpClient{cfg.localMac, static_cast<std::uint32_t>(nowMs ^ 0x474258U)};
     m_hasGatewayMac = false;
     m_gatewayMac = {};
+    m_tlsFlightLen = 0U;
     m_lastRetryMs = 0ULL;
     m_lastNowMs = nowMs;
     m_bridgeSync.AttachLinkTxCallback(&TDeckWifiLinkPump::OnBridgeLinkTx, this);
@@ -325,12 +326,12 @@ void TDeckWifiLinkPump::HandleInboundTcp(const net::Ipv4Header& ipHdr,
                         seg->payload.size());
             m_tlsFlightLen += seg->payload.size();
         }
-        if (m_bridgeSync
-                .ProcessTlsServerFlight({m_tlsFlightBuf.data(), m_tlsFlightLen}, {}, {},
-                                        utcEpochSeconds, clockSynced, nowMs)
-                .is_ok())
+        const std::span<const std::uint8_t> flight{m_tlsFlightBuf.data(), m_tlsFlightLen};
+        if (HasCompleteTlsServerFlight(flight))
         {
             m_tlsFlightLen = 0U;
+            static_cast<void>(m_bridgeSync.ProcessTlsServerFlight(flight, {}, {}, utcEpochSeconds,
+                                                                  clockSynced, nowMs));
         }
     }
     else
