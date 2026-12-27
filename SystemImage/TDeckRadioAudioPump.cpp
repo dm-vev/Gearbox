@@ -1,0 +1,310 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  System Image — LilyGO T-Deck Plus Integration
+ * Module: gbx_tdeck_os
+ * File:   TDeckRadioAudioPump.cpp
+ *
+ * Bare-metal SX1262 LoRa RF transceiver pump over `Esp32S3Spi2BusArbiter`
+ * and Core 1 background tick coordination. Audio codec streaming lives in
+ * `TDeckAudioCodecPump.cpp`.
+ */
+
+#include "TDeckRadioAudioPump.hpp"
+
+#include <array>
+
+namespace gbx::system_image
+{
+namespace
+{
+
+namespace fnd = gbx::foundation;
+namespace hw = gbx::hardware::realizations;
+namespace audio_svc = gbx::environment::audio_mixer_service;
+namespace mesh_svc = gbx::environment::mesh_radio_service;
+
+#if defined(__XTENSA__)
+constexpr std::uint32_t kGpioBase = 0x60004000U;
+constexpr std::uint32_t kGpioOutW1tsReg = kGpioBase + 0x0008U;
+constexpr std::uint32_t kGpioOutW1tcReg = kGpioBase + 0x000CU;
+constexpr std::uint32_t kGpioEnableW1tsReg = kGpioBase + 0x0024U;
+constexpr std::uint32_t kGpioInReg = kGpioBase + 0x003CU;
+constexpr std::uint32_t kGpioIn1Reg = kGpioBase + 0x0040U;
+
+[[nodiscard]] bool ReadGpioLevel(std::uint8_t gpio) noexcept
+{
+    const std::uint32_t reg = (gpio < 32U) ? kGpioInReg : kGpioIn1Reg;
+    const std::uint32_t bit = 1U << static_cast<std::uint32_t>(gpio & 31U);
+    return (*reinterpret_cast<volatile std::uint32_t*>(reg) & bit) != 0U;
+}
+
+void DriveGpioOutput(std::uint8_t gpio, bool high) noexcept
+{
+    const std::uint32_t bit = 1U << static_cast<std::uint32_t>(gpio & 31U);
+    *reinterpret_cast<volatile std::uint32_t*>(kGpioEnableW1tsReg) = bit;
+    *reinterpret_cast<volatile std::uint32_t*>(high ? kGpioOutW1tsReg : kGpioOutW1tcReg) = bit;
+}
+#endif
+
+} // namespace
+
+TDeckSx1262Spi2Bus::TDeckSx1262Spi2Bus(hw::Esp32S3Spi2BusArbiter& arbiter,
+                                       std::uint8_t radioSlot) noexcept
+    : m_arbiter(arbiter)
+    , m_radioSlot(radioSlot)
+{
+}
+
+fnd::Status TDeckSx1262Spi2Bus::Transfer(std::span<const std::uint8_t> txData,
+                                         std::span<std::uint8_t> rxData) noexcept
+{
+    if (m_radioSlot == controllers_invalid_slot)
+    {
+        return fnd::StatusCode::DeviceOffline;
+    }
+    const auto lease = m_arbiter.AcquireBus(m_radioSlot);
+    if (!lease.has_value())
+    {
+        ++m_arbiterErrors;
+        return lease.error();
+    }
+    const auto st = m_arbiter.Transfer(lease->ticketId, txData, rxData);
+    (void)m_arbiter.ReleaseBus(lease->ticketId);
+    if (st.is_ok())
+    {
+        ++m_transfers;
+    }
+    else
+    {
+        ++m_arbiterErrors;
+    }
+    return st;
+}
+
+bool TDeckSx1262Spi2Bus::ReadBusy() const noexcept
+{
+    if (m_gpioHooks.readBusy != nullptr)
+    {
+        return m_gpioHooks.readBusy(m_gpioHooks.context);
+    }
+#if defined(__XTENSA__)
+    return ReadGpioLevel(TDeckLoraPins::kBusyGpio);
+#else
+    return false;
+#endif
+}
+
+bool TDeckSx1262Spi2Bus::ReadDio1() const noexcept
+{
+    if (m_gpioHooks.readDio1 != nullptr)
+    {
+        return m_gpioHooks.readDio1(m_gpioHooks.context);
+    }
+#if defined(__XTENSA__)
+    return ReadGpioLevel(TDeckLoraPins::kDio1Gpio);
+#else
+    return false;
+#endif
+}
+
+void TDeckSx1262Spi2Bus::SetReset(bool asserted) noexcept
+{
+    if (m_gpioHooks.setReset != nullptr)
+    {
+        m_gpioHooks.setReset(m_gpioHooks.context, asserted);
+        return;
+    }
+#if defined(__XTENSA__)
+    DriveGpioOutput(TDeckLoraPins::kResetGpio, !asserted);
+#else
+    (void)asserted;
+#endif
+}
+
+void TDeckSx1262Spi2Bus::DelayUs(std::uint32_t microseconds) noexcept
+{
+    if (m_gpioHooks.delayUs != nullptr)
+    {
+        m_gpioHooks.delayUs(m_gpioHooks.context, microseconds);
+        return;
+    }
+#if defined(__XTENSA__)
+    constexpr std::uint32_t kItersPerUs = 24U;
+    for (std::uint32_t i = 0U; i < microseconds * kItersPerUs; ++i)
+    {
+        asm volatile("nop");
+    }
+#else
+    (void)microseconds;
+#endif
+}
+
+TDeckRadioAudioPump::TDeckRadioAudioPump(TDeckStorageClock& storageClock,
+                                         TDeckLiveServices& services,
+                                         SystemPsramWorkspace& psramWorkspace) noexcept
+    : m_storageClock(storageClock)
+    , m_services(services)
+    , m_psramWorkspace(psramWorkspace)
+    , m_sx1262Bus(storageClock.Arbiter(), storageClock.Spi2Slots().radioSlot)
+    , m_sx1262(m_sx1262Bus)
+{
+}
+
+void TDeckRadioAudioPump::AttachLoraGpioHooks(const Sx1262GpioHooks& hooks) noexcept
+{
+    m_sx1262Bus.AttachGpioHooks(hooks);
+}
+
+fnd::Status TDeckRadioAudioPump::Initialize(const hw::Sx1262RfProfile& profile) noexcept
+{
+    m_sx1262Bus.SetRadioSlot(m_storageClock.Spi2Slots().radioSlot);
+    if (m_services.Mesh().AttachPipe(m_loraPipe).is_ok())
+    {
+        const auto rfEp = m_loraPipe.RegisterEndpoint(m_services.Mesh().CurrentRfParams());
+        if (rfEp.has_value())
+        {
+            m_rfBridgeEndpoint = rfEp.value();
+        }
+    }
+    hw::Sx1262RfProfile initProfile = profile;
+    initProfile.useDio2RfSwitch = true;
+    initProfile.useDcDcRegulator = true;
+    if (m_sx1262.Initialize(initProfile).is_ok())
+    {
+        m_radioInitialized = m_sx1262.StartRxContinuous().is_ok();
+    }
+    if (m_audioIn.BindRxDmaArena(m_i2sRxDmaArena).is_ok())
+    {
+        m_audioRxInitialized = m_audioIn.initialize().is_ok();
+    }
+    const auto codecArena =
+        std::span<std::uint8_t>(m_psramWorkspace.audioStreamScratch.data(), kCodecArenaBytes);
+    (void)m_flacDecoder.BindWorkArena(codecArena);
+    (void)m_mp3Decoder.BindWorkArena(codecArena);
+    (void)m_services.AudioMixer().ConfigureStream(0U, audio_svc::StreamRole::Media,
+                                                  audio_svc::AudioMixerEngine::kUnityGainPermille);
+    (void)m_services.AudioMixer().SetStreamActive(0U, false);
+    return (m_radioInitialized || m_audioRxInitialized) ? fnd::Status::ok()
+                                                        : fnd::StatusCode::DeviceOffline;
+}
+
+fnd::Status TDeckRadioAudioPump::ApplyRfProfile(const hw::Sx1262RfProfile& profile) noexcept
+{
+    const mesh_svc::LoraRfParams rf{profile.frequencyHz, 250000U, profile.spreadingFactor,
+                                    profile.syncWord};
+    if (m_rfBridgeEndpoint != 0xFFU)
+    {
+        (void)m_loraPipe.UpdateEndpointRf(m_rfBridgeEndpoint, rf);
+    }
+    if (!m_radioInitialized)
+    {
+        return fnd::StatusCode::DeviceOffline;
+    }
+    const auto st = m_sx1262.ApplyRfProfile(profile);
+    return st.is_ok() ? m_sx1262.StartRxContinuous() : st;
+}
+
+fnd::Status TDeckRadioAudioPump::SwitchMeshProtocol(api::mesh_radio::MeshProtocolKind protocol,
+                                                    std::uint64_t nowMs) noexcept
+{
+    const auto preset = (protocol == api::mesh_radio::MeshProtocolKind::MeshCore)
+                            ? api::mesh_radio::ModemPresetKind::MeshCoreStandard
+                            : api::mesh_radio::ModemPresetKind::LongFast;
+    const auto report = m_services.Mesh().HotSwitch(protocol, m_services.Mesh().ActiveRegion(),
+                                                    preset, fnd::MonotonicTime{nowMs * 1000000ULL});
+    if (!report.has_value())
+    {
+        return report.error();
+    }
+    const auto rfParams = m_services.Mesh().CurrentRfParams();
+    hw::Sx1262RfProfile profile = m_sx1262.ActiveProfile();
+    profile.frequencyHz = rfParams.centerFreqHz;
+    profile.bandwidth = MapBandwidth(rfParams.bandwidthHz);
+    profile.spreadingFactor = rfParams.spreadingFactor;
+    profile.syncWord = rfParams.syncWord;
+    return ApplyRfProfile(profile);
+}
+
+void TDeckRadioAudioPump::PumpRadio(std::uint64_t nowMs) noexcept
+{
+    if (!m_radioInitialized || m_rfBridgeEndpoint == 0xFFU)
+    {
+        return;
+    }
+    std::array<std::uint8_t, mesh_svc::PipeRxFrame::kMaxFrameBytes> rxBuf{};
+    const auto irq = m_sx1262.PollDio1Irq(rxBuf, m_radioTxInFlight);
+    if (irq.has_value())
+    {
+        if (irq->txDone || irq->timeout)
+        {
+            m_radioTxInFlight = false;
+            (void)m_sx1262.StartRxContinuous();
+        }
+        if (irq->crcError || irq->headerError)
+        {
+            ++m_loraRxErrors;
+        }
+        else if (irq->rxDone && irq->rxBytes > 0U)
+        {
+            ++m_loraRxFrames;
+            (void)m_loraPipe.Transmit(m_rfBridgeEndpoint, m_services.Mesh().CurrentRfParams(),
+                                      std::span<const std::uint8_t>(rxBuf.data(), irq->rxBytes),
+                                      irq->packetStatus.rssiPktDbm, irq->packetStatus.snrQuarterDb);
+        }
+    }
+    if (!m_radioTxInFlight)
+    {
+        mesh_svc::PipeRxFrame outFrame{};
+        const auto gotTx = m_loraPipe.Receive(m_rfBridgeEndpoint, outFrame);
+        if (gotTx.has_value() && gotTx.value() && outFrame.frameLen > 0U &&
+            m_sx1262.TransmitFrame(outFrame.DataSpan()).is_ok())
+        {
+            m_radioTxInFlight = true;
+            ++m_loraTxFrames;
+        }
+    }
+    (void)m_services.Mesh().Pump(nowMs);
+}
+
+void TDeckRadioAudioPump::TickCore1Background(std::uint64_t nowMs) noexcept
+{
+    PumpRadio(nowMs);
+    PumpAudio(nowMs);
+}
+
+void TDeckRadioAudioPump::Core1WorkTrampoline(void* ctx, std::uint64_t nowMs) noexcept
+{
+    auto* self = static_cast<TDeckRadioAudioPump*>(ctx);
+    if (self != nullptr)
+    {
+        self->TickCore1Background(nowMs);
+    }
+}
+
+RadioAudioPumpStats TDeckRadioAudioPump::Stats() const noexcept
+{
+    return {m_radioInitialized, m_audioRxInitialized, m_playing,      m_recording,
+            m_loraTxFrames,     m_loraRxFrames,       m_loraRxErrors, m_audioTxSamples,
+            m_audioRxSamples,   m_lastRmsLevel};
+}
+
+hw::Sx1262Bandwidth TDeckRadioAudioPump::MapBandwidth(std::uint32_t hz) noexcept
+{
+    if (hz >= 500000U)
+    {
+        return hw::Sx1262Bandwidth::Bw500k;
+    }
+    if (hz >= 250000U)
+    {
+        return hw::Sx1262Bandwidth::Bw250k;
+    }
+    if (hz >= 125000U)
+    {
+        return hw::Sx1262Bandwidth::Bw125k;
+    }
+    return hw::Sx1262Bandwidth::Bw62k5;
+}
+
+} // namespace gbx::system_image

@@ -1,0 +1,270 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  System Image — LilyGO T-Deck Plus Integration
+ * Module: gbx_tdeck_os
+ * File:   TDeckShellBridgeLifecycle.cpp
+ *
+ * PSRAM-placed `TDeckShellBridge` lifecycle, VFS read/write helpers, shell
+ * callbacks (`persistSettings`, `launchGbxPackage`, `setUsbMode`,
+ * `configureBridge`), and VFS-backed Vault hooks.
+ */
+
+#include "TDeckShellBridge.hpp"
+
+#include <new>
+
+namespace gbx::system_image
+{
+namespace
+{
+
+namespace fnd = gbx::foundation;
+namespace ds = gbx::apps::desktop_shell;
+
+constexpr std::size_t AlignUp16(std::size_t n) noexcept
+{
+    return (n + 15U) & ~static_cast<std::size_t>(15U);
+}
+
+[[nodiscard]] fnd::Expected<std::size_t> ReadByteFile(TDeckStorageClock& sc, std::string_view path,
+                                                      std::span<std::uint8_t> out) noexcept
+{
+    std::size_t n = 0U;
+    const auto st = detail::ReadVfsFileHelper(sc, path, out, n);
+    return st.is_ok() ? fnd::Expected<std::size_t>{n} : fnd::unexpected(st);
+}
+
+} // namespace
+
+namespace detail
+{
+
+fnd::Status ReadVfsFileHelper(TDeckStorageClock& sc, std::string_view path,
+                              std::span<std::uint8_t> outBuf, std::size_t& outBytes) noexcept
+{
+    const auto caller = VfsStorageFileAdapter::SystemCaller();
+    const auto fd = sc.Vfs().Open(path, GBX_OPEN_READ, caller);
+    if (!fd.has_value())
+    {
+        return fd.error();
+    }
+    const auto n = sc.Vfs().Read(fd.value(), caller.processId, 0ULL, outBuf);
+    (void)sc.Vfs().Close(fd.value(), caller.processId);
+    if (!n.has_value())
+    {
+        return n.error();
+    }
+    outBytes = n.value();
+    return fnd::Status::ok();
+}
+
+fnd::Status WriteVfsFileHelper(TDeckStorageClock& sc, std::string_view path,
+                               std::span<const std::uint8_t> data) noexcept
+{
+    return sc.Vfs().WriteFileAtomic(path, data, VfsStorageFileAdapter::SystemCaller());
+}
+
+void PersistShellSettings(ShellBridgeDeps& deps, const ds::LiveSettingsSnapshot& snap) noexcept
+{
+    auto& repo = deps.storageClock.Settings();
+    (void)repo.SetTheme(snap.theme.view());
+    (void)repo.SetLanguage(snap.language.view());
+    if (!snap.wifiSsid.empty())
+    {
+        environment::settings_broker_service::WifiProfileRecord rec{};
+        rec.occupied = true;
+        (void)rec.ssid.assign(snap.wifiSsid.view());
+        (void)rec.secret.assign(snap.wifiPassword.view());
+        (void)repo.UpsertWifiProfile(rec);
+    }
+    if (!snap.bridgeHost.empty())
+    {
+        (void)deps.bridgeSync.ConfigureEndpoint(snap.bridgeHost.view(), snap.bridgeToken.view());
+    }
+    (void)repo.SaveFlashState(deps.storageClock.Storage());
+}
+
+bool LaunchShellGbxPackage(ShellBridgeDeps& deps, std::string_view appId,
+                           std::uint64_t nowMs) noexcept
+{
+    constexpr std::size_t kOff = 128U * 1024U;
+    constexpr std::size_t kManifestBytes = 16U * 1024U;
+    auto tail = std::span<std::uint8_t>(deps.psramWorkspace.loaderSnapshotScratch.data() + kOff,
+                                        SystemPsramWorkspace::kLoaderSnapshotBytes - kOff);
+    auto img = tail.subspan(0U, tail.size() - kManifestBytes);
+    auto mf = std::span<char>(reinterpret_cast<char*>(tail.data() + img.size()), kManifestBytes);
+    kernel::loader::ImageStorageReader r{};
+    r.context = &deps.storageClock;
+    r.readFile = [](void* ctx, std::string_view path,
+                    std::span<std::uint8_t> out) noexcept -> fnd::Expected<std::size_t>
+    { return ReadByteFile(*static_cast<TDeckStorageClock*>(ctx), path, out); };
+    const GbxSystemCallTableV1 syscalls{};
+    std::int32_t exitCode = 0;
+    return deps.services.ImageLoader()
+        .LoadFromSd(appId, 16U, 0U, r, img, mf, syscalls, GBX_CAP_VFS_READ, {}, nullptr, exitCode,
+                    nowMs)
+        .has_value();
+}
+
+bool ApplyShellUsbMode(ShellBridgeDeps& deps, std::uint8_t usbMode) noexcept
+{
+    if (usbMode == 1U)
+    {
+        return deps.services.EnableUsbMassStorageSd().is_ok();
+    }
+    const auto mode =
+        (usbMode == 2U)
+            ? hardware::abstract::UsbDeviceMode::CdcAcmSerial
+            : ((usbMode == 3U) ? hardware::abstract::UsbDeviceMode::CompositeConsoleMassStorage
+                               : hardware::abstract::UsbDeviceMode::ChargingOnly);
+    return deps.services.Usb().configure_mode(mode).is_ok();
+}
+
+bool ConfigureShellBridgeEndpoint(ShellBridgeDeps& deps, std::string_view hostPort,
+                                  std::string_view token) noexcept
+{
+    return deps.bridgeSync.ConfigureEndpoint(hostPort, token).is_ok();
+}
+
+apps::security_vault::VaultFileHooks MakeVfsVaultHooks(ShellBridgeDeps& deps) noexcept
+{
+    apps::security_vault::VaultFileHooks h{};
+    h.userContext = &deps.storageClock;
+    h.writeFile = [](void* ctx, std::string_view p,
+                     std::span<const std::uint8_t> d) noexcept -> fnd::Status
+    { return WriteVfsFileHelper(*static_cast<TDeckStorageClock*>(ctx), p, d); };
+    h.readFile = [](void* ctx, std::string_view p,
+                    std::span<std::uint8_t> d) noexcept -> fnd::Expected<std::size_t>
+    { return ReadByteFile(*static_cast<TDeckStorageClock*>(ctx), p, d); };
+    h.scrubFile = [](void* ctx, std::string_view p) noexcept -> fnd::Status
+    {
+        return static_cast<TDeckStorageClock*>(ctx)->Vfs().Unlink(
+            p, VfsStorageFileAdapter::SystemCaller());
+    };
+    return h;
+}
+
+} // namespace detail
+
+TDeckShellBridge::TDeckShellBridge(TDeckStorageClock& sc, TDeckLiveServices& svc,
+                                   TDeckRadioAudioPump& ra, TDeckBridgeSyncPump& br,
+                                   SystemPsramWorkspace& ws) noexcept
+    : m_deps{sc, svc, ra, br, ws}
+{
+}
+
+TDeckShellBridge::~TDeckShellBridge() noexcept
+{
+    detail::DestroyMapMediaBridge(m_mapMedia);
+    detail::DestroyCommsBridge(m_comms);
+    detail::DestroySystemBridge(m_system);
+    detail::DestroyCoreBridge(m_core);
+    m_mapMedia = nullptr;
+    m_comms = nullptr;
+    m_system = nullptr;
+    m_core = nullptr;
+}
+
+std::size_t TDeckShellBridge::RequiredPsramBytes() noexcept
+{
+    return AlignUp16(sizeof(TDeckShellBridge)) + detail::CoreBridgeRequiredBytes() +
+           detail::SystemBridgeRequiredBytes() + detail::CommsBridgeRequiredBytes() +
+           detail::MapMediaBridgeRequiredBytes();
+}
+
+TDeckShellBridge*
+TDeckShellBridge::PlacementCreateInPsram(std::span<std::uint8_t> arena, TDeckStorageClock& sc,
+                                         TDeckLiveServices& svc, TDeckRadioAudioPump& ra,
+                                         TDeckBridgeSyncPump& br, SystemPsramWorkspace& ws) noexcept
+{
+    if (arena.size() < RequiredPsramBytes())
+    {
+        return nullptr;
+    }
+    auto* self = new (arena.data()) TDeckShellBridge(sc, svc, ra, br, ws);
+    std::size_t off = AlignUp16(sizeof(TDeckShellBridge));
+    self->m_core = detail::PlacementInitCoreBridge(
+        arena.subspan(off, detail::CoreBridgeRequiredBytes()), self->m_deps);
+    off += detail::CoreBridgeRequiredBytes();
+    self->m_system = detail::PlacementInitSystemBridge(
+        arena.subspan(off, detail::SystemBridgeRequiredBytes()), self->m_deps);
+    off += detail::SystemBridgeRequiredBytes();
+    self->m_comms = detail::PlacementInitCommsBridge(
+        arena.subspan(off, detail::CommsBridgeRequiredBytes()), self->m_deps);
+    off += detail::CommsBridgeRequiredBytes();
+    self->m_mapMedia = detail::PlacementInitMapMediaBridge(
+        arena.subspan(off, detail::MapMediaBridgeRequiredBytes()), self->m_deps);
+    return self->IsReady() ? self : nullptr;
+}
+
+void TDeckShellBridge::PopulateContext(ds::DesktopShellLiveContext& ctx) noexcept
+{
+    if (m_core != nullptr)
+    {
+        detail::PopulateCoreBridgeContext(*m_core, ctx);
+    }
+    if (m_system != nullptr)
+    {
+        detail::PopulateSystemBridgeContext(*m_system, ctx);
+    }
+    if (m_comms != nullptr)
+    {
+        detail::PopulateCommsBridgeContext(*m_comms, ctx);
+    }
+    if (m_mapMedia != nullptr)
+    {
+        detail::PopulateMapMediaBridgeContext(*m_mapMedia, ctx);
+    }
+    ctx.hostCtx = this;
+    ctx.persistSettings = &TDeckShellBridge::HookPersistSettings;
+    ctx.launchGbxPackage = &TDeckShellBridge::HookLaunchGbxPackage;
+    ctx.setUsbMode = &TDeckShellBridge::HookSetUsbMode;
+    ctx.configureBridge = &TDeckShellBridge::HookConfigureBridge;
+    ctx.bridgeStatus = m_deps.bridgeSync.StatusSnapshot();
+}
+
+void TDeckShellBridge::RefreshLiveStatus(ds::DesktopShellLiveContext& ctx,
+                                         std::uint64_t nowMs) noexcept
+{
+    m_lastNowMs = nowMs;
+    if (m_system != nullptr)
+    {
+        detail::RefreshSystemBridgeState(*m_system, nowMs);
+    }
+    if (m_mapMedia != nullptr)
+    {
+        detail::RefreshMapMediaBridgeState(*m_mapMedia, nowMs);
+    }
+    ctx.bridgeStatus = m_deps.bridgeSync.StatusSnapshot();
+}
+
+apps::security_vault::VaultFileHooks TDeckShellBridge::MakeVaultHooks() noexcept
+{
+    return detail::MakeVfsVaultHooks(m_deps);
+}
+
+void TDeckShellBridge::HookPersistSettings(void* ctx, const ds::LiveSettingsSnapshot& s) noexcept
+{
+    detail::PersistShellSettings(static_cast<TDeckShellBridge*>(ctx)->m_deps, s);
+}
+
+bool TDeckShellBridge::HookLaunchGbxPackage(void* ctx, std::string_view appId) noexcept
+{
+    auto* self = static_cast<TDeckShellBridge*>(ctx);
+    return detail::LaunchShellGbxPackage(self->m_deps, appId, self->m_lastNowMs);
+}
+
+bool TDeckShellBridge::HookSetUsbMode(void* ctx, std::uint8_t mode) noexcept
+{
+    return detail::ApplyShellUsbMode(static_cast<TDeckShellBridge*>(ctx)->m_deps, mode);
+}
+
+bool TDeckShellBridge::HookConfigureBridge(void* ctx, std::string_view h,
+                                           std::string_view t) noexcept
+{
+    return detail::ConfigureShellBridgeEndpoint(static_cast<TDeckShellBridge*>(ctx)->m_deps, h, t);
+}
+
+} // namespace gbx::system_image
