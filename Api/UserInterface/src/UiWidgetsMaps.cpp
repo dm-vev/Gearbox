@@ -183,7 +183,8 @@ void PaintCompassView(const UiNode& node, const MapOverlayData* overlay,
                                       E72FontFace::Bold14, 16, E72TextAlign::Center);
     E72Renderer::DrawTextVertCentered(canvas, cx - 30, cy - 7, 14, "W", E72Renderer::C565(0xFFFFU),
                                       E72FontFace::Bold14, 16, E72TextAlign::Center);
-    const std::size_t hIdx = (((overlay != nullptr) ? overlay->headingDeg : 34U) / 10U) % 36U;
+    const std::uint32_t headingDeg = ((overlay != nullptr) ? overlay->headingDeg : 34U) % 360U;
+    const std::size_t hIdx = static_cast<std::size_t>((headingDeg / 10U) % 36U);
     const std::int32_t hSn = kCompassSinQ8[hIdx];
     const std::int32_t hCs = kCompassSinQ8[(hIdx + 9U) % 36U];
     E72Renderer::DrawLine(canvas, cx, cy, cx + (hSn * 30) / 256, cy - (hCs * 30) / 256,
@@ -191,9 +192,12 @@ void PaintCompassView(const UiNode& node, const MapOverlayData* overlay,
     E72Renderer::DrawLine(canvas, cx, cy, cx - (hSn * 26) / 256, cy + (hCs * 26) / 256,
                           E72Renderer::C565(0xCE79U), 4);
     E72Renderer::FillRoundRect(canvas, cx - 5, cy - 5, 10, 10, 5, E72Renderer::C565(0xFFFFU));
+    static constexpr std::array<std::string_view, 8U> kCardinals{"N", "NE", "E", "SE",
+                                                                 "S", "SW", "W", "NW"};
+    const std::size_t cardIdx = static_cast<std::size_t>(((headingDeg + 22U) % 360U) / 45U);
     std::array<char, 16U> hdgBuf{};
     foundation::BufferWriter hw{hdgBuf};
-    hw.write_u64((overlay != nullptr) ? overlay->headingDeg : 34U).write("° NE");
+    hw.write_u64(headingDeg).write("° ").write(kCardinals[cardIdx]);
     E72Renderer::DrawTextVertCentered(canvas, cx, node.y + 126, 18, hw.view(),
                                       E72Renderer::C565(th.ink), E72FontFace::Row17, 110,
                                       E72TextAlign::Center);

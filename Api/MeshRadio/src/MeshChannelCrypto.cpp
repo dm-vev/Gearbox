@@ -127,8 +127,11 @@ void ApplyAes128CtrBe(std::span<const std::uint8_t, 16U> key,
                       std::span<const std::uint8_t> input, std::span<std::uint8_t> output) noexcept
 {
     std::array<std::uint32_t, 44U> rk{};
+    security::ScopedMemoryZeroizer rkGuard{
+        std::span<std::uint8_t>{reinterpret_cast<std::uint8_t*>(rk.data()), sizeof(rk)}};
     Aes128ExpandKey(key, rk);
     std::array<std::uint8_t, 16U> stream{};
+    security::ScopedMemoryZeroizer streamGuard{stream};
     for (std::size_t off = 0U; off < input.size(); off += 16U)
     {
         Aes128EncryptBlock(rk, counterBlock, stream);
@@ -140,7 +143,6 @@ void ApplyAes128CtrBe(std::span<const std::uint8_t, 16U> key,
         const std::uint32_t ctr = foundation::read_big_endian_u32(counterBlock.data() + 12U);
         foundation::write_big_endian_u32(counterBlock.data() + 12U, ctr + 1U);
     }
-    security::secure_zero_bytes(stream);
 }
 
 } // namespace

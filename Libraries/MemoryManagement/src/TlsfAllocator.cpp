@@ -43,6 +43,11 @@ template <typename BlockOps, typename BlockNode>
         const auto rawPayload = reinterpret_cast<std::uintptr_t>(BlockOps::ToPayload(candidate));
         if ((rawPayload & (effAlign - 1U)) != 0U)
         {
+            if (rawPayload >
+                (std::numeric_limits<std::uintptr_t>::max() - BlockOps::kMinSplitBlockBytes))
+            {
+                return false;
+            }
             const std::uintptr_t aligned =
                 detail::AlignUpAddress(rawPayload + BlockOps::kMinSplitBlockBytes, effAlign);
             if (aligned == 0U || (aligned - rawPayload) > projected)
@@ -56,7 +61,7 @@ template <typename BlockOps, typename BlockNode>
     {
         return false;
     }
-    outPayload = (projected >= (adjusted + BlockOps::kMinSplitBlockBytes)) ? adjusted : projected;
+    outPayload = ((projected - adjusted) >= BlockOps::kMinSplitBlockBytes) ? adjusted : projected;
     return true;
 }
 

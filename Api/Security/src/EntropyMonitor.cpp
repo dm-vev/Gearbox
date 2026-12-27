@@ -153,10 +153,7 @@ foundation::Status EntropyMonitor::FeedSample(std::uint8_t sample) noexcept
         return foundation::StatusCode::HardwareFault;
     }
 
-    if (m_status == EntropyHealthStatus::StartupTesting)
-    {
-        m_seedPool.Update(std::span<const std::uint8_t>{&sample, 1U});
-    }
+    m_seedPool.Update(std::span<const std::uint8_t>{&sample, 1U});
     ++m_totalSamples;
 
     if (m_status == EntropyHealthStatus::StartupTesting)
@@ -171,6 +168,18 @@ foundation::Status EntropyMonitor::FeedSample(std::uint8_t sample) noexcept
             m_drbgCounter = 1ULL;
             m_status = EntropyHealthStatus::Healthy;
         }
+    }
+    else if (m_status == EntropyHealthStatus::Healthy)
+    {
+        static constexpr std::uint8_t kSampleMixTag = 0x02U;
+        std::array<std::uint8_t, 8U> countBytes{};
+        foundation::write_big_endian_u64(countBytes.data(), m_totalSamples);
+        Sha256Engine mixer{};
+        mixer.Update(std::span<const std::uint8_t>{m_drbgKey});
+        mixer.Update(std::span<const std::uint8_t>{&kSampleMixTag, 1U});
+        mixer.Update(std::span<const std::uint8_t>{&sample, 1U});
+        mixer.Update(std::span<const std::uint8_t>{countBytes});
+        mixer.Finalize(std::span<std::uint8_t, kSeedBytes>{m_drbgKey});
     }
     return foundation::Status::ok();
 }
