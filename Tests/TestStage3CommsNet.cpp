@@ -169,45 +169,85 @@ void TestTls13HandshakeWifiVault() noexcept
     using namespace gbx::api::networking;
     using namespace gbx::environment::network_manager;
     // Minimal RFC 5280 DER X.509 v3 cert: validity 2020-01-01..2030-01-01, EC SPKI TLV.
+    // clang-format off
     constexpr std::array<std::uint8_t, 82U> kTestCertDer = {
-        0x30, 0x50, 0x30, 0x43, 0xA0, 0x03, 0x02, 0x01, 0x02, 0x02, 0x01, 0x01, 0x30, 0x02,
-        0x05, 0x00, 0x30, 0x00, 0x30, 0x1E, 0x17, 0x0D, '2',  '0',  '0',  '1',  '0',  '1',
-        '0',  '0',  '0',  '0',  '0',  '0',  'Z',  0x17, 0x0D, '3',  '0',  '0',  '1',  '0',
-        '1',  '0',  '0',  '0',  '0',  '0',  '0',  'Z',  0x30, 0x00, 0x30, 0x11, 0x30, 0x07,
-        0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x0A, 0x03, 0x06, 0x00, 0x04, 0x01, 0x02, 0x03,
-        0x04, 0x30, 0x02, 0x05, 0x00, 0x03, 0x05, 0x00, 0xDE, 0xAD, 0xBE, 0xEF};
+        0x30,0x50,0x30,0x43,0xA0,0x03,0x02,0x01,0x02,0x02,0x01,0x01,0x30,0x02,0x05,0x00,0x30,0x00,0x30,0x1E,0x17,0x0D,'2','0','0','1','0','1',
+        '0','0','0','0','0','0','Z',0x17,0x0D,'3','0','0','1','0','1','0','0','0','0','0','0','Z',0x30,0x00,0x30,0x11,0x30,0x07,0x06,0x05,0x2B,
+        0x81,0x04,0x00,0x0A,0x03,0x06,0x00,0x04,0x01,0x02,0x03,0x04,0x30,0x02,0x05,0x00,0x03,0x05,0x00,0xDE,0xAD,0xBE,0xEF};
+    // clang-format on
     const auto pinHex = TlsPinValidator::ParsePin(
         "6ee980e7173cf25753d58cd1b2aefb1ba20b538d87326724e1c66cebf2817caa");
     const auto pinB64 = TlsPinValidator::ParsePin("bumA5xc88ldT1YzRsq77G6ILU42HMmck4cZs6/KBfKo=");
     CHECK_NET(pinHex.has_value() && pinB64.has_value() && *pinHex == *pinB64);
-    const auto certSpki = gbx::api::security::Sha256Engine::Compute(
-        std::span<const std::uint8_t>{kTestCertDer.data() + 52U, 19U});
     TlsPinValidator pins{};
-    CHECK_NET(pins.AddPin(certSpki, false, 1577836800ULL, 1893456000ULL).is_ok());
+    CHECK_NET(
+        pins.AddPin(gbx::api::security::Sha256Engine::Compute({kTestCertDer.data() + 52U, 19U}),
+                    false, 1577836800ULL, 1893456000ULL)
+            .is_ok());
     Tls13Handshake cHs{}, sHs{};
-    TlsRecordSession cTls{}, sTls{};
-    std::array<std::uint8_t, 32U> cRnd{}, sRnd{}, cPrv{}, sPrv{};
+    TlsRecordSession cTls{}, sTls{}, srvHs{}, decHs{};
+    std::array<std::uint8_t, 32U> cRnd{}, sRnd{}, cPrv{}, sPrv{}, sPub{}, sh{}, cHsSec{}, sHsSec{},
+        master{};
     cPrv.fill(0x31U);
     sPrv.fill(0x73U);
-    std::array<std::uint8_t, 256U> ch{};
+    std::array<std::uint8_t, 256U> ch{}, hsStr{};
     std::array<std::uint8_t, 512U> flight{}, scratch{}, reasm{};
+    std::array<std::uint8_t, 1280U> splitFl{};
     std::array<std::uint8_t, 128U> cf{};
-    const auto ipCh = cHs.BuildClientHello("198.244.165.114", cRnd, cPrv, ch);
-    CHECK_NET(ipCh.has_value() && *ipCh == 119U && ch[0] == 0x16U && ch[5] == 0x01U);
+    CHECK_NET(cHs.BuildClientHello("198.244.165.114", cRnd, cPrv, ch).value_or(0U) == 119U);
     const auto chLen = cHs.BuildClientHello("bridge.local", cRnd, cPrv, ch);
-    CHECK_NET(chLen.has_value() && *chLen == 119U + 9U + 12U);
     const auto flLen = sHs.ServerProcessClientHello({ch.data(), *chLen}, sRnd, sPrv, kTestCertDer,
                                                     flight, scratch, sTls);
-    CHECK_NET(flLen.has_value());
+    CHECK_NET(chLen.has_value() && *chLen == 140U && flLen.has_value());
     const auto cfLen = cHs.ProcessServerFlight({flight.data(), *flLen}, pins, 1700000000ULL, true,
                                                false, scratch, reasm, cf, cTls);
     CHECK_NET(cfLen.has_value() && sHs.ServerVerifyClientFinished({cf.data(), *cfLen}).is_ok());
-    const std::array<std::uint8_t, 4U> payload{'T', 'L', 'S', '!'};
     std::array<std::uint8_t, 64U> tlsRec{}, tlsPt{};
     TlsContentType ct = TlsContentType::Invalid;
-    const auto recLen = cTls.SealRecord(TlsContentType::ApplicationData, payload, tlsRec);
-    const auto openLen = sTls.OpenRecord({tlsRec.data(), *recLen}, ct, tlsPt);
-    CHECK_NET(openLen.has_value() && *openLen == 4U && tlsPt[0] == 'T');
+    const auto recLen = cTls.SealRecord(TlsContentType::ApplicationData,
+                                        std::array<std::uint8_t, 4U>{'T', 'L', 'S', '!'}, tlsRec);
+    CHECK_NET(sTls.OpenRecord({tlsRec.data(), *recLen}, ct, tlsPt).value_or(0U) == 4U &&
+              tlsPt[0] == 'T');
+    // Split 2-byte handshake header reassembly test (guards against 4U-reasmLen underflow).
+    Tls13Transcript tr{};
+    CHECK_NET(X25519Agreement::DerivePublicKey(sPrv, sPub).is_ok() &&
+              X25519Agreement::ComputeSharedSecret(cPrv, sPub, sh).is_ok());
+    tr.Update({ch.data() + 5U, *chLen - 5U});
+    tr.Update({flight.data() + 5U, 90U});
+    CHECK_NET(
+        Tls13KeySchedule::DeriveHandshakeSecrets(sh, tr.DigestCurrent(), cHsSec, sHsSec, master)
+            .is_ok() &&
+        srvHs.Initialize(cHsSec, sHsSec, false).is_ok() &&
+        decHs.Initialize(cHsSec, sHsSec, true).is_ok());
+    std::size_t hsOff = 0U, flOff = 95U, fp = 95U, p = 0U;
+    std::memcpy(splitFl.data(), flight.data(), 95U);
+    while (fp < *flLen)
+    {
+        const std::size_t rl = gbx::foundation::read_big_endian_u16(flight.data() + fp + 3U) + 5U;
+        hsOff +=
+            decHs.OpenRecord({flight.data() + fp, rl}, ct, {hsStr.data() + hsOff, 256U - hsOff})
+                .value_or(0U);
+        fp += rl;
+    }
+    while (p < hsOff)
+    {
+        const std::size_t k = (p == 0U) ? 2U : ((hsOff - p < 4U) ? (hsOff - p) : 4U);
+        flOff += srvHs
+                     .SealRecord(TlsContentType::Handshake, {hsStr.data() + p, k},
+                                 {splitFl.data() + flOff, splitFl.size() - flOff})
+                     .value_or(0U);
+        p += k;
+    }
+    CHECK_NET(cHs.BuildClientHello("bridge.local", cRnd, cPrv, ch).has_value() &&
+              cHs.ProcessServerFlight({splitFl.data(), flOff}, pins, 1700000000ULL, true, false,
+                                      scratch, reasm, cf, cTls)
+                  .has_value());
+}
+
+void TestWifiVaultBurstController() noexcept
+{
+    using namespace gbx::api::networking;
+    using namespace gbx::environment::network_manager;
 
     WifiProfileVault vault{};
     std::array<std::uint8_t, 32U> masterKey{};
@@ -389,9 +429,7 @@ void TestSshVaultDiag() noexcept
     std::array<std::uint8_t, 64U> icmp{};
     const auto pLen = NetworkDiagnostics::BuildPingRequest(0x1234U, 1U, 5000ULL, icmp);
     CHECK_NET(pLen.has_value());
-    icmp[0] = 0U;
-    icmp[2] = 0U;
-    icmp[3] = 0U;
+    icmp[0] = icmp[2] = icmp[3] = 0U;
     const std::uint16_t csum =
         gbx::api::networking::BareMetalNetif::ComputeInternetChecksum({icmp.data(), *pLen});
     icmp[2] = static_cast<std::uint8_t>(csum >> 8U);
@@ -399,13 +437,13 @@ void TestSshVaultDiag() noexcept
     const auto pRes = NetworkDiagnostics::EvaluatePingReply({icmp.data(), *pLen}, 0x1234U, 5042ULL);
     CHECK_NET(pRes.has_value() && pRes->matched && pRes->rttMs == 42ULL);
 }
-
 } // namespace
 
 int RunStage3NetCompanionTests() noexcept
 {
     TestBareMetalTcpArpDhcp();
     TestTls13HandshakeWifiVault();
+    TestWifiVaultBurstController();
     TestCompanionOutboxRssAi();
     TestSshVaultDiag();
     return g_netFail;

@@ -184,7 +184,7 @@ fnd::Status Tls13Handshake::FeedServerHandshakeBytes(std::span<const std::uint8_
             continue;
         }
         const std::size_t need =
-            (reasmLen >= 4U) ? (ReadU24(reasm.data() + 1U) + 4U - reasmLen) : 4U;
+            (reasmLen >= 4U) ? (ReadU24(reasm.data() + 1U) + 4U - reasmLen) : (4U - reasmLen);
         const std::size_t take = (avail < need) ? avail : need;
         if (take > reasm.size() - reasmLen)
         {
