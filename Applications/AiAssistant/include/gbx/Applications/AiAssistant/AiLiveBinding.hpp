@@ -91,7 +91,8 @@ public:
         {
             return n.error();
         }
-        return m_port.WriteCache(kCachePath, envScratch.subspan(0U, n.value()));
+        return m_port.WriteCache(kCachePath,
+                                 envScratch.subspan(0U, std::min(n.value(), envScratch.size())));
     }
 
     [[nodiscard]] foundation::Status LoadState(std::span<std::uint8_t> envScratch) noexcept
@@ -101,7 +102,8 @@ public:
         {
             return n.error();
         }
-        return m_model.RestoreCheckpoint(envScratch.subspan(0U, n.value()));
+        return m_model.RestoreCheckpoint(
+            envScratch.subspan(0U, std::min(n.value(), envScratch.size())));
     }
 
     void ScrollTurns(std::int32_t delta) noexcept

@@ -163,7 +163,8 @@ public:
             return n.error();
         }
         m_deck.ClearPlaylist();
-        for (std::size_t i = 0U; i < n.value(); ++i)
+        const std::size_t fileCount = std::min(n.value(), files.size());
+        for (std::size_t i = 0U; i < fileCount; ++i)
         {
             if (IsSupportedAudio(files[i].path.view()))
             {
@@ -183,7 +184,7 @@ public:
         {
             return n.error();
         }
-        m_recordingCount = n.value();
+        m_recordingCount = std::min(n.value(), m_recordings.size());
         return foundation::Status::ok();
     }
 

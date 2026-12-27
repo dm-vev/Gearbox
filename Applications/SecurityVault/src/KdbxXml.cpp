@@ -51,10 +51,92 @@ void QuarterRound(std::uint32_t& a, std::uint32_t& b, std::uint32_t& c, std::uin
            w.WriteBytes({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}).is_ok();
 }
 
+struct XmlEntity
+{
+    std::string_view token;
+    char ch;
+};
+
+constexpr std::array<XmlEntity, 5U> kXmlEntities{{
+    {"&lt;", '<'},
+    {"&gt;", '>'},
+    {"&amp;", '&'},
+    {"&quot;", '"'},
+    {"&apos;", '\''},
+}};
+
+[[nodiscard]] bool AppendXmlEscaped(BinaryWriter& w, std::string_view text) noexcept
+{
+    std::size_t runStart = 0U;
+    for (std::size_t i = 0U; i < text.size(); ++i)
+    {
+        for (const auto& e : kXmlEntities)
+        {
+            if (text[i] == e.ch)
+            {
+                if ((i > runStart && !AppendText(w, text.substr(runStart, i - runStart))) ||
+                    !AppendText(w, e.token))
+                {
+                    return false;
+                }
+                runStart = i + 1U;
+                break;
+            }
+        }
+    }
+    return (runStart >= text.size()) || AppendText(w, text.substr(runStart));
+}
+
 [[nodiscard]] bool AppendField(BinaryWriter& w, std::string_view key, std::string_view val) noexcept
 {
-    return AppendText(w, "<String><Key>") && AppendText(w, key) && AppendText(w, "</Key><Value>") &&
-           AppendText(w, val) && AppendText(w, "</Value></String>");
+    return AppendText(w, "<String><Key>") && AppendXmlEscaped(w, key) &&
+           AppendText(w, "</Key><Value>") && AppendXmlEscaped(w, val) &&
+           AppendText(w, "</Value></String>");
+}
+
+[[nodiscard]] bool UnescapeXml(std::string_view raw, std::span<char> out,
+                               std::size_t& outLen) noexcept
+{
+    outLen = 0U;
+    for (std::size_t i = 0U; i < raw.size();)
+    {
+        if (outLen >= out.size())
+        {
+            return false;
+        }
+        bool matched = false;
+        if (raw[i] == '&')
+        {
+            const std::string_view tail = raw.substr(i);
+            for (const auto& e : kXmlEntities)
+            {
+                if (tail.starts_with(e.token))
+                {
+                    out[outLen++] = e.ch;
+                    i += e.token.size();
+                    matched = true;
+                    break;
+                }
+            }
+        }
+        if (!matched)
+        {
+            out[outLen++] = raw[i++];
+        }
+    }
+    return true;
+}
+
+[[nodiscard]] bool DecodeXmlField(std::string_view raw, std::span<char> buf,
+                                  std::string_view& outView) noexcept
+{
+    std::size_t len = 0U;
+    if (!UnescapeXml(raw, buf, len))
+    {
+        return false;
+    }
+    outView = {buf.data(), len};
+    return true;
 }
 
 [[nodiscard]] std::string_view ExtractTag(std::string_view src, std::string_view open,
@@ -110,6 +192,10 @@ void ApplyChaCha20(std::span<const std::uint8_t, 32U> key, std::span<const std::
     std::array<std::uint32_t, 16U> state{};
     std::array<std::uint32_t, 16U> work{};
     std::array<std::uint8_t, 64U> stream{};
+    api::security::ScopedMemoryZeroizer stateGuard{
+        std::span<std::uint8_t>{reinterpret_cast<std::uint8_t*>(state.data()), sizeof(state)}};
+    api::security::ScopedMemoryZeroizer workGuard{
+        std::span<std::uint8_t>{reinterpret_cast<std::uint8_t*>(work.data()), sizeof(work)}};
     api::security::ScopedMemoryZeroizer guard{std::span<std::uint8_t>{stream}};
     state[0] = 0x61707865U;
     state[1] = 0x3320646EU;
@@ -203,7 +289,14 @@ void ImportVaultXmlEntries(std::string_view cursor, TotpVaultModel& destVault, s
         const std::string_view entry = cursor.substr(eStart + 7U, eEnd - eStart - 7U);
         cursor.remove_prefix(eEnd + 8U);
         CredentialInput in{};
+        std::array<char, CredentialRecord::kMaxLabelBytes> labelBuf{};
+        std::array<char, CredentialRecord::kMaxUsernameBytes> userBuf{};
+        std::array<char, CredentialRecord::kMaxSecretBytes> secretBuf{};
         std::array<std::uint8_t, CredentialRecord::kMaxTotpSecretBytes> totpBytes{};
+        api::security::ScopedMemoryZeroizer secretGuard{std::span<std::uint8_t>{
+            reinterpret_cast<std::uint8_t*>(secretBuf.data()), sizeof(secretBuf)}};
+        api::security::ScopedMemoryZeroizer totpGuard{std::span<std::uint8_t>{totpBytes}};
+        bool valid = true;
         std::size_t sPos = 0U;
         while ((sPos = entry.find("<String>", sPos)) != std::string_view::npos)
         {
@@ -217,15 +310,15 @@ void ImportVaultXmlEntries(std::string_view cursor, TotpVaultModel& destVault, s
             const std::string_view v = ExtractTag(kv, "<Value>", "</Value>");
             if (k == "Title")
             {
-                in.label = v;
+                valid = DecodeXmlField(v, labelBuf, in.label) && valid;
             }
             else if (k == "UserName")
             {
-                in.username = v;
+                valid = DecodeXmlField(v, userBuf, in.username) && valid;
             }
             else if (k == "Password")
             {
-                in.secret = v;
+                valid = DecodeXmlField(v, secretBuf, in.secret) && valid;
             }
             else if (k == "otp_hex")
             {
@@ -233,7 +326,7 @@ void ImportVaultXmlEntries(std::string_view cursor, TotpVaultModel& destVault, s
             }
             sPos = sEnd + 9U;
         }
-        if (destVault.AddEntry(in, nowMs).has_value())
+        if (valid && destVault.AddEntry(in, nowMs).has_value())
         {
             ++report.entriesImported;
             report.totpEntriesImported += in.totpSecret.empty() ? 0U : 1U;
@@ -242,7 +335,6 @@ void ImportVaultXmlEntries(std::string_view cursor, TotpVaultModel& destVault, s
         {
             ++report.entriesSkipped;
         }
-        api::security::secure_zero_bytes(totpBytes);
     }
 }
 

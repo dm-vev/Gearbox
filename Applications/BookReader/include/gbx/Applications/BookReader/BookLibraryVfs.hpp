@@ -85,7 +85,8 @@ public:
             return n.error();
         }
         m_bookCount = 0U;
-        for (std::size_t i = 0U; i < n.value() && m_bookCount < kMaxBooks; ++i)
+        const std::size_t rawCount = std::min(n.value(), raw.size());
+        for (std::size_t i = 0U; i < rawCount && m_bookCount < kMaxBooks; ++i)
         {
             const BookFormat fmt = BookXmlStreamer::DetectFormat(raw[i].filename.view());
             if (fmt != BookFormat::Unsupported)
@@ -122,14 +123,15 @@ public:
         {
             return readLen.error();
         }
-        const std::string_view rawView{reinterpret_cast<const char*>(rawScratch.data()),
-                                       readLen.value()};
+        const std::size_t rawBytes = std::min(readLen.value(), rawScratch.size());
+        const std::string_view rawView{reinterpret_cast<const char*>(rawScratch.data()), rawBytes};
         const auto textLen = BookXmlStreamer::ExtractToUtf8(entry.format, rawView, parsedScratch);
         if (!textLen.has_value())
         {
             return textLen.error();
         }
-        const std::size_t loadCap = std::min(textLen.value(), BookReaderEngine::kMaxSourceBytes);
+        const std::size_t loadCap =
+            std::min({textLen.value(), parsedScratch.size(), BookReaderEngine::kMaxSourceBytes});
         if (const auto st =
                 engine.LoadDocument(entry.filename.view(), {parsedScratch.data(), loadCap});
             !st.is_ok())
@@ -143,7 +145,8 @@ public:
             const auto bmkLen = m_storage.ReadFile(bmkPath.view(), bookmarkScratch);
             if (bmkLen.has_value() && bmkLen.value() > 0U)
             {
-                (void)engine.RestoreCheckpoint(bookmarkScratch.subspan(0U, bmkLen.value()));
+                const std::size_t clampedBmk = std::min(bmkLen.value(), bookmarkScratch.size());
+                (void)engine.RestoreCheckpoint(bookmarkScratch.subspan(0U, clampedBmk));
             }
         }
         return foundation::Status::ok();
@@ -163,7 +166,8 @@ public:
         {
             return foundation::Status{foundation::StatusCode::PathTooLong};
         }
-        return m_storage.WriteFile(bmkPath.view(), envScratch.subspan(0U, written.value()));
+        const std::size_t clampedWritten = std::min(written.value(), envScratch.size());
+        return m_storage.WriteFile(bmkPath.view(), envScratch.subspan(0U, clampedWritten));
     }
 
     /// @brief Builds `/sd/books/.bookmarks/<8-hex-crc32>.bmk`.

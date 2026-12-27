@@ -99,7 +99,8 @@ public:
         {
             return n.error();
         }
-        return m_target.WriteState(kStatePath, envScratch.subspan(0U, n.value()));
+        return m_target.WriteState(kStatePath,
+                                   envScratch.subspan(0U, std::min(n.value(), envScratch.size())));
     }
 
     [[nodiscard]] foundation::Status LoadState(std::span<std::uint8_t> envScratch) noexcept
@@ -109,7 +110,8 @@ public:
         {
             return n.error();
         }
-        if (const auto st = m_model.RestoreCheckpoint(envScratch.subspan(0U, n.value()));
+        if (const auto st = m_model.RestoreCheckpoint(
+                envScratch.subspan(0U, std::min(n.value(), envScratch.size())));
             !st.is_ok())
         {
             return st;

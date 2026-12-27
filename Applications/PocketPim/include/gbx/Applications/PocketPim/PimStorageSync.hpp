@@ -20,6 +20,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -187,7 +188,8 @@ public:
         {
             return n.error();
         }
-        if (const auto st = storage.WriteFile(kContactsPath, {scratch.data(), n.value()});
+        if (const auto st = storage.WriteFile(
+                kContactsPath, {scratch.data(), std::min(n.value(), scratch.size())});
             !st.is_ok())
         {
             return st;
@@ -197,7 +199,8 @@ public:
         {
             return n.error();
         }
-        if (const auto st = storage.WriteFile(kCalendarPath, {scratch.data(), n.value()});
+        if (const auto st = storage.WriteFile(
+                kCalendarPath, {scratch.data(), std::min(n.value(), scratch.size())});
             !st.is_ok())
         {
             return st;
@@ -207,12 +210,15 @@ public:
         {
             return n.error();
         }
-        if (const auto st = storage.WriteFile(kNotesPath, {scratch.data(), n.value()}); !st.is_ok())
+        if (const auto st = storage.WriteFile(
+                kNotesPath, {scratch.data(), std::min(n.value(), scratch.size())});
+            !st.is_ok())
         {
             return st;
         }
         n = PimFormatCodec::SerializeTasksTxt(pim, scratch);
-        return n.has_value() ? storage.WriteFile(kTasksPath, {scratch.data(), n.value()})
+        return n.has_value() ? storage.WriteFile(kTasksPath, {scratch.data(),
+                                                              std::min(n.value(), scratch.size())})
                              : n.error();
     }
 
@@ -222,23 +228,41 @@ public:
     {
         if (const auto n = storage.ReadFile(kContactsPath, scratch); n.has_value())
         {
-            PimFormatCodec::ParseVCard({scratch.data(), n.value()}, pim);
+            PimFormatCodec::ParseVCard({scratch.data(), std::min(n.value(), scratch.size())}, pim);
+        }
+        else if (n.error().code() != foundation::StatusCode::NotFound)
+        {
+            return n.error();
         }
         if (const auto n = storage.ReadFile(kCalendarPath, scratch); n.has_value())
         {
             const auto cb = [](void* ctx, std::uint32_t id, std::uint32_t day, std::uint16_t min,
                                std::string_view title)
             { (void)static_cast<IPimAlarmSink*>(ctx)->RegisterAlarm(id, day, min, title); };
-            PimFormatCodec::ParseICal({scratch.data(), n.value()}, pim,
+            PimFormatCodec::ParseICal({scratch.data(), std::min(n.value(), scratch.size())}, pim,
                                       (alarms != nullptr) ? +cb : nullptr, alarms);
+        }
+        else if (n.error().code() != foundation::StatusCode::NotFound)
+        {
+            return n.error();
         }
         if (const auto n = storage.ReadFile(kNotesPath, scratch); n.has_value())
         {
-            PimFormatCodec::ParseNotesMarkdown({scratch.data(), n.value()}, pim);
+            PimFormatCodec::ParseNotesMarkdown(
+                {scratch.data(), std::min(n.value(), scratch.size())}, pim);
+        }
+        else if (n.error().code() != foundation::StatusCode::NotFound)
+        {
+            return n.error();
         }
         if (const auto n = storage.ReadFile(kTasksPath, scratch); n.has_value())
         {
-            PimFormatCodec::ParseTasksTxt({scratch.data(), n.value()}, pim);
+            PimFormatCodec::ParseTasksTxt({scratch.data(), std::min(n.value(), scratch.size())},
+                                          pim);
+        }
+        else if (n.error().code() != foundation::StatusCode::NotFound)
+        {
+            return n.error();
         }
         return foundation::Status::ok();
     }
