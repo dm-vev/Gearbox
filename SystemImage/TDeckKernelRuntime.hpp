@@ -273,6 +273,7 @@ private:
     bool m_watchdogsArmed{false};
     alignas(4) volatile std::uint32_t m_sleepParkFlag{0U};
     alignas(4) volatile std::uint32_t m_sleepParkAck{0U};
+    std::uint32_t m_flashParkDepth{0U};
     Core1WorkFn m_core1WorkFn{nullptr};
     void* m_core1WorkCtx{nullptr};
 };

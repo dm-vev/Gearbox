@@ -97,10 +97,17 @@ void Esp32S3UsbModeController::ApplyHardwarePhyMode(abstract::UsbDeviceMode mode
                           mode == abstract::UsbDeviceMode::ChargingOnly);
     if (isolate)
     {
-        MmioSet(kUsbOtgDctlReg, kUsbOtgDctlSftDiscon);
+        if ((MmioRead(kSystemPeripClkEn0Reg) & kSystemUsbClkRstBit) != 0U)
+        {
+            MmioSet(kUsbOtgDctlReg, kUsbOtgDctlSftDiscon);
+        }
         MmioClear(kUsbWrapOtgConfReg, kUsbWrapDpPullup | kUsbWrapDmPullup);
         MmioSet(kUsbWrapOtgConfReg, kUsbWrapPadPullOverride);
-        MmioClear(kUsbSerialJtagConf0Reg, kUsbSerialJtagDpPullup | kUsbSerialJtagUsbPadEnable);
+        // Keep USB-Serial/JTAG active during default ChargingOnly for logs and reflashing.
+        if (mode == abstract::UsbDeviceMode::Disabled)
+        {
+            MmioClear(kUsbSerialJtagConf0Reg, kUsbSerialJtagDpPullup | kUsbSerialJtagUsbPadEnable);
+        }
         return;
     }
 

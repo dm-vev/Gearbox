@@ -71,6 +71,7 @@ public:
     [[nodiscard]] foundation::Status
     ProgramBytes(std::uint32_t offsetBytes, std::span<const std::uint8_t> src) noexcept override;
     [[nodiscard]] foundation::Status EraseSector(std::uint32_t sectorIndex) noexcept override;
+    [[nodiscard]] bootloader::esp32s3::FlashStorage& RawFlash() noexcept { return m_flash; }
 
 private:
     bootloader::esp32s3::FlashStorage& m_flash;
@@ -224,6 +225,8 @@ private:
     [[nodiscard]] static foundation::Status
     HookReadRawPanic(std::uint32_t offset, std::span<std::uint8_t> outData, void* ctx) noexcept;
 
+    [[nodiscard]] static bool HookParkRawFlash(void* ctx) noexcept;
+    static void HookResumeRawFlash(void* ctx) noexcept;
     [[nodiscard]] bool InitializeSpi2() noexcept;
     [[nodiscard]] bool MountFlashVolume(const StorageClockConfig& config,
                                         StorageMountReport& report) noexcept;
@@ -233,6 +236,7 @@ private:
     hardware::realizations::Esp32S3Spi2BusArbiter m_arbiter;
     hardware::realizations::Spi2DefaultDeviceSlots m_spiSlots{};
     RomNorFlashPort m_romFlashPort;
+    hardware::realizations::FlashCoreParkHooks m_flashParkHooks{};
     hardware::realizations::Esp32S3FlashBlockDevice m_flashDevice;
     alignas(hardware::realizations::Esp32S3SdSpiDevice) std::array<
         std::uint8_t, sizeof(hardware::realizations::Esp32S3SdSpiDevice)> m_sdSpiStorage{};

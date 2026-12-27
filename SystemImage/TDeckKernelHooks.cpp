@@ -14,6 +14,9 @@
 #include "TDeckKernelRuntime.hpp"
 
 #include "gbx/Kernel/Architecture/Isa/Xtensa/XtensaExceptionHandler.hpp"
+#if defined(__XTENSA__)
+#include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"
+#endif
 
 namespace gbx::system_image
 {
@@ -21,7 +24,7 @@ namespace
 {
 
 namespace xt = gbx::kernel::architecture::isa::xtensa;
-constexpr std::uint32_t kFlashParkMaxSpins = 200000U;
+constexpr std::uint32_t kFlashParkMaxSpins = 4000000U;
 
 } // namespace
 
@@ -95,6 +98,17 @@ void TDeckKernelRuntime::HookWdtPanic(std::uint8_t stalledCoreId, std::uint64_t 
     (void)self->m_minidump.RecordWorld0Panic(dump, static_cast<std::uint32_t>(stallMs),
                                              static_cast<std::uint32_t>(GBX_FAULT_WATCHDOG_TIMEOUT),
                                              stalledCoreId);
+#if defined(__XTENSA__)
+    bootloader::TextBuffer<64> msg{"[OS] WDT core="};
+    msg.AppendUint(stalledCoreId);
+    msg.Append(" ms=");
+    msg.AppendUint(stallMs);
+    bootloader::esp32s3::HardwareBringup::Instance().LogLine(msg.View());
+    for (;;)
+    {
+        __asm__ volatile("waiti 15");
+    }
+#endif
 }
 
 foundation::Status TDeckKernelRuntime::HookParkCore1ForFlash(void* ctx) noexcept
@@ -102,9 +116,21 @@ foundation::Status TDeckKernelRuntime::HookParkCore1ForFlash(void* ctx) noexcept
     auto* self = static_cast<TDeckKernelRuntime*>(ctx);
     // Single-threaded host tests lack a physical Core 1 thread to acknowledge parking.
 #if defined(__XTENSA__)
-    return self->m_dualCore.IsCore1Running()
-               ? self->m_dualCore.ParkCore1ForFlashOp(kFlashParkMaxSpins)
-               : foundation::Status::ok();
+    if (!self->m_dualCore.IsCore1Running())
+    {
+        return foundation::Status::ok();
+    }
+    if (self->m_flashParkDepth > 0U)
+    {
+        ++self->m_flashParkDepth;
+        return foundation::Status::ok();
+    }
+    const foundation::Status st = self->m_dualCore.ParkCore1ForFlashOp(kFlashParkMaxSpins);
+    if (st.is_ok())
+    {
+        self->m_flashParkDepth = 1U;
+    }
+    return st;
 #else
     (void)self;
     (void)kFlashParkMaxSpins;
@@ -116,7 +142,12 @@ void TDeckKernelRuntime::HookResumeCore1AfterFlash(void* ctx) noexcept
 {
     auto* self = static_cast<TDeckKernelRuntime*>(ctx);
 #if defined(__XTENSA__)
-    if (self->m_dualCore.IsCore1Running())
+    if (self->m_flashParkDepth == 0U)
+    {
+        return;
+    }
+    --self->m_flashParkDepth;
+    if (self->m_flashParkDepth == 0U && self->m_dualCore.IsCore1Running())
     {
         self->m_dualCore.ResumeCore1AfterFlashOp();
     }
@@ -140,6 +171,21 @@ void TDeckKernelRuntime::OnXtensaException(const GbxXtensaIsaRegisters& frame,
     dump.fault_address = frame.excvaddr;
     (void)self->m_minidump.RecordWorld0Panic(dump, frame.exccause,
                                              static_cast<std::uint32_t>(reason), coreId);
+#if defined(__XTENSA__)
+    bootloader::TextBuffer<96> msg{"[OS] EXC core="};
+    msg.AppendUint(coreId);
+    msg.Append(" pc=");
+    msg.AppendHex(static_cast<bootloader::u32>(frame.pc), false, true, 8);
+    msg.Append(" cause=");
+    msg.AppendHex(frame.exccause, false, true, 2);
+    msg.Append(" vaddr=");
+    msg.AppendHex(static_cast<bootloader::u32>(frame.excvaddr), false, true, 8);
+    bootloader::esp32s3::HardwareBringup::Instance().LogLine(msg.View());
+    for (;;)
+    {
+        __asm__ volatile("waiti 15");
+    }
+#endif
 }
 
 } // namespace gbx::system_image

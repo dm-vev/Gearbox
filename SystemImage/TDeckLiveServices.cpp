@@ -183,8 +183,8 @@ LiveServicesBootReport TDeckLiveServices::StartAll(std::uint64_t nowMs) noexcept
         m_wifiBlobBridge = g_wifiBlobBridge;
         hardware::realizations::BindWifiBlobOsiRuntime(
             ext, wifi_hooks::MakeIrqCallbacks(g_wifiIrqRouter));
-        static_cast<void>(
-            g_wifiBlobBridge->Initialize(hardware::realizations::BuildDefaultWifiInitConfig()));
+        // Defer register_chipv7_phy() / esp_wifi_init_internal() until Wi-Fi STA is requested
+        // post-OOBE so Setup never faults on unclocked RF hardware during early boot.
     }
 #endif
     report.wifiArmed = true;

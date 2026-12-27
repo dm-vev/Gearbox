@@ -169,6 +169,13 @@ foundation::Status DualCoreRuntime::ParkCore1ForFlashOp(std::uint32_t maxSpinIte
 void DualCoreRuntime::ResumeCore1AfterFlashOp() noexcept
 {
     __atomic_store_n(&m_core1ParkRequested, 0U, __ATOMIC_RELEASE);
+#if defined(__XTENSA__)
+    for (std::uint32_t spins = 0U;
+         spins < 400000U && __atomic_load_n(&m_core1ParkedAck, __ATOMIC_ACQUIRE) != 0U; ++spins)
+    {
+        foundation::PlatformSyncHooks::cpu_pause();
+    }
+#endif
 }
 
 foundation::Status DualCoreRuntime::StartCore1Runtime() noexcept

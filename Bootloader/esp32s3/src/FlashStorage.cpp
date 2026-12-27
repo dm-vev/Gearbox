@@ -32,14 +32,50 @@ namespace
 alignas(4) u8 g_bounceBuffer[256];
 
 #if defined(__XTENSA__)
+class PeerCoreParkGuard
+{
+public:
+    explicit PeerCoreParkGuard(const FlashCoreParkCallbacks& callbacks) noexcept
+        : m_callbacks(callbacks)
+    {
+        if (m_callbacks.parkOtherCore != nullptr)
+        {
+            m_parked = m_callbacks.parkOtherCore(m_callbacks.ctx);
+            m_ok = m_parked;
+        }
+    }
+
+    ~PeerCoreParkGuard() noexcept
+    {
+        if (m_parked && m_callbacks.resumeOtherCore != nullptr)
+        {
+            m_callbacks.resumeOtherCore(m_callbacks.ctx);
+        }
+    }
+
+    [[nodiscard]] bool Ok() const noexcept { return m_ok; }
+
+    PeerCoreParkGuard(const PeerCoreParkGuard&) = delete;
+    PeerCoreParkGuard& operator=(const PeerCoreParkGuard&) = delete;
+
+private:
+    FlashCoreParkCallbacks m_callbacks{};
+    bool m_parked{false};
+    bool m_ok{true};
+};
+
 class CacheSuspendGuard
 {
 public:
-    GBX_IRAM_FLASH_FN explicit CacheSuspendGuard(bool active) noexcept
+    GBX_IRAM_FLASH_FN explicit CacheSuspendGuard(bool active,
+                                                 bool invalidateDcacheOnResume) noexcept
         : m_active(active)
+        , m_invalidateDcache(invalidateDcacheOnResume)
     {
         if (m_active)
         {
+            __asm__ volatile("rsil %0, 15" : "=a"(m_prevPs) : : "memory");
+            Cache_WriteBack_All();
             m_icacheAutoload = rom_Cache_Suspend_ICache();
             m_dcacheAutoload = rom_Cache_Suspend_DCache();
         }
@@ -49,9 +85,13 @@ public:
     {
         if (m_active)
         {
-            Cache_Invalidate_DCache_All();
+            if (m_invalidateDcache)
+            {
+                Cache_Invalidate_DCache_All();
+            }
             Cache_Resume_DCache(m_dcacheAutoload);
             Cache_Resume_ICache(m_icacheAutoload);
+            __asm__ volatile("wsr.ps %0; rsync" : : "a"(m_prevPs) : "memory");
         }
     }
 
@@ -60,6 +100,8 @@ public:
 
 private:
     bool m_active{false};
+    bool m_invalidateDcache{false};
+    u32 m_prevPs{0};
     u32 m_icacheAutoload{0};
     u32 m_dcacheAutoload{0};
 };
@@ -116,7 +158,12 @@ GBX_IRAM_FLASH_FN Status FlashStorage::Read(u32 offset, u8* dst, usize len) noex
     }
 
 #if defined(__XTENSA__)
-    const CacheSuspendGuard guard(m_useCacheSuspend);
+    const PeerCoreParkGuard peerGuard(m_parkCallbacks);
+    if (!peerGuard.Ok())
+    {
+        return StatusCode::TimedOut;
+    }
+    const CacheSuspendGuard guard(m_useCacheSuspend, false);
     const uintptr_t dstAddr = reinterpret_cast<uintptr_t>(dst);
     const bool fastAligned = ((offset & 3) == 0) && ((len & 3) == 0) && ((dstAddr & 3) == 0);
 
@@ -172,7 +219,12 @@ GBX_IRAM_FLASH_FN Status FlashStorage::EraseSector(u32 offset) noexcept
     }
 
 #if defined(__XTENSA__)
-    const CacheSuspendGuard guard(m_useCacheSuspend);
+    const PeerCoreParkGuard peerGuard(m_parkCallbacks);
+    if (!peerGuard.Ok())
+    {
+        return StatusCode::TimedOut;
+    }
+    const CacheSuspendGuard guard(m_useCacheSuspend, true);
     const RomSpiFlashResult res = esp_rom_spiflash_erase_sector(offset / kDefaultFlashSectorBytes);
     return (res == RomSpiFlashResult::Ok) ? Status::ok() : StatusCode::InputOutputError;
 #else
@@ -198,7 +250,12 @@ GBX_IRAM_FLASH_FN Status FlashStorage::Write(u32 offset, const u8* src, usize le
     }
 
 #if defined(__XTENSA__)
-    const CacheSuspendGuard guard(m_useCacheSuspend);
+    const PeerCoreParkGuard peerGuard(m_parkCallbacks);
+    if (!peerGuard.Ok())
+    {
+        return StatusCode::TimedOut;
+    }
+    const CacheSuspendGuard guard(m_useCacheSuspend, true);
     const uintptr_t srcAddr = reinterpret_cast<uintptr_t>(src);
     const bool fastAligned = ((offset & 3) == 0) && ((len & 3) == 0) && ((srcAddr & 3) == 0);
 

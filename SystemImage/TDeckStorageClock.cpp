@@ -134,6 +134,12 @@ bool TDeckStorageClock::InitializeSpi2() noexcept
 bool TDeckStorageClock::MountFlashVolume(const StorageClockConfig& config,
                                          StorageMountReport& report) noexcept
 {
+    m_flashParkHooks = config.flashParkHooks;
+    if (m_flashParkHooks.parkPeerCore != nullptr)
+    {
+        m_romFlashPort.RawFlash().SetCoreParkCallbacks(
+            {&HookParkRawFlash, &HookResumeRawFlash, this});
+    }
     auto* port = (config.flashPortOverride != nullptr) ? config.flashPortOverride : &m_romFlashPort;
     m_flashDevice = hardware::realizations::Esp32S3FlashBlockDevice{port, config.flashParkHooks};
     if (!m_flashDevice.initialize().is_ok())
@@ -202,6 +208,23 @@ bool TDeckStorageClock::MountSdVolume(const StorageClockConfig& config) noexcept
     return m_sdMounted;
 }
 
+bool TDeckStorageClock::HookParkRawFlash(void* ctx) noexcept
+{
+    auto* self = static_cast<TDeckStorageClock*>(ctx);
+    return (self != nullptr && self->m_flashParkHooks.parkPeerCore != nullptr)
+               ? self->m_flashParkHooks.parkPeerCore(self->m_flashParkHooks.context).is_ok()
+               : true;
+}
+
+void TDeckStorageClock::HookResumeRawFlash(void* ctx) noexcept
+{
+    auto* self = static_cast<TDeckStorageClock*>(ctx);
+    if (self != nullptr && self->m_flashParkHooks.resumePeerCore != nullptr)
+    {
+        self->m_flashParkHooks.resumePeerCore(self->m_flashParkHooks.context);
+    }
+}
+
 foundation::Status TDeckStorageClock::HookWriteCrashFile(std::string_view path,
                                                          std::span<const std::uint8_t> data,
                                                          void* ctx) noexcept
@@ -235,7 +258,7 @@ foundation::Status TDeckStorageClock::HookWriteRawPanic(std::uint32_t offset,
         }
         const std::uint32_t sectorBase = (offset / self->m_romFlashPort.EraseSectorBytes()) *
                                          self->m_romFlashPort.EraseSectorBytes();
-        bootloader::esp32s3::FlashStorage raw(true);
+        bootloader::esp32s3::FlashStorage& raw = self->m_romFlashPort.RawFlash();
         raw.Init();
         return raw.EraseSector(sectorBase).is_ok() ? raw.Write(offset, data.data(), data.size())
                                                    : foundation::StatusCode::InputOutputError;
@@ -263,7 +286,7 @@ foundation::Status TDeckStorageClock::HookReadRawPanic(std::uint32_t offset,
         {
             return parkGuard.ParkStatus();
         }
-        bootloader::esp32s3::FlashStorage raw(true);
+        bootloader::esp32s3::FlashStorage& raw = self->m_romFlashPort.RawFlash();
         raw.Init();
         return raw.Read(offset, outData.data(), outData.size());
     }
