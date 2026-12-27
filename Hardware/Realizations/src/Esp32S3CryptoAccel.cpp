@@ -124,13 +124,30 @@ Esp32S3CryptoAccel::Esp32S3CryptoAccel(std::uint32_t pollLimit) noexcept
 
 foundation::Status Esp32S3CryptoAccel::Initialize() noexcept
 {
-#if defined(GEARBOX_TARGET_ESP32S3)
+#if defined(GEARBOX_TARGET_ESP32S3) && defined(__XTENSA__)
+    constexpr std::uint32_t kRtcCntlClkConfReg = 0x60008070U;
+    constexpr std::uint32_t kRtcCntlDigClk8mEn = 1U << 10U;
+    constexpr std::uint32_t kApbCtrlWifiClkEnReg = 0x60026014U;
+    constexpr std::uint32_t kSystemWifiClkRngEn = 1U << 15U;
+    constexpr std::uint32_t kSystemPeripClkEn0Reg = 0x600C0018U;
+    constexpr std::uint32_t kSystemApbSaradcClkEn = 1U << 28U;
+    constexpr std::uint32_t kApbSaradcCtrlReg = 0x60040000U;
+    constexpr std::uint32_t kApbSaradcSarClkGated = 1U << 6U;
+    constexpr std::uint32_t kApbSaradcXpdSarForceOn = 0x3U << 27U;
+
     const std::uint32_t bits = Esp32S3CryptoRegs::kAesClkRstBit | Esp32S3CryptoRegs::kShaClkRstBit;
     MmioWrite(Esp32S3CryptoRegs::kSystemPeripClkEn1Reg,
               MmioRead(Esp32S3CryptoRegs::kSystemPeripClkEn1Reg) | bits);
     MmioWrite(Esp32S3CryptoRegs::kSystemPeripRstEn1Reg,
               MmioRead(Esp32S3CryptoRegs::kSystemPeripRstEn1Reg) & ~bits);
     MmioWrite(Esp32S3CryptoRegs::kAesDmaEnableReg, 0U);
+    // Enable RC_FAST (8 MHz), RNG clock, and SARADC entropy sources per ESP32-S3 TRM §25.3
+    // so pre-Wi-Fi WDEV_RND_REG reads yield hardware noise rather than LFSR output.
+    MmioWrite(kRtcCntlClkConfReg, MmioRead(kRtcCntlClkConfReg) | kRtcCntlDigClk8mEn);
+    MmioWrite(kApbCtrlWifiClkEnReg, MmioRead(kApbCtrlWifiClkEnReg) | kSystemWifiClkRngEn);
+    MmioWrite(kSystemPeripClkEn0Reg, MmioRead(kSystemPeripClkEn0Reg) | kSystemApbSaradcClkEn);
+    MmioWrite(kApbSaradcCtrlReg,
+              MmioRead(kApbSaradcCtrlReg) | kApbSaradcSarClkGated | kApbSaradcXpdSarForceOn);
     for (std::uint32_t i = 0U; i < Esp32S3CryptoRegs::kTrngWarmupReads; ++i)
     {
         m_lastTrngWord = MmioRead(Esp32S3CryptoRegs::kWdevRndReg);
