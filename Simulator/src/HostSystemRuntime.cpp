@@ -18,7 +18,6 @@
 #include <cstring>
 #include <ctime>
 #include <span>
-#include <string_view>
 
 #include "gbx/Api/System/Clock.hpp"
 #include "gbx/Api/System/DescriptorHandle.hpp"
@@ -28,439 +27,454 @@
 #include "gbx/Foundation/LockFreeRingBuffer.hpp"
 #include "gbx/Foundation/Synchronization.hpp"
 
-namespace gbx::api::system {
+namespace gbx::api::system
+{
+namespace
+{
+using fnd_dur = foundation::Duration;
+using foundation::Deadline;
+using foundation::Expected;
+using foundation::MonotonicTime;
+using foundation::ScopedLock;
+using foundation::Status;
+using foundation::StatusCode;
+using foundation::unexpected;
 
-namespace {
+inline constexpr std::size_t kHandleCap = 128U, kPulseCap = 64U, kWatchCap = 32U, kMapCap = 256U;
+inline constexpr std::uint64_t kPollSliceNs = 1'000'000ULL;
+inline constexpr std::int64_t kInfWaitMaxNs = 10'000'000LL;
 
-inline constexpr std::size_t kHostHandleTableCapacity = 128U;
-inline constexpr std::size_t kHostPulseQueueCapacity = 64U;
-
-struct HostWaitSetState {
-  foundation::LockFreeRingBuffer<ReadyEvent, kHostPulseQueueCapacity> pulse_queue{};
+struct HostWaitWatch
+{
+    bool occupied{false};
+    RawHandleValue target{kInvalidRawHandle};
+    std::uint64_t key{0U};
+    SignalMask signals{};
+    WaitTriggerMode mode{WaitTriggerMode::Level};
+};
+struct HostWaitSetState
+{
+    foundation::LockFreeRingBuffer<ReadyEvent, kPulseCap> pulse_queue{};
+    std::array<HostWaitWatch, kWatchCap> watches{};
+};
+struct HostSharedMemoryState
+{
+    std::uint8_t* buffer{nullptr};
+    std::size_t size_bytes{0U};
+    MemoryPlacement placement{MemoryPlacement::PsramDefault};
+    MemoryCachePolicy cache_policy{MemoryCachePolicy::WriteBack};
+    bool dma_pinned{false}, handles_closed{false};
+    std::uint32_t map_ref_count{0U};
+};
+struct HostMappingEntry
+{
+    bool occupied{false};
+    std::uintptr_t base_addr{0U};
+    std::size_t length_bytes{0U};
+    HostSharedMemoryState* shm{nullptr};
+};
+struct HostHandleSlot
+{
+    bool occupied{false};
+    std::uint16_t generation{1U};
+    KernelObjectId object_id{};
+    ObjectKind kind{ObjectKind::None};
+    HandleRights rights{};
+    std::uint32_t ref_count{0U};
+    HostWaitSetState* wait_set{nullptr};
+    HostSharedMemoryState* shm{nullptr};
+};
+struct HostRuntimeTable
+{
+    foundation::SpinLock lock{};
+    std::array<HostHandleSlot, kHandleCap> slots{};
+    std::array<HostMappingEntry, kMapCap> mappings{};
+    std::uint32_t next_object_id{1U};
+    std::atomic<std::int64_t> utc_offset_sec{0LL};
 };
 
-struct HostSharedMemoryState {
-  std::uint8_t* buffer{nullptr};
-  std::size_t size_bytes{0U};
-  MemoryPlacement placement{MemoryPlacement::PsramDefault};
-  MemoryCachePolicy cache_policy{MemoryCachePolicy::WriteBack};
-  SealPermissions seals{};
-  bool dma_pinned{false};
-};
-
-struct HostHandleSlot {
-  bool occupied{false};
-  std::uint16_t generation{1U};
-  KernelObjectId object_id{};
-  ObjectKind kind{ObjectKind::None};
-  HandleRights rights{};
-  std::uint32_t ref_count{0U};
-  HostWaitSetState* wait_set{nullptr};
-  HostSharedMemoryState* shared_memory{nullptr};
-};
-
-struct HostRuntimeTable {
-  foundation::SpinLock lock{};
-  std::array<HostHandleSlot, kHostHandleTableCapacity> slots{};
-  std::uint32_t next_object_id{1U};
-  std::atomic<std::int64_t> utc_offset_sec{0LL};
-};
-
-HostRuntimeTable& host_runtime() noexcept {
-  static HostRuntimeTable table{};
-  return table;
+HostRuntimeTable& runtime() noexcept
+{
+    static HostRuntimeTable t{};
+    return t;
+}
+inline auto fail(StatusCode c) noexcept
+{
+    return unexpected(Status{c});
 }
 
-[[nodiscard]] HostHandleSlot* lookup_slot_locked(HostRuntimeTable& rt,
-                                                 RawHandleValue raw) noexcept {
-  if (raw == kInvalidRawHandle) {
-    return nullptr;
-  }
-  const BorrowedHandle bh{raw};
-  const std::uint16_t idx = bh.slot_index();
-  if (idx >= kHostHandleTableCapacity) {
-    return nullptr;
-  }
-  HostHandleSlot& slot = rt.slots[idx];
-  if (!slot.occupied || slot.generation != bh.generation()) {
-    return nullptr;
-  }
-  return &slot;
-}
-
-[[nodiscard]] RawHandleValue encode_slot_handle(std::uint16_t idx,
-                                                std::uint16_t gen) noexcept {
-  return BorrowedHandle::compose_for_testing(idx, gen, 0U).raw_value();
-}
-
-}  // namespace
-
-// --- SystemClock host Linux implementation ---
-
-foundation::MonotonicTime SystemClock::now_monotonic() noexcept {
-  struct timespec ts {};
-  if (::clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
-    const auto ns = (static_cast<std::uint64_t>(ts.tv_sec) * 1'000'000'000ULL) +
-                    static_cast<std::uint64_t>(ts.tv_nsec);
-    return foundation::MonotonicTime{ns};
-  }
-  static std::atomic<std::uint64_t> fallback_ns{1'000'000ULL};
-  return foundation::MonotonicTime{fallback_ns.fetch_add(1'000ULL, std::memory_order_relaxed)};
-}
-
-foundation::MonotonicTime SystemClock::now_boottime() noexcept { return now_monotonic(); }
-
-foundation::Expected<UtcTimestamp> SystemClock::now_utc() noexcept {
-  struct timespec ts {};
-  if (::clock_gettime(CLOCK_REALTIME, &ts) == 0) {
-    const std::int64_t sec =
-        static_cast<std::int64_t>(ts.tv_sec) +
-        host_runtime().utc_offset_sec.load(std::memory_order_acquire);
-    return UtcTimestamp{sec, static_cast<std::uint32_t>(ts.tv_nsec), TimeSyncSource::Network, 1U};
-  }
-  return UtcTimestamp::from_unix_seconds(1'797'760'000LL, TimeSyncSource::Network, 1U);
-}
-
-foundation::Expected<foundation::Duration> SystemClock::now_process_cpu() noexcept {
-  return foundation::Duration::from_nanoseconds(static_cast<std::int64_t>(now_monotonic().nanoseconds()));
-}
-
-foundation::Expected<foundation::Duration> SystemClock::now_thread_cpu() noexcept {
-  return now_process_cpu();
-}
-
-foundation::Expected<foundation::Duration> SystemClock::read_clock(ClockKind kind) noexcept {
-  switch (kind) {
-    case ClockKind::Monotonic:
-    case ClockKind::BootTimeIncludingSleep:
-    case ClockKind::ProcessCpu:
-    case ClockKind::ThreadCpu:
-      return foundation::Duration::from_nanoseconds(
-          static_cast<std::int64_t>(now_monotonic().nanoseconds()));
-    case ClockKind::WallUtc: {
-      const auto utc = now_utc();
-      if (!utc.has_value()) {
-        return foundation::unexpected(utc.error());
-      }
-      return foundation::Duration::from_seconds(utc.value().unix_seconds);
+template <typename T> void free_obj(T* p) noexcept
+{
+    if (p)
+    {
+        p->~T();
+        std::free(p);
     }
-  }
-  return foundation::unexpected(foundation::Status{foundation::StatusCode::InvalidArgument});
+}
+void free_shm(HostSharedMemoryState* s) noexcept
+{
+    if (s)
+    {
+        std::free(s->buffer);
+        free_obj(s);
+    }
 }
 
-foundation::Status SystemClock::set_utc(const UtcTimestamp& timestamp) noexcept {
-  struct timespec ts {};
-  if (::clock_gettime(CLOCK_REALTIME, &ts) == 0) {
-    host_runtime().utc_offset_sec.store(timestamp.unix_seconds - static_cast<std::int64_t>(ts.tv_sec),
-                                        std::memory_order_release);
-  }
-  return foundation::Status::ok();
+HostHandleSlot* lookup_locked(HostRuntimeTable& rt, RawHandleValue raw) noexcept
+{
+    const BorrowedHandle bh{raw};
+    const auto idx = bh.slot_index();
+    return (raw == kInvalidRawHandle || idx >= kHandleCap)
+               ? nullptr
+               : ((rt.slots[idx].occupied && rt.slots[idx].generation == bh.generation())
+                      ? &rt.slots[idx]
+                      : nullptr);
 }
 
-// --- DescriptorHandle / BorrowedHandle host Linux implementation ---
-
-foundation::Expected<HandleDescriptorInfo> BorrowedHandle::inspect() const noexcept {
-  HostRuntimeTable& rt = host_runtime();
-  foundation::ScopedLock guard(rt.lock);
-  HostHandleSlot* slot = lookup_slot_locked(rt, raw_);
-  if (slot == nullptr) {
-    return foundation::unexpected(foundation::Status{foundation::StatusCode::InvalidHandle});
-  }
-  return HandleDescriptorInfo{raw_, slot->object_id, slot->kind, slot->rights};
+HostWaitSetState* find_ws_locked(HostRuntimeTable& rt, RawHandleValue raw) noexcept
+{
+    auto* s = lookup_locked(rt, raw);
+    return (s && s->kind == ObjectKind::WaitSet) ? s->wait_set : nullptr;
 }
 
-foundation::Expected<DescriptorHandle> BorrowedHandle::duplicate(
-    HandleRights attenuated_rights) const noexcept {
-  HostRuntimeTable& rt = host_runtime();
-  foundation::ScopedLock guard(rt.lock);
-  HostHandleSlot* src = lookup_slot_locked(rt, raw_);
-  if (src == nullptr) {
-    return foundation::unexpected(foundation::Status{foundation::StatusCode::InvalidHandle});
-  }
-  if (!attenuated_rights.is_attenuation_of(src->rights)) {
-    return foundation::unexpected(foundation::Status{foundation::StatusCode::InsufficientRights});
-  }
-  const HandleRights effective_rights =
-      (attenuated_rights == HandleRights::same_rights()) ? src->rights : attenuated_rights;
-
-  for (std::uint16_t idx = 0U; idx < kHostHandleTableCapacity; ++idx) {
-    HostHandleSlot& dst = rt.slots[idx];
-    if (!dst.occupied) {
-      dst.occupied = true;
-      dst.generation = static_cast<std::uint16_t>((dst.generation % 4094U) + 1U);
-      dst.object_id = src->object_id;
-      dst.kind = src->kind;
-      dst.rights = effective_rights;
-      dst.wait_set = src->wait_set;
-      dst.shared_memory = src->shared_memory;
-      ++src->ref_count;
-      dst.ref_count = src->ref_count;
-      return DescriptorHandle::adopt_raw(encode_slot_handle(idx, dst.generation));
+RawHandleValue alloc_slot_locked(HostRuntimeTable& rt, KernelObjectId id, ObjectKind kind,
+                                 HandleRights rights, std::uint32_t refs, HostWaitSetState* ws,
+                                 HostSharedMemoryState* shm) noexcept
+{
+    for (std::uint16_t i = 0U; i < kHandleCap; ++i)
+    {
+        if (!rt.slots[i].occupied)
+        {
+            const auto gen = static_cast<std::uint16_t>((rt.slots[i].generation % 4094U) + 1U);
+            rt.slots[i] = HostHandleSlot{true, gen, id, kind, rights, refs, ws, shm};
+            return BorrowedHandle::compose_for_testing(i, gen, 0U).raw_value();
+        }
     }
-  }
-  return foundation::unexpected(foundation::Status{foundation::StatusCode::OutOfMemory});
+    return kInvalidRawHandle;
 }
 
-foundation::Status DescriptorHandle::close_raw_handle(RawHandleValue raw) noexcept {
-  HostRuntimeTable& rt = host_runtime();
-  HostWaitSetState* ws_to_delete = nullptr;
-  HostSharedMemoryState* shm_to_delete = nullptr;
-  {
-    foundation::ScopedLock guard(rt.lock);
-    HostHandleSlot* slot = lookup_slot_locked(rt, raw);
-    if (slot == nullptr) {
-      return foundation::StatusCode::InvalidHandle;
-    }
-    const KernelObjectId closing_obj = slot->object_id;
-    HostWaitSetState* ws = slot->wait_set;
-    HostSharedMemoryState* shm = slot->shared_memory;
-    slot->occupied = false;
-    slot->object_id = KernelObjectId{};
-    slot->kind = ObjectKind::None;
-    slot->rights = HandleRights{};
-    slot->wait_set = nullptr;
-    slot->shared_memory = nullptr;
-    slot->ref_count = 0U;
+Status detach_watch(RawHandleValue ws_raw, RawHandleValue target, std::uint64_t key, bool by_key)
+{
+    auto& rt = runtime();
+    ScopedLock g(rt.lock);
+    auto* ws = find_ws_locked(rt, ws_raw);
+    if (!ws)
+        return StatusCode::InvalidHandle;
+    bool removed = false;
+    for (auto& w : ws->watches)
+        if (w.occupied && (by_key ? (w.key == key) : (w.target == target)))
+            w = HostWaitWatch{}, removed = true;
+    return removed ? Status::ok() : StatusCode::NotFound;
+}
+} // namespace
 
-    bool still_referenced = false;
-    for (const auto& other : rt.slots) {
-      if (other.occupied && other.object_id == closing_obj) {
-        still_referenced = true;
-        break;
-      }
+MonotonicTime SystemClock::now_monotonic() noexcept
+{
+    struct timespec ts
+    {
+    };
+    if (::clock_gettime(CLOCK_MONOTONIC, &ts) == 0)
+        return MonotonicTime{static_cast<std::uint64_t>(ts.tv_sec) * 1'000'000'000ULL +
+                             static_cast<std::uint64_t>(ts.tv_nsec)};
+    static std::atomic<std::uint64_t> fb{1'000'000ULL};
+    return MonotonicTime{fb.fetch_add(1'000ULL, std::memory_order_relaxed)};
+}
+MonotonicTime SystemClock::now_boottime() noexcept
+{
+    return now_monotonic();
+}
+Expected<UtcTimestamp> SystemClock::now_utc() noexcept
+{
+    struct timespec ts
+    {
+    };
+    return (::clock_gettime(CLOCK_REALTIME, &ts) == 0)
+               ? Expected<UtcTimestamp>{UtcTimestamp{
+                     static_cast<std::int64_t>(ts.tv_sec) +
+                         runtime().utc_offset_sec.load(std::memory_order_acquire),
+                     static_cast<std::uint32_t>(ts.tv_nsec), TimeSyncSource::Network, 1U}}
+               : Expected<UtcTimestamp>{
+                     UtcTimestamp::from_unix_seconds(1'797'760'000LL, TimeSyncSource::Network, 1U)};
+}
+Expected<fnd_dur> SystemClock::now_process_cpu() noexcept
+{
+    return fnd_dur::from_nanoseconds(static_cast<std::int64_t>(now_monotonic().nanoseconds()));
+}
+Expected<fnd_dur> SystemClock::now_thread_cpu() noexcept
+{
+    return now_process_cpu();
+}
+Expected<fnd_dur> SystemClock::read_clock(ClockKind kind) noexcept
+{
+    if (kind == ClockKind::WallUtc)
+    {
+        const auto utc = now_utc();
+        return utc ? Expected<fnd_dur>{fnd_dur::from_seconds(utc.value().unix_seconds)}
+                   : fail(utc.error().code());
     }
-    if (!still_referenced) {
-      ws_to_delete = ws;
-      shm_to_delete = shm;
-    }
-  }
-
-  if (ws_to_delete != nullptr) {
-    ws_to_delete->~HostWaitSetState();
-    std::free(ws_to_delete);
-  }
-  if (shm_to_delete != nullptr) {
-    if (shm_to_delete->buffer != nullptr) {
-      std::free(shm_to_delete->buffer);
-    }
-    shm_to_delete->~HostSharedMemoryState();
-    std::free(shm_to_delete);
-  }
-  return foundation::Status::ok();
+    return (kind == ClockKind::Monotonic || kind == ClockKind::BootTimeIncludingSleep ||
+            kind == ClockKind::ProcessCpu || kind == ClockKind::ThreadCpu)
+               ? now_process_cpu()
+               : fail(StatusCode::InvalidArgument);
+}
+Status SystemClock::set_utc(const UtcTimestamp& timestamp) noexcept
+{
+    struct timespec ts
+    {
+    };
+    if (::clock_gettime(CLOCK_REALTIME, &ts) == 0)
+        runtime().utc_offset_sec.store(timestamp.unix_seconds -
+                                           static_cast<std::int64_t>(ts.tv_sec),
+                                       std::memory_order_release);
+    return Status::ok();
 }
 
-foundation::Expected<DescriptorHandle> DescriptorHandle::replace_rights(
-    HandleRights attenuated_rights) && noexcept {
-  auto dup = borrow().duplicate(attenuated_rights);
-  if (!dup.has_value()) {
+Expected<HandleDescriptorInfo> BorrowedHandle::inspect() const noexcept
+{
+    auto& rt = runtime();
+    ScopedLock g(rt.lock);
+    auto* s = lookup_locked(rt, raw_);
+    return s ? Expected<HandleDescriptorInfo>{HandleDescriptorInfo{raw_, s->object_id, s->kind,
+                                                                   s->rights}}
+             : fail(StatusCode::InvalidHandle);
+}
+Expected<DescriptorHandle> BorrowedHandle::duplicate(HandleRights att) const noexcept
+{
+    auto& rt = runtime();
+    ScopedLock g(rt.lock);
+    auto* src = lookup_locked(rt, raw_);
+    if (!src)
+        return fail(StatusCode::InvalidHandle);
+    if (!att.is_attenuation_of(src->rights))
+        return fail(StatusCode::InsufficientRights);
+    const auto eff = (att == HandleRights::same_rights()) ? src->rights : att;
+    const auto h = alloc_slot_locked(rt, src->object_id, src->kind, eff, src->ref_count + 1U,
+                                     src->wait_set, src->shm);
+    if (h == kInvalidRawHandle)
+        return fail(StatusCode::OutOfMemory);
+    ++src->ref_count;
+    return DescriptorHandle::adopt_raw(h);
+}
+Status DescriptorHandle::close_raw_handle(RawHandleValue raw) noexcept
+{
+    auto& rt = runtime();
+    HostWaitSetState* ws_del = nullptr;
+    HostSharedMemoryState* shm_del = nullptr;
+    {
+        ScopedLock g(rt.lock);
+        auto* s = lookup_locked(rt, raw);
+        if (!s)
+            return StatusCode::InvalidHandle;
+        const auto id = s->object_id;
+        auto* ws = s->wait_set;
+        auto* shm = s->shm;
+        *s = HostHandleSlot{.generation = s->generation};
+        bool alive = false;
+        for (const auto& o : rt.slots)
+            if (o.occupied && o.object_id == id)
+            {
+                alive = true;
+                break;
+            }
+        if (!alive)
+        {
+            ws_del = ws;
+            if (shm)
+                shm->handles_closed = true, shm_del = shm->map_ref_count ? nullptr : shm;
+        }
+    }
+    free_obj(ws_del);
+    free_shm(shm_del);
+    return Status::ok();
+}
+Expected<DescriptorHandle> DescriptorHandle::replace_rights(HandleRights att) && noexcept
+{
+    auto dup = borrow().duplicate(att);
+    if (dup)
+        (void)reset();
     return dup;
-  }
-  (void)reset();
-  return dup;
+}
+Status DescriptorHandle::attenuate_in_place(HandleRights att) noexcept
+{
+    auto rep = std::move(*this).replace_rights(att);
+    if (!rep)
+        return rep.error();
+    *this = std::move(rep).value();
+    return Status::ok();
 }
 
-foundation::Status DescriptorHandle::attenuate_in_place(HandleRights attenuated_rights) noexcept {
-  auto replaced = std::move(*this).replace_rights(attenuated_rights);
-  if (!replaced.has_value()) {
-    return replaced.error();
-  }
-  *this = std::move(replaced).value();
-  return foundation::Status::ok();
+Expected<WaitSet> WaitSet::create() noexcept
+{
+    void* raw = std::calloc(1U, sizeof(HostWaitSetState));
+    if (!raw)
+        return fail(StatusCode::OutOfMemory);
+    auto* ws = ::new (raw) HostWaitSetState{};
+    const auto rights = HandleRights{HandleRight::Wait} | HandleRights{HandleRight::Signal} |
+                        HandleRights{HandleRight::Inspect} | HandleRights{HandleRight::Control};
+    auto& rt = runtime();
+    ScopedLock g(rt.lock);
+    const auto h = alloc_slot_locked(rt, KernelObjectId{rt.next_object_id++}, ObjectKind::WaitSet,
+                                     rights, 1U, ws, nullptr);
+    return (h == kInvalidRawHandle) ? (free_obj(ws), fail(StatusCode::OutOfMemory))
+                                    : Expected<WaitSet>{WaitSet{DescriptorHandle::adopt_raw(h)}};
 }
-
-// --- WaitSet host Linux implementation ---
-
-foundation::Expected<WaitSet> WaitSet::create() noexcept {
-  void* raw_ws = std::calloc(1U, sizeof(HostWaitSetState));
-  if (raw_ws == nullptr) {
-    return foundation::unexpected(foundation::Status{foundation::StatusCode::OutOfMemory});
-  }
-  auto* ws = ::new (raw_ws) HostWaitSetState{};
-
-  HostRuntimeTable& rt = host_runtime();
-  foundation::ScopedLock guard(rt.lock);
-  for (std::uint16_t idx = 0U; idx < kHostHandleTableCapacity; ++idx) {
-    HostHandleSlot& slot = rt.slots[idx];
-    if (!slot.occupied) {
-      slot.occupied = true;
-      slot.generation = static_cast<std::uint16_t>((slot.generation % 4094U) + 1U);
-      slot.object_id = KernelObjectId{rt.next_object_id++};
-      slot.kind = ObjectKind::WaitSet;
-      slot.rights = HandleRights{HandleRight::Wait} | HandleRights{HandleRight::Signal} |
-                    HandleRights{HandleRight::Inspect} | HandleRights{HandleRight::Control};
-      slot.ref_count = 1U;
-      slot.wait_set = ws;
-      slot.shared_memory = nullptr;
-      return WaitSet{DescriptorHandle::adopt_raw(encode_slot_handle(idx, slot.generation))};
+Status WaitSet::attach(BorrowedHandle target, std::uint64_t key, SignalMask sig,
+                       WaitTriggerMode mode) const noexcept
+{
+    if (!is_valid() || !target.is_valid())
+        return StatusCode::InvalidHandle;
+    auto& rt = runtime();
+    ScopedLock g(rt.lock);
+    auto* ws = find_ws_locked(rt, handle_.raw_value());
+    if (!ws)
+        return StatusCode::InvalidHandle;
+    HostWaitWatch* free_w = nullptr;
+    for (auto& w : ws->watches)
+    {
+        if (w.occupied && (w.target == target.raw_value() || w.key == key))
+            return w = HostWaitWatch{true, target.raw_value(), key, sig, mode}, Status::ok();
+        if (!w.occupied && !free_w)
+            free_w = &w;
     }
-  }
-  ws->~HostWaitSetState();
-  std::free(ws);
-  return foundation::unexpected(foundation::Status{foundation::StatusCode::OutOfMemory});
+    if (!free_w)
+        return StatusCode::OutOfMemory;
+    return *free_w = HostWaitWatch{true, target.raw_value(), key, sig, mode}, Status::ok();
 }
-
-foundation::Status WaitSet::attach(BorrowedHandle target, std::uint64_t, SignalMask,
-                                   WaitTriggerMode) const noexcept {
-  if (!is_valid() || !target.is_valid()) {
-    return foundation::StatusCode::InvalidHandle;
-  }
-  return foundation::Status::ok();
+Status WaitSet::detach(BorrowedHandle target) const noexcept
+{
+    return (!is_valid() || !target.is_valid())
+               ? StatusCode::InvalidHandle
+               : detach_watch(handle_.raw_value(), target.raw_value(), 0U, false);
 }
-
-foundation::Status WaitSet::detach(BorrowedHandle target) const noexcept {
-  if (!is_valid() || !target.is_valid()) {
-    return foundation::StatusCode::InvalidHandle;
-  }
-  return foundation::Status::ok();
+Status WaitSet::detach_by_key(std::uint64_t key) const noexcept
+{
+    return detach_watch(handle_.raw_value(), kInvalidRawHandle, key, true);
 }
-
-foundation::Status WaitSet::detach_by_key(std::uint64_t) const noexcept {
-  if (!is_valid()) {
-    return foundation::StatusCode::InvalidHandle;
-  }
-  return foundation::Status::ok();
-}
-
-foundation::Status WaitSet::post_pulse(std::uint64_t registration_key, std::uint16_t pulse_code,
-                                       std::uint32_t pulse_value) const noexcept {
-  HostRuntimeTable& rt = host_runtime();
-  foundation::ScopedLock guard(rt.lock);
-  HostHandleSlot* slot = lookup_slot_locked(rt, handle_.raw_value());
-  if (slot == nullptr || slot->kind != ObjectKind::WaitSet || slot->wait_set == nullptr) {
-    return foundation::StatusCode::InvalidHandle;
-  }
-  ReadyEvent ev{};
-  ev.registration_key = registration_key;
-  ev.observed_signals = SignalMask{WaitSignal::Readable};
-  ev.pulse_code = pulse_code;
-  ev.pulse_value = pulse_value;
-  if (!slot->wait_set->pulse_queue.try_push(ev)) {
-    return foundation::StatusCode::QueueFull;
-  }
-  return foundation::Status::ok();
-}
-
-foundation::Expected<std::size_t> WaitSet::wait(std::span<ReadyEvent> out_events,
-                                                foundation::Deadline) const noexcept {
-  HostRuntimeTable& rt = host_runtime();
-  foundation::ScopedLock guard(rt.lock);
-  HostHandleSlot* slot = lookup_slot_locked(rt, handle_.raw_value());
-  if (slot == nullptr || slot->kind != ObjectKind::WaitSet || slot->wait_set == nullptr) {
-    return foundation::unexpected(foundation::Status{foundation::StatusCode::InvalidHandle});
-  }
-  std::size_t count = 0U;
-  while (count < out_events.size()) {
+Status WaitSet::post_pulse(std::uint64_t key, std::uint16_t code, std::uint32_t val) const noexcept
+{
+    auto& rt = runtime();
+    ScopedLock g(rt.lock);
+    auto* ws = find_ws_locked(rt, handle_.raw_value());
+    if (!ws)
+        return StatusCode::InvalidHandle;
     ReadyEvent ev{};
-    if (!slot->wait_set->pulse_queue.try_pop(ev)) {
-      break;
+    ev.registration_key = key;
+    ev.observed_signals = SignalMask{WaitSignal::Readable};
+    ev.pulse_code = code;
+    ev.pulse_value = val;
+    return ws->pulse_queue.try_push(ev) ? Status::ok() : StatusCode::QueueFull;
+}
+Expected<std::size_t> WaitSet::wait(std::span<ReadyEvent> out, Deadline dl) const noexcept
+{
+    const Deadline eff = dl.is_infinite()
+                             ? Deadline::after(SystemClock::now_monotonic(),
+                                               fnd_dur::from_nanoseconds(kInfWaitMaxNs))
+                             : dl;
+    auto& rt = runtime();
+    for (;;)
+    {
+        {
+            ScopedLock g(rt.lock);
+            auto* ws = find_ws_locked(rt, handle_.raw_value());
+            if (!ws)
+                return fail(StatusCode::InvalidHandle);
+            std::size_t n = 0U;
+            while (n < out.size() && ws->pulse_queue.try_pop(out[n]))
+                ++n;
+            if (n > 0U)
+                return n;
+        }
+        const auto now = SystemClock::now_monotonic();
+        if (eff.is_expired(now))
+            return fail(StatusCode::TimedOut);
+        const auto rem = eff.absolute_nanoseconds() - now.nanoseconds();
+        const auto sl = (rem < kPollSliceNs) ? rem : kPollSliceNs;
+        const struct timespec req
+        {
+            static_cast<time_t>(sl / 1'000'000'000ULL), static_cast<long>(sl % 1'000'000'000ULL)
+        };
+        (void)::nanosleep(&req, nullptr);
     }
-    out_events[count++] = ev;
-  }
-  if (count == 0U) {
-    return foundation::unexpected(foundation::Status{foundation::StatusCode::TimedOut});
-  }
-  return count;
 }
 
-// --- SharedMemory & MemoryMappedRegion host Linux implementation ---
-
-foundation::Expected<SharedMemory> SharedMemory::create(std::size_t size_bytes,
-                                                        MemoryPlacement placement,
-                                                        SharedMemoryFlags,
-                                                        MemoryCachePolicy cache_policy) noexcept {
-  if (size_bytes == 0U) {
-    return foundation::unexpected(foundation::Status{foundation::StatusCode::InvalidArgument});
-  }
-  const std::size_t alloc_bytes = ((size_bytes + 63U) / 64U) * 64U;
-  auto* mem_buf = static_cast<std::uint8_t*>(std::calloc(1U, alloc_bytes));
-  if (mem_buf == nullptr) {
-    return foundation::unexpected(foundation::Status{foundation::StatusCode::OutOfMemory});
-  }
-  void* raw_state = std::calloc(1U, sizeof(HostSharedMemoryState));
-  if (raw_state == nullptr) {
-    std::free(mem_buf);
-    return foundation::unexpected(foundation::Status{foundation::StatusCode::OutOfMemory});
-  }
-  auto* shm = ::new (raw_state) HostSharedMemoryState{};
-  shm->buffer = mem_buf;
-  shm->size_bytes = size_bytes;
-  shm->placement = placement;
-  shm->cache_policy = cache_policy;
-
-  HostRuntimeTable& rt = host_runtime();
-  foundation::ScopedLock guard(rt.lock);
-  for (std::uint16_t idx = 0U; idx < kHostHandleTableCapacity; ++idx) {
-    HostHandleSlot& slot = rt.slots[idx];
-    if (!slot.occupied) {
-      slot.occupied = true;
-      slot.generation = static_cast<std::uint16_t>((slot.generation % 4094U) + 1U);
-      slot.object_id = KernelObjectId{rt.next_object_id++};
-      slot.kind = ObjectKind::SharedMemory;
-      slot.rights = HandleRights::default_memory_rights();
-      slot.ref_count = 1U;
-      slot.wait_set = nullptr;
-      slot.shared_memory = shm;
-      return SharedMemory{DescriptorHandle::adopt_raw(encode_slot_handle(idx, slot.generation)),
-                          size_bytes, placement};
+Expected<SharedMemory> SharedMemory::create(std::size_t size, MemoryPlacement pl, SharedMemoryFlags,
+                                            MemoryCachePolicy cp) noexcept
+{
+    if (size == 0U)
+        return fail(StatusCode::InvalidArgument);
+    auto* buf = static_cast<std::uint8_t*>(std::calloc(1U, ((size + 63U) / 64U) * 64U));
+    void* raw = buf ? std::calloc(1U, sizeof(HostSharedMemoryState)) : nullptr;
+    if (!buf || !raw)
+        return std::free(buf), fail(StatusCode::OutOfMemory);
+    auto* shm = ::new (raw) HostSharedMemoryState{buf, size, pl, cp, false, false, 0U};
+    auto& rt = runtime();
+    ScopedLock g(rt.lock);
+    const auto h =
+        alloc_slot_locked(rt, KernelObjectId{rt.next_object_id++}, ObjectKind::SharedMemory,
+                          HandleRights::default_memory_rights(), 1U, nullptr, shm);
+    return (h == kInvalidRawHandle)
+               ? (free_shm(shm), fail(StatusCode::OutOfMemory))
+               : Expected<SharedMemory>{SharedMemory{DescriptorHandle::adopt_raw(h), size, pl}};
+}
+Expected<MemorySystemGeometry> SharedMemory::query_geometry() noexcept
+{
+    return MemorySystemGeometry{4096U, 0x42000000U, 0x3C000000U, 2048U, 142U};
+}
+Status SharedMemory::unpin_dma_handle(BorrowedHandle h) noexcept
+{
+    auto& rt = runtime();
+    ScopedLock g(rt.lock);
+    auto* s = lookup_locked(rt, h.raw_value());
+    return (s && s->shm) ? (s->shm->dma_pinned = false, Status::ok()) : StatusCode::InvalidHandle;
+}
+Status SharedMemory::flush_cache_handle(BorrowedHandle h, CacheFlushMode, std::size_t,
+                                        std::size_t) noexcept
+{
+    auto& rt = runtime();
+    ScopedLock g(rt.lock);
+    auto* s = lookup_locked(rt, h.raw_value());
+    return (s && s->shm) ? Status::ok() : StatusCode::InvalidHandle;
+}
+Expected<MemoryMappedRegion> MemoryMappedRegion::map_handle(BorrowedHandle mem_h, std::size_t off,
+                                                            std::size_t len, MapProtection prot,
+                                                            MemoryMapFlags flags,
+                                                            std::uintptr_t) noexcept
+{
+    if (prot.violates_write_xor_execute())
+        return fail(StatusCode::WriteXorExecuteViolation);
+    auto& rt = runtime();
+    ScopedLock g(rt.lock);
+    auto* s = lookup_locked(rt, mem_h.raw_value());
+    if (!s || s->kind != ObjectKind::SharedMemory || !s->shm)
+        return fail(StatusCode::InvalidHandle);
+    if (off > s->shm->size_bytes || len > (s->shm->size_bytes - off) || len == 0U)
+        return fail(StatusCode::OutOfRange);
+    const auto base = reinterpret_cast<std::uintptr_t>(s->shm->buffer + off);
+    for (auto& e : rt.mappings)
+        if (!e.occupied)
+            return e = HostMappingEntry{true, base, len, s->shm}, ++s->shm->map_ref_count,
+                   Expected<MemoryMappedRegion>{
+                       MemoryMappedRegion{base, len, prot, mem_h, off, flags}};
+    return fail(StatusCode::OutOfMemory);
+}
+Status MemoryMappedRegion::unmap_raw_region(std::uintptr_t base, std::size_t len) noexcept
+{
+    auto& rt = runtime();
+    HostSharedMemoryState* shm_del = nullptr;
+    {
+        ScopedLock g(rt.lock);
+        for (auto& e : rt.mappings)
+            if (e.occupied && e.base_addr == base && e.length_bytes == len)
+            {
+                auto* shm = e.shm;
+                e = HostMappingEntry{};
+                if (shm && shm->map_ref_count > 0U && --shm->map_ref_count == 0U &&
+                    shm->handles_closed)
+                    shm_del = shm;
+                break;
+            }
     }
-  }
-  std::free(mem_buf);
-  shm->~HostSharedMemoryState();
-  std::free(shm);
-  return foundation::unexpected(foundation::Status{foundation::StatusCode::OutOfMemory});
+    free_shm(shm_del);
+    return Status::ok();
 }
-
-foundation::Expected<MemorySystemGeometry> SharedMemory::query_geometry() noexcept {
-  return MemorySystemGeometry{4096U, 0x42000000U, 0x3C000000U, 2048U, 142U};
-}
-
-foundation::Status SharedMemory::unpin_dma_handle(BorrowedHandle memory_handle) noexcept {
-  HostRuntimeTable& rt = host_runtime();
-  foundation::ScopedLock guard(rt.lock);
-  HostHandleSlot* slot = lookup_slot_locked(rt, memory_handle.raw_value());
-  if (slot == nullptr || slot->shared_memory == nullptr) {
-    return foundation::StatusCode::InvalidHandle;
-  }
-  slot->shared_memory->dma_pinned = false;
-  return foundation::Status::ok();
-}
-
-foundation::Status SharedMemory::flush_cache_handle(BorrowedHandle memory_handle, CacheFlushMode,
-                                                    std::size_t, std::size_t) noexcept {
-  HostRuntimeTable& rt = host_runtime();
-  foundation::ScopedLock guard(rt.lock);
-  HostHandleSlot* slot = lookup_slot_locked(rt, memory_handle.raw_value());
-  if (slot == nullptr || slot->shared_memory == nullptr) {
-    return foundation::StatusCode::InvalidHandle;
-  }
-  return foundation::Status::ok();
-}
-
-foundation::Expected<MemoryMappedRegion> MemoryMappedRegion::map_handle(
-    BorrowedHandle memory_handle, std::size_t offset_bytes, std::size_t length_bytes,
-    MapProtection requested_protection, MemoryMapFlags flags, std::uintptr_t) noexcept {
-  if (requested_protection.violates_write_xor_execute()) {
-    return foundation::unexpected(
-        foundation::Status{foundation::StatusCode::WriteXorExecuteViolation});
-  }
-  HostRuntimeTable& rt = host_runtime();
-  foundation::ScopedLock guard(rt.lock);
-  HostHandleSlot* slot = lookup_slot_locked(rt, memory_handle.raw_value());
-  if (slot == nullptr || slot->kind != ObjectKind::SharedMemory || slot->shared_memory == nullptr) {
-    return foundation::unexpected(foundation::Status{foundation::StatusCode::InvalidHandle});
-  }
-  if (offset_bytes > slot->shared_memory->size_bytes ||
-      length_bytes > (slot->shared_memory->size_bytes - offset_bytes) || length_bytes == 0U) {
-    return foundation::unexpected(foundation::Status{foundation::StatusCode::OutOfRange});
-  }
-  const std::uintptr_t base_addr =
-      reinterpret_cast<std::uintptr_t>(slot->shared_memory->buffer + offset_bytes);
-  return MemoryMappedRegion{base_addr,     length_bytes, requested_protection,
-                            memory_handle, offset_bytes, flags};
-}
-
-foundation::Status MemoryMappedRegion::unmap_raw_region(std::uintptr_t, std::size_t) noexcept {
-  return foundation::Status::ok();
-}
-
-}  // namespace gbx::api::system
+} // namespace gbx::api::system
