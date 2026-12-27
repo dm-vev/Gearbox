@@ -55,15 +55,17 @@ class MeshLiveBinding;
 namespace native_games
 {
 class ArcadeSavePersistence;
-}
+class IArcadeSavePort;
+} // namespace native_games
 namespace offline_maps
 {
 class MapLiveOverlay;
 }
 namespace pocket_pim
 {
+class IPimStoragePort;
 class PimStorageSync;
-}
+} // namespace pocket_pim
 namespace profiles
 {
 class ProfileLiveBinding;
@@ -71,7 +73,8 @@ class ProfileLiveBinding;
 namespace roguelike
 {
 class DungeonSavePersistence;
-}
+class IDungeonSavePort;
+} // namespace roguelike
 namespace rss_reader
 {
 class RssLiveBinding;
@@ -79,7 +82,8 @@ class RssLiveBinding;
 namespace security_vault
 {
 class TotpVaultPersistence;
-}
+struct VaultFileHooks;
+} // namespace security_vault
 namespace shell
 {
 class ShellLiveSession;
@@ -177,12 +181,16 @@ struct DesktopShellLiveContext
     media_player::MediaLiveAudioBinding* media{nullptr};
     mesh_communicator::MeshLiveBinding* mesh{nullptr};
     native_games::ArcadeSavePersistence* arcadeSaves{nullptr};
+    native_games::IArcadeSavePort* arcadePort{nullptr};
     offline_maps::MapLiveOverlay* maps{nullptr};
     pocket_pim::PimStorageSync* pim{nullptr};
+    pocket_pim::IPimStoragePort* pimPort{nullptr};
     profiles::ProfileLiveBinding* profiles{nullptr};
     roguelike::DungeonSavePersistence* dungeonSaves{nullptr};
+    roguelike::IDungeonSavePort* dungeonPort{nullptr};
     rss_reader::RssLiveBinding* rss{nullptr};
     security_vault::TotpVaultPersistence* vault{nullptr};
+    const security_vault::VaultFileHooks* vaultHooks{nullptr};
     shell::ShellLiveSession* shell{nullptr};
     telegram_communicator::TelegramLiveBinding* telegram{nullptr};
     terminal::TerminalLiveSession* terminal{nullptr};

@@ -13,6 +13,7 @@
 
 #include "TDeckShellBridge.hpp"
 #include "TDeckShellPersistence.hpp"
+#include "gbx/Api/System/DescriptorHandle.hpp"
 
 #include <new>
 
@@ -64,7 +65,16 @@ fnd::Status ReadVfsFileHelper(TDeckStorageClock& sc, std::string_view path,
 fnd::Status WriteVfsFileHelper(TDeckStorageClock& sc, std::string_view path,
                                std::span<const std::uint8_t> data) noexcept
 {
-    return sc.Vfs().WriteFileAtomic(path, data, VfsStorageFileAdapter::SystemCaller());
+    const auto caller = VfsStorageFileAdapter::SystemCaller();
+    if (const std::size_t slash = path.rfind('/'); slash != std::string_view::npos && slash > 0U)
+    {
+        const std::string_view parent = path.substr(0U, slash);
+        if (parent.rfind('/') > 0U)
+        {
+            (void)sc.Vfs().Mkdir(parent, caller);
+        }
+    }
+    return sc.Vfs().WriteFileAtomic(path, data, caller);
 }
 
 void PersistShellSettings(ShellBridgeDeps& deps, const ds::LiveSettingsSnapshot& snap) noexcept
@@ -258,3 +268,18 @@ bool TDeckShellBridge::HookConfigureBridge(void* ctx, std::string_view h,
 }
 
 } // namespace gbx::system_image
+
+#if defined(__XTENSA__)
+namespace gbx::api::system
+{
+// Bare-metal World0 system image always passes VFS `VaultFileHooks` into
+// `TotpVaultPersistence::{SaveToFile,LoadFromFile}`; its fallback `api::storage::File`
+// path is unreachable here, so return `NotSupported` for non-zero raw handles.
+__attribute__((weak)) foundation::Status
+DescriptorHandle::close_raw_handle(RawHandleValue raw) noexcept
+{
+    return (raw == kInvalidRawHandle) ? foundation::Status::ok()
+                                      : foundation::Status{foundation::StatusCode::NotSupported};
+}
+} // namespace gbx::api::system
+#endif

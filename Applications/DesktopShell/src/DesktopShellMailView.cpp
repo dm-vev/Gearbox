@@ -1,10 +1,8 @@
 /*
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
  * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   DesktopShellMailView.cpp
- * Mail inbox, scrollable reader, compose form, and Options popup.
+ * Layer:  Layer 4 — World1 Applications | Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellMailView.cpp — Mail inbox, reader, compose & Options popup.
  */
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
@@ -44,8 +42,6 @@ struct MailViewState
     std::array<std::size_t, 4U> flen{};
     [[nodiscard]] SV Field(std::size_t i) const noexcept { return {fld[i].data(), flen[i]}; }
 };
-
-// Date formatting lives in live_comms::FormatMailDate.
 
 SV FormatTime(std::uint64_t tsMs, std::span<char, 16U> out) noexcept
 {
@@ -104,9 +100,11 @@ void HandleCompose(DesktopShell& shell, MailViewState& st, const ShellInputEvent
         st.composeField =
             static_cast<std::uint8_t>((st.composeField + (ev.key == ShellKey::Up ? 3U : 1U)) % 4U);
     }
-    else if (ev.key == ShellKey::Enter && st.flen[0U] > 0U && st.flen[2U] > 0U)
+    if (ev.key == ShellKey::Enter && st.flen[0U] > 0U && st.flen[2U] > 0U)
     {
-        const bool isLive = (shell.LiveContext() && shell.LiveContext()->mail);
+        auto* ctx = shell.LiveContext();
+        const bool isLive = (ctx != nullptr && ctx->mail != nullptr);
+        isLive ? (void)ctx->mail->SetDraft(st.Field(0U), st.Field(2U), st.Field(3U)) : void();
         if (st.model.SetDraft(st.Field(0U), st.Field(2U), st.Field(3U)).is_ok() &&
             st.model.QueueDraftForSend(nowMs).has_value())
         {
@@ -126,7 +124,10 @@ void HandleCompose(DesktopShell& shell, MailViewState& st, const ShellInputEvent
     {
         const std::size_t f = std::min<std::size_t>(st.composeField, 3U);
         const std::size_t cap = (f == 3U) ? 160U : (f == 2U ? 64U : 48U);
-        (void)EditLineInput(st.fld[f].data(), cap, st.flen[f], ev);
+        (EditLineInput(st.fld[f].data(), cap, st.flen[f], ev) && shell.LiveContext() &&
+         shell.LiveContext()->mail)
+            ? (void)shell.LiveContext()->mail->SetDraft(st.Field(0U), st.Field(2U), st.Field(3U))
+            : void();
     }
 }
 
@@ -225,6 +226,13 @@ void InitMailView(DesktopShell& shell, std::uint64_t /*nowMs*/) noexcept
     auto* st = shell.EmplaceActiveState<MailViewState>();
     if (live_comms::SyncMailFromLive(shell, st->model, st->ckpt))
     {
+        const auto& dr = shell.LiveContext()->mail->Model().GetDraft();
+        if (dr.active)
+        {
+            st->flen[0U] = foundation::BufferWriter{st->fld[0U]}.write(dr.recipient.view()).size();
+            st->flen[2U] = foundation::BufferWriter{st->fld[2U]}.write(dr.subject.view()).size();
+            st->flen[3U] = foundation::BufferWriter{st->fld[3U]}.write(dr.body.view()).size();
+        }
         return;
     }
     for (const auto& s : kSeeds)

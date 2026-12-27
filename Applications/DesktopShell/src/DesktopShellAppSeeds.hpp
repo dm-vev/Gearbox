@@ -35,10 +35,6 @@ inline constexpr std::array<VaultMetaEntry, 4U> kVaultMeta{{
     {"Gearbox Bridge", "bridge@local", "TLS client cert", "MFRGGZDFMZTWQ2LK", E72IconId::Internet},
     {"Cloudflare", "dns@gearbox.local", "Zero Trust API", "NB2W45DFOIZA443U", E72IconId::Security},
 }};
-inline constexpr std::array<std::uint8_t, 16U> kVaultDemoSalt{
-    0x11U, 0x22U, 0x33U, 0x44U, 0x55U, 0x66U, 0x77U, 0x88U,
-    0x99U, 0xAAU, 0xBBU, 0xCCU, 0xDDU, 0xEEU, 0xFFU, 0x01U,
-};
 inline constexpr SV kDefaultPass{"gearbox"};
 inline constexpr std::array<SV, 3U> kAutoLockOpts{"1 minute", "2 minutes", "5 minutes"};
 inline constexpr std::array<SV, 3U> kClipOpts{"15 seconds", "30 seconds", "60 seconds"};

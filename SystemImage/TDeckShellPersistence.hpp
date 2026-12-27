@@ -13,48 +13,119 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string_view>
 
 #include "TDeckLiveServices.hpp"
 #include "TDeckStorageClock.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
+#include "gbx/Foundation/Format.hpp"
 
 namespace gbx::system_image::detail
 {
 
-/// @brief Loads persisted theme, language, PINs, OOBE flag, and bridge host into `shell`.
+/// @brief Parses a signed base-10 integer within `int16_t` range without heap or exceptions.
+[[nodiscard]] inline bool ParseSignedI16(std::string_view text, std::int16_t& out) noexcept
+{
+    if (text.empty())
+    {
+        return false;
+    }
+    std::size_t i = 0U;
+    bool neg = false;
+    if (text[0U] == '-')
+    {
+        neg = true;
+        i = 1U;
+    }
+    else if (text[0U] == '+')
+    {
+        i = 1U;
+    }
+    if (i >= text.size())
+    {
+        return false;
+    }
+    std::int32_t acc = 0;
+    for (; i < text.size(); ++i)
+    {
+        const char ch = text[i];
+        if (ch < '0' || ch > '9')
+        {
+            return false;
+        }
+        acc = (acc * 10) + (ch - '0');
+        if (acc > 32767)
+        {
+            return false;
+        }
+    }
+    out = static_cast<std::int16_t>(neg ? -acc : acc);
+    return true;
+}
+
+/// @brief Loads persisted theme, language, PINs, Wi-Fi, LoRa, TZ, OOBE, and bridge host into
+/// `shell`.
 inline void LoadPersistedSettingsIntoShell(TDeckStorageClock& sc,
                                            apps::desktop_shell::DesktopShell& shell,
                                            apps::desktop_shell::DesktopShellLiveContext& liveCtx,
                                            std::uint64_t nowMs) noexcept
 {
     using Scope = environment::settings_broker_service::SettingsScope;
-    using apps::desktop_shell::DesktopShell;
     auto& repo = sc.Settings();
     auto& store = repo.Store();
-    if (const auto t = repo.Theme(); t.has_value() && t.value() == "daylight")
+    apps::desktop_shell::LiveSettingsSnapshot snap{};
+    if (const auto t = repo.Theme(); t.has_value() && !t.value().empty())
     {
-        shell.SetThemeMode(DesktopShell::UiThemeMode::DaylightHighContrast);
+        (void)snap.theme.assign(t.value());
     }
-    if (const auto l = repo.Language(); l.has_value() && l.value() == "ru")
+    if (const auto l = repo.Language(); l.has_value() && !l.value().empty())
     {
-        shell.SetLocale(DesktopShell::Locale::Russian);
+        (void)snap.language.assign(l.value());
     }
-    const auto uPin = store.Get(Scope::System, "auth.unlock_pin");
-    const auto pPin = store.Get(Scope::System, "auth.panic_pin");
-    if (uPin.has_value() || pPin.has_value())
+    if (const auto uPin = store.Get(Scope::System, "auth.unlock_pin"); uPin.has_value())
     {
-        shell.ConfigurePins(uPin.has_value() ? uPin.value() : std::string_view{},
-                            pPin.has_value() ? pPin.value() : std::string_view{});
+        (void)snap.unlockPin.assign(uPin.value());
+    }
+    if (const auto pPin = store.Get(Scope::System, "auth.panic_pin"); pPin.has_value())
+    {
+        (void)snap.panicPin.assign(pPin.value());
     }
     const auto host = store.Get(Scope::System, "bridge.host");
     const std::string_view resolved = (host.has_value() && !host.value().empty())
                                           ? host.value()
                                           : apps::desktop_shell::kDefaultBridgeHost;
-    (void)liveCtx.bridgeStatus.endpoint.assign(resolved);
+    (void)snap.bridgeHost.assign(resolved);
+    if (const auto tok = store.Get(Scope::System, "bridge.token"); tok.has_value())
+    {
+        (void)snap.bridgeToken.assign(tok.value());
+    }
+    if (const auto ssid = store.Get(Scope::System, "wifi.ssid");
+        ssid.has_value() && !ssid.value().empty())
+    {
+        (void)snap.wifiSsid.assign(ssid.value());
+        if (const auto* wp = repo.FindWifiProfile(ssid.value()); wp != nullptr)
+        {
+            (void)snap.wifiPassword.assign(wp->secret.view());
+        }
+    }
+    if (const auto lr = store.Get(Scope::System, "radio.lora_region");
+        lr.has_value() && lr.value().size() == 1U && lr.value()[0U] >= '0' && lr.value()[0U] <= '3')
+    {
+        snap.loraRegion = static_cast<std::uint8_t>(lr.value()[0U] - '0');
+    }
+    std::int16_t tzMin = static_cast<std::int16_t>(sc.Clock().TimeZone().total_offset_minutes());
+    if (const auto tz = store.Get(Scope::System, "sys.tz_offset_min"); tz.has_value())
+    {
+        (void)ParseSignedI16(tz.value(), tzMin);
+    }
+    snap.tzOffsetMinutes = tzMin;
     const auto oobe = store.Get(Scope::System, "sys.oobe_done");
-    if (!oobe.has_value() || oobe.value() != "1")
+    snap.oobeCompleted = (oobe.has_value() && oobe.value() == "1");
+    shell.ApplyPersistedSettings(snap);
+    (void)liveCtx.bridgeStatus.endpoint.assign(resolved);
+    if (!snap.oobeCompleted)
     {
         shell.StartOobe(nowMs);
     }
@@ -79,6 +150,16 @@ SavePersistedSettingsSnapshot(TDeckStorageClock& sc,
     (void)store.Set(Scope::System, "bridge.host", host);
     (void)store.Set(Scope::System, "bridge.token", snap.bridgeToken.view());
     (void)store.Set(Scope::System, "sys.oobe_done", snap.oobeCompleted ? "1" : "0");
+    std::array<char, 16U> numBuf{};
+    const auto lrStr = foundation::BufferWriter{numBuf}
+                           .write_u64(static_cast<std::uint64_t>(snap.loraRegion % 4U))
+                           .view();
+    (void)store.Set(Scope::System, "radio.lora_region", lrStr);
+    const auto tzStr = foundation::BufferWriter{numBuf}
+                           .write_i64(static_cast<std::int64_t>(snap.tzOffsetMinutes))
+                           .view();
+    (void)store.Set(Scope::System, "sys.tz_offset_min", tzStr);
+    (void)store.Set(Scope::System, "wifi.ssid", snap.wifiSsid.view());
     (void)liveCtx.bridgeStatus.endpoint.assign(host);
     if (!snap.wifiSsid.view().empty())
     {

@@ -57,6 +57,13 @@ public:
     {
     }
 
+    /// @brief Sets the active compose draft on the underlying inbox model.
+    [[nodiscard]] foundation::Status SetDraft(std::string_view recipient, std::string_view subject,
+                                              std::string_view body) noexcept
+    {
+        return m_model.SetDraft(recipient, subject, body);
+    }
+
     /// @brief Queues the active draft locally and persists that exact item to `/sd/outbox/`.
     [[nodiscard]] foundation::Expected<std::uint32_t>
     SendDraftToOutbox(std::uint64_t nowMs) noexcept
@@ -120,6 +127,8 @@ public:
         m_readerScrollLine = static_cast<std::size_t>((next < 0) ? 0 : next);
     }
 
+    [[nodiscard]] MailInboxModel& Model() noexcept { return m_model; }
+    [[nodiscard]] const MailInboxModel& Model() const noexcept { return m_model; }
     [[nodiscard]] std::size_t ListCursor() const noexcept { return m_listCursor; }
     [[nodiscard]] std::size_t ReaderScrollLine() const noexcept { return m_readerScrollLine; }
 
