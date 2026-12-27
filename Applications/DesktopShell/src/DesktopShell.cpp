@@ -134,6 +134,10 @@ void DesktopShell::OpenApp(ActiveAppId appId, std::uint64_t nowMs) noexcept
 
 void DesktopShell::OpenCatalogApp(std::string_view appId, std::uint64_t nowMs) noexcept
 {
+    if (!appId.empty() && m_liveCtx != nullptr && m_liveCtx->launchGbxPackage != nullptr)
+    {
+        static_cast<void>(m_liveCtx->launchGbxPackage(m_liveCtx->hostCtx, appId));
+    }
     for (const auto& entry : views::kApps)
     {
         if (!entry.id.empty() && entry.id == appId)
@@ -197,14 +201,23 @@ void DesktopShell::SyncStatusBar(std::uint64_t nowMs) noexcept
     m_statusBar.m_radioMode = pol.loraRxEnabled ? api::user_interface::StatusRadioMode::MeshCore
                                                 : api::user_interface::StatusRadioMode::Off;
     m_statusBar.m_rssiBars = pol.loraRxEnabled ? 4U : 0U;
-    m_statusBar.m_wifiMode = pol.wifiAutoSyncEnabled
-                                 ? api::user_interface::StatusWifiMode::Connected
-                                 : api::user_interface::StatusWifiMode::Sleeping;
+    m_statusBar.m_wifiMode =
+        (m_liveCtx != nullptr)
+            ? (m_liveCtx->bridgeStatus.wifiConnected
+                   ? api::user_interface::StatusWifiMode::Connected
+                   : api::user_interface::StatusWifiMode::Sleeping)
+            : (pol.wifiAutoSyncEnabled ? api::user_interface::StatusWifiMode::Connected
+                                       : api::user_interface::StatusWifiMode::Sleeping);
     m_statusBar.m_unreadCount = 5U;
-    m_statusBar.m_outboxCount = 2U;
+    m_statusBar.m_outboxCount = (m_liveCtx != nullptr)
+                                    ? static_cast<std::uint8_t>(std::min<std::uint16_t>(
+                                          m_liveCtx->bridgeStatus.pendingOutbox, 255U))
+                                    : 2U;
     const std::uint64_t totalMin = (nowMs / 60000ULL) + (18ULL * 60ULL + 3ULL);
-    m_statusBar.m_hour = static_cast<std::uint8_t>((totalMin / 60ULL) % 24ULL);
-    m_statusBar.m_minute = static_cast<std::uint8_t>(totalMin % 60ULL);
+    m_statusBar.m_hour = m_liveClock.synced ? m_liveClock.hour
+                                            : static_cast<std::uint8_t>((totalMin / 60ULL) % 24ULL);
+    m_statusBar.m_minute =
+        m_liveClock.synced ? m_liveClock.minute : static_cast<std::uint8_t>(totalMin % 60ULL);
     m_statusBar.m_batteryPercent = m_batteryPercent;
     m_statusBar.m_charging = m_charging;
     m_statusBar.m_lowWarning = (!m_charging && m_batteryPercent <= 15U);

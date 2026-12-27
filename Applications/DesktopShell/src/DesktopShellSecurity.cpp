@@ -94,6 +94,7 @@ void DesktopShell::ConfigurePins(std::string_view unlockPin, std::string_view pa
     {
         (void)m_security.m_lock.m_panicPin.assign(panicPin);
     }
+    NotifySettingsChanged();
 }
 
 PinAttemptOutcome DesktopShell::SubmitLockPin(std::string_view pin, std::uint64_t nowMs) noexcept

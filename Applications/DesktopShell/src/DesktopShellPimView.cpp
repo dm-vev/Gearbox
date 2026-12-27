@@ -8,6 +8,7 @@
  */
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include "gbx/Applications/PocketPim/PimNotebookModel.hpp"
+#include "gbx/Applications/PocketPim/PimStorageSync.hpp"
 #include "gbx/Foundation/AsciiText.hpp"
 #include "gbx/Foundation/Format.hpp"
 #include <algorithm>
@@ -21,6 +22,8 @@ void BuildContactsListNodes(UiBuilder&, NodeId, std::span<const sv>, sz, sv) noe
 void BuildContactCardNodes(UiBuilder&, NodeId, sv, sv, std::span<const sv>, sz, bool, sz) noexcept;
 void BuildContactEditNodes(UiBuilder&, NodeId, std::span<const sv>, sz) noexcept;
 void BuildEventDetailNodes(UiBuilder&, NodeId, std::span<const sv>, sz) noexcept;
+std::string_view FormatWeekDayDate(const LiveWallClockSnapshot& c, std::uint8_t monIdx,
+                                   std::span<char, 28U> out) noexcept;
 namespace
 {
 using namespace api::graphics::e72;
@@ -29,9 +32,7 @@ using BW = foundation::BufferWriter;
 using K = ShellKey;
 using u8 = std::uint8_t;
 constexpr sz kMaxC = pocket_pim::PimNotebookModel::kMaxContacts;
-constexpr sv kDays[7]{"Mon 21 Dec 2026", "Tue 22 Dec 2026", "Wed 23 Dec 2026", "Thu 24 Dec 2026",
-                      "Fri 25 Dec 2026", "Sat 26 Dec 2026", "Sun 27 Dec 2026"};
-constexpr sv kDue[4]{"Today", "26 Dec", "27 Dec", "28 Dec"};
+constexpr sv kDue[4]{"Today", "Tomorrow", "+2d", "+3d"};
 constexpr std::uint16_t kCol[4]{0x3C2CU, 0x4BF6U, 0x8315U, 0xCBA4U};
 constexpr u8 kWk[36]{0, 1, 0, 3, 0, 0, 1, 3, 1, 4, 2, 1, 0, 0, 2, 2, 1, 2,
                      1, 2, 3, 5, 3, 3, 0, 0, 4, 2, 1, 4, 4, 2, 4, 1, 0, 5};
@@ -46,7 +47,7 @@ struct PimState
     sz qL{0U}, dL{0U}, cC{3U}, rC{0U}, oC{0U}, eF{1U}, calC{1U}, evC{0U}, nC{0U}, tC{0U};
     std::uint32_t seq{1U};
     u8 day{4U}, cM{0U};
-    bool optO{false}, wk{false}, det{false};
+    bool optO{false}, wk{false}, det{false}, liveMode{false};
 };
 sz Step(sz c, K k, sz n) noexcept
 {
@@ -140,7 +141,7 @@ void HandleNotesTasks(DesktopShell& sh, PimState& st, const ShellInputEvent& ev,
     {
         const auto n = st.m.GetNoteAt(idx);
         std::array<char, 192U> b{};
-        const bool ok = !EditLineInput(st.dr.data(), st.dr.size(), st.dL, ev) && k == K::Enter;
+        const auto ok = !EditLineInput(st.dr.data(), st.dr.size(), st.dL, ev) && k == K::Enter;
         if (ok && st.dL && n)
         {
             const sv ap =
@@ -152,14 +153,16 @@ void HandleNotesTasks(DesktopShell& sh, PimState& st, const ShellInputEvent& ev,
     std::array<char, 24U> tb{};
     const auto tk = st.m.GetTaskAt(idx);
     const sv lb = BW{tb}.write(isT ? "Task #" : "Note #").write_u64(st.seq).view();
-    const bool add = ch == 'n' || ch == 'N';
-    add ? (++st.seq, (void)(isT ? st.m.AddTask(lb, 1U, 1U) : st.m.AddNote(lb, "Memo.", 1U)),
-           cur = (isT ? st.m.GetTaskCount() : st.m.GetNoteCount()) - 1U, void())
-        : ((k == K::Enter && cnt)
-               ? (isT ? (tk ? (void)st.m.SetTaskCompleted(tk->id, !tk->completed) : void())
-                      : (st.det = true, void()))
-               : ((isT && (ch == 's' || ch == 'S')) ? (st.m.SortTasksByPriority(), cur = 0U, void())
-                                                    : (cur = Step(cur, k, cnt), void())));
+    if (ch == 'n' || ch == 'N')
+        ++st.seq, (void)(isT ? st.m.AddTask(lb, 1U, 1U) : st.m.AddNote(lb, "Memo.", 1U)),
+            cur = (isT ? st.m.GetTaskCount() : st.m.GetNoteCount()) - 1U;
+    else if (k == K::Enter && cnt)
+        isT ? (tk ? (void)st.m.SetTaskCompleted(tk->id, !tk->completed) : void())
+            : (st.det = true, void());
+    else if (isT && (ch == 's' || ch == 'S'))
+        st.m.SortTasksByPriority(), cur = 0U;
+    else
+        cur = Step(cur, k, cnt);
     sh.SetActiveCursor(cur);
 }
 
@@ -203,11 +206,8 @@ void BuildContacts(const PimState& st, UiBuilder& b, NodeId body) noexcept
     auto& sc = SharedScratch();
     const sz n = std::min<sz>(cnt, sc.lines.size());
     for (sz i = 0U; i < n; ++i)
-    {
-        const auto c = st.m.GetContactAt(hits[i]);
-        c ? ((void)sc.lines[i].assign(c->name.view()), sc.lineViews[i] = sc.lines[i].view(), void())
-          : void();
-    }
+        if (const auto c = st.m.GetContactAt(hits[i]); c)
+            (void)sc.lines[i].assign(c->name.view()), sc.lineViews[i] = sc.lines[i].view();
     BuildContactsListNodes(b, body, {sc.lineViews.data(), n}, cur, {st.q.data(), st.qL});
 }
 
@@ -241,12 +241,13 @@ void BuildNotesTasks(const PimState& st, UiBuilder& b, NodeId body, bool isT) no
     }
 }
 
-void BuildCalendar(const PimState& st, UiBuilder& b, NodeId body) noexcept
+void BuildCalendar(const DesktopShell& sh, const PimState& st, UiBuilder& b, NodeId body) noexcept
 {
     std::array<sz, 8U> hits{};
     const sz cnt = st.m.QueryEventsForDay(st.day + 1U, hits),
              cur = cnt ? std::min(st.calC, cnt - 1U) : 0U;
-    const sv dayText = kDays[st.day % 7U];
+    std::array<char, 28U> db{};
+    const sv dayText = FormatWeekDayDate(sh.LiveClock(), st.day % 7U, db);
     if (st.det && cnt)
     {
         const auto ev = st.m.GetEventAt(hits[cur]);
@@ -263,7 +264,8 @@ void BuildCalendar(const PimState& st, UiBuilder& b, NodeId body) noexcept
     }
     auto& sc = SharedScratch();
     auto& ov = sc.calOverlay;
-    ov = {.dayLabel = dayText, .weekMode = u8(st.wk ? 1U : 0U), .activeDay = st.day};
+    (void)sc.labels[7U].assign(dayText);
+    ov = {.dayLabel = sc.labels[7U].view(), .weekMode = u8(st.wk ? 1U : 0U), .activeDay = st.day};
     std::array<char, 52U> tb{};
     for (sz i = 0U; i < (st.wk ? 12U : std::min<sz>(cnt, 4U)); ++i)
     {
@@ -286,6 +288,8 @@ void BuildCalendar(const PimState& st, UiBuilder& b, NodeId body) noexcept
 void InitPimView(DesktopShell& shell, std::uint64_t) noexcept
 {
     auto* st = shell.EmplaceActiveState<PimState>();
+    st->liveMode = (shell.LiveContext() != nullptr && shell.LiveContext()->pim != nullptr);
+    st->day = u8((shell.LiveClock().weekday + 6U) % 7U);
     auto& m = st->m;
     constexpr sv kN[5]{"Ada Brooks", "Adrian Chen", "Alan Bell", "Alexey Morozov", "Alina Petrova"};
     constexpr sv kH[5]{"@ada_b", "@adrian_c", "@alan_b", "@alexey_m", "@alina_p"};
@@ -298,10 +302,10 @@ void InitPimView(DesktopShell& shell, std::uint64_t) noexcept
         (void)mt[1].assign("!k3pl94b2"), (void)mt[2].assign("alexey@gearbox.local");
         (void)mt[3].assign("Field Ops");
     }
-    (void)m.AddNote("Field Plan", "Check LoRa antenna SWR on roof mast and log RSSI.", 1U);
-    (void)m.AddNote("Antenna SWR", "433MHz dipole 1.2:1; 868MHz whip 1.4:1.", 1U);
-    (void)m.AddNote("Frequencies", "EU868 Ch0 868.100 SF7 BW125. Beacon 15m.", 2U);
-    (void)m.AddNote("Relay Map", "Ridge Gate solar repeater steady at 84% battery.", 3U);
+    (void)m.AddNote("Field Plan", "Check LoRa antenna SWR on roof mast.", 1U);
+    (void)m.AddNote("Antenna SWR", "433MHz 1.2:1; 868MHz whip 1.4:1.", 1U);
+    (void)m.AddNote("Frequencies", "EU868 Ch0 868.100 SF7 BW125.", 2U);
+    (void)m.AddNote("Relay Map", "Ridge Gate repeater at 84% battery.", 3U);
     (void)m.AddTask("Print review notes", 1U, 1U), (void)m.AddTask("Send field log", 2U, 2U);
     (void)m.SetTaskCompleted(m.AddTask("Book Studio 2", 1U, 1U).value_or(0U), true);
     (void)m.AddTask("Test spare battery", 2U, 3U), (void)m.AddTask("Update relay map", 3U, 4U);
@@ -316,20 +320,15 @@ void HandlePimInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t n
     auto* st = sh.ActiveStateAs<PimState>();
     const u8 t = sh.ActiveSubTab() % 4U;
     if (!st || ev.key == K::Back)
-    {
         return !st ? void()
                    : (t == 0U && st->optO
                           ? (st->optO = false, void())
                           : (t == 0U && st->cM
                                  ? (--st->cM, void())
                                  : (st->det ? (st->det = false, void()) : sh.ReturnHome())));
-    }
     if (ev.key == K::Tab)
-    {
-        constexpr u8 kNx[4]{3U, 2U, 0U, 1U};
         return st->det = st->optO = false,
-               (st->wk = (t == 3U && !st->wk)) ? void() : sh.SetActiveSubTab(kNx[t]);
-    }
+               (st->wk = (t == 3U && !st->wk)) ? void() : sh.SetActiveSubTab(u8((t + 3U) % 4U));
     t == 0U ? HandleContacts(sh, *st, ev, nowMs)
             : (t == 3U ? HandleCalendar(sh, *st, ev) : HandleNotesTasks(sh, *st, ev, t == 2U));
 }
@@ -345,6 +344,6 @@ void BuildPimNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
     const sz ti = t == 3U ? sz(st->wk) : sz(t + 1U);
     (t == 3U && st->det) ? void()
                          : AddTabStrip(b, body, {"Day", "Week", "Notes", "Tasks"}, ti, true);
-    t == 3U ? BuildCalendar(*st, b, body) : BuildNotesTasks(*st, b, body, t == 2U);
+    t == 3U ? BuildCalendar(sh, *st, b, body) : BuildNotesTasks(*st, b, body, t == 2U);
 }
 } // namespace gbx::apps::desktop_shell::views

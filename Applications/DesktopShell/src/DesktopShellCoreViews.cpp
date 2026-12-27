@@ -12,7 +12,10 @@
 #include <array>
 
 #include "DesktopShellSeeds.hpp"
+#include "gbx/Applications/Launcher/LauncherLiveBinding.hpp"
+#include "gbx/Applications/Profiles/ProfileLiveBinding.hpp"
 #include "gbx/Applications/Shell/ShellCommandRunner.hpp"
+#include "gbx/Applications/Shell/ShellLiveBindings.hpp"
 #include "gbx/Foundation/Format.hpp"
 
 namespace gbx::apps::desktop_shell::views
@@ -98,6 +101,7 @@ bool HandleSysBuiltin(DesktopShell& shell, ShellViewState& st, std::string_view 
             ? shell.SetThemeMode(UiThemeMode::DaylightHighContrast)
             : (cmd == "theme night" ? shell.SetThemeMode(UiThemeMode::ObsidianNight)
                                     : shell.ToggleTheme());
+        shell.NotifySettingsChanged();
         st.PushLine("[INF] Theme updated");
         return true;
     }
@@ -106,7 +110,17 @@ bool HandleSysBuiltin(DesktopShell& shell, ShellViewState& st, std::string_view 
         (cmd == "lang ru") ? shell.SetLocale(launcher::Locale::Russian)
                            : (cmd == "lang en" ? shell.SetLocale(launcher::Locale::English)
                                                : shell.ToggleLocale());
+        shell.NotifySettingsChanged();
         st.PushLine("[INF] Locale updated");
+        return true;
+    }
+    if (cmd.starts_with("usb ") && shell.LiveContext() != nullptr &&
+        shell.LiveContext()->setUsbMode != nullptr)
+    {
+        const std::string_view m = cmd.substr(4U);
+        const std::uint8_t mode = (m == "msc") ? 1U : ((m == "cdc") ? 2U : 0U);
+        (void)shell.LiveContext()->setUsbMode(shell.LiveContext()->hostCtx, mode);
+        st.PushLine("[INF] USB mode updated");
         return true;
     }
     if (cmd == "exit")
@@ -139,7 +153,14 @@ void ExecuteShellLine(DesktopShell& shell, ShellViewState& st, std::uint64_t now
         if (const auto p = profiles::ProfileSwitcherModel::ParseProfileName(cmd.substr(8U));
             p.has_value())
         {
-            shell.MutableProfiles().SetProfile(p.value());
+            if (auto* ctx = shell.LiveContext(); ctx != nullptr && ctx->profiles != nullptr)
+            {
+                (void)ctx->profiles->ApplyProfile(p.value());
+            }
+            else
+            {
+                shell.MutableProfiles().SetProfile(p.value());
+            }
         }
     }
     const auto& pol = shell.Profiles().ActivePolicy();
@@ -147,7 +168,9 @@ void ExecuteShellLine(DesktopShell& shell, ShellViewState& st, std::uint64_t now
     st.runner.SetActiveProfile(pol.nameEn);
     st.runner.SetActiveRadio(pol.loraRxEnabled ? "MeshCore" : "Off");
     std::array<char, 512U> out{};
-    const auto res = st.runner.Execute(cmd, out);
+    const auto res = (shell.LiveContext() != nullptr && shell.LiveContext()->shell != nullptr)
+                         ? shell.LiveContext()->shell->ExecuteLive(cmd, out)
+                         : st.runner.Execute(cmd, out);
     if (st.runner.ConsumeClearRequested())
     {
         st.logCount = 0U;
@@ -175,51 +198,37 @@ void HandleShellKey(DesktopShell& shell, ShellViewState& st, const ShellInputEve
 {
     if (st.popupOpen)
     {
-        if (ev.key == ShellKey::Back || ev.key == ShellKey::Menu)
-        {
-            st.popupOpen = false;
-        }
-        else if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
-        {
-            const std::size_t n = kShellOptions.size();
-            st.popupCursor = static_cast<std::uint8_t>(
-                (st.popupCursor + ((ev.key == ShellKey::Up) ? (n - 1U) : 1U)) % n);
-        }
-        else if (ev.key == ShellKey::Enter)
-        {
-            ApplyShellPopupAction(shell, st);
-        }
+        const std::size_t n = kShellOptions.size();
+        (ev.key == ShellKey::Back || ev.key == ShellKey::Menu)
+            ? static_cast<void>(st.popupOpen = false)
+            : ((ev.key == ShellKey::Up || ev.key == ShellKey::Down)
+                   ? static_cast<void>(
+                         st.popupCursor = static_cast<std::uint8_t>(
+                             (st.popupCursor + ((ev.key == ShellKey::Up) ? (n - 1U) : 1U)) % n))
+                   : ((ev.key == ShellKey::Enter) ? ApplyShellPopupAction(shell, st)
+                                                  : static_cast<void>(0)));
         return;
     }
     if (ev.key == ShellKey::Menu)
-    {
-        st.popupOpen = true;
-        st.popupCursor = 0U;
-    }
+        st.popupOpen = true, st.popupCursor = 0U;
     else if (ev.key == ShellKey::Back)
-    {
         shell.ReturnHome();
-    }
     else if (ev.key == ShellKey::Tab)
-    {
         st.tab = static_cast<std::uint8_t>((st.tab + 1U) % 3U);
-    }
     else if (!EditLineInput(st.input.data(), st.input.size(), st.inputLen, ev))
     {
         if (ev.key == ShellKey::Enter)
-        {
             ExecuteShellLine(shell, st, nowMs);
-        }
         else if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
         {
             const std::size_t maxSc = (st.logCount > 7U) ? (st.logCount - 7U) : 0U;
-            const bool sc = (maxSc > 0U && st.inputLen == 0U && st.tab == 0U);
-            sc ? static_cast<void>(st.scrollOffset = static_cast<std::uint8_t>(
-                                       (ev.key == ShellKey::Up)
-                                           ? std::min<std::size_t>(st.scrollOffset + 1U, maxSc)
-                                           : (st.scrollOffset ? (st.scrollOffset - 1U) : 0U)))
-               : st.SetInput((ev.key == ShellKey::Up) ? st.runner.HistoryPrev()
-                                                      : st.runner.HistoryNext());
+            (maxSc > 0U && st.inputLen == 0U && st.tab == 0U)
+                ? static_cast<void>(st.scrollOffset = static_cast<std::uint8_t>(
+                                        (ev.key == ShellKey::Up)
+                                            ? std::min<std::size_t>(st.scrollOffset + 1U, maxSc)
+                                            : (st.scrollOffset ? (st.scrollOffset - 1U) : 0U)))
+                : st.SetInput((ev.key == ShellKey::Up) ? st.runner.HistoryPrev()
+                                                       : st.runner.HistoryNext());
         }
     }
 }
@@ -292,46 +301,38 @@ ViewScratch& SharedScratch() noexcept
 void InitCoreView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) noexcept
 {
     if (appId == ActiveAppId::Shell)
-    {
         SeedLocalShell(*shell.EmplaceActiveState<ShellViewState>());
-    }
     else if (appId == ActiveAppId::FileManager)
-    {
         InitFilesView(shell, nowMs);
-    }
     else if (appId == ActiveAppId::Profiles)
     {
-        shell.SetActiveSubTab(0U);
-        shell.SetActiveCursor(static_cast<std::size_t>(shell.Profiles().ActiveProfile()));
+        if (auto* ctx = shell.LiveContext(); ctx && ctx->launcher)
+            (void)ctx->launcher->SyncPackages();
+        shell.SetActiveSubTab(0U),
+            shell.SetActiveCursor(static_cast<std::size_t>(shell.Profiles().ActiveProfile()));
     }
     else
-    {
         InitFeedView(shell, appId, nowMs);
-    }
 }
-
 void HandleCoreInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
     const ActiveAppId app = shell.CurrentApp();
     if (app == ActiveAppId::Shell)
     {
-        if (auto* st = shell.ActiveStateAs<ShellViewState>(); st != nullptr)
-        {
+        if (auto* st = shell.ActiveStateAs<ShellViewState>())
             HandleShellKey(shell, *st, ev, nowMs);
-        }
     }
     else if (app == ActiveAppId::FileManager)
-    {
         HandleFilesInput(shell, ev, nowMs);
-    }
     else if (app == ActiveAppId::Profiles)
     {
+        const auto prev = shell.ActiveProfile();
         HandleProfilesInput(shell, ev, nowMs);
+        if (auto* ctx = shell.LiveContext(); ctx && ctx->profiles && shell.ActiveProfile() != prev)
+            (void)ctx->profiles->ApplyProfile(shell.ActiveProfile());
     }
     else
-    {
         HandleFeedInput(shell, ev, nowMs);
-    }
 }
 
 void TickCoreView(DesktopShell&, std::uint64_t) noexcept {}

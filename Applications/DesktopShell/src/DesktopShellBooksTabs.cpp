@@ -12,6 +12,7 @@
 #include <array>
 
 #include "gbx/Api/Graphics/E72Renderer.hpp"
+#include "gbx/Applications/BookReader/BookLibraryVfs.hpp"
 #include "gbx/Foundation/Format.hpp"
 
 namespace gbx::apps::desktop_shell::views::books_detail
@@ -116,9 +117,16 @@ void BuildLibraryNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noe
         hn.customColor = 0xDEDBU;
         b.SetTexts(hdr, "SD:/books/  ");
     }
-    const std::size_t cur = std::min(shell.ActiveCursor(), kBooks.size() - 1U);
-    for (std::size_t i = 0U; i < kBooks.size(); ++i)
+    const auto* lib = (shell.LiveContext() != nullptr) ? shell.LiveContext()->books : nullptr;
+    const bool liveLib = (lib != nullptr && lib->BookCount() > 0U);
+    const std::size_t count = liveLib ? lib->BookCount() : kBooks.size();
+    const std::size_t cur = std::min(shell.ActiveCursor(), count - 1U);
+    const std::size_t vis = std::min<std::size_t>(count, 4U);
+    const std::size_t first = (cur >= vis) ? (cur - vis + 1U) : 0U;
+    auto& sc = SharedScratch();
+    for (std::size_t v = 0U; v < vis && (first + v) < count; ++v)
     {
+        const std::size_t i = first + v;
         const NodeId row = b.AddNode(body, UiNodeKind::ListRow, 38, UiSizeMode::Fixed);
         if (row == kInvalidNode)
         {
@@ -131,12 +139,29 @@ void BuildLibraryNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noe
         rn.i0 = 1;
         rn.i1 = 1;
         rn.flags |= (i == cur) ? kFlagSelected : kFlagNone;
-        b.SetTexts(row, kBooks[i].title, kBooks[i].pct, kBooks[i].meta);
+        if (liveLib)
+        {
+            const auto* entry = lib->BookAt(i);
+            std::array<char, 20U> szBuf{};
+            const std::string_view szText = (entry != nullptr)
+                                                ? foundation::BufferWriter{szBuf}
+                                                      .write_u64((entry->sizeBytes + 1023U) / 1024U)
+                                                      .write(" KB")
+                                                      .view()
+                                                : "";
+            (void)sc.labels[v].assign(szText);
+            b.SetTexts(row, entry != nullptr ? entry->filename.view() : "", sc.labels[v].view(),
+                       entry != nullptr ? entry->path.view() : "");
+        }
+        else
+        {
+            b.SetTexts(row, kBooks[i].title, kBooks[i].pct, kBooks[i].meta);
+        }
     }
     auto& sb = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 46, 6, 168));
-    sb.i0 = static_cast<std::int32_t>(kBooks.size());
-    sb.i1 = 12;
-    sb.i2 = 0;
+    sb.i0 = static_cast<std::int32_t>(vis);
+    sb.i1 = static_cast<std::int32_t>(liveLib ? count : 12U);
+    sb.i2 = static_cast<std::int32_t>(first);
 }
 
 void BuildReadingTabNodes(const BooksViewState& st, UiBuilder& b, NodeId body) noexcept

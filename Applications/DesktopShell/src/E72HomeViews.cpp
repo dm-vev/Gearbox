@@ -8,6 +8,7 @@
  */
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
+#include "gbx/Foundation/Format.hpp"
 #include <algorithm>
 #include <array>
 
@@ -74,67 +75,42 @@ constexpr std::array<StandbyRowSpec, 5U> kPersRows{{
 }};
 
 std::array<TaskEntry, 4U> g_taskEntries{};
+foundation::StaticString<40U> g_bridgeRowBuf{};
 
 [[nodiscard]] E72IconId TaskIconForApp(ActiveAppId app) noexcept
 {
-    switch (app)
-    {
-    case ActiveAppId::TelegramCommunicator:
-        return E72IconId::Telegram;
-    case ActiveAppId::MeshCommunicator:
-        return E72IconId::Mesh;
-    case ActiveAppId::MailClient:
-        return E72IconId::Email;
-    case ActiveAppId::OfflineMaps:
-        return E72IconId::Maps;
-    case ActiveAppId::MediaPlayer:
-        return E72IconId::Music;
-    case ActiveAppId::PocketPim:
-        return E72IconId::Calendar;
-    case ActiveAppId::Shell:
-    case ActiveAppId::Terminal:
-        return E72IconId::Terminal;
-    case ActiveAppId::FileManager:
-        return E72IconId::Files;
-    case ActiveAppId::SecurityVault:
-        return E72IconId::Security;
-    case ActiveAppId::Calculator:
-        return E72IconId::Calc;
-    case ActiveAppId::Clock:
-        return E72IconId::Clock;
-    default:
-        return E72IconId::Games;
-    }
+    using A = ActiveAppId;
+    return (app == A::TelegramCommunicator)          ? E72IconId::Telegram
+           : (app == A::MeshCommunicator)            ? E72IconId::Mesh
+           : (app == A::MailClient)                  ? E72IconId::Email
+           : (app == A::OfflineMaps)                 ? E72IconId::Maps
+           : (app == A::MediaPlayer)                 ? E72IconId::Music
+           : (app == A::PocketPim)                   ? E72IconId::Calendar
+           : (app == A::Shell || app == A::Terminal) ? E72IconId::Terminal
+           : (app == A::FileManager)                 ? E72IconId::Files
+           : (app == A::SecurityVault)               ? E72IconId::Security
+           : (app == A::Calculator)                  ? E72IconId::Calc
+           : (app == A::Clock)                       ? E72IconId::Clock
+                                                     : E72IconId::Games;
 }
 
 [[nodiscard]] std::string_view TaskLabelForApp(ActiveAppId app, bool ru) noexcept
 {
-    if (app == ActiveAppId::TelegramCommunicator)
-    {
+    using A = ActiveAppId;
+    if (app == A::TelegramCommunicator)
         return ru ? "Телеграм" : "Telegram";
-    }
-    if (app == ActiveAppId::MeshCommunicator)
-    {
+    if (app == A::MeshCommunicator)
         return ru ? "Сеть" : "Mesh";
-    }
-    if (app == ActiveAppId::PocketPim)
-    {
+    if (app == A::PocketPim)
         return ru ? "Календарь" : "Calendar";
-    }
-    if (app == ActiveAppId::Calculator)
-    {
+    if (app == A::Calculator)
         return ru ? "Калькул." : "Calc";
-    }
-    if (app == ActiveAppId::Clock)
-    {
+    if (app == A::Clock)
         return ru ? "Часы" : "Clock";
-    }
     for (const auto& entry : views::kApps)
     {
         if (entry.app == app)
-        {
             return ru ? entry.ru : entry.en;
-        }
     }
     return ru ? "Прилож." : "App";
 }
@@ -290,7 +266,26 @@ void DesktopShell::BuildStandbyNodes(UiBuilder& b, NodeId body, E72HomeMode mode
         {
             rn.flags |= kFlagSelected;
         }
-        b.SetTexts(r, Tr(rows[i].en, rows[i].ru));
+        std::string_view rowText = Tr(rows[i].en, rows[i].ru);
+        if (i == 4U && m_liveCtx != nullptr)
+        {
+            const auto& bs = m_liveCtx->bridgeStatus;
+            if (bs.bridgeConnected || bs.wifiConnected)
+            {
+                rn.icon = E72IconId::Internet;
+                std::array<char, 40U> bb{};
+                foundation::BufferWriter bw{bb};
+                bw.write(bs.bridgeConnected ? Tr("Bridge online", "Bridge онлайн")
+                                            : Tr("Wi-Fi connected", "Wi-Fi подключен"));
+                if (bs.pendingOutbox > 0U)
+                {
+                    bw.write(" (").write_u64(bs.pendingOutbox).write(")");
+                }
+                (void)g_bridgeRowBuf.assign(bw.view());
+                rowText = g_bridgeRowBuf.view();
+            }
+        }
+        b.SetTexts(r, rowText);
     }
 
     static_cast<void>(b.AddAbsolute(body, UiNodeKind::VoicemailPill,
