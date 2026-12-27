@@ -32,6 +32,8 @@
 namespace gbx::system_image
 {
 
+class TDeckKernelRuntime;
+
 /// @brief WakeLock reasons that inhibit RTC Light Sleep entry while active.
 enum class WakeLockFlag : std::uint32_t
 {
@@ -93,10 +95,11 @@ public:
     [[nodiscard]] environment::power_profile_service::PowerTargetState
     Evaluate(const environment::power_profile_service::PowerGovernorInputs& inputs) noexcept;
 
-    /// @brief Arms `WallClockManager` wake timer and enters RTC Light Sleep when allowed.
-    /// @return Wake cause bitmask (0 if sleep was skipped or inhibited by WakeLock).
+    /// @brief Arms `WallClockManager` wake timer, parks Core 1 if given, and enters Light Sleep.
+    /// @return Wake cause bitmask (0 if sleep was skipped, inhibited, or Core 1 park timed out).
     [[nodiscard]] std::uint32_t
-    TryEnterLightSleep(const environment::power_profile_service::PowerTargetState& target) noexcept;
+    TryEnterLightSleep(const environment::power_profile_service::PowerTargetState& target,
+                       TDeckKernelRuntime* runtime = nullptr) noexcept;
 
     [[nodiscard]] bool IsOtaConfirmed() const noexcept { return m_otaConfirmed; }
     [[nodiscard]] std::uint32_t PreCutoffFlushCount() const noexcept { return m_preCutoffFlushes; }

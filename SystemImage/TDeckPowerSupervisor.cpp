@@ -12,6 +12,7 @@
 
 #include "TDeckPowerSupervisor.hpp"
 
+#include "TDeckKernelRuntime.hpp"
 #include "gbx/Bootloader/Esp32S3/RegistersPower.hpp"
 
 namespace gbx::system_image
@@ -83,7 +84,8 @@ environment::power_profile_service::PowerTargetState TDeckPowerSupervisor::Evalu
 }
 
 std::uint32_t TDeckPowerSupervisor::TryEnterLightSleep(
-    const environment::power_profile_service::PowerTargetState& target) noexcept
+    const environment::power_profile_service::PowerTargetState& target,
+    TDeckKernelRuntime* runtime) noexcept
 {
     if (!target.enterLightSleep || target.lightSleepSliceMs == 0U)
     {
@@ -96,6 +98,11 @@ std::uint32_t TDeckPowerSupervisor::TryEnterLightSleep(
     }
     // Keep RTC wake timer aligned with the earliest alarm or calendar reminder deadline.
     (void)m_storageClock.SyncWakeTimer();
+    if (runtime != nullptr && !runtime->ParkCore1ForSleep().is_ok())
+    {
+        ++m_lightSleepInhibited;
+        return 0U;
+    }
 
     const std::uint64_t lowMask =
         (1ULL << esp::regs::kPinTrackballClick) | (1ULL << esp::regs::kPinTouchIrq);
@@ -103,7 +110,13 @@ std::uint32_t TDeckPowerSupervisor::TryEnterLightSleep(
     const bool holdRail =
         (target.tier != environment::power_profile_service::PowerTier::DeepStandby);
     ++m_lightSleepAttempts;
-    return m_power.EnterLightSleep(target.lightSleepSliceMs, lowMask, highMask, holdRail);
+    const std::uint32_t wake =
+        m_power.EnterLightSleep(target.lightSleepSliceMs, lowMask, highMask, holdRail);
+    if (runtime != nullptr)
+    {
+        runtime->ResumeCore1AfterSleep();
+    }
+    return wake;
 }
 
 void TDeckPowerSupervisor::HookPreCutoffSync(void* ctx) noexcept

@@ -60,7 +60,7 @@ namespace gbx::system_image
 
 /// @brief Dedicated 24 KiB internal-DRAM stacks (`Core0Isr 8K + Core1 8K + Core1Isr 8K`).
 ///
-/// Core 0 kernel execution uses the top 32 KiB of internal DRAM (`0x3FCC8000..0x3FCD0000`)
+/// Core 0 kernel execution uses the top 32 KiB of internal DRAM (`0x3FCD0000..0x3FCD8000`)
 /// protected by the `_bss_end <= _core0_stack_bottom` linker assertion.
 struct alignas(16) KernelSecondaryStacks
 {
@@ -143,6 +143,65 @@ public:
     [[nodiscard]] foundation::Expected<kernel::core::MinidumpWriteResult>
     HarvestPendingPanic() noexcept;
 
+    /// @brief Callback invoked on Core 1 during every scheduler iteration.
+    using Core1WorkFn = void (*)(std::uint64_t nowMs, void* ctx) noexcept;
+
+    /// @brief Registers background work executed by Core 1 on every tick.
+    void SetCore1WorkCallback(Core1WorkFn fn, void* ctx) noexcept
+    {
+        m_core1WorkCtx = ctx;
+        m_core1WorkFn = fn;
+    }
+
+    /// @brief Parks Core 1 in internal IRAM with zero PSRAM/Flash access before Light Sleep.
+    [[nodiscard]] foundation::Status ParkCore1ForSleep(std::uint32_t maxSpins = 200000U) noexcept
+    {
+#if defined(__XTENSA__)
+        if (!m_dualCore.IsCore1Running())
+        {
+            return foundation::Status::ok();
+        }
+        __atomic_store_n(&m_sleepParkFlag, 1U, __ATOMIC_RELEASE);
+        for (std::uint32_t i = 0U; i < maxSpins; ++i)
+        {
+            if (__atomic_load_n(&m_sleepParkAck, __ATOMIC_ACQUIRE) != 0U)
+            {
+                return foundation::Status::ok();
+            }
+            foundation::PlatformSyncHooks::cpu_pause();
+        }
+        __atomic_store_n(&m_sleepParkFlag, 0U, __ATOMIC_RELEASE);
+        return foundation::StatusCode::TimedOut;
+#else
+        (void)maxSpins;
+        __atomic_store_n(&m_sleepParkFlag, 1U, __ATOMIC_RELEASE);
+        __atomic_store_n(&m_sleepParkAck, 1U, __ATOMIC_RELEASE);
+        return foundation::Status::ok();
+#endif
+    }
+
+    /// @brief Releases Core 1 from sleep parking immediately after Light Sleep wake.
+    void ResumeCore1AfterSleep(std::uint32_t maxSpins = 200000U) noexcept
+    {
+        __atomic_store_n(&m_sleepParkFlag, 0U, __ATOMIC_RELEASE);
+#if defined(__XTENSA__)
+        for (std::uint32_t i = 0U;
+             i < maxSpins && __atomic_load_n(&m_sleepParkAck, __ATOMIC_ACQUIRE) != 0U; ++i)
+        {
+            foundation::PlatformSyncHooks::cpu_pause();
+        }
+#else
+        (void)maxSpins;
+        __atomic_store_n(&m_sleepParkAck, 0U, __ATOMIC_RELEASE);
+#endif
+    }
+
+    /// @brief Returns true if Core 1 has acknowledged sleep parking.
+    [[nodiscard]] bool IsCore1ParkedForSleep() const noexcept
+    {
+        return __atomic_load_n(&m_sleepParkAck, __ATOMIC_ACQUIRE) != 0U;
+    }
+
     /// @brief Runs the Core 1 kernel loop (called by `Core1KernelMain()`).
     void RunCore1Entry() noexcept;
 
@@ -212,6 +271,10 @@ private:
     bool m_psramPoolReady{false};
     bool m_core1Booted{false};
     bool m_watchdogsArmed{false};
+    alignas(4) volatile std::uint32_t m_sleepParkFlag{0U};
+    alignas(4) volatile std::uint32_t m_sleepParkAck{0U};
+    Core1WorkFn m_core1WorkFn{nullptr};
+    void* m_core1WorkCtx{nullptr};
 };
 
 } // namespace gbx::system_image

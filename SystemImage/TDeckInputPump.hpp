@@ -6,8 +6,9 @@
  * Module: gbx_tdeck_os
  * File:   TDeckInputPump.hpp
  *
- * Pumps trackball hall pulses, I2C keyboard ASCII bytes, and GT911 touch
- * samples into `DesktopShell` input and gesture handlers.
+ * Routes hardware keyboard bytes through `ImeRouter` (RU/EN JCUKEN/Phonetic,
+ * Sym+Space, Shift/Alt/Sym, SystemClipboard, KeyboardBacklightController),
+ * pumps trackball/touch events, and arbitrates SPI2 TX-only ST7789 GDMA blits.
  */
 
 #pragma once
@@ -15,12 +16,17 @@
 #include <array>
 #include <cstdint>
 
+#include "TDeckLiveServices.hpp"
+#include "TDeckShellPersistence.hpp"
 #include "TDeckStorageClock.hpp"
 #include "gbx/Api/Input/TouchGestureRecognizer.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
+#include "gbx/Bootloader/BootControlBlock.hpp"
 #include "gbx/Bootloader/BootTypes.hpp"
 #include "gbx/Bootloader/Esp32S3/DisplaySt7789.hpp"
+#include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"
 #include "gbx/Bootloader/Esp32S3/InputTDeck.hpp"
+#include "gbx/Bootloader/Esp32S3/PeripheralPowerEsp32S3.hpp"
 #include "gbx/Bootloader/Esp32S3/RegistersPeripherals.hpp"
 #include "gbx/Bootloader/Esp32S3/TouchGt911.hpp"
 
@@ -40,58 +46,230 @@ MapBootInputKey(bootloader::BootInputKey k) noexcept
     return (idx < kMap.size()) ? kMap[idx] : ShellKey::None;
 }
 
-/// @brief Polls trackball, keyboard, and GT911 touch, forwarding events into `shell`.
-/// @return True if any input activity occurred during this poll cycle.
+/// @brief Maps a raw I2C keyboard byte to `(PhysicalKeyCode, KeyModifiers)`.
+[[nodiscard]] inline bool MapRawByteToPhysicalKey(bootloader::u8 raw,
+                                                  api::input::PhysicalKeyCode& outKey,
+                                                  api::input::KeyModifiers& outMods) noexcept
+{
+    using K = api::input::PhysicalKeyCode;
+    using F = api::input::KeyModifierFlag;
+    static constexpr std::array<K, 26U> kLetters{
+        K::A, K::B, K::C, K::D, K::E, K::F, K::G, K::H, K::I, K::J, K::K, K::L, K::M,
+        K::N, K::O, K::P, K::Q, K::R, K::S, K::T, K::U, K::V, K::W, K::X, K::Y, K::Z};
+    outMods = {};
+    if (raw >= 'a' && raw <= 'z')
+    {
+        outKey = kLetters[static_cast<std::size_t>(raw - 'a')];
+        return true;
+    }
+    if (raw >= 'A' && raw <= 'Z')
+    {
+        outKey = kLetters[static_cast<std::size_t>(raw - 'A')];
+        outMods.set(F::Shift);
+        return true;
+    }
+    if (raw == ' ')
+    {
+        outKey = K::Space;
+        return true;
+    }
+    if (raw == '$')
+    {
+        outKey = K::CurrencySpeaker;
+        return true;
+    }
+    if (raw == 0x08U || raw == 0x7FU)
+    {
+        outKey = K::Backspace;
+        return true;
+    }
+    if (raw == 0x03U || raw == 0x18U || raw == 0x16U)
+    {
+        outMods.set(F::Sym);
+        outKey = (raw == 0x03U) ? K::C : ((raw == 0x18U) ? K::X : K::V);
+        return true;
+    }
+    return false;
+}
+
+/// @brief Routes a single raw keyboard byte through `ImeRouter` into `DesktopShell`.
+inline void RouteKeyboardByteThroughIme(bootloader::u8 raw, TDeckLiveServices& services,
+                                        apps::desktop_shell::DesktopShell& shell,
+                                        std::uint64_t nowMs) noexcept
+{
+    using apps::desktop_shell::ShellKey;
+    using environment::input_method_service::ImeEditAction;
+    services.KeyboardBacklight().OnKeyActivity(nowMs);
+    if (raw == 0x0DU || raw == 0x0AU)
+    {
+        shell.HandleInput({ShellKey::Enter, '\0', true}, nowMs);
+        return;
+    }
+    if (raw == 0x1BU)
+    {
+        shell.HandleInput({ShellKey::Back, '\0', true}, nowMs);
+        return;
+    }
+    if (raw == 0x09U)
+    {
+        shell.HandleInput({ShellKey::Tab, '\t', true}, nowMs);
+        return;
+    }
+    api::input::PhysicalKeyCode physKey = api::input::PhysicalKeyCode::None;
+    api::input::KeyModifiers extMods{};
+    if (!MapRawByteToPhysicalKey(raw, physKey, extMods))
+    {
+        if (raw >= 0x20U && raw < 0x7FU)
+        {
+            shell.HandleInput({ShellKey::Char, static_cast<char>(raw), true}, nowMs);
+        }
+        return;
+    }
+    auto& ime = services.Ime();
+    const auto res = ime.ProcessKeyAt(physKey, true, nowMs, extMods);
+    (void)ime.ProcessKeyAt(physKey, false, nowMs, extMods);
+    if (res.m_editAction == ImeEditAction::Backspace ||
+        res.m_editAction == ImeEditAction::DeleteForward)
+    {
+        shell.HandleInput({ShellKey::Backspace, '\0', true}, nowMs);
+    }
+    else if (res.m_editAction == ImeEditAction::Paste)
+    {
+        for (const char ch : services.Clipboard().Paste(nowMs))
+        {
+            shell.HandleInput({ShellKey::Char, ch, true}, nowMs);
+        }
+    }
+    else if (res.m_emittedText)
+    {
+        for (const char ch : res.m_utf8.view())
+        {
+            shell.HandleInput({ShellKey::Char, ch, true}, nowMs);
+        }
+    }
+    else if (res.m_layoutToggled)
+    {
+        shell.MarkDirty();
+    }
+}
+
+/// @brief Pumps trackball, I2C keyboard (via `ImeRouter`), backlight, and GT911 touch into `shell`.
 inline bool PumpShellInputs(bootloader::esp32s3::InputTDeck& input,
                             bootloader::esp32s3::TouchGt911& touch,
                             api::input::TouchGestureRecognizer& gesture,
-                            apps::desktop_shell::DesktopShell& shell, std::uint64_t nowMs) noexcept
+                            TDeckLiveServices& services, apps::desktop_shell::DesktopShell& shell,
+                            std::uint64_t nowMs) noexcept
 {
-    using apps::desktop_shell::ShellKey;
     bool any = false;
     if (const bootloader::BootInputEvent ev = input.PollTrackball(); ev.pressed)
     {
-        if (const ShellKey key = MapBootInputKey(ev.key); key != ShellKey::None)
+        if (const auto key = MapBootInputKey(ev.key); key != apps::desktop_shell::ShellKey::None)
         {
             shell.HandleInput({key, '\0', true}, nowMs);
             any = true;
         }
     }
-    bootloader::u8 ascii = 0U;
-    if (input.PollRawAscii(ascii))
+    bootloader::u8 raw = 0U;
+    if (input.PollRawAscii(raw))
     {
-        const ShellKey key = (ascii == 0x08U || ascii == 0x7FU)   ? ShellKey::Backspace
-                             : (ascii == 0x0DU || ascii == 0x0AU) ? ShellKey::Enter
-                             : (ascii == 0x1BU)                   ? ShellKey::Back
-                             : (ascii == 0x09U)                   ? ShellKey::Tab
-                             : (ascii >= 0x20U && ascii < 0x7FU)  ? ShellKey::Char
-                                                                  : ShellKey::None;
-        if (key != ShellKey::None)
-        {
-            const char ch = (key == ShellKey::Char) ? static_cast<char>(ascii) : '\0';
-            shell.HandleInput({key, ch, true}, nowMs);
-        }
+        RouteKeyboardByteThroughIme(raw, services, shell, nowMs);
         any = true;
     }
-    bootloader::esp32s3::TouchRawSample raw{};
-    if (touch.Poll(input, static_cast<bootloader::u32>(nowMs), raw))
+    bootloader::esp32s3::TouchRawSample sample{};
+    if (touch.Poll(input, static_cast<bootloader::u32>(nowMs), sample))
     {
-        if (const auto g = gesture.Update({raw.touched, raw.x, raw.y, nowMs});
+        if (const auto g = gesture.Update({sample.touched, sample.x, sample.y, nowMs});
             g.kind != api::input::TouchGestureKind::None)
         {
             shell.HandleTouchGesture(g, nowMs);
         }
         any = true;
     }
+    auto& kbdBl = services.KeyboardBacklight();
+    kbdBl.OnScreenLocked(shell.IsLocked(), nowMs);
+    kbdBl.Tick(nowMs);
+    if (const std::uint8_t pwm = kbdBl.CurrentPwmLevel(); pwm != input.KeyboardBacklightLevel())
+    {
+        input.SetKeyboardBacklight(pwm);
+    }
     return any;
 }
 
+/// @brief Coordinates display, GT911 touch, and I2C0 sleep/wake transitions.
+inline void ApplyDisplaySleepState(bool sleep, std::uint8_t backlightPct,
+                                   bootloader::esp32s3::DisplaySt7789& display,
+                                   bootloader::esp32s3::PeripheralPowerEsp32S3& periph,
+                                   bootloader::esp32s3::InputTDeck& input,
+                                   api::input::TouchGestureRecognizer& gesture,
+                                   apps::desktop_shell::DesktopShell& shell) noexcept
+{
+    if (sleep && !display.IsSleeping())
+    {
+        display.EnterSleep();
+        periph.SetTouchSleep(true);
+        input.SetI2cSuspended(true);
+    }
+    else if (!sleep && display.IsSleeping())
+    {
+        input.SetI2cSuspended(false);
+        periph.SetTouchSleep(false);
+        gesture.Reset();
+        display.ExitSleep(backlightPct);
+        shell.MarkDirty();
+    }
+}
+
+/// @brief Persists `mode` into the Boot Control Block and triggers a clean SoC reboot.
+inline void RebootWithBcbMode(bootloader::BootMetadataStore& store,
+                              bootloader::esp32s3::HardwareBringup& hw,
+                              bootloader::BootRequestMode mode) noexcept
+{
+    bootloader::BootControlBlock bcb = bootloader::BootMetadataStore::DefaultControlBlock();
+    (void)store.LoadControlBlock(bcb);
+    bcb.request_mode = mode;
+    if (!store.CommitControlBlock(bcb).is_ok())
+    {
+        hw.LogLine("[OS] Warning: reboot mode write failed");
+    }
+    hw.Reboot();
+}
+
+/// @brief Handles `DesktopShell` system actions (sleep, panic wipe, power off, reboot modes).
+template <typename SleepFn>
+inline void
+DispatchShellSystemAction(apps::desktop_shell::SystemAction action, TDeckStorageClock& storageClock,
+                          apps::desktop_shell::DesktopShellLiveContext& liveCtx,
+                          bootloader::BootMetadataStore& store,
+                          bootloader::esp32s3::HardwareBringup& hw, SleepFn&& enterSleep) noexcept
+{
+    using apps::desktop_shell::SystemAction;
+    if (action == SystemAction::EnterSleep)
+    {
+        enterSleep();
+        return;
+    }
+    if (action == SystemAction::PanicWipe)
+    {
+        WipeFlashSecrets(storageClock, liveCtx);
+        (void)storageClock.SyncAllMounted();
+        RebootWithBcbMode(store, hw, bootloader::BootRequestMode::Normal);
+        return;
+    }
+    (void)storageClock.SyncAllMounted();
+    if (action == SystemAction::PowerOff)
+    {
+        hw.PowerOff();
+        return;
+    }
+    const auto mode =
+        (action == SystemAction::RebootFastboot)
+            ? bootloader::BootRequestMode::Fastboot
+            : ((action == SystemAction::RebootRecovery) ? bootloader::BootRequestMode::Recovery
+                                                        : bootloader::BootRequestMode::Normal);
+    RebootWithBcbMode(store, hw, mode);
+}
+
 /// @brief Arbitrates ST7789 TX-only GDMA blit across the shared SPI2 bus.
-///
-/// `Esp32S3Spi2BusArbiter::AcquireBus()` configures full-duplex `DOUTDIN | USR_MOSI | USR_MISO`,
-/// which would risk RX FIFO overflow during a TX-only ST7789 GDMA burst. This helper switches
-/// SPI2 to TX-only (`USR_MOSI`) + latches `SPI_CMD_UPDATE` before blitting, then clears
-/// `DMA_CONF` and restores full-duplex mode before releasing the SPI2 lease for SD / LoRa.
 inline void ArbitratedDisplayBlit(TDeckStorageClock& storageClock,
                                   bootloader::esp32s3::DisplaySt7789& display,
                                   const bootloader::u16* pixels) noexcept

@@ -19,6 +19,7 @@
 #include <memory>
 #include <span>
 
+#include "TDeckInputPump.hpp"
 #include "TDeckKernelRuntime.hpp"
 #include "TDeckLiveServices.hpp"
 #include "TDeckPlusCrypto.hpp"
@@ -322,6 +323,86 @@ void TestPowerCutSdRoundTrip() noexcept
     Check(svc.EnableUsbMassStorageSd().is_ok(), "Bound mounted /sd device to USB-MSC LUN");
 }
 
+void TestWave5UsbPowerImePersistence(SoakEnv& env) noexcept
+{
+    sys::SystemPsramWorkspace* ws = sys::detail::ResolveSystemPsramWorkspace();
+    tw::MockSdDevice sdDev{true};
+    Check(
+        gbx::kernel::virtual_file_system::Fat32FileSystem::FormatVolume(sdDev, "GBXSD", 1U).is_ok(),
+        "Formatted mock SD for Wave 5");
+    sys::TDeckLiveServices svc(env.kernel, env.storageClock, *ws);
+    Check(svc.StartAll(0ULL).usbReady, "Wave 5 services started");
+    auto& usb = svc.Usb();
+    gbx::hardware::abstract::UsbMassStorageLunBinding lun{&sdDev, false, 1U};
+    Check(usb.configure_mode(gbx::hardware::abstract::UsbDeviceMode::MassStorageBlockBridge, &lun)
+              .is_ok(),
+          "Wave 5 MSC LUN attached");
+    std::array<std::uint8_t, 128U> resp{};
+    std::size_t rLen = 0U;
+    bool stall = false;
+    const std::array<std::uint8_t, 8U> getCfg{0x80U, 0x06U, 0x00U, 0x02U, 0U, 0U, 0xFFU, 0U};
+    const std::array<std::uint8_t, 8U> setAddr{0x00U, 0x05U, 7U, 0U, 0U, 0U, 0U, 0U};
+    const std::array<std::uint8_t, 8U> setCfg{0x00U, 0x09U, 1U, 0U, 0U, 0U, 0U, 0U};
+    const std::array<std::uint8_t, 8U> maxLun{0xA1U, 0xFEU, 0U, 0U, 0U, 0U, 1U, 0U};
+    Check(usb.ProcessEp0Setup(getCfg, resp, rLen, stall) && !stall && rLen == 32U &&
+              usb.ProcessEp0Setup(setAddr, resp, rLen, stall) && usb.DeviceAddress() == 7U &&
+              usb.ProcessEp0Setup(setCfg, resp, rLen, stall) && usb.IsConfigured() &&
+              usb.ProcessEp0Setup(maxLun, resp, rLen, stall) && rLen == 1U && resp[0] == 0U,
+          "DWC2 EP0 MSC enumeration and GET_MAX_LUN succeeded");
+    std::array<std::uint8_t, 31U> cbw{};
+    gbx::foundation::write_little_endian_u32(cbw.data(), 0x43425355U);
+    gbx::foundation::write_little_endian_u32(cbw.data() + 4U, 0x1234U);
+    gbx::foundation::write_little_endian_u32(cbw.data() + 8U, 36U);
+    cbw[12] = 0x80U;
+    cbw[14] = 6U;
+    cbw[15] = 0x12U;
+    cbw[19] = 36U;
+    std::array<std::uint8_t, 64U> bulkIn{};
+    Check(usb.FeedMscBulkOut(cbw).is_ok() && usb.DrainMscBulkIn(bulkIn) == 36U &&
+              std::memcmp(bulkIn.data() + 8U, "GBXOS", 5U) == 0 &&
+              usb.DrainMscBulkIn(bulkIn) == 13U && bulkIn[12] == 0U,
+          "DWC2 MSC BOT INQUIRY + CSW round-trip succeeded");
+    Check(usb.configure_mode(gbx::hardware::abstract::UsbDeviceMode::CdcAcmSerial).is_ok() &&
+              usb.ProcessEp0Setup(getCfg, resp, rLen, stall) && rLen == 67U &&
+              usb.configure_mode(
+                     gbx::hardware::abstract::UsbDeviceMode::CompositeConsoleMassStorage, &lun)
+                  .is_ok() &&
+              usb.BuildConfigurationDescriptor(resp) == 98U && resp[66] == 1U && resp[67] == 2U,
+          "CDC-ACM (67 B) and Composite (98 B, Union 1/2) descriptors verified");
+    std::uint32_t hits = 0U;
+    env.kernel.SetCore1WorkCallback([](std::uint64_t, void* ctx) noexcept
+                                    { ++(*static_cast<std::uint32_t*>(ctx)); }, &hits);
+    env.kernel.RunCore1Step(100ULL);
+    Check(hits == 1U && env.kernel.ParkCore1ForSleep().is_ok() &&
+              env.kernel.IsCore1ParkedForSleep(),
+          "Core 1 work callback and sleep park OK");
+    env.kernel.RunCore1Step(101ULL);
+    env.kernel.ResumeCore1AfterSleep();
+    Check(hits == 1U && !env.kernel.IsCore1ParkedForSleep(), "Core 1 skipped while sleep-parked");
+    auto* shell = new (ws->shellStorage.data()) gbx::apps::desktop_shell::DesktopShell();
+    gbx::apps::desktop_shell::DesktopShellLiveContext liveCtx{};
+    gbx::apps::desktop_shell::LiveSettingsSnapshot snap{};
+    (void)snap.theme.assign("daylight");
+    (void)snap.language.assign("ru");
+    (void)snap.unlockPin.assign("4242");
+    (void)snap.bridgeHost.assign("198.244.165.114:8443");
+    snap.oobeCompleted = true;
+    sys::detail::SavePersistedSettingsSnapshot(env.storageClock, liveCtx, snap);
+    sys::detail::LoadPersistedSettingsIntoShell(env.storageClock, *shell, liveCtx, 100ULL);
+    Check(shell->CurrentLocale() == gbx::apps::desktop_shell::DesktopShell::Locale::Russian &&
+              !shell->IsOobeActive() &&
+              liveCtx.bridgeStatus.endpoint.view() == "198.244.165.114:8443",
+          "Settings, OOBE, and bridge host persisted and restored");
+    sys::detail::PushLiveClockGnss(env.storageClock, svc, *shell);
+    sys::detail::RouteKeyboardByteThroughIme('q', svc, *shell, 200ULL);
+    Check(svc.KeyboardBacklight().IsLit(), "IME route lit keyboard backlight");
+    sys::detail::WipeFlashSecrets(env.storageClock, liveCtx);
+    Check(env.storageClock.Settings().Store().Count() == 0U &&
+              liveCtx.bridgeStatus.endpoint.view().empty(),
+          "PanicWipe cleared settings store and bridge endpoint");
+    shell->~DesktopShell();
+}
+
 } // namespace
 
 int main()
@@ -331,6 +412,7 @@ int main()
     TestDelayedOtaConfirmation(*env);
     TestSoakLiveServices(*env);
     TestPowerCutSdRoundTrip();
+    TestWave5UsbPowerImePersistence(*env);
     if (g_failures != 0)
     {
         (void)std::fprintf(stderr, "TestWave3IntegrationSoak: %d failure(s)\n", g_failures);
