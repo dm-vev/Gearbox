@@ -13,6 +13,7 @@
 
 #include <cstring>
 
+#include "gbx/Api/Security/EcdsaP256.hpp"
 #include "gbx/Api/Security/SecureBuffer.hpp"
 
 namespace gbx::api::networking
@@ -23,13 +24,6 @@ using namespace tls13_wire;
 namespace
 {
 constexpr std::uint8_t kFlagEe = 0x01U, kFlagCert = 0x02U, kFlagCv = 0x04U, kFlagFin = 0x08U;
-
-[[nodiscard]] bool IsSupportedSig(std::uint16_t sig) noexcept
-{
-    return sig == Tls13Handshake::kSigEcdsaSecp256r1Sha256 ||
-           sig == Tls13Handshake::kSigRsaPssRsaeSha256 || sig == 0x0503U || sig == 0x0603U ||
-           sig == 0x0805U || sig == 0x0806U;
-}
 } // namespace
 
 Tls13Handshake::~Tls13Handshake() noexcept
@@ -129,10 +123,26 @@ fnd::Status Tls13Handshake::HandleServerHandshakeMsg(std::span<const std::uint8_
     }
     if (type == kMsgCertificateVerify && m_flightFlags == (kFlagEe | kFlagCert))
     {
-        if (body.size() < 5U || !IsSupportedSig(fnd::read_big_endian_u16(body.data())) ||
+        if (body.size() < 5U || fnd::read_big_endian_u16(body.data()) != kSigEcdsaSecp256r1Sha256 ||
             fnd::read_big_endian_u16(body.data() + 2U) + 4U != body.size())
         {
             return fnd::StatusCode::ProtocolError;
+        }
+        if (!m_peerCert.hasEcP256PubKey)
+        {
+            return fnd::StatusCode::AuthenticationFailed;
+        }
+        std::array<std::uint8_t, 130U> cvIn{};
+        cvIn.fill(0x20U);
+        constexpr std::string_view kCtx{"TLS 1.3, server CertificateVerify"};
+        std::memcpy(cvIn.data() + 64U, kCtx.data(), kCtx.size());
+        cvIn[97U] = 0x00U;
+        const auto th = m_transcript.DigestCurrent();
+        std::memcpy(cvIn.data() + 98U, th.data(), 32U);
+        if (!security::VerifyEcdsaP256Sha256(
+                m_peerCert.ecP256PubKey, security::Sha256Engine::Compute(cvIn), body.subspan(4U)))
+        {
+            return fnd::StatusCode::AuthenticationFailed;
         }
         m_flightFlags |= kFlagCv;
         m_transcript.Update(msg);
