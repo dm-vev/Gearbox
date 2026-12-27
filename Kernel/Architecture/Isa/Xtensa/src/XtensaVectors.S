@@ -261,19 +261,24 @@ gbx_xtensa_vector_table:
     addi    a3, a1, FRAME_STACK_BYTES
     s32i    a3, a1, FRAME_A0 + 4
 
-    /* Clear PS.EXCM (WOE=1, UM=1, INTLEVEL=1) and spill all older live windows
-     * using the unmodified interrupted SP so callers spill into real ABI save areas. */
+    /* Clear PS.EXCM (WOE=1, UM=1) with INTLEVEL=5 masking Level 2..5 IRQs while a1 is
+     * temporarily restored to S (interrupted SP) and the saved frame sits below a1.
+     * WindowOverflow is an exception and still fires when PS.EXCM=0 regardless of INTLEVEL. */
     mov     a3, a2
     mov     a2, a1
-    addi    a1, a1, FRAME_STACK_BYTES
-    movi    a4, PS_WOE_UM_MASK | 1
+    l32i    a1, a1, FRAME_A0 + 4
+    movi    a4, PS_WOE_UM_MASK | 5
     wsr.ps  a4
     rsync
     call12  .Lgbx_spill_win1
 
-    /* All older windows are now spilled; mark stub window call4-safe and switch to frame SP. */
+    /* All older windows are now spilled; mark stub window call4-safe, restore frame SP,
+     * and lower INTLEVEL back to 1 before dispatching the Level-1 handler. */
     movi    a0, 0x40000000
     mov     a1, a2
+    movi    a4, PS_WOE_UM_MASK | 1
+    wsr.ps  a4
+    rsync
 
     beqi    a3, 4, .Lgbx_dispatch_irq1
     mov     a6, a1
@@ -326,7 +331,7 @@ gbx_xtensa_vector_table:
     wsr.ps  a3
     rsync
     GBX_RESTORE_SHARED_REGS
-    addi    a1, a1, FRAME_STACK_BYTES
+    l32i    a1, a1, FRAME_A0 + 4
     rfe
 
     .align 4

@@ -27,28 +27,25 @@ constexpr u32 kSpi2Clock20MhzFromPll80 = (3u << regs::kSpiClkCntNShift) |
     return false;
 #endif
 }
-
 [[nodiscard]] constexpr u32 PackRgb565PairBe(u16 p0, u16 p1) noexcept
 {
     return static_cast<u32>(p0 >> 8u) | (static_cast<u32>(p0 & 0xFFu) << 8u) |
            (static_cast<u32>(p1 >> 8u) << 16u) | (static_cast<u32>(p1 & 0xFFu) << 24u);
 }
-
 #if defined(__XTENSA__)
 constexpr u16 kDmaStripRows = 4u, kMaxDescsPerStrip = 1u;
-constexpr usize kDmaStripMaxBytes = static_cast<usize>(kDmaStripRows) * kRecoveryDisplayWidth * 2u;
-constexpr usize kDmaStripMaxWords = kDmaStripMaxBytes / sizeof(u32);
+constexpr usize kDmaStripMaxWords =
+    (static_cast<usize>(kDmaStripRows) * kRecoveryDisplayWidth * 2u) / sizeof(u32);
 constexpr u32 kMaxDmaDescBytes = 4092u, kGdmaDescLenMask = 0xFFFu, kGdmaDescLenShift = 12u;
 constexpr u32 kGdmaDescSucEof = 1u << 30u, kGdmaDescOwner = 1u << 31u, kDmaWaitSpiSpins = 2000000u;
 struct alignas(4) GdmaDescriptor
 {
     u32 dw0, buf, next;
 };
-static_assert(sizeof(GdmaDescriptor) == 12u, "GDMA descriptor must be 12 bytes");
-static_assert((kMaxDescsPerStrip * kMaxDmaDescBytes) >= kDmaStripMaxBytes, "Strip desc overflow");
+static_assert(sizeof(GdmaDescriptor) == 12u &&
+              (kMaxDescsPerStrip * kMaxDmaDescBytes) >= (kDmaStripMaxWords * sizeof(u32)));
 alignas(16) std::array<std::array<u32, kDmaStripMaxWords>, 2u> g_dmaStripBufs{};
 alignas(4) std::array<std::array<GdmaDescriptor, kMaxDescsPerStrip>, 2u> g_dmaDescs{};
-
 void SwapRectStrip(const u16* pixels, u16 x0, u16 y0, u16 rectWidth, u16 stripRows,
                    u32* dstWords) noexcept
 {
@@ -67,56 +64,55 @@ void SwapRectStrip(const u16* pixels, u16 x0, u16 y0, u16 rectWidth, u16 stripRo
             }
         }
         else
+        {
             for (usize i = 0; i < wordsPerRow; ++i)
+            {
                 *dstWords++ = PackRgb565PairBe(srcRow[i * 2u], srcRow[(i * 2u) + 1u]);
+            }
+        }
     }
 }
-
 void BuildDescriptors(GdmaDescriptor* descs, const u32* buffer, u32 totalBytes) noexcept
 {
     const auto* bytePtr = reinterpret_cast<const u8*>(buffer);
     u32 offset = 0u;
     for (usize idx = 0u; offset < totalBytes && idx < kMaxDescsPerStrip; ++idx)
     {
-        const u32 rem = totalBytes - offset;
-        const u32 chunk = (rem > kMaxDmaDescBytes) ? kMaxDmaDescBytes : rem;
+        const u32 rem = totalBytes - offset,
+                  chunk = (rem > kMaxDmaDescBytes) ? kMaxDmaDescBytes : rem;
         const bool isLast = (offset + chunk) >= totalBytes;
-        const u32 nextAddr =
-            isLast ? 0u : static_cast<u32>(reinterpret_cast<std::uintptr_t>(&descs[idx + 1u]));
         descs[idx] = {
             (chunk & kGdmaDescLenMask) | ((chunk & kGdmaDescLenMask) << kGdmaDescLenShift) |
                 (isLast ? kGdmaDescSucEof : 0u) | kGdmaDescOwner,
-            static_cast<u32>(reinterpret_cast<std::uintptr_t>(bytePtr + offset)), nextAddr};
+            static_cast<u32>(reinterpret_cast<std::uintptr_t>(bytePtr + offset)),
+            isLast ? 0u : static_cast<u32>(reinterpret_cast<std::uintptr_t>(&descs[idx + 1u]))};
         offset += chunk;
     }
 }
-
-void WaitGdmaParked() noexcept
+void WaitRegBit(u32 reg, u32 mask, bool wantSet, u32 spins) noexcept
 {
-    for (u32 s = 2000u;
-         s > 0u && (regs::ReadReg(regs::kGdmaOutLinkCh0Reg) & regs::kGdmaOutLinkPark) == 0u; --s)
-        ;
+    while (spins > 0u && (((regs::ReadReg(reg) & mask) != 0u) != wantSet))
+    {
+        --spins;
+    }
 }
-
 void StartDmaStrip(const GdmaDescriptor* descHead, u32 stripBytes,
                    DmaBlitDiagnostics& diag) noexcept
 {
     constexpr u32 kGdmaConf0 =
         regs::kGdmaOutEofMode | regs::kGdmaOutDscrBurstEn | regs::kGdmaOutDataBurstEn;
     regs::WriteReg(regs::kGdmaOutLinkCh0Reg, regs::kGdmaOutLinkStop);
-    WaitGdmaParked();
+    WaitRegBit(regs::kGdmaOutLinkCh0Reg, regs::kGdmaOutLinkPark, true, 2000u);
     regs::WriteReg(regs::kGdmaOutConf0Ch0Reg, kGdmaConf0 | regs::kGdmaOutRst);
     (void)regs::ReadReg(regs::kGdmaOutConf0Ch0Reg);
     regs::WriteReg(regs::kGdmaOutConf0Ch0Reg, kGdmaConf0);
     (void)regs::ReadReg(regs::kGdmaOutConf0Ch0Reg);
     regs::WriteReg(regs::kGdmaOutIntClrCh0Reg, 0xFFFFFFFFu);
-
     regs::WriteReg(regs::kSpi2DmaConfReg, regs::kSpiDmaAfifoRst);
     (void)regs::ReadReg(regs::kSpi2DmaConfReg);
     regs::WriteReg(regs::kSpi2DmaConfReg, regs::kSpiDmaTxEna);
     (void)regs::ReadReg(regs::kSpi2DmaConfReg);
     regs::WriteReg(regs::kSpi2DmaIntClrReg, 0xFFFFFFFFu);
-
     regs::WriteReg(regs::kSpi2MsDlenReg, (stripBytes * 8u) - 1u);
     __asm__ volatile("memw" ::: "memory"); // Flush descriptor/pixel writes before GDMA reads.
     const u32 linkAddr =
@@ -124,13 +120,13 @@ void StartDmaStrip(const GdmaDescriptor* descHead, u32 stripBytes,
     regs::WriteReg(regs::kGdmaOutLinkCh0Reg, linkAddr);
     regs::WriteReg(regs::kGdmaOutLinkCh0Reg, linkAddr | regs::kGdmaOutLinkStart);
     regs::WriteReg(regs::kSpi2CmdReg, regs::kSpiCmdUpdate);
-    for (u32 s = 200000u; s > 0u && (regs::ReadReg(regs::kSpi2CmdReg) & regs::kSpiCmdUpdate) != 0u;
-         --s)
-        ;
+    WaitRegBit(regs::kSpi2CmdReg, regs::kSpiCmdUpdate, false, 200000u);
     u32 pre = 0u;
     while (pre < 1000u &&
            (regs::ReadReg(regs::kGdmaOutFifoStatusCh0Reg) & regs::kGdmaOutFifoEmptyL3) != 0u)
+    {
         ++pre;
+    }
     diag.prefetchSpinsMax = (pre > diag.prefetchSpinsMax) ? pre : diag.prefetchSpinsMax;
     diag.lastFifoStatus = regs::ReadReg(regs::kGdmaOutFifoStatusCh0Reg);
     diag.lastDmaConf = regs::ReadReg(regs::kSpi2DmaConfReg);
@@ -146,15 +142,11 @@ void ParkSpi2AfterDma(HardwareBringup& hw) noexcept
 }
 #endif
 } // namespace
-
 u64 DisplaySt7789::ReadSystimerUs() noexcept
 {
 #if defined(__XTENSA__)
     regs::WriteReg(regs::kSystimerUnit0OpReg, regs::kSystimerUnit0Update);
-    for (u32 s = 1000u; s > 0u && (regs::ReadReg(regs::kSystimerUnit0OpReg) &
-                                   regs::kSystimerUnit0ValueValid) == 0u;
-         --s)
-        ;
+    WaitRegBit(regs::kSystimerUnit0OpReg, regs::kSystimerUnit0ValueValid, true, 1000u);
     return ((static_cast<u64>(regs::ReadReg(regs::kSystimerUnit0ValueHiReg)) << 32u) |
             regs::ReadReg(regs::kSystimerUnit0ValueLoReg)) /
            16u;
@@ -162,7 +154,6 @@ u64 DisplaySt7789::ReadSystimerUs() noexcept
     return 0ULL;
 #endif
 }
-
 void DisplaySt7789::ConfigureSpi2Clock(bool highSpeedPixel) const noexcept
 {
     if (IsPllClockActive())
@@ -183,7 +174,6 @@ void DisplaySt7789::ConfigureSpi2Clock(bool highSpeedPixel) const noexcept
     regs::WriteReg(regs::kSpi2CmdReg, regs::kSpiCmdUpdate);
     WaitSpiFlagClear(regs::kSpiCmdUpdate);
 }
-
 void DisplaySt7789::InitDma() noexcept
 {
 #if defined(__XTENSA__)
@@ -202,17 +192,20 @@ void DisplaySt7789::InitDma() noexcept
     m_dmaReady = false;
 #endif
 }
-
 void DisplaySt7789::WaitDmaStripComplete() noexcept
 {
 #if defined(__XTENSA__)
     u32 spins = kDmaWaitSpiSpins;
     while (spins > 0u && ((regs::ReadReg(regs::kSpi2DmaIntRawReg) & regs::kSpiTransDoneInt) == 0u ||
                           (regs::ReadReg(regs::kSpi2CmdReg) & regs::kSpiCmdUsr) != 0u))
+    {
         --spins;
+    }
     if (spins == 0u)
+    {
         ++m_dmaDiag.timeoutCount;
-    WaitGdmaParked();
+    }
+    WaitRegBit(regs::kGdmaOutLinkCh0Reg, regs::kGdmaOutLinkPark, true, 2000u);
     m_dmaDiag.spiErrFlags |= regs::ReadReg(regs::kSpi2DmaIntRawReg) &
                              (regs::kSpiDmaOutfifoEmptyErrInt | regs::kSpiDmaInfifoFullErrInt);
     m_dmaDiag.gdmaErrFlags |=
@@ -220,15 +213,18 @@ void DisplaySt7789::WaitDmaStripComplete() noexcept
         (regs::kGdmaOutDscrErrInt | regs::kGdmaOutFifoOvfInt | regs::kGdmaOutFifoUdfInt);
     regs::WriteReg(regs::kSpi2DmaIntClrReg, regs::kSpiTransDoneInt);
     if (m_dmaDiag.timeoutCount > 0u || m_dmaDiag.gdmaErrFlags != 0u || m_dmaDiag.spiErrFlags != 0u)
+    {
         ReportTransferError();
+    }
 #endif
 }
-
 bool DisplaySt7789::BlitRectDma(const u16* pixels, u16 x0, u16 y0, u16 x1, u16 y1) noexcept
 {
     if (pixels == nullptr || !m_dmaReady || x0 > x1 || y0 > y1 || x1 >= kRecoveryDisplayWidth ||
         y1 >= kRecoveryDisplayHeight)
+    {
         return false;
+    }
 #if defined(__XTENSA__)
     m_dmaDiag = DmaBlitDiagnostics{};
     x0 = static_cast<u16>(x0 & ~1u);
@@ -251,7 +247,9 @@ bool DisplaySt7789::BlitRectDma(const u16* pixels, u16 x0, u16 y0, u16 x1, u16 y
         SwapRectStrip(pixels, x0, stripY, rectWidth, rows, g_dmaStripBufs[bufIdx].data());
         BuildDescriptors(g_dmaDescs[bufIdx].data(), g_dmaStripBufs[bufIdx].data(), bytes);
         if (inFlight)
+        {
             WaitDmaStripComplete();
+        }
         StartDmaStrip(g_dmaDescs[bufIdx].data(), bytes, m_dmaDiag);
         inFlight = true;
         bufIdx ^= 1u;
@@ -271,7 +269,9 @@ bool DisplaySt7789::BlitRectDma(const u16* pixels, u16 x0, u16 y0, u16 x1, u16 y
         }
     }
     if (inFlight)
+    {
         WaitDmaStripComplete();
+    }
     ParkSpi2AfterDma(hw);
     ConfigureSpi2Clock(false);
     return true;
@@ -279,7 +279,6 @@ bool DisplaySt7789::BlitRectDma(const u16* pixels, u16 x0, u16 y0, u16 x1, u16 y
     return false;
 #endif
 }
-
 u32 DisplaySt7789::HashTileSegment(const u16* segment) noexcept
 {
     u32 hash = 2166136261u;
@@ -290,23 +289,22 @@ u32 DisplaySt7789::HashTileSegment(const u16* segment) noexcept
     }
     return hash;
 }
-
 void DisplaySt7789::BlitRect(const u16* pixels, u16 x0, u16 y0, u16 x1, u16 y1) noexcept
 {
     if (m_dmaReady && BlitRectDma(pixels, x0, y0, x1, y1))
+    {
         return;
+    }
     BlitBand(pixels, x0, y0, x1, y1);
 }
-
 void DisplaySt7789::BlitBand(const u16* pixels, u16 x0, u16 yStart, u16 x1, u16 yEnd) noexcept
 {
     HardwareBringup& hw = HardwareBringup::Instance();
     SetWindow(x0, yStart, x1, yEnd);
     SendCommand(0x2C); // RAMWR
-
     hw.WriteGpio(regs::kPinDisplayCs, false);
     hw.WriteGpio(regs::kPinDisplayDc, true);
-    const usize rectWidth = static_cast<usize>((x1 - x0) + 1u);
+    const usize rectWidth = static_cast<usize>(x1 - x0) + 1u;
     usize activeChunk = 0;
     u16 rowsSinceYield = 0u;
     for (u16 y = yStart; y <= yEnd; ++y)
@@ -323,8 +321,10 @@ void DisplaySt7789::BlitBand(const u16* pixels, u16 x0, u16 yStart, u16 x1, u16 
                 activeChunk = chunk;
             }
             for (usize w = 0; w < (chunk / 2u); ++w)
+            {
                 regs::WriteReg(regs::kSpi2W0Reg + static_cast<u32>(w * 4u),
                                PackRgb565PairBe(row[col + (w * 2u)], row[col + (w * 2u) + 1u]));
+            }
             regs::WriteReg(regs::kSpi2CmdReg, regs::kSpiCmdUsr);
             WaitSpiFlagClear(regs::kSpiCmdUsr);
             col += chunk;
@@ -345,5 +345,4 @@ void DisplaySt7789::BlitBand(const u16* pixels, u16 x0, u16 yStart, u16 x1, u16 
     }
     hw.WriteGpio(regs::kPinDisplayCs, true);
 }
-
 } // namespace gbx::bootloader::esp32s3
