@@ -6,8 +6,8 @@
  * Module: GbxEnvironment
  * File:   SyncSessionClient.cpp
  *
- * Implementation of the zero-heap gearbox-bridge sync session client handling
- * HELLO auth, PING/PONG checks, outbox flushing, and inbound digest decoding.
+ * Zero-heap gearbox-bridge sync session client: strict CBOR/JSON ACK checks,
+ * caller-supplied 4096 B frame buffers, and multi-frame inbound drain.
  */
 #include "gbx/Environment/CompanionSyncService/SyncSessionClient.hpp"
 
@@ -21,237 +21,328 @@ namespace gbx::environment::companion_sync_service
 namespace
 {
 
-using api::companion::BridgeFrame;
-using api::companion::BridgeFrameCodec;
-using api::companion::BridgeMessageCodec;
-using api::companion::BridgeMessageType;
-using api::companion::CborReader;
-using api::companion::CborWriter;
-using api::companion::TelegramDigestMessage;
+namespace fnd = foundation;
+using namespace api::companion;
 
-[[nodiscard]] bool IsCborMapPrefix(std::span<const std::uint8_t> payload) noexcept
+[[nodiscard]] bool IsCborMap(std::span<const std::uint8_t> p) noexcept
 {
-    return !payload.empty() &&
-           ((payload[0] >= 0xA0U && payload[0] <= 0xBBU) || payload[0] == 0xBFU);
+    return !p.empty() && ((p[0] >= 0xA0U && p[0] <= 0xBBU) || p[0] == 0xBFU);
 }
 
-[[nodiscard]] bool IsFatalTransportError(foundation::StatusCode code) noexcept
+[[nodiscard]] bool IsFatal(fnd::StatusCode c) noexcept
 {
-    return code == foundation::StatusCode::DeviceOffline ||
-           code == foundation::StatusCode::ConnectionReset ||
-           code == foundation::StatusCode::PeerClosed;
+    return c == fnd::StatusCode::DeviceOffline || c == fnd::StatusCode::ConnectionReset ||
+           c == fnd::StatusCode::PeerClosed;
 }
 
-} // namespace
-
-SyncSessionClient::SyncSessionClient(ISyncTransport& transport, BurstSyncFsm& fsm) noexcept
-    : m_transport(transport)
-    , m_fsm(fsm)
+[[nodiscard]] bool IsDataType(BridgeMessageType t) noexcept
 {
+    return t == BridgeMessageType::TelegramDigest || t == BridgeMessageType::MailDigest ||
+           t == BridgeMessageType::RssItem || t == BridgeMessageType::AiChunk;
 }
 
-std::uint32_t SyncSessionClient::AllocateSeqId() noexcept
+[[nodiscard]] bool IsTerminalType(BridgeMessageType t) noexcept
 {
-    const std::uint32_t id = m_nextSeqId;
-    // Skip sequence id 0 so callers can distinguish unset IDs from valid ones.
-    m_nextSeqId = (m_nextSeqId == 0xFFFFFFFFU) ? 1U : (m_nextSeqId + 1U);
-    return id;
+    return t == BridgeMessageType::OutboxAck || t == BridgeMessageType::Pong ||
+           t == BridgeMessageType::HelloAck;
 }
 
-foundation::Expected<BridgeFrame>
-SyncSessionClient::TransactFrame(BridgeMessageType msgType, std::uint32_t seqId,
-                                 std::span<const std::uint8_t> payload) noexcept
+[[nodiscard]] bool IsCborAckOk(std::span<const std::uint8_t> payload) noexcept
 {
-    const auto frameLen = BridgeFrameCodec::Encode(msgType, seqId, payload, m_txBuffer);
-    if (!frameLen.has_value())
-    {
-        return foundation::unexpected(frameLen.error());
-    }
-    if (const auto sendSt = m_transport.Send(std::span{m_txBuffer.data(), frameLen.value()});
-        !sendSt.is_ok())
-    {
-        return foundation::unexpected(sendSt);
-    }
-    const auto rxLen = m_transport.Receive(m_rxBuffer);
-    if (!rxLen.has_value())
-    {
-        return foundation::unexpected(rxLen.error());
-    }
-    return BridgeFrameCodec::Decode(std::span{m_rxBuffer.data(), rxLen.value()});
-}
-
-bool SyncSessionClient::IsAckOk(std::span<const std::uint8_t> ackPayload) noexcept
-{
-    // Non-map ACKs are treated as legacy empty confirmations.
-    if (!IsCborMapPrefix(ackPayload))
-    {
-        return true;
-    }
-    CborReader reader{ackPayload};
-    const auto pairs = reader.ReadMapHeader();
+    CborReader r{payload};
+    const auto pairs = r.ReadMapHeader();
     if (!pairs.has_value())
     {
         return false;
     }
-    for (std::size_t i = 0U; i < pairs.value(); ++i)
+    bool sawOk = false;
+    for (std::size_t i = 0U; i < *pairs; ++i)
     {
-        const auto key = reader.ReadText();
-        if (!key.has_value())
+        const auto k = r.ReadText();
+        if (!k.has_value())
         {
             return false;
         }
-        if (key.value() == "ok")
+        if (*k == "ok")
         {
-            const auto okVal = reader.ReadBool();
-            return okVal.has_value() && okVal.value();
+            const auto v = r.ReadBool();
+            if (!v.has_value() || !*v)
+            {
+                return false;
+            }
+            sawOk = true;
         }
-        if (const auto st = reader.SkipValue(); !st.is_ok())
+        else if (!r.SkipValue().is_ok())
         {
             return false;
         }
     }
-    return true;
+    return r.IsAtEnd() && sawOk;
 }
 
-foundation::Status SyncSessionClient::HandshakeHello(std::string_view bearerToken,
-                                                     std::uint64_t nowMs) noexcept
+template <typename MsgT, auto DecodeFn>
+[[nodiscard]] fnd::Status DecodeInto(std::span<const std::uint8_t> payload, MsgT& out) noexcept
 {
-    CborWriter writer{m_cborBuffer};
-    if (const auto st = writer.WriteMapHeader(1U); !st.is_ok())
+    const auto d = DecodeFn(payload);
+    if (!d.has_value())
     {
-        return st;
+        return d.error();
     }
-    if (const auto st = writer.WriteText("token"); !st.is_ok())
+    out = *d;
+    return fnd::Status::ok();
+}
+
+[[nodiscard]] fnd::Status DecodeDataFrame(const BridgeFrame& f, InboundBridgeMessage& out) noexcept
+{
+    out.msgType = f.msgType;
+    out.seqId = f.seqId;
+    switch (f.msgType)
     {
-        return st;
+    case BridgeMessageType::TelegramDigest:
+        return DecodeInto<TelegramDigestMessage, &BridgeMessageCodec::DecodeTelegramDigest>(
+            f.payload, out.telegram);
+    case BridgeMessageType::MailDigest:
+        return DecodeInto<MailDigestMessage, &BridgeMessageCodec::DecodeMailDigest>(f.payload,
+                                                                                    out.mail);
+    case BridgeMessageType::RssItem:
+        return DecodeInto<RssItemMessage, &BridgeMessageCodec::DecodeRssItem>(f.payload, out.rss);
+    case BridgeMessageType::AiChunk:
+        return DecodeInto<AiChunkMessage, &BridgeMessageCodec::DecodeAiChunk>(f.payload,
+                                                                              out.aiChunk);
+    default:
+        return fnd::StatusCode::MalformedPayload;
     }
-    if (const auto st = writer.WriteText(bearerToken); !st.is_ok())
+}
+
+void DispatchToSink(const InboundBridgeMessage& m, ISyncInboundSink& sink) noexcept
+{
+    switch (m.msgType)
     {
-        return st;
+    case BridgeMessageType::TelegramDigest:
+        sink.OnTelegramDigest(m.telegram);
+        break;
+    case BridgeMessageType::MailDigest:
+        sink.OnMailDigest(m.mail);
+        break;
+    case BridgeMessageType::RssItem:
+        sink.OnRssItem(m.rss);
+        break;
+    case BridgeMessageType::AiChunk:
+        sink.OnAiChunk(m.aiChunk);
+        break;
+    default:
+        break;
+    }
+}
+
+} // namespace
+
+bool SyncSessionClient::IsAckOk(std::span<const std::uint8_t> ackPayload) noexcept
+{
+    if (ackPayload.empty())
+    {
+        return false;
+    }
+    return IsCborMap(ackPayload) ? IsCborAckOk(ackPayload) : detail::IsJsonAckOk(ackPayload);
+}
+
+fnd::Expected<BridgeFrame>
+SyncSessionClient::TransactFrame(BridgeMessageType msgType, std::uint32_t seqId,
+                                 std::span<const std::uint8_t> payload) noexcept
+{
+    const auto tx = TxBuf();
+    const auto frameLen = BridgeFrameCodec::Encode(msgType, seqId, payload, tx);
+    if (!frameLen.has_value())
+    {
+        return fnd::unexpected(frameLen.error());
+    }
+    if (const auto st = m_transport.Send(tx.subspan(0U, *frameLen)); !st.is_ok())
+    {
+        return fnd::unexpected(st);
+    }
+    return DrainResponseFrames(kDefaultMaxDrainFrames, m_inboundSink, false);
+}
+
+fnd::Expected<BridgeFrame> SyncSessionClient::DrainResponseFrames(std::size_t maxFrames,
+                                                                  ISyncInboundSink* sink,
+                                                                  bool stopOnFinalAiChunk) noexcept
+{
+    m_lastDrainedDataFrames = 0U;
+    const auto rx = RxBuf();
+    for (std::size_t i = 0U; i < maxFrames; ++i)
+    {
+        const auto rxLen = m_transport.Receive(rx);
+        if (!rxLen.has_value())
+        {
+            return fnd::unexpected(rxLen.error());
+        }
+        const auto frame = BridgeFrameCodec::Decode(rx.subspan(0U, *rxLen));
+        if (!frame.has_value())
+        {
+            return fnd::unexpected(frame.error());
+        }
+        if (IsTerminalType(frame->msgType))
+        {
+            return *frame;
+        }
+        if (!IsDataType(frame->msgType))
+        {
+            return fnd::unexpected(fnd::Status{fnd::StatusCode::ProtocolError});
+        }
+        InboundBridgeMessage decoded{};
+        if (const auto st = DecodeDataFrame(*frame, decoded); !st.is_ok())
+        {
+            return fnd::unexpected(st);
+        }
+        ++m_lastDrainedDataFrames;
+        if (sink != nullptr)
+        {
+            DispatchToSink(decoded, *sink);
+        }
+        if (stopOnFinalAiChunk && frame->msgType == BridgeMessageType::AiChunk &&
+            decoded.aiChunk.isFinal)
+        {
+            return *frame;
+        }
+    }
+    return fnd::unexpected(fnd::Status{fnd::StatusCode::QuotaExceeded});
+}
+
+fnd::Status SyncSessionClient::HandshakeHello(std::string_view bearerToken,
+                                              std::uint64_t nowMs) noexcept
+{
+    CborWriter w{ScratchBuf()};
+    if (!w.WriteMapHeader(1U).is_ok() || !w.WriteText("token").is_ok() ||
+        !w.WriteText(bearerToken).is_ok())
+    {
+        return w.GetStatus();
     }
     const std::uint32_t seqId = AllocateSeqId();
-    const auto ack = TransactFrame(BridgeMessageType::Hello, seqId, writer.WrittenSpan());
+    const auto ack = TransactFrame(BridgeMessageType::Hello, seqId, w.WrittenSpan());
     if (!ack.has_value())
     {
         return ack.error();
     }
-    if (ack.value().msgType != BridgeMessageType::HelloAck || ack.value().seqId != seqId)
+    if (ack->msgType != BridgeMessageType::HelloAck || ack->seqId != seqId)
     {
         m_authenticated = false;
-        return foundation::StatusCode::AuthenticationFailed;
+        return fnd::StatusCode::AuthenticationFailed;
     }
     m_authenticated = true;
     m_lastAckedSeqId = seqId;
-    if (m_fsm.State() == BurstSyncState::Connecting)
-    {
-        return m_fsm.OnConnected(nowMs);
-    }
-    return foundation::Status::ok();
+    return (m_fsm.State() == BurstSyncState::Connecting) ? m_fsm.OnConnected(nowMs)
+                                                         : fnd::Status::ok();
 }
 
-foundation::Status SyncSessionClient::SendPing(std::uint64_t nowMs) noexcept
+fnd::Status SyncSessionClient::SendPing(std::uint64_t nowMs) noexcept
 {
     if (!m_authenticated)
     {
-        return foundation::StatusCode::AuthenticationFailed;
+        return fnd::StatusCode::AuthenticationFailed;
     }
-    foundation::BinaryWriter writer{m_cborBuffer};
-    if (const auto st = writer.WriteU64(nowMs); !st.is_ok())
+    fnd::BinaryWriter w{ScratchBuf()};
+    if (const auto st = w.WriteU64(nowMs); !st.is_ok())
     {
         return st;
     }
-    const std::span<const std::uint8_t> pingPayload = writer.WrittenSpan();
+    const auto ping = w.WrittenSpan();
     const std::uint32_t seqId = AllocateSeqId();
-    const auto pong = TransactFrame(BridgeMessageType::Ping, seqId, pingPayload);
+    const auto pong = TransactFrame(BridgeMessageType::Ping, seqId, ping);
     if (!pong.has_value())
     {
         return pong.error();
     }
-    if (pong.value().msgType != BridgeMessageType::Pong || pong.value().seqId != seqId ||
-        pong.value().payload.size() != pingPayload.size() ||
-        std::memcmp(pong.value().payload.data(), pingPayload.data(), pingPayload.size()) != 0)
+    if (pong->msgType != BridgeMessageType::Pong || pong->seqId != seqId ||
+        pong->payload.size() != ping.size() ||
+        std::memcmp(pong->payload.data(), ping.data(), ping.size()) != 0)
     {
-        return foundation::StatusCode::ProtocolError;
+        return fnd::StatusCode::ProtocolError;
     }
     m_lastAckedSeqId = seqId;
-    return foundation::Status::ok();
+    return fnd::Status::ok();
 }
 
-foundation::Expected<std::size_t> SyncSessionClient::FlushOutbox(std::uint64_t nowMs) noexcept
+fnd::Expected<std::size_t> SyncSessionClient::FlushOutbox(std::uint64_t nowMs) noexcept
 {
     if (!m_authenticated)
     {
-        return foundation::unexpected(
-            foundation::Status{foundation::StatusCode::AuthenticationFailed});
+        return fnd::unexpected(fnd::Status{fnd::StatusCode::AuthenticationFailed});
     }
     std::size_t flushed = 0U;
     while (const OutboxEntry* entry = m_fsm.NextPendingToFlush(nowMs))
     {
-        const std::uint64_t entryId = entry->id;
+        const std::uint64_t id = entry->id;
         const std::uint32_t seqId = AllocateSeqId();
         const auto ack = TransactFrame(BridgeMessageType::OutboxPush, seqId, entry->PayloadSpan());
         if (!ack.has_value())
         {
-            const auto failSt = m_fsm.OnItemFailed(entryId, nowMs);
-            if (!failSt.is_ok() || IsFatalTransportError(ack.error().code()))
+            const auto failSt = m_fsm.OnItemFailed(id, nowMs);
+            if (!failSt.is_ok() || IsFatal(ack.error().code()))
             {
                 return flushed;
             }
             continue;
         }
-        if (ack.value().msgType != BridgeMessageType::OutboxAck || ack.value().seqId != seqId ||
-            !IsAckOk(ack.value().payload))
+        if (ack->msgType != BridgeMessageType::OutboxAck || ack->seqId != seqId ||
+            !IsAckOk(ack->payload))
         {
-            if (const auto failSt = m_fsm.OnItemFailed(entryId, nowMs); !failSt.is_ok())
+            if (const auto st = m_fsm.OnItemFailed(id, nowMs); !st.is_ok())
             {
-                return foundation::unexpected(failSt);
+                return fnd::unexpected(st);
             }
             continue;
         }
-        if (const auto ackSt = m_fsm.OnItemAcked(entryId, nowMs); !ackSt.is_ok())
+        if (const auto st = m_fsm.OnItemAcked(id, nowMs); !st.is_ok())
         {
-            return foundation::unexpected(ackSt);
+            return fnd::unexpected(st);
         }
         m_lastAckedSeqId = seqId;
-        flushed += 1U;
+        ++flushed;
     }
     if (m_fsm.State() == BurstSyncState::Flushing)
     {
-        const auto doneSt = m_fsm.CompleteFlushIfEmpty(nowMs);
-        if (!doneSt.is_ok())
+        if (const auto st = m_fsm.CompleteFlushIfEmpty(nowMs); !st.is_ok())
         {
-            return foundation::unexpected(doneSt);
+            return fnd::unexpected(st);
         }
     }
     return flushed;
 }
 
-foundation::Status SyncSessionClient::IngestInboundFrame(std::span<const std::uint8_t> rawFrame,
-                                                         TelegramDigestMessage& outDigest) noexcept
+fnd::Status SyncSessionClient::IngestInboundFrame(std::span<const std::uint8_t> rawFrame,
+                                                  TelegramDigestMessage& outDigest) noexcept
 {
-    const auto frame = BridgeFrameCodec::Decode(rawFrame);
-    if (!frame.has_value())
+    InboundBridgeMessage msg{};
+    const auto st = IngestInboundFrame(rawFrame, msg);
+    if (!st.is_ok())
     {
-        return frame.error();
+        return st;
     }
-    if (frame.value().msgType != BridgeMessageType::TelegramDigest)
+    if (msg.msgType != BridgeMessageType::TelegramDigest)
     {
-        return foundation::StatusCode::MalformedPayload;
+        return fnd::StatusCode::MalformedPayload;
     }
-    const auto decoded = BridgeMessageCodec::DecodeTelegramDigest(frame.value().payload);
-    if (!decoded.has_value())
-    {
-        return decoded.error();
-    }
-    outDigest = decoded.value();
-    return foundation::Status::ok();
+    outDigest = msg.telegram;
+    return fnd::Status::ok();
 }
 
-void SyncSessionClient::Reset() noexcept
+fnd::Status SyncSessionClient::IngestInboundFrame(std::span<const std::uint8_t> rawFrame,
+                                                  InboundBridgeMessage& outMessage) noexcept
 {
-    m_authenticated = false;
-    m_nextSeqId = 1U;
-    m_lastAckedSeqId = 0U;
+    const auto frame = BridgeFrameCodec::Decode(rawFrame);
+    return frame.has_value() ? DecodeDataFrame(*frame, outMessage) : frame.error();
+}
+
+fnd::Status SyncSessionClient::IngestInboundFrame(std::span<const std::uint8_t> rawFrame,
+                                                  ISyncInboundSink& sink) noexcept
+{
+    InboundBridgeMessage msg{};
+    const auto st = IngestInboundFrame(rawFrame, msg);
+    if (st.is_ok())
+    {
+        DispatchToSink(msg, sink);
+    }
+    return st;
 }
 
 } // namespace gbx::environment::companion_sync_service
