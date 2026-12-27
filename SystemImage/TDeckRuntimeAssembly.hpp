@@ -1,21 +1,11 @@
 /*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  System Image — LilyGO T-Deck Plus Integration
- * Module: gbx_tdeck_os
- * File:   TDeckRuntimeAssembly.hpp
- *
- * Placement-constructs all live Wave 5 runtime subsystems strictly in disjoint
- * PSRAM regions of `SystemPsramWorkspace` + a pinned 128 KiB `PsramPoolManager`
- * system arena (zero internal DRAM, zero overlap):
- *   - `reservedMargin` (112 KiB): `PubSubBroker` + `RpcChannelBroker` + `TDeckBridgeSyncPump`
- *   - `mapTileCache`    (64 KiB): `TDeckRadioAudioPump` + `TDeckDaemonExecutor` +
- * `TDeckWifiLinkPump`
- *   - `PsramPoolManager` (PID 1, pinned, 128 KiB): `TDeckShellBridge` + all 18 adapters
- *   - `audioStreamScratch` [48..64 KiB): 16 KiB `TDeckBridgeSyncPump` TCP/TLS scratch
- *   - `loaderSnapshotScratch` [128..256 KiB): 128 KiB `TDeckDaemonExecutor` loader scratch
- *   - `wifiNetScratch` [0..128 KiB): ESP32-S3 Wi-Fi OSI pool/objects
+ * Gearbox6 OS — System Image (LilyGO T-Deck Plus): TDeckRuntimeAssembly.hpp
+ * Disjoint PSRAM placement (zero internal DRAM, zero overlap):
+ *   - reservedMargin (112 KiB): PubSub/Rpc brokers + TDeckBridgeSyncPump
+ *   - mapTileCache (64 KiB): RadioAudio + DaemonExecutor + WifiLinkPump
+ *   - PID 1 pinned arena (128 KiB): TDeckShellBridge + 18 live adapters
+ *   - audioStreamScratch [48..64 KiB): BridgeSync scratch; loader tail [128..256 KiB)
+ *   - wifiNetScratch [0..128 KiB): ESP32-S3 Wi-Fi OSI pool/objects
  * Core 0 (32 KiB stack) runs audio decode; Core 1 (8 KiB) runs SX1262 LoRa + WDT.
  */
 
@@ -222,16 +212,22 @@ public:
             m_kernel = nullptr;
         }
         while (m_radioBusy.test_and_set(std::memory_order_acquire))
+        {
             foundation::PlatformSyncHooks::cpu_pause();
+        }
         m_radioBusy.clear(std::memory_order_release);
         DestroyPtr(m_shellBridge);
         if (m_psramPool != nullptr)
+        {
             (void)m_psramPool->ReleaseProcessArena(Wave5PsramLayout::kShellBridgeOwnerPid, false);
-        m_psramPool = nullptr;
+            m_psramPool = nullptr;
+        }
         DestroyPtr(m_wifiLink);
         m_wifiLinkSlot = nullptr;
         if (m_services != nullptr)
+        {
             m_services->SetExternalWifiPump(false);
+        }
         DestroyPtr(m_daemonExec);
         DestroyPtr(m_bridgeSync);
         DestroyPtr(m_radioAudio);
@@ -262,16 +258,22 @@ private:
 
     void EnsureWifiLinkAttached(std::uint64_t nowMs) noexcept
     {
-        if (m_wifiLink != nullptr || m_wifiLinkSlot == nullptr || m_services == nullptr ||
-            m_bridgeSync == nullptr || m_storageClock == nullptr ||
-            m_services->WifiBlobBridge() == nullptr)
+        if (m_services == nullptr || m_bridgeSync == nullptr || m_storageClock == nullptr)
         {
             return;
         }
-        m_wifiLink =
-            new (m_wifiLinkSlot) TDeckWifiLinkPump(*m_services->WifiBlobBridge(), *m_bridgeSync);
-        m_services->SetExternalWifiPump(true);
-        if (m_wifiLink->LoadFromSettings(m_storageClock->Settings().Store()))
+        if (m_wifiLink == nullptr)
+        {
+            if (m_wifiLinkSlot == nullptr || m_services->WifiBlobBridge() == nullptr)
+            {
+                return;
+            }
+            m_wifiLink = new (m_wifiLinkSlot)
+                TDeckWifiLinkPump(*m_services->WifiBlobBridge(), *m_bridgeSync);
+            m_services->SetExternalWifiPump(true);
+        }
+        if (m_wifiLink->Phase() == WifiLinkPhase::Idle &&
+            m_wifiLink->LoadFromSettings(m_storageClock->Settings().Store()))
         {
             static_cast<void>(m_wifiLink->Start(nowMs));
         }
