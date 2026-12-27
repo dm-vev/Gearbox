@@ -31,6 +31,7 @@
 #include "gbx/Api/UserInterface/UiLayoutEngine.hpp"
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 #include "gbx/Api/UserInterface/UiTree.hpp"
+#include "gbx/Applications/DesktopShell/DesktopShellLiveContext.hpp"
 #include "gbx/Applications/DesktopShell/E72Animator.hpp"
 #include "gbx/Applications/DesktopShell/E72State.hpp"
 #include "gbx/Applications/DesktopShell/ShellSecurityState.hpp"
@@ -84,6 +85,24 @@ public:
             m_systemActionFn(m_systemActionCtx, action);
         }
     }
+    void BindLiveContext(DesktopShellLiveContext* ctx) noexcept
+    {
+        m_liveCtx = ctx;
+        m_dirty = true;
+    }
+    [[nodiscard]] DesktopShellLiveContext* LiveContext() noexcept { return m_liveCtx; }
+    [[nodiscard]] const DesktopShellLiveContext* LiveContext() const noexcept { return m_liveCtx; }
+    void SetLiveWallClock(const LiveWallClockSnapshot& clock) noexcept
+    {
+        m_liveClock = clock;
+        m_dirty = true;
+    }
+    [[nodiscard]] const LiveWallClockSnapshot& LiveClock() const noexcept { return m_liveClock; }
+    void SetLiveGnss(const LiveGnssSnapshot& gnss) noexcept { m_liveGnss = gnss; }
+    [[nodiscard]] const LiveGnssSnapshot& LiveGnss() const noexcept { return m_liveGnss; }
+    void ApplyPersistedSettings(const LiveSettingsSnapshot& snapshot) noexcept;
+    [[nodiscard]] LiveSettingsSnapshot BuildSettingsSnapshot() const noexcept;
+    void NotifySettingsChanged() noexcept;
 
     void HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
     void HandleTouchGesture(const api::input::TouchGestureEvent& gesture,
@@ -307,6 +326,9 @@ private:
     std::uint32_t m_frameCounter{0U};
     SystemActionFn m_systemActionFn{nullptr};
     void* m_systemActionCtx{nullptr};
+    DesktopShellLiveContext* m_liveCtx{nullptr};
+    LiveWallClockSnapshot m_liveClock{};
+    LiveGnssSnapshot m_liveGnss{};
     ActiveDestroyFn m_activeStorageUsed{nullptr};
     alignas(
         kActiveAppStorageAlign) std::array<std::uint8_t, kActiveAppStorageBytes> m_activeStorage{};
