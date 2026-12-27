@@ -367,8 +367,8 @@ void TestWave5UsbPowerImePersistence(SoakEnv& env) noexcept
               usb.configure_mode(
                      gbx::hardware::abstract::UsbDeviceMode::CompositeConsoleMassStorage, &lun)
                   .is_ok() &&
-              usb.BuildConfigurationDescriptor(resp) == 98U,
-          "CDC-ACM (67 B) and Composite (98 B) descriptors verified");
+              usb.BuildConfigurationDescriptor(resp) == 98U && resp[66] == 1U && resp[67] == 2U,
+          "CDC-ACM (67 B) and Composite (98 B, Union 1/2) descriptors verified");
     std::uint32_t hits = 0U;
     env.kernel.SetCore1WorkCallback([](std::uint64_t, void* ctx) noexcept
                                     { ++(*static_cast<std::uint32_t*>(ctx)); }, &hits);

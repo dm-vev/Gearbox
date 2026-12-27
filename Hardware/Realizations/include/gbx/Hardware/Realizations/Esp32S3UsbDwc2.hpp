@@ -189,6 +189,8 @@ inline void WriteDeviceDescriptor(abstract::UsbDeviceMode mode, std::uint16_t vi
         std::memcpy(out.data() + 40U, kCdcFuncDesc, 35U);
         out[42] = 1U;
         out[58] = 2U;
+        out[66] = 1U;
+        out[67] = 2U;
         std::memcpy(out.data() + 75U, kCdcDataDesc, 23U);
         out[77] = 2U;
         return 98U;
@@ -260,12 +262,12 @@ inline void ArmOut(std::uint8_t ep) noexcept
 inline void SendIn(std::uint8_t ep, const std::uint8_t* p, std::size_t n) noexcept
 {
     Wr(DiepTsiz(ep), (1U << 19U) | static_cast<std::uint32_t>(n & 0x7FU));
-    Set(DiepCtl(ep), kCtlEn | kCtlSnak);
+    Wr(DiepCtl(ep), (ep == 0U) ? (kCtlEn | kCtlSnak) : (Rd(DiepCtl(ep)) | kCtlEn | kCtlSnak));
     if (n > 0U && p != nullptr)
     {
         WrFifo(ep, p, n);
     }
-    Set(DiepCtl(ep), kCtlCnak);
+    Wr(DiepCtl(ep), (ep == 0U) ? (kCtlEn | kCtlCnak) : (Rd(DiepCtl(ep)) | kCtlCnak));
 }
 inline void InitCore() noexcept
 {

@@ -70,7 +70,7 @@ inline void Ep0StartTx(Dwc2PollState& st, const std::uint8_t* p, std::size_t av,
     const std::size_t n = (av < reqLen) ? av : reqLen;
     st.ep0TxPtr = p;
     st.ep0TxRem = n;
-    st.ep0TxZlp = (n < reqLen) && (n > 0U) && ((n % 64U) == 0U);
+    st.ep0TxZlp = (n == 0U) || ((n < reqLen) && ((n % 64U) == 0U));
     Ep0SendNext(st);
 }
 

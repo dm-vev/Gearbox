@@ -181,10 +181,17 @@ public:
     }
 
     /// @brief Releases Core 1 from sleep parking immediately after Light Sleep wake.
-    void ResumeCore1AfterSleep() noexcept
+    void ResumeCore1AfterSleep(std::uint32_t maxSpins = 200000U) noexcept
     {
         __atomic_store_n(&m_sleepParkFlag, 0U, __ATOMIC_RELEASE);
-#if !defined(__XTENSA__)
+#if defined(__XTENSA__)
+        for (std::uint32_t i = 0U;
+             i < maxSpins && __atomic_load_n(&m_sleepParkAck, __ATOMIC_ACQUIRE) != 0U; ++i)
+        {
+            foundation::PlatformSyncHooks::cpu_pause();
+        }
+#else
+        (void)maxSpins;
         __atomic_store_n(&m_sleepParkAck, 0U, __ATOMIC_RELEASE);
 #endif
     }
