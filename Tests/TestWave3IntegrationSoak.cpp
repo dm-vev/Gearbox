@@ -25,6 +25,7 @@
 #include "TDeckPlusCrypto.hpp"
 #include "TDeckPowerSupervisor.hpp"
 #include "TDeckPsramWorkspace.hpp"
+#include "TDeckRuntimeAssembly.hpp"
 #include "TDeckStorageClock.hpp"
 #include "Wave3SoakMocks.hpp"
 #include "gbx/Bootloader/BootControlBlock.hpp"
@@ -403,6 +404,31 @@ void TestWave5UsbPowerImePersistence(SoakEnv& env) noexcept
     shell->~DesktopShell();
 }
 
+void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
+{
+    sys::SystemPsramWorkspace* ws = sys::detail::ResolveSystemPsramWorkspace();
+    sys::TDeckLiveServices svc(env.kernel, env.storageClock, *ws);
+    gbx::apps::desktop_shell::DesktopShellLiveContext liveCtx{};
+    sys::TDeckRuntimeAssembly assembly{};
+    const auto rep = assembly.Initialize(env.kernel, env.storageClock, svc, *ws, liveCtx);
+    Check(rep.psramLayoutOk && rep.bridgeSyncOk && rep.daemonExecReady && rep.shellBridgeOk &&
+              rep.all18Bound,
+          "TDeckRuntimeAssembly wired all 18 live bindings in disjoint PSRAM");
+    Check(liveCtx.persistSettings != nullptr && liveCtx.launchGbxPackage != nullptr &&
+              liveCtx.setUsbMode != nullptr && liveCtx.configureBridge != nullptr &&
+              liveCtx.bridgeStatus.endpoint.view() == "198.244.165.114:8443" &&
+              assembly.BridgeSync()->EndpointText() == "198.244.165.114:8443",
+          "Shell callbacks and default 198.244.165.114:8443 endpoint live");
+    Check(svc.StartAll(500ULL).daemonsStarted == sys::TDeckLiveServices::kDaemonCount &&
+              assembly.DaemonExecutor()->Stats().daemonsRunning == 14U,
+          "TDeckDaemonExecutor started all 14 daemons");
+    (void)assembly.StartRadioCore1(env.kernel);
+    const std::uint32_t before = assembly.Core1RadioTicks();
+    env.kernel.RunCore1Step(600ULL);
+    assembly.TickCore0(600ULL);
+    Check(assembly.Core1RadioTicks() == before + 1U, "Core 1 pumped SX1262 radio callback");
+}
+
 } // namespace
 
 int main()
@@ -413,6 +439,7 @@ int main()
     TestSoakLiveServices(*env);
     TestPowerCutSdRoundTrip();
     TestWave5UsbPowerImePersistence(*env);
+    TestWave5RuntimeAssembly(*env);
     if (g_failures != 0)
     {
         (void)std::fprintf(stderr, "TestWave3IntegrationSoak: %d failure(s)\n", g_failures);

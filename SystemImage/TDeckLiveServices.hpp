@@ -103,6 +103,17 @@ public:
     void SetFastbootLatchCallback(hardware::realizations::FastbootBcbLatchCallback cb,
                                   void* ctx) noexcept;
 
+    /// @brief Attaches external daemon lifecycle callbacks (e.g. `TDeckDaemonExecutor`).
+    void SetDaemonIpcCallbacks(const environment::init_supervisor::DaemonIpcCallbacks& cb) noexcept
+    {
+        m_daemonCallbacks = cb;
+        m_hasDaemonCallbacks = (cb.startDaemon != nullptr);
+        m_supervisor.AttachIpcCallbacks(cb);
+    }
+
+    /// @brief When true, Core 1 owns `MeshDaemon::Pump()` so `TickAll()` skips it.
+    void SetExternalMeshPump(bool external) noexcept { m_externalMeshPump = external; }
+
     /// @brief Switches USB-C into Mass Storage mode backed by the mounted `/sd` block device.
     [[nodiscard]] foundation::Status EnableUsbMassStorageSd() noexcept;
 
@@ -234,6 +245,9 @@ private:
     hardware::realizations::Esp32S3UsbModeController m_usb{};
 
     bool m_audioStreamPlaying{false};
+    bool m_hasDaemonCallbacks{false};
+    bool m_externalMeshPump{false};
+    environment::init_supervisor::DaemonIpcCallbacks m_daemonCallbacks{};
 };
 
 } // namespace gbx::system_image

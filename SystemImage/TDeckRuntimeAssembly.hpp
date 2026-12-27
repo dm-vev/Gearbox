@@ -1,0 +1,313 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  System Image — LilyGO T-Deck Plus Integration
+ * Module: gbx_tdeck_os
+ * File:   TDeckRuntimeAssembly.hpp
+ *
+ * Placement-constructs all live Wave 5 runtime subsystems strictly in disjoint
+ * PSRAM regions of `SystemPsramWorkspace` + a pinned 128 KiB `PsramPoolManager`
+ * system arena (zero internal DRAM, zero overlap):
+ *   - `reservedMargin` (112 KiB): `PubSubBroker` + `RpcChannelBroker` + `TDeckBridgeSyncPump`
+ *   - `mapTileCache`    (64 KiB): `TDeckRadioAudioPump` + `TDeckDaemonExecutor`
+ *   - `PsramPoolManager` (PID 1, pinned, 128 KiB): `TDeckShellBridge` + all 18 adapters
+ *   - `audioStreamScratch` [48..64 KiB): 16 KiB `TDeckBridgeSyncPump` TCP/TLS scratch
+ *   - `loaderSnapshotScratch` [128..256 KiB): 128 KiB `TDeckDaemonExecutor` loader scratch
+ *   - `wifiNetScratch` [0..128 KiB): untouched — dedicated to ESP32-S3 Wi-Fi OSI pool/objects
+ *
+ * Stack & Core Safety:
+ *   - `Mp3StreamDecoder::DecodeFrame` needs >= 20 KiB stack (`mp3dec_scratch_t`),
+ *     while Core 1 has an 8 KiB stack (`kCore1KernelStackBytes`). Therefore
+ *     audio decoding (`PumpAudio`) runs strictly on Core 0 (32 KiB stack), while
+ *     Core 1 runs stack-light SX1262 LoRa polling (`PumpRadio`) + `TIMG1` WDT.
+ */
+
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <new>
+#include <span>
+
+#include "TDeckBridgeSyncPump.hpp"
+#include "TDeckDaemonExecutor.hpp"
+#include "TDeckKernelRuntime.hpp"
+#include "TDeckLiveServices.hpp"
+#include "TDeckPsramWorkspace.hpp"
+#include "TDeckRadioAudioPump.hpp"
+#include "TDeckShellBridge.hpp"
+#include "TDeckStorageClock.hpp"
+
+namespace gbx::system_image
+{
+
+/// @brief Aligns a byte offset upward to 32-byte cache line boundaries.
+[[nodiscard]] constexpr std::size_t AlignPsram32(std::size_t v) noexcept
+{
+    return (v + 31U) & ~static_cast<std::size_t>(31U);
+}
+
+/// @brief Byte layout constants for disjoint PSRAM placement of Wave 5 modules.
+struct Wave5PsramLayout
+{
+    static constexpr std::size_t kBridgeScratchOffset = 48U * 1024U;
+    static constexpr std::size_t kLoaderTailOffset = 128U * 1024U;
+    static constexpr GbxProcessId kShellBridgeOwnerPid = 1U;
+    static constexpr std::size_t kShellBridgeArenaBytes = 128U * 1024U;
+
+    static constexpr std::size_t kKernelIpcBytes =
+        AlignPsram32(sizeof(kernel::messaging::PubSubBroker)) +
+        AlignPsram32(sizeof(kernel::messaging::RpcChannelBroker));
+    static constexpr std::size_t kBridgeSyncOffset = kKernelIpcBytes;
+    static constexpr std::size_t kBridgeSyncEnd =
+        kBridgeSyncOffset + AlignPsram32(sizeof(TDeckBridgeSyncPump));
+
+    static constexpr std::size_t kRadioAudioOffset = 0U;
+    static constexpr std::size_t kDaemonExecOffset =
+        kRadioAudioOffset + AlignPsram32(sizeof(TDeckRadioAudioPump));
+    static constexpr std::size_t kMapTileUsedEnd =
+        kDaemonExecOffset + AlignPsram32(sizeof(TDeckDaemonExecutor));
+};
+
+static_assert(TDeckRadioAudioPump::kMixedScratchOffset +
+                      (TDeckRadioAudioPump::kPcmChunkSamples * sizeof(std::int16_t)) <=
+                  Wave5PsramLayout::kBridgeScratchOffset,
+              "BridgeSync PSRAM scratch overlaps RadioAudio scratch");
+static_assert(Wave5PsramLayout::kBridgeScratchOffset + TDeckBridgeSyncPump::kMinPsramScratchBytes <=
+                  SystemPsramWorkspace::kAudioStreamBytes,
+              "BridgeSync PSRAM scratch overflows audioStreamScratch");
+static_assert(Wave5PsramLayout::kBridgeSyncEnd <= SystemPsramWorkspace::kReservedMarginBytes,
+              "BridgeSync exceeds remaining reservedMargin PSRAM region");
+static_assert(Wave5PsramLayout::kMapTileUsedEnd <= SystemPsramWorkspace::kMapTileCacheBytes,
+              "RadioAudio + DaemonExecutor exceed mapTileCache PSRAM region");
+static_assert(Wave5PsramLayout::kLoaderTailOffset < SystemPsramWorkspace::kLoaderSnapshotBytes,
+              "Loader tail offset exceeds loaderSnapshotScratch");
+
+/// @brief Health summary produced by `TDeckRuntimeAssembly::Initialize()`.
+struct RuntimeAssemblyReport
+{
+    bool psramLayoutOk{false};
+    bool bridgeSyncOk{false};
+    bool daemonExecReady{false};
+    bool shellBridgeOk{false};
+    bool all18Bound{false};
+    std::size_t reservedMarginUsedBytes{0U};
+    std::size_t mapTileCacheUsedBytes{0U};
+    std::size_t shellBridgeBytes{0U};
+};
+
+/// @brief Wires all Wave 5 live modules cleanly into `SystemPsramWorkspace`.
+class TDeckRuntimeAssembly
+{
+public:
+    TDeckRuntimeAssembly() noexcept = default;
+    ~TDeckRuntimeAssembly() noexcept { Destroy(); }
+    TDeckRuntimeAssembly(const TDeckRuntimeAssembly&) = delete;
+    TDeckRuntimeAssembly& operator=(const TDeckRuntimeAssembly&) = delete;
+
+    /// @brief Placement-creates RadioAudio, BridgeSync, DaemonExecutor, and ShellBridge.
+    /// @note Call BEFORE `services.StartAll()` so `TDeckDaemonExecutor` backs all 14 daemons.
+    [[nodiscard]] RuntimeAssemblyReport
+    Initialize(TDeckKernelRuntime& kernel, TDeckStorageClock& storageClock,
+               TDeckLiveServices& services, SystemPsramWorkspace& psram,
+               apps::desktop_shell::DesktopShellLiveContext& liveCtx) noexcept
+    {
+        Destroy();
+        RuntimeAssemblyReport rep{};
+        m_services = &services;
+        m_storageClock = &storageClock;
+        auto* margin = psram.reservedMargin.data();
+        auto* tiles = psram.mapTileCache.data();
+
+        m_radioAudio = new (tiles + Wave5PsramLayout::kRadioAudioOffset)
+            TDeckRadioAudioPump(storageClock, services, psram);
+        m_bridgeSync =
+            new (margin + Wave5PsramLayout::kBridgeSyncOffset) TDeckBridgeSyncPump(services);
+        const auto loaderTail = std::span<std::uint8_t>(
+            psram.loaderSnapshotScratch.data() + Wave5PsramLayout::kLoaderTailOffset,
+            SystemPsramWorkspace::kLoaderSnapshotBytes - Wave5PsramLayout::kLoaderTailOffset);
+        m_daemonExec = new (tiles + Wave5PsramLayout::kDaemonExecOffset)
+            TDeckDaemonExecutor(kernel, storageClock, services, loaderTail);
+        services.SetDaemonIpcCallbacks(m_daemonExec->MakeSupervisorCallbacks());
+        rep.daemonExecReady = true;
+
+        const auto bridgeScratch = std::span<std::uint8_t>(
+            psram.audioStreamScratch.data() + Wave5PsramLayout::kBridgeScratchOffset,
+            TDeckBridgeSyncPump::kMinPsramScratchBytes);
+        const bool scratchOk = m_bridgeSync->BindPsramScratch(bridgeScratch).is_ok();
+        rep.bridgeSyncOk = scratchOk && m_bridgeSync->Initialize().is_ok();
+        if (rep.bridgeSyncOk && !liveCtx.bridgeStatus.endpoint.empty() &&
+            liveCtx.bridgeStatus.endpoint.view() != TDeckBridgeSyncPump::kDefaultHostPort)
+        {
+            (void)m_bridgeSync->ConfigureEndpoint(liveCtx.bridgeStatus.endpoint.view(), {});
+        }
+
+        rep.reservedMarginUsedBytes = Wave5PsramLayout::kBridgeSyncEnd;
+        rep.mapTileCacheUsedBytes = Wave5PsramLayout::kMapTileUsedEnd;
+        rep.shellBridgeBytes = TDeckShellBridge::RequiredPsramBytes();
+        rep.psramLayoutOk = AllocateShellBridge(kernel, storageClock, services, psram);
+        rep.shellBridgeOk = (m_shellBridge != nullptr) && m_shellBridge->IsReady();
+        if (rep.shellBridgeOk)
+        {
+            m_shellBridge->PopulateContext(liveCtx);
+            rep.all18Bound = AreAll18BindingsNonNull(liveCtx);
+        }
+        m_liveCtx = &liveCtx;
+        return rep;
+    }
+
+    /// @brief Initializes SX1262 LoRa + I2S1 RX and attaches Core 1 radio worker callback.
+    /// @note Must run AFTER `services.StartAll()` and `storageClock.MountAll()`.
+    [[nodiscard]] bool StartRadioCore1(TDeckKernelRuntime& kernel) noexcept
+    {
+        if (m_radioAudio == nullptr || m_services == nullptr)
+        {
+            return false;
+        }
+        const bool ok = m_radioAudio->Initialize().is_ok();
+        m_services->SetExternalMeshPump(true);
+        m_core1Ready.store(true, std::memory_order_release);
+        kernel.SetCore1WorkCallback(&TDeckRuntimeAssembly::Core1WorkCallback, this);
+        return ok;
+    }
+
+    /// @brief Core 0 tick: audio decode/mix/record (32 KiB stack!), bridge sync, daemons, UI.
+    void TickCore0(std::uint64_t nowMs) noexcept
+    {
+        if (m_radioAudio != nullptr)
+        {
+            m_radioAudio->PumpAudio(nowMs);
+        }
+        if (m_daemonExec != nullptr)
+        {
+            m_daemonExec->TickHeartbeats(nowMs);
+        }
+        if (m_bridgeSync != nullptr && m_storageClock != nullptr)
+        {
+            const auto utc = m_storageClock->NowUtc();
+            const std::uint64_t epochSec =
+                static_cast<std::uint64_t>(utc.unix_seconds > 0LL ? utc.unix_seconds : 0LL);
+            const bool synced =
+                (m_storageClock->Clock().SyncSource() != api::system::TimeSyncSource::Unsynced);
+            m_bridgeSync->Tick(nowMs, epochSec, synced);
+        }
+        if (m_shellBridge != nullptr && m_liveCtx != nullptr)
+        {
+            m_shellBridge->RefreshLiveStatus(*m_liveCtx, nowMs);
+        }
+    }
+
+    /// @brief Returns true if every one of the 18 live app bindings is populated.
+    [[nodiscard]] static bool
+    AreAll18BindingsNonNull(const apps::desktop_shell::DesktopShellLiveContext& c) noexcept
+    {
+        return (c.files != nullptr) && (c.books != nullptr) && (c.pim != nullptr) &&
+               (c.vault != nullptr) && (c.emulators != nullptr) && (c.arcadeSaves != nullptr) &&
+               (c.dungeonSaves != nullptr) && (c.shell != nullptr) && (c.terminal != nullptr) &&
+               (c.launcher != nullptr) && (c.profiles != nullptr) && (c.telegram != nullptr) &&
+               (c.mail != nullptr) && (c.mesh != nullptr) && (c.rss != nullptr) &&
+               (c.ai != nullptr) && (c.maps != nullptr) && (c.media != nullptr);
+    }
+
+    void Destroy() noexcept
+    {
+        m_core1Ready.store(false, std::memory_order_release);
+        if (m_shellBridge != nullptr)
+        {
+            m_shellBridge->~TDeckShellBridge();
+            m_shellBridge = nullptr;
+        }
+        if (m_psramPool != nullptr)
+        {
+            (void)m_psramPool->ReleaseProcessArena(Wave5PsramLayout::kShellBridgeOwnerPid, false);
+            m_psramPool = nullptr;
+        }
+        if (m_daemonExec != nullptr)
+        {
+            m_daemonExec->~TDeckDaemonExecutor();
+            m_daemonExec = nullptr;
+        }
+        if (m_bridgeSync != nullptr)
+        {
+            m_bridgeSync->~TDeckBridgeSyncPump();
+            m_bridgeSync = nullptr;
+        }
+        if (m_radioAudio != nullptr)
+        {
+            m_radioAudio->~TDeckRadioAudioPump();
+            m_radioAudio = nullptr;
+        }
+        m_services = nullptr;
+        m_storageClock = nullptr;
+        m_liveCtx = nullptr;
+    }
+
+    [[nodiscard]] TDeckRadioAudioPump* RadioAudio() noexcept { return m_radioAudio; }
+    [[nodiscard]] TDeckBridgeSyncPump* BridgeSync() noexcept { return m_bridgeSync; }
+    [[nodiscard]] TDeckDaemonExecutor* DaemonExecutor() noexcept { return m_daemonExec; }
+    [[nodiscard]] TDeckShellBridge* ShellBridge() noexcept { return m_shellBridge; }
+    [[nodiscard]] std::uint32_t Core1RadioTicks() const noexcept
+    {
+        return m_core1RadioTicks.load(std::memory_order_relaxed);
+    }
+
+private:
+    /// @brief Places `TDeckShellBridge` in a pinned 128 KiB PSRAM arena (PID 1).
+    [[nodiscard]] bool AllocateShellBridge(TDeckKernelRuntime& kernel,
+                                           TDeckStorageClock& storageClock,
+                                           TDeckLiveServices& services,
+                                           SystemPsramWorkspace& psram) noexcept
+    {
+        const std::size_t shellBytes = TDeckShellBridge::RequiredPsramBytes();
+        m_psramPool = &kernel.PsramPool();
+        auto arenaExp =
+            m_psramPool->AllocateProcessArena(Wave5PsramLayout::kShellBridgeOwnerPid,
+                                              Wave5PsramLayout::kShellBridgeArenaBytes, 0ULL, true);
+        if (!arenaExp.has_value() || arenaExp.value() == nullptr)
+        {
+            return false;
+        }
+        auto* raw = static_cast<std::uint8_t*>(arenaExp.value()->Allocate(shellBytes, 16U));
+        if (raw == nullptr)
+        {
+            return false;
+        }
+        m_shellBridge = TDeckShellBridge::PlacementCreateInPsram(
+            std::span<std::uint8_t>(raw, shellBytes), storageClock, services, *m_radioAudio,
+            *m_bridgeSync, psram);
+        return m_shellBridge != nullptr;
+    }
+
+    /// @brief Stack-light Core 1 callback (NO MP3 decode — 8 KiB Core 1 stack!).
+    static void Core1WorkCallback(std::uint64_t nowMs, void* ctx) noexcept
+    {
+        auto* self = static_cast<TDeckRuntimeAssembly*>(ctx);
+        if (self == nullptr || !self->m_core1Ready.load(std::memory_order_acquire) ||
+            self->m_radioAudio == nullptr)
+        {
+            return;
+        }
+        if (!self->m_radioBusy.test_and_set(std::memory_order_acquire))
+        {
+            self->m_radioAudio->PumpRadio(nowMs);
+            self->m_core1RadioTicks.fetch_add(1U, std::memory_order_relaxed);
+            self->m_radioBusy.clear(std::memory_order_release);
+        }
+    }
+
+    TDeckLiveServices* m_services{nullptr};
+    TDeckStorageClock* m_storageClock{nullptr};
+    kernel::memory::PsramPoolManager* m_psramPool{nullptr};
+    apps::desktop_shell::DesktopShellLiveContext* m_liveCtx{nullptr};
+    TDeckRadioAudioPump* m_radioAudio{nullptr};
+    TDeckBridgeSyncPump* m_bridgeSync{nullptr};
+    TDeckDaemonExecutor* m_daemonExec{nullptr};
+    TDeckShellBridge* m_shellBridge{nullptr};
+    std::atomic<bool> m_core1Ready{false};
+    std::atomic<std::uint32_t> m_core1RadioTicks{0U};
+    std::atomic_flag m_radioBusy = ATOMIC_FLAG_INIT;
+};
+
+} // namespace gbx::system_image

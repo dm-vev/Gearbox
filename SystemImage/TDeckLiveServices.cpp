@@ -140,12 +140,15 @@ LiveServicesBootReport TDeckLiveServices::StartAll(std::uint64_t nowMs) noexcept
     LiveServicesBootReport report{};
 
     report.xipMmuReady = m_xipMmu.Initialize().is_ok();
-    m_supervisor.AttachIpcCallbacks(init_ns::DaemonIpcCallbacks{
-        this,
-        &TDeckLiveServices::HookStartDaemon,
-        &TDeckLiveServices::HookStopDaemon,
-        &TDeckLiveServices::HookPollHeartbeat,
-    });
+    if (!m_hasDaemonCallbacks)
+    {
+        m_supervisor.AttachIpcCallbacks(init_ns::DaemonIpcCallbacks{
+            this,
+            &TDeckLiveServices::HookStartDaemon,
+            &TDeckLiveServices::HookStopDaemon,
+            &TDeckLiveServices::HookPollHeartbeat,
+        });
+    }
     if (RegisterAllDaemons())
     {
         if (const auto booted = m_supervisor.BootAll(nowMs); booted.has_value())
@@ -202,7 +205,10 @@ LiveServicesBootReport TDeckLiveServices::StartAll(std::uint64_t nowMs) noexcept
 void TDeckLiveServices::TickAll(std::uint64_t nowMs) noexcept
 {
     (void)m_supervisor.Tick(nowMs);
-    (void)m_mesh->Pump(nowMs);
+    if (!m_externalMeshPump)
+    {
+        (void)m_mesh->Pump(nowMs);
+    }
     (void)m_wifiBurst.Tick(nowMs);
     (void)m_wifiController.TickScheduler(nowMs);
     (void)m_wifiOsi.PollTimers(nowMs * 1000ULL);
