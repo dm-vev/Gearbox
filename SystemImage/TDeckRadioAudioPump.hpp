@@ -133,7 +133,9 @@ public:
                   "Audio codec/PCM/mixed scratch must fit inside audioStreamScratch");
 
     TDeckRadioAudioPump(TDeckStorageClock& storageClock, TDeckLiveServices& services,
-                        SystemPsramWorkspace& psramWorkspace) noexcept;
+                        SystemPsramWorkspace& psramWorkspace,
+                        hardware::realizations::Esp32S3I2sAudioInput& audioIn,
+                        std::span<std::uint8_t> rxDmaArena) noexcept;
     ~TDeckRadioAudioPump() noexcept = default;
     TDeckRadioAudioPump(const TDeckRadioAudioPump&) = delete;
     TDeckRadioAudioPump& operator=(const TDeckRadioAudioPump&) = delete;
@@ -212,10 +214,9 @@ private:
     TDeckLiveServices& m_services;
     SystemPsramWorkspace& m_psramWorkspace;
 
-    // Internal-DRAM I2S1 RX DMA ping-pong arena (4 KiB; NEVER placed in PSRAM).
-    alignas(16)
-        std::array<std::uint8_t,
-                   hardware::realizations::Esp32S3I2sConfig::kTotalDmaArenaBytes> m_i2sRxDmaArena{};
+    // Caller-owned internal-DRAM I2S1 RX driver & DMA ping-pong arena (NEVER in PSRAM).
+    hardware::realizations::Esp32S3I2sAudioInput& m_audioIn;
+    std::span<std::uint8_t> m_rxDmaArena{};
 
     TDeckSx1262Spi2Bus m_sx1262Bus;
     hardware::realizations::Esp32S3Sx1262Transceiver m_sx1262;
@@ -224,7 +225,6 @@ private:
     bool m_radioInitialized{false};
     bool m_radioTxInFlight{false};
 
-    hardware::realizations::Esp32S3I2sAudioInput m_audioIn{};
     environment::audio_mixer_service::FlacDecoder m_flacDecoder{};
     environment::audio_mixer_service::Mp3StreamDecoder m_mp3Decoder{};
     environment::audio_mixer_service::WavStreamWriter m_wavWriter{};

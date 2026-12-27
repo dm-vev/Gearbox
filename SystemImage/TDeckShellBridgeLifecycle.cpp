@@ -12,6 +12,7 @@
  */
 
 #include "TDeckShellBridge.hpp"
+#include "TDeckShellPersistence.hpp"
 
 #include <new>
 
@@ -68,22 +69,11 @@ fnd::Status WriteVfsFileHelper(TDeckStorageClock& sc, std::string_view path,
 
 void PersistShellSettings(ShellBridgeDeps& deps, const ds::LiveSettingsSnapshot& snap) noexcept
 {
-    auto& repo = deps.storageClock.Settings();
-    (void)repo.SetTheme(snap.theme.view());
-    (void)repo.SetLanguage(snap.language.view());
-    if (!snap.wifiSsid.empty())
-    {
-        environment::settings_broker_service::WifiProfileRecord rec{};
-        rec.occupied = true;
-        (void)rec.ssid.assign(snap.wifiSsid.view());
-        (void)rec.secret.assign(snap.wifiPassword.view());
-        (void)repo.UpsertWifiProfile(rec);
-    }
-    if (!snap.bridgeHost.empty())
-    {
-        (void)deps.bridgeSync.ConfigureEndpoint(snap.bridgeHost.view(), snap.bridgeToken.view());
-    }
-    (void)repo.SaveFlashState(deps.storageClock.Storage());
+    ds::DesktopShellLiveContext scratchCtx{};
+    detail::SavePersistedSettingsSnapshot(deps.storageClock, scratchCtx, snap);
+    const std::string_view host =
+        snap.bridgeHost.view().empty() ? ds::kDefaultBridgeHost : snap.bridgeHost.view();
+    (void)deps.bridgeSync.ConfigureEndpoint(host, snap.bridgeToken.view());
 }
 
 bool LaunchShellGbxPackage(ShellBridgeDeps& deps, std::string_view appId,

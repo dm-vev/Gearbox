@@ -170,10 +170,14 @@ void TDeckSx1262Spi2Bus::DelayUs(std::uint32_t microseconds) noexcept
 
 TDeckRadioAudioPump::TDeckRadioAudioPump(TDeckStorageClock& storageClock,
                                          TDeckLiveServices& services,
-                                         SystemPsramWorkspace& psramWorkspace) noexcept
+                                         SystemPsramWorkspace& psramWorkspace,
+                                         hw::Esp32S3I2sAudioInput& audioIn,
+                                         std::span<std::uint8_t> rxDmaArena) noexcept
     : m_storageClock(storageClock)
     , m_services(services)
     , m_psramWorkspace(psramWorkspace)
+    , m_audioIn(audioIn)
+    , m_rxDmaArena(rxDmaArena)
     , m_sx1262Bus(storageClock.Arbiter(), storageClock.Spi2Slots().radioSlot)
     , m_sx1262(m_sx1262Bus)
 {
@@ -203,7 +207,14 @@ fnd::Status TDeckRadioAudioPump::Initialize(const hw::Sx1262RfProfile& profile) 
     {
         m_radioInitialized = m_sx1262.StartRxContinuous().is_ok();
     }
-    if (m_audioIn.BindRxDmaArena(m_i2sRxDmaArena).is_ok())
+    bool rxInDram = !m_rxDmaArena.empty();
+#if defined(__XTENSA__)
+    const auto dA = reinterpret_cast<std::uintptr_t>(&m_audioIn);
+    const auto bA = reinterpret_cast<std::uintptr_t>(m_rxDmaArena.data());
+    rxInDram = (dA >= 0x3FC88000U && (dA + sizeof(m_audioIn)) <= 0x3FD00000U) &&
+               (bA >= 0x3FC88000U && (bA + m_rxDmaArena.size()) <= 0x3FD00000U);
+#endif
+    if (rxInDram && m_audioIn.BindRxDmaArena(m_rxDmaArena).is_ok())
     {
         m_audioRxInitialized = m_audioIn.initialize().is_ok();
     }

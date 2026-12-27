@@ -122,7 +122,7 @@ public:
         auto* tiles = psram.mapTileCache.data();
 
         m_radioAudio = new (tiles + Wave5PsramLayout::kRadioAudioOffset)
-            TDeckRadioAudioPump(storageClock, services, psram);
+            TDeckRadioAudioPump(storageClock, services, psram, m_audioIn, m_i2sRxDmaArena);
         m_bridgeSync =
             new (margin + Wave5PsramLayout::kBridgeSyncOffset) TDeckBridgeSyncPump(services);
         const auto loaderTail = std::span<std::uint8_t>(
@@ -168,6 +168,7 @@ public:
         }
         const bool ok = m_radioAudio->Initialize().is_ok();
         m_services->SetExternalMeshPump(true);
+        m_kernel = &kernel;
         m_core1Ready.store(true, std::memory_order_release);
         kernel.SetCore1WorkCallback(&TDeckRuntimeAssembly::Core1WorkCallback, this);
         return ok;
@@ -214,6 +215,16 @@ public:
     void Destroy() noexcept
     {
         m_core1Ready.store(false, std::memory_order_release);
+        if (m_kernel != nullptr)
+        {
+            m_kernel->SetCore1WorkCallback(nullptr, nullptr);
+            m_kernel = nullptr;
+        }
+        while (m_radioBusy.test_and_set(std::memory_order_acquire))
+        {
+            foundation::PlatformSyncHooks::cpu_pause();
+        }
+        m_radioBusy.clear(std::memory_order_release);
         if (m_shellBridge != nullptr)
         {
             m_shellBridge->~TDeckShellBridge();
@@ -297,6 +308,13 @@ private:
         }
     }
 
+    // Internal-DRAM I2S1 RX driver & DMA ping-pong arena (NEVER placed in external PSRAM).
+    alignas(16)
+        std::array<std::uint8_t,
+                   hardware::realizations::Esp32S3I2sConfig::kTotalDmaArenaBytes> m_i2sRxDmaArena{};
+    hardware::realizations::Esp32S3I2sAudioInput m_audioIn{};
+
+    TDeckKernelRuntime* m_kernel{nullptr};
     TDeckLiveServices* m_services{nullptr};
     TDeckStorageClock* m_storageClock{nullptr};
     kernel::memory::PsramPoolManager* m_psramPool{nullptr};
