@@ -108,18 +108,18 @@ void TestWorld1LinkerLayoutDisjoint() noexcept
     constexpr u32 kKernelIromBase = 0x42000000U;
     constexpr u32 kKernelIromLen = 0x180000U;
     constexpr u32 kKernelDromBase = 0x3C180000U;
-    constexpr u32 kKernelDromLen = 0x040000U;
+    constexpr u32 kKernelDromLen = 0x080000U;
     constexpr u32 kKernelIramBase = 0x40378000U;
-    constexpr u32 kKernelIramLen = 0x008000U;
-    constexpr u32 kKernelDramBase = 0x3FC90000U;
+    constexpr u32 kKernelIramLen = 0x010000U;
+    constexpr u32 kKernelDramBase = 0x3FC98000U;
     constexpr u32 kKernelDramLen = 0x040000U;
 
     // World1 regions from Bootloader/ld/esp32s3_world1_gbx.ld.
-    constexpr u32 kWorld1IromBase = 0x42180000U;
+    constexpr u32 kWorld1IromBase = 0x42400000U;
     constexpr u32 kWorld1IromLen = 0x080000U;
-    constexpr u32 kWorld1DromBase = 0x3C1C0000U;
+    constexpr u32 kWorld1DromBase = 0x3C480000U;
     constexpr u32 kWorld1DromLen = 0x040000U;
-    constexpr u32 kWorld1RamBase = 0x3C200000U;
+    constexpr u32 kWorld1RamBase = 0x3C800000U;
     constexpr u32 kWorld1RamLen = 0x200000U;
 
     Expect(!RangesOverlap(kWorld1IromBase, kWorld1IromLen, kKernelIromBase, kKernelIromLen),

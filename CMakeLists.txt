@@ -183,6 +183,15 @@ add_library(GbxHardwareRealizations STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiExtendedTable.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiPool.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiTable.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiBlobOsiV9.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiBlobOsiV9Mem.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiBlobOsiV9Stubs.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiBlobOsiV9Table.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiBlobGlue.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiPhyInit.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Wpa2AesUnwrap.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Wpa2Crypto.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Wpa2PskSupplicant.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Spi2MmioPort.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Spi2BusArbiter.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3SdSpiDevice.cpp"
@@ -206,6 +215,19 @@ target_include_directories(GbxHardwareRealizations PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/include"
 )
 target_link_libraries(GbxHardwareRealizations PUBLIC GbxHardwareControllers)
+
+if(GEARBOX_TARGET STREQUAL "esp32s3")
+  set(GBX_ESP32S3_RADIO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/EspressifEsp32S3Radio")
+  target_link_libraries(GbxHardwareRealizations PRIVATE
+    "-Wl,--start-group"
+    "${GBX_ESP32S3_RADIO_DIR}/libnet80211.a"
+    "${GBX_ESP32S3_RADIO_DIR}/libpp.a"
+    "${GBX_ESP32S3_RADIO_DIR}/libcore.a"
+    "${GBX_ESP32S3_RADIO_DIR}/libphy.a"
+    "${GBX_ESP32S3_RADIO_DIR}/libcoexist.a"
+    "-Wl,--end-group"
+  )
+endif()
 
 add_library(GbxKernelArchitecture STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/HostCpu/src/HostRelocator.cpp"
@@ -1154,6 +1176,16 @@ if(GEARBOX_TARGET STREQUAL "host")
     GbxFoundation
   )
   add_test(NAME TestStage3Comms COMMAND TestStage3Comms)
+
+  add_executable(TestWifiBlobOsiV9
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestWifiBlobOsiV9.cpp"
+  )
+  target_link_libraries(TestWifiBlobOsiV9 PRIVATE
+    GbxHardwareRealizations
+    GbxKernelArchitecture
+    GbxFoundation
+  )
+  add_test(NAME TestWifiBlobOsiV9 COMMAND TestWifiBlobOsiV9)
 
   add_test(NAME SimulatorHeadlessSmoke COMMAND gbx_sim --headless --smoke-test)
 

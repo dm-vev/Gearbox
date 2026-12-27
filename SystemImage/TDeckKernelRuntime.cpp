@@ -48,7 +48,7 @@ namespace bl_esp = gbx::bootloader::esp32s3;
 namespace xt = gbx::kernel::architecture::isa::xtensa;
 
 TDeckKernelRuntime* g_activeRuntime = nullptr;
-constexpr std::uint32_t kCore0StackSentinelBase = 0x3FCC8000U;
+constexpr std::uint32_t kCore0StackSentinelBase = 0x3FCD0000U;
 
 } // namespace
 

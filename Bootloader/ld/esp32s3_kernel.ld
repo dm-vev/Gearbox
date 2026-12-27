@@ -3,22 +3,23 @@
  * Flash Partitions `kernel_a` (0x020000) / `kernel_b` (0x220000), 2 MB each.
  * Non-overlapping DIRAM & MMU entries (separate from Stage-2 0x403CA000 / 0x3FCD8000):
  *   IROM (XIP Flash): 0x42000020, len 1.5 MB (MMU entries 0..23)
- *   DROM (XIP Flash): 0x3C180020, len 256 KB (MMU entries 24..27)
- *   IRAM (.iram1):    0x40378000, len  32 KB (phys alias 0x3FC88000..0x3FC90000)
- *   DRAM (.data/.bss):0x3FC90000, len 256 KB (stack top 0x3FCD0000)
+ *   DROM (XIP Flash): 0x3C180020, len 512 KB (MMU entries 24..31)
+ *   IRAM (.iram1):    0x40378000, len  64 KB (phys alias 0x3FC88000..0x3FC97FFF)
+ *   DRAM (.data/.bss):0x3FC98000, len 256 KB (stack top 0x3FCD8000)
  */
 
 INCLUDE "esp32s3_rom_symbols.ld"
+INCLUDE "esp32s3_rom_wifi_phy.ld"
 
 ENTRY(call_start_cpu0)
 EXTERN(gbx_xtensa_vector_table)
 
 MEMORY
 {
-  drom0_0_seg (R)  : org = 0x3C180020, len = 0x040000
+  drom0_0_seg (R)  : org = 0x3C180020, len = 0x080000
   irom0_0_seg (RX) : org = 0x42000020, len = 0x180000
-  iram0_0_seg (RX) : org = 0x40378000, len = 0x008000
-  dram0_0_seg (RW) : org = 0x3FC90000, len = 0x040000
+  iram0_0_seg (RX) : org = 0x40378000, len = 0x010000
+  dram0_0_seg (RW) : org = 0x3FC98000, len = 0x040000
 }
 
 SECTIONS
@@ -28,6 +29,11 @@ SECTIONS
     _rodata_start = ABSOLUTE(.);
     *(.rodata .rodata.* .gnu.linkonce.r.*)
     *(.srodata .srodata.*)
+    *(.rodata_wlog_error .rodata_wlog_error.*)
+    *(.rodata_wlog_warning .rodata_wlog_warning.*)
+    *(.rodata_wlog_info .rodata_wlog_info.*)
+    *(.rodata_wlog_debug .rodata_wlog_debug.*)
+    *(.rodata_wlog_verbose .rodata_wlog_verbose.*)
     . = ALIGN(4);
     _init_array_start = ABSOLUTE(.);
     KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*) SORT_BY_INIT_PRIORITY(.ctors.*)))
@@ -41,6 +47,7 @@ SECTIONS
   {
     _irom_start = ABSOLUTE(.);
     *(.literal .literal.* .text .text.* .stub .gnu.warning .gnu.linkonce.literal.* .gnu.linkonce.t.*)
+    *(.wifirxiram .wifirxiram.* .wifislpiram .wifislpiram.* .wifislprxiram .wifislprxiram.* .wifiorslpiram .wifiorslpiram.* .wifiextrairam .wifiextrairam.*)
     . = ALIGN(16);
     _irom_end = ABSOLUTE(.);
   } > irom0_0_seg
@@ -52,6 +59,8 @@ SECTIONS
     *(.entry.text)
     *(.iram1 .iram1.*)
     *(.iram0.literal .iram0.text .iram0.text.*)
+    *(.wifi0iram .wifi0iram.*)
+    *(.coexiram .coexiram.*)
     . = ALIGN(16);
     _iram_end = ABSOLUTE(.);
   } > iram0_0_seg
@@ -61,6 +70,7 @@ SECTIONS
     _data_start = ABSOLUTE(.);
     *(.data .data.* .gnu.linkonce.d.*)
     *(.sdata .sdata.* .sdata2 .sdata2.*)
+    *(.dram1 .dram1.*)
     . = ALIGN(16);
     _data_end = ABSOLUTE(.);
   } > dram0_0_seg
@@ -74,8 +84,8 @@ SECTIONS
     _bss_end = ABSOLUTE(.);
   } > dram0_0_seg
 
-  _core0_stack_bottom = 0x3FCC8000;
-  _stack_top = 0x3FCD0000;
+  _core0_stack_bottom = 0x3FCD0000;
+  _stack_top = 0x3FCD8000;
   _psram_sys_start = 0x3C800000;
   _psram_app_start = 0x3C900000;
   _psram_end = 0x3D000000;
@@ -88,8 +98,8 @@ SECTIONS
   }
 }
 
-ASSERT((_rodata_end - _rodata_start) <= 0x040000, "Kernel DROM overflow (> 256 KB)")
+ASSERT((_rodata_end - _rodata_start) <= 0x080000, "Kernel DROM overflow (> 512 KB)")
 ASSERT((_irom_end - _irom_start) <= 0x180000, "Kernel IROM overflow (> 1.5 MB)")
-ASSERT((_iram_end - _iram_start) <= 0x008000, "Kernel IRAM overflow (> 32 KB)")
+ASSERT((_iram_end - _iram_start) <= 0x010000, "Kernel IRAM overflow (> 64 KB)")
 ASSERT((_bss_end - _data_start) <= 0x040000, "Kernel DRAM overflow (> 256 KB)")
 ASSERT(_bss_end <= _core0_stack_bottom, "Kernel DRAM leaves < 32 KB for Core 0 stack")

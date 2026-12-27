@@ -1,0 +1,263 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Layer 1 — Hardware Realizations (World0)
+ * Module: GbxHardwareRealizations
+ * File:   Esp32S3WifiBlobOsiV9Stubs.cpp
+ *
+ * Timer, NVS, TRNG, logging, and coexistence slot handlers backing the
+ * ESP32-S3 120-slot `wifi_osi_funcs_t` v9 table (zero FreeRTOS).
+ */
+
+#include "Esp32S3WifiBlobOsiV9Internal.hpp"
+#include "gbx/Hardware/Realizations/Esp32S3WifiBlobOsiV9.hpp"
+
+namespace gbx::hardware::realizations::blob_osi_detail
+{
+namespace
+{
+std::uint32_t g_sleepLockDepth = 0U;
+} // namespace
+
+std::int32_t BlobEventPost(const char*, std::int32_t, void*, std::size_t, std::uint32_t)
+{
+    return 0;
+}
+std::uint32_t BlobGetFreeHeapSize()
+{
+    return static_cast<std::uint32_t>(Esp32S3WifiOsiPool::kPsramTargetBytes);
+}
+void BlobSleepLockAcquire()
+{
+    ++g_sleepLockDepth;
+}
+void BlobSleepLockRelease()
+{
+    if (g_sleepLockDepth > 0U)
+    {
+        --g_sleepLockDepth;
+    }
+}
+int BlobUpdateCountry(const char*)
+{
+    return 0;
+}
+int BlobReadMac(std::uint8_t* mac, unsigned int)
+{
+    if (mac == nullptr)
+    {
+        return -1;
+    }
+    const std::uint8_t def[6] = {0x02U, 0x47U, 0x42U, 0x58U, 0x06U, 0x01U};
+    for (int i = 0; i < 6; ++i)
+    {
+        mac[i] = def[i];
+    }
+    return 0;
+}
+void BlobTimerArm(void* timer, std::uint32_t tmoutMs, bool repeat)
+{
+    if (auto* osi = GetBoundWifiBlobOsi(); osi != nullptr)
+    {
+        static_cast<void>(osi->Base().ArmTimer(
+            DecodeHandle(timer), static_cast<std::uint64_t>(tmoutMs) * 1000ULL, repeat));
+    }
+}
+void BlobTimerArmUs(void* timer, std::uint32_t us, bool repeat)
+{
+    if (auto* osi = GetBoundWifiBlobOsi(); osi != nullptr)
+    {
+        static_cast<void>(osi->Base().ArmTimer(DecodeHandle(timer), us, repeat));
+    }
+}
+void BlobTimerDisarm(void* timer)
+{
+    if (auto* osi = GetBoundWifiBlobOsi(); osi != nullptr)
+    {
+        static_cast<void>(osi->Base().DisarmTimer(DecodeHandle(timer)));
+    }
+}
+void BlobTimerDone(void* timer)
+{
+    if (auto* osi = GetBoundWifiBlobOsi(); osi != nullptr)
+    {
+        static_cast<void>(osi->Base().DestroyTimer(DecodeHandle(timer)));
+    }
+}
+void BlobTimerSetfn(void* timer, void* pfunction, void* parg)
+{
+    auto* osi = GetBoundWifiBlobOsi();
+    if (osi == nullptr || timer == nullptr)
+    {
+        return;
+    }
+    const auto res = osi->Base().CreateTimer(reinterpret_cast<OsiTimerCallback>(pfunction), parg);
+    if (res.has_value())
+    {
+        *static_cast<void**>(timer) = EncodeHandle(*res);
+    }
+}
+std::int64_t BlobEspTimerGetTime()
+{
+    auto* osi = GetBoundWifiBlobOsi();
+    return (osi != nullptr) ? static_cast<std::int64_t>(osi->Base().MonotonicTimeUs()) : 0;
+}
+int BlobNvsSetI8(std::uint32_t, const char*, std::int8_t)
+{
+    return 0;
+}
+int BlobNvsGetI8(std::uint32_t, const char*, std::int8_t*)
+{
+    return -1;
+}
+int BlobNvsSetU8(std::uint32_t, const char*, std::uint8_t)
+{
+    return 0;
+}
+int BlobNvsGetU8(std::uint32_t, const char*, std::uint8_t*)
+{
+    return -1;
+}
+int BlobNvsSetU16(std::uint32_t, const char*, std::uint16_t)
+{
+    return 0;
+}
+int BlobNvsGetU16(std::uint32_t, const char*, std::uint16_t*)
+{
+    return -1;
+}
+int BlobNvsOpen(const char*, unsigned int, std::uint32_t* h)
+{
+    if (h != nullptr)
+    {
+        *h = 1U;
+    }
+    return 0;
+}
+void BlobNvsClose(std::uint32_t) {}
+int BlobNvsCommit(std::uint32_t)
+{
+    return 0;
+}
+int BlobNvsSetBlob(std::uint32_t, const char*, const void*, std::size_t)
+{
+    return 0;
+}
+int BlobNvsGetBlob(std::uint32_t, const char*, void*, std::size_t*)
+{
+    return -1;
+}
+int BlobNvsEraseKey(std::uint32_t, const char*)
+{
+    return 0;
+}
+int BlobGetRandom(std::uint8_t* buf, std::size_t len)
+{
+    if (buf == nullptr)
+    {
+        return -1;
+    }
+    for (std::size_t i = 0U; i < len; ++i)
+    {
+        buf[i] = static_cast<std::uint8_t>(BlobRand() & 0xFFU);
+    }
+    return 0;
+}
+int BlobGetTime(void* t)
+{
+    if (t != nullptr)
+    {
+        const std::int64_t us = BlobEspTimerGetTime();
+        auto* words = static_cast<std::int64_t*>(t);
+        words[0] = us / 1000000LL;
+        words[1] = us % 1000000LL;
+    }
+    return 0;
+}
+unsigned long BlobRandomUlong()
+{
+    return static_cast<unsigned long>(BlobRand());
+}
+std::uint32_t BlobSlowclkCalGet()
+{
+    return 2048U;
+}
+void BlobLogWrite(unsigned int, const char*, const char*, ...) {}
+void BlobLogWritev(unsigned int, const char*, const char*, va_list) {}
+std::uint32_t BlobLogTimestamp()
+{
+    return static_cast<std::uint32_t>(BlobEspTimerGetTime() / 1000LL);
+}
+void* BlobWifiCreateQueue(int len, int size)
+{
+    return BlobQueueCreate(static_cast<std::uint32_t>(len), static_cast<std::uint32_t>(size));
+}
+void BlobCoexConditionSet(std::uint32_t, bool) {}
+int BlobCoexWifiRequest(std::uint32_t, std::uint32_t, std::uint32_t)
+{
+    return 0;
+}
+int BlobCoexWifiRelease(std::uint32_t)
+{
+    return 0;
+}
+int BlobCoexWifiChannelSet(std::uint8_t, std::uint8_t)
+{
+    return 0;
+}
+int BlobCoexEventDurationGet(std::uint32_t, std::uint32_t* d)
+{
+    if (d != nullptr)
+    {
+        *d = 0U;
+    }
+    return 0;
+}
+int BlobCoexPtiGet(std::uint32_t, std::uint8_t* p)
+{
+    if (p != nullptr)
+    {
+        *p = 0U;
+    }
+    return 0;
+}
+void BlobCoexSchmStatusBitOp(std::uint32_t, std::uint32_t) {}
+int BlobCoexSchmIntervalSet(std::uint32_t)
+{
+    return 0;
+}
+std::uint32_t BlobCoexSchmIntervalGet()
+{
+    return 0U;
+}
+std::uint8_t BlobCoexSchmCurrPeriodGet()
+{
+    return 0U;
+}
+void* BlobCoexSchmCurrPhaseGet()
+{
+    return nullptr;
+}
+int BlobCoexSchmRegisterCb(int, int (*)(int))
+{
+    return 0;
+}
+int BlobCoexRegisterStartCb(int (*)())
+{
+    return 0;
+}
+int BlobCoexSchmFlexSet(std::uint8_t)
+{
+    return 0;
+}
+std::uint8_t BlobCoexSchmFlexGet()
+{
+    return 0U;
+}
+void* BlobCoexSchmGetPhaseByIdx(int)
+{
+    return nullptr;
+}
+
+} // namespace gbx::hardware::realizations::blob_osi_detail
