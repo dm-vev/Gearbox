@@ -14,6 +14,10 @@
 
 #include <new>
 
+#include "gbx/Hardware/Realizations/Esp32S3WifiBlobOsiV9.hpp"
+#include "gbx/Hardware/Realizations/Esp32S3WifiOsiExtended.hpp"
+#include "gbx/Hardware/Realizations/Esp32S3WifiOsiPool.hpp"
+
 namespace gbx::system_image
 {
 namespace
@@ -59,6 +63,51 @@ constexpr std::array<DaemonSpec, TDeckLiveServices::kDaemonCount> kDaemonTable{{
     return kDaemonTable.size();
 }
 
+std::uint32_t HookOsiIrqSave(void*) noexcept
+{
+#if defined(__XTENSA__)
+    std::uint32_t ps = 0U;
+    asm volatile("rsil %0, 15" : "=r"(ps)::"memory");
+    return ps;
+#else
+    return 0U;
+#endif
+}
+void HookOsiIrqRestore(void*, std::uint32_t ps) noexcept
+{
+#if defined(__XTENSA__)
+    asm volatile("wsr.ps %0; rsync" ::"r"(ps) : "memory");
+#else
+    static_cast<void>(ps);
+#endif
+}
+#if defined(GEARBOX_TARGET_ESP32S3)
+alignas(16) std::array<std::uint8_t, 16U * 1024U> g_wifiDramDmaArena{};
+hardware::realizations::Esp32S3WifiBlobBridge* g_wifiBlobBridge = nullptr;
+#endif
+void HookBlobRxToNetif(void* ctx, std::span<const std::uint8_t> ethFrame) noexcept
+{
+    auto* netif = static_cast<api::networking::BareMetalNetif*>(ctx);
+    api::networking::MacAddress dst{}, src{};
+    api::networking::EtherType ethType{};
+    const auto pl =
+        api::networking::BareMetalNetif::DecodeEthernetFrame(ethFrame, dst, src, ethType);
+    if (netif == nullptr || !pl.has_value() || ethType != api::networking::EtherType::Arp)
+    {
+        return;
+    }
+    std::array<std::uint8_t, 64> reply{};
+    const auto len = netif->HandleArpFrame(*pl, 0ULL, reply);
+#if defined(GEARBOX_TARGET_ESP32S3)
+    if (g_wifiBlobBridge != nullptr && len.has_value() && *len > 0U)
+    {
+        static_cast<void>(g_wifiBlobBridge->TransmitFrame({reply.data(), *len}));
+    }
+#else
+    static_cast<void>(len);
+#endif
+}
+
 } // namespace
 
 TDeckLiveServices::TDeckLiveServices(TDeckKernelRuntime& kernel, TDeckStorageClock& storageClock,
@@ -71,7 +120,7 @@ TDeckLiveServices::TDeckLiveServices(TDeckKernelRuntime& kernel, TDeckStorageClo
                     m_relocator, kernel.PsramPool())
     , m_pkgScanner(m_pkgIndex)
     , m_wifiOsi(hardware::realizations::WifiOsiHooks{&TDeckLiveServices::HookOsiNowUs, nullptr,
-                                                     nullptr, nullptr, this})
+                                                     &HookOsiIrqSave, &HookOsiIrqRestore, this})
     , m_wifiController(m_wifiBurst, m_wifiVault, m_netif)
     , m_syncFsm(m_outbox)
 {
@@ -103,7 +152,6 @@ LiveServicesBootReport TDeckLiveServices::StartAll(std::uint64_t nowMs) noexcept
     LiveServicesBootReport report{};
 
     report.xipMmuReady = m_xipMmu.Initialize().is_ok();
-
     m_supervisor.AttachIpcCallbacks(init_ns::DaemonIpcCallbacks{
         this,
         &TDeckLiveServices::HookStartDaemon,
@@ -112,13 +160,11 @@ LiveServicesBootReport TDeckLiveServices::StartAll(std::uint64_t nowMs) noexcept
     });
     if (RegisterAllDaemons())
     {
-        const auto booted = m_supervisor.BootAll(nowMs);
-        if (booted.has_value())
+        if (const auto booted = m_supervisor.BootAll(nowMs); booted.has_value())
         {
             report.daemonsStarted = booted.value();
         }
     }
-
     ScanPackages();
     report.packagesRegistered = m_pkgIndex.Count();
 
@@ -128,20 +174,34 @@ LiveServicesBootReport TDeckLiveServices::StartAll(std::uint64_t nowMs) noexcept
     report.meshReady = m_mesh->Init(meshCfg).is_ok();
 
     m_wifiController.ArmPeriodicBurst(nowMs);
+#if defined(GEARBOX_TARGET_ESP32S3)
+    using PoolT = hardware::realizations::Esp32S3WifiOsiPool;
+    using BridgeT = hardware::realizations::Esp32S3WifiBlobBridge;
+    using ExtT = hardware::realizations::Esp32S3WifiOsiExtended;
+    static_assert(sizeof(PoolT) <= 8192U && sizeof(BridgeT) <= 24576U &&
+                  (32768U + sizeof(ExtT)) <= SystemPsramWorkspace::kReservedMarginBytes);
+    auto* rm = m_psramWorkspace.reservedMargin.data();
+    auto* pool = new (rm) PoolT();
+    if (pool->AttachBacking(g_wifiDramDmaArena, m_psramWorkspace.wifiNetScratch).is_ok())
+    {
+        auto* ext = new (rm + 32768U) ExtT(m_wifiOsi, nullptr, {}, pool);
+        g_wifiBlobBridge = new (rm + 8192U) BridgeT();
+        hardware::realizations::BindWifiBlobOsiRuntime(ext, {});
+        static_cast<void>(
+            g_wifiBlobBridge->Initialize(hardware::realizations::BuildDefaultWifiInitConfig()));
+    }
+#endif
     report.wifiArmed = true;
 
     if (m_audioOut.BindTxDmaArena(m_i2sTxDmaArena).is_ok())
     {
         report.audioReady = m_audioOut.initialize().is_ok();
     }
-
     report.gnssReady = m_gnss.initialize().is_ok();
-
     if (m_usb.BindMscBounceBuffer(m_usbMscBounce).is_ok())
     {
         report.usbReady = m_usb.initialize().is_ok();
     }
-
     return report;
 }
 
@@ -152,6 +212,14 @@ void TDeckLiveServices::TickAll(std::uint64_t nowMs) noexcept
     (void)m_wifiBurst.Tick(nowMs);
     (void)m_wifiController.TickScheduler(nowMs);
     (void)m_wifiOsi.PollTimers(nowMs * 1000ULL);
+#if defined(GEARBOX_TARGET_ESP32S3)
+    if (g_wifiBlobBridge != nullptr)
+    {
+        static_cast<void>(g_wifiBlobBridge->DrainRxToNetif(&HookBlobRxToNetif, &m_netif));
+    }
+#else
+    static_cast<void>(&HookBlobRxToNetif);
+#endif
     PumpGnssClock(nowMs);
     if (IsUsbMscActive())
     {
@@ -183,7 +251,6 @@ bool TDeckLiveServices::HasActiveWakeDemand() const noexcept
 {
     return IsWifiBurstActive() || IsAudioStreamActive() || IsUsbMscActive();
 }
-
 bool TDeckLiveServices::IsWifiBurstActive() const noexcept
 {
     const auto st = m_wifiBurst.State();
@@ -192,12 +259,10 @@ bool TDeckLiveServices::IsWifiBurstActive() const noexcept
            st == environment::network_manager::WifiBurstState::Connected ||
            st == environment::network_manager::WifiBurstState::BurstLease;
 }
-
 bool TDeckLiveServices::IsAudioStreamActive() const noexcept
 {
     return m_audioStreamPlaying || !m_audioOut.is_amplifier_muted();
 }
-
 bool TDeckLiveServices::IsUsbMscActive() const noexcept
 {
     const auto mode = m_usb.active_mode();
@@ -214,16 +279,11 @@ bool TDeckLiveServices::RegisterAllDaemons() noexcept
         desc.name.assign(spec.name);
         desc.criticality = spec.criticality;
         desc.autoStart = true;
-        if (!m_supervisor.RegisterDaemon(desc, spec.binaryPath).is_ok())
+        if (!m_supervisor.RegisterDaemon(desc, spec.binaryPath).is_ok() ||
+            (!spec.dependency.empty() &&
+             !m_supervisor.AddDependency(spec.name, spec.dependency).is_ok()))
         {
             return false;
-        }
-        if (!spec.dependency.empty())
-        {
-            if (!m_supervisor.AddDependency(spec.name, spec.dependency).is_ok())
-            {
-                return false;
-            }
         }
     }
     return true;

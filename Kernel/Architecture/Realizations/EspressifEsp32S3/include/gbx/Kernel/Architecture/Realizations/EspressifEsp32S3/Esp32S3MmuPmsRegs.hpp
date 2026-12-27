@@ -35,7 +35,7 @@ struct Esp32S3MmuLayout
     static constexpr std::uint16_t kKernelIromFirstEntry = 0U;
     static constexpr std::uint16_t kKernelIromEntryCount = 24U; // 0x42000000..0x4217FFFF
     static constexpr std::uint16_t kKernelDromFirstEntry = 24U;
-    static constexpr std::uint16_t kKernelDromEntryCount = 4U; // 0x3C180000..0x3C1BFFFF
+    static constexpr std::uint16_t kKernelDromEntryCount = 8U; // 0x3C180000..0x3C1FFFFF
 
     static constexpr std::uint16_t kWorld1IromFirstEntry = 64U;
     static constexpr std::uint16_t kWorld1IromEntryCount = 8U; // 0x42400000..0x4247FFFF
