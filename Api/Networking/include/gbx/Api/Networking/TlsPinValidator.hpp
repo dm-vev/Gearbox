@@ -18,6 +18,7 @@
 #include <span>
 #include <string_view>
 
+#include "gbx/Api/Security/EcdsaP256.hpp"
 #include "gbx/Api/Security/Sha256Engine.hpp"
 #include "gbx/Foundation/ByteOrder.hpp"
 #include "gbx/Foundation/Expected.hpp"
@@ -184,6 +185,8 @@ struct TlsLeafCertInfo
     SpkiSha256Digest spkiSha256{};
     std::uint64_t notBeforeEpochSec{0ULL};
     std::uint64_t notAfterEpochSec{0ULL};
+    std::array<std::uint8_t, 65U> ecP256PubKey{};
+    bool hasEcP256PubKey{false};
 };
 
 namespace tls_der
@@ -279,8 +282,7 @@ struct Tlv
         return false;
     }
     const std::int64_t y = static_cast<std::int64_t>(yr) - ((mo <= 2) ? 1 : 0);
-    const std::int64_t era = (y >= 0 ? y : y - 399) / 400;
-    const std::int64_t yoe = y - (era * 400);
+    const std::int64_t era = (y >= 0 ? y : y - 399) / 400, yoe = y - (era * 400);
     const std::int64_t doy = (((153 * (mo + (mo > 2 ? -3 : 9))) + 2) / 5) + dy - 1;
     const std::int64_t days = (era * 146097) + (yoe * 365) + (yoe / 4) - (yoe / 100) + doy - 719468;
     const std::int64_t sec = (days * 86400LL) + (hr * 3600LL) + (mi * 60LL) + se;
@@ -299,18 +301,12 @@ struct Tlv
     const std::uint8_t* q = certBody.data() + 1U + certBody[0U];
     const auto u24 = [](const std::uint8_t* p)
     { return (std::size_t{p[0]} << 16U) | (std::size_t{p[1]} << 8U) | std::size_t{p[2]}; };
-    const std::size_t listLen = u24(q);
-    const std::size_t rem = certBody.size() - (1U + certBody[0U] + 3U);
-    if (listLen < 5U || listLen > rem)
+    const std::size_t listLen = u24(q), rem = certBody.size() - (1U + certBody[0U] + 3U);
+    if (listLen < 5U || listLen > rem || u24(q + 3U) == 0U || u24(q + 3U) > listLen - 3U)
     {
         return foundation::StatusCode::MalformedPayload;
     }
-    const std::size_t certLen = u24(q + 3U);
-    if (certLen == 0U || certLen > listLen - 3U)
-    {
-        return foundation::StatusCode::MalformedPayload;
-    }
-    const auto der = std::span<const std::uint8_t>{q + 6U, certLen};
+    const auto der = std::span<const std::uint8_t>{q + 6U, u24(q + 3U)};
     std::size_t dp = 0U;
     Tlv cert{}, tbs{}, sk{}, val{}, spki{};
     if (!ReadTlv(der, dp, der.size(), cert) || cert.tag != 0x30U)
@@ -341,8 +337,9 @@ struct Tlv
     {
         return foundation::StatusCode::MalformedPayload;
     }
-    outInfo.spkiSha256 =
-        security::Sha256Engine::Compute(der.subspan(spki.start, spki.valEnd - spki.start));
+    const auto spkiSpan = der.subspan(spki.start, spki.valEnd - spki.start);
+    outInfo.spkiSha256 = security::Sha256Engine::Compute(spkiSpan);
+    outInfo.hasEcP256PubKey = security::ExtractP256SpkiPublicKey(spkiSpan, outInfo.ecP256PubKey);
     return foundation::StatusCode::Ok;
 }
 } // namespace tls_der
