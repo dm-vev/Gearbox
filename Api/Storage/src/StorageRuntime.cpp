@@ -6,9 +6,9 @@
  * Module: GbxApiStorage
  * File:   StorageRuntime.cpp
  *
- * Unattached World1 storage runtime stubs for File, Directory, ScopedFileLock,
- * AtomicFileCommitter, and FileSystemWatcher. Validates paths and handles
- * locally before returning NotSupported when no kernel backend is attached.
+ * World1 storage runtime dispatching File, Directory, ScopedFileLock,
+ * AtomicFileCommitter, and FileSystemWatcher operations through registered
+ * SystemRuntimeHooks (returning NotSupported when unattached).
  */
 
 #include "gbx/Api/Storage/AdvisoryFileLock.hpp"
@@ -16,244 +16,335 @@
 #include "gbx/Api/Storage/Directory.hpp"
 #include "gbx/Api/Storage/File.hpp"
 #include "gbx/Api/Storage/FileSystemWatcher.hpp"
+#include "gbx/Api/System/SystemRuntimeHooks.hpp"
 
 namespace gbx::api::storage
 {
-
 namespace
 {
+using foundation::Deadline;
+using foundation::Expected;
+using foundation::Status;
+using foundation::StatusCode;
+using foundation::unexpected;
+using system::Hi32;
+using system::HookDeadlineNs;
+using system::HookPtr;
+using system::InvokeSyscallFrame;
+using system::InvokeSyscallHandle;
+using system::InvokeSyscallOnHandle;
+using system::InvokeSyscallU64;
+using system::Lo32;
+using system::RawHandleValue;
+namespace op = system::syscall_op;
 
-[[nodiscard]] foundation::Status Unattached() noexcept
+Expected<std::size_t> VfsIo(bool open, std::uint32_t code, std::uint32_t flags, RawHandleValue raw,
+                            std::uintptr_t buf, std::size_t len, std::uint64_t off = 0ULL) noexcept
 {
-    return foundation::Status{foundation::StatusCode::NotSupported};
+    if (!open)
+    {
+        return unexpected(Status{StatusCode::InvalidHandle});
+    }
+    std::uintptr_t n = 0U;
+    const Status st = InvokeSyscallFrame(code, flags, raw, buf, len, Lo32(off), Hi32(off), 0U, &n);
+    return st.is_ok() ? Expected<std::size_t>{n} : unexpected(st);
 }
-
-[[nodiscard]] foundation::Status GateHandle(bool open) noexcept
+Status VfsPath(std::uint32_t code, std::uint32_t flags, const Path& p,
+               std::uintptr_t a1 = 0U) noexcept
 {
-    return open ? Unattached() : foundation::Status{foundation::StatusCode::InvalidHandle};
+    return p.empty() ? Status{StatusCode::InvalidArgument}
+                     : InvokeSyscallFrame(code, flags, HookPtr(&p), a1);
 }
-
-[[nodiscard]] foundation::Status GatePath(const Path& path) noexcept
+Status VfsPair(const Path& src, const Path& dst, std::uint32_t flags) noexcept
 {
-    return path.empty() ? foundation::Status{foundation::StatusCode::InvalidArgument}
-                        : Unattached();
+    return (src.empty() || dst.empty())
+               ? Status{StatusCode::InvalidArgument}
+               : InvokeSyscallFrame(op::kVfsRename, flags, HookPtr(&src), HookPtr(&dst));
 }
-
+Expected<FileAttributes> VfsStat(bool valid, std::uint32_t flags, std::uintptr_t target) noexcept
+{
+    if (!valid)
+    {
+        return unexpected(Status{StatusCode::InvalidHandle});
+    }
+    FileAttributes attrs{};
+    const Status st = InvokeSyscallFrame(op::kVfsStat, flags, target, HookPtr(&attrs));
+    return st.is_ok() ? Expected<FileAttributes>{attrs} : unexpected(st);
+}
+Expected<std::size_t> DirBatch(system::BorrowedHandle h, std::uint64_t cookie,
+                               std::span<DirectoryEntry> out, std::uint64_t& next, bool& eof,
+                               std::uint32_t flags) noexcept
+{
+    if (!h.is_valid())
+    {
+        return unexpected(Status{StatusCode::InvalidHandle});
+    }
+    system::DirectoryBatchSyscallOut meta{cookie, false};
+    std::uintptr_t n = 0U;
+    const Status st =
+        InvokeSyscallFrame(op::kVfsReadDirectory, flags, h.raw_value(), Lo32(cookie), Hi32(cookie),
+                           HookPtr(out.data()), out.size(), HookPtr(&meta), &n);
+    if (!st.is_ok())
+    {
+        return unexpected(st);
+    }
+    next = meta.nextCookie;
+    eof = meta.reachedEnd;
+    return static_cast<std::size_t>(n);
+}
 } // namespace
 
-// File unattached kernel call gates
-
-foundation::Expected<File> File::open(const Path& filePath, const OpenOptions&) noexcept
+Expected<File> File::open(const Path& file_path, const OpenOptions& options) noexcept
 {
-    return foundation::unexpected(GatePath(filePath));
-}
-
-foundation::Expected<File::TempAtomicFile> File::create_temp_atomic(const Path& targetFinalPath,
-                                                                    PermissionMask) noexcept
-{
-    if (targetFinalPath.empty() || !targetFinalPath.is_absolute() || targetFinalPath.is_root())
+    if (file_path.empty())
     {
-        return foundation::unexpected(foundation::Status{foundation::StatusCode::InvalidArgument});
+        return unexpected(Status{StatusCode::InvalidArgument});
     }
-    return foundation::unexpected(Unattached());
+    const auto raw = InvokeSyscallHandle(op::kVfsOpen, 0U, HookPtr(&file_path), HookPtr(&options));
+    return raw ? Expected<File>{File{
+                     system::DescriptorHandle::adopt_raw(static_cast<RawHandleValue>(raw.value()))}}
+               : unexpected(raw.error());
 }
-
-foundation::Expected<FileAttributes> File::stat_path(const Path& targetPath, bool) noexcept
+Expected<File::TempAtomicFile> File::create_temp_atomic(const Path& target_final_path,
+                                                        PermissionMask permissions) noexcept
 {
-    return foundation::unexpected(GatePath(targetPath));
+    if (target_final_path.empty() || !target_final_path.is_absolute() ||
+        target_final_path.is_root())
+    {
+        return unexpected(Status{StatusCode::InvalidArgument});
+    }
+    Path tmp{};
+    const auto raw = InvokeSyscallHandle(op::kVfsOpen, 1U, HookPtr(&target_final_path),
+                                         permissions.bits(), HookPtr(&tmp));
+    return raw ? Expected<TempAtomicFile>{TempAtomicFile{
+                     File{system::DescriptorHandle::adopt_raw(
+                         static_cast<RawHandleValue>(raw.value()))},
+                     tmp, target_final_path}}
+               : unexpected(raw.error());
 }
-
-foundation::Expected<std::size_t> File::read(std::span<std::uint8_t>) const noexcept
+Expected<FileAttributes> File::stat_path(const Path& target_path, bool follow_symlinks) noexcept
 {
-    return foundation::unexpected(GateHandle(is_open()));
+    if (target_path.empty())
+    {
+        return unexpected(Status{StatusCode::InvalidArgument});
+    }
+    return VfsStat(true, follow_symlinks ? 1U : 0U, HookPtr(&target_path));
 }
-
-foundation::Expected<std::size_t> File::write(std::span<const std::uint8_t>) const noexcept
+Expected<std::size_t> File::read(std::span<std::uint8_t> destination) const noexcept
 {
-    return foundation::unexpected(GateHandle(is_open()));
+    return VfsIo(is_open(), op::kVfsReadv, 0U, handle_.raw_value(), HookPtr(destination.data()),
+                 destination.size());
 }
-
-foundation::Expected<std::size_t> File::read_at(std::uint64_t,
-                                                std::span<std::uint8_t>) const noexcept
+Expected<std::size_t> File::write(std::span<const std::uint8_t> source) const noexcept
 {
-    return foundation::unexpected(GateHandle(is_open()));
+    return VfsIo(is_open(), op::kVfsWritev, 0U, handle_.raw_value(), HookPtr(source.data()),
+                 source.size());
 }
-
-foundation::Expected<std::size_t> File::write_at(std::uint64_t,
-                                                 std::span<const std::uint8_t>) const noexcept
+Expected<std::size_t> File::read_at(std::uint64_t offset_bytes,
+                                    std::span<std::uint8_t> destination) const noexcept
 {
-    return foundation::unexpected(GateHandle(is_open()));
+    return VfsIo(is_open(), op::kVfsReadv, 1U, handle_.raw_value(), HookPtr(destination.data()),
+                 destination.size(), offset_bytes);
 }
-
-foundation::Expected<std::size_t>
-File::read_vectored(std::span<const foundation::ScatterBuffer>) const noexcept
+Expected<std::size_t> File::write_at(std::uint64_t offset_bytes,
+                                     std::span<const std::uint8_t> source) const noexcept
 {
-    return foundation::unexpected(GateHandle(is_open()));
+    return VfsIo(is_open(), op::kVfsWritev, 1U, handle_.raw_value(), HookPtr(source.data()),
+                 source.size(), offset_bytes);
 }
-
-foundation::Expected<std::size_t>
-File::write_vectored(std::span<const foundation::ConstScatterBuffer>) const noexcept
+Expected<std::size_t>
+File::read_vectored(std::span<const foundation::ScatterBuffer> segments) const noexcept
 {
-    return foundation::unexpected(GateHandle(is_open()));
+    return VfsIo(is_open(), op::kVfsReadv, 2U, handle_.raw_value(), HookPtr(segments.data()),
+                 segments.size());
 }
-
-foundation::Expected<std::uint64_t> File::seek(std::int64_t, SeekOrigin) const noexcept
+Expected<std::size_t>
+File::write_vectored(std::span<const foundation::ConstScatterBuffer> segments) const noexcept
 {
-    return foundation::unexpected(GateHandle(is_open()));
+    return VfsIo(is_open(), op::kVfsWritev, 2U, handle_.raw_value(), HookPtr(segments.data()),
+                 segments.size());
 }
-
-foundation::Expected<FileAttributes> File::attributes() const noexcept
+Expected<std::uint64_t> File::seek(std::int64_t offset_delta, SeekOrigin origin) const noexcept
 {
-    return foundation::unexpected(GateHandle(is_open()));
+    const auto bits = static_cast<std::uint64_t>(offset_delta);
+    return InvokeSyscallU64(is_open(), op::kVfsSeek, static_cast<std::uint32_t>(origin),
+                            handle_.raw_value(), Lo32(bits), Hi32(bits));
 }
-
-foundation::Status File::set_attributes(const AttributeUpdateRequest&) const noexcept
+Expected<FileAttributes> File::attributes() const noexcept
 {
-    return GateHandle(is_open());
+    return VfsStat(is_open(), 2U, handle_.raw_value());
 }
-
-foundation::Status File::truncate(std::uint64_t) const noexcept
+Status File::set_attributes(const AttributeUpdateRequest& request) const noexcept
 {
-    return GateHandle(is_open());
+    return InvokeSyscallOnHandle(is_open(), op::kVfsStat, 3U, handle_.raw_value(),
+                                 HookPtr(&request));
 }
-
-foundation::Status File::sync_data() const noexcept
+Status File::truncate(std::uint64_t new_size_bytes) const noexcept
 {
-    return GateHandle(is_open());
+    return InvokeSyscallOnHandle(is_open(), op::kVfsIoctl, 1U, handle_.raw_value(),
+                                 Lo32(new_size_bytes), Hi32(new_size_bytes));
 }
-
-foundation::Status File::sync_all() const noexcept
+Status File::sync_data() const noexcept
 {
-    return GateHandle(is_open());
+    return InvokeSyscallOnHandle(is_open(), op::kVfsSync, 0U, handle_.raw_value());
 }
-
-foundation::Expected<std::size_t> File::device_control(DeviceControlCommand,
-                                                       std::span<const std::uint8_t>,
-                                                       std::span<std::uint8_t>) const noexcept
+Status File::sync_all() const noexcept
 {
-    return foundation::unexpected(GateHandle(is_open()));
+    return InvokeSyscallOnHandle(is_open(), op::kVfsSync, 1U, handle_.raw_value());
 }
-
-foundation::Status File::try_sync_nonblocking_raw(system::BorrowedHandle openFile, bool) noexcept
+Expected<std::size_t> File::device_control(DeviceControlCommand command,
+                                           std::span<const std::uint8_t> input_bytes,
+                                           std::span<std::uint8_t> output_bytes) const noexcept
 {
-    return GateHandle(openFile.is_valid());
+    if (!is_open())
+    {
+        return unexpected(Status{StatusCode::InvalidHandle});
+    }
+    std::uintptr_t n = 0U;
+    const Status st = InvokeSyscallFrame(op::kVfsIoctl, 0U, handle_.raw_value(), command.raw(),
+                                         HookPtr(input_bytes.data()), input_bytes.size(),
+                                         HookPtr(output_bytes.data()), output_bytes.size(), &n);
+    return st.is_ok() ? Expected<std::size_t>{n} : unexpected(st);
 }
-
-// Directory unattached kernel call gates
-
-foundation::Expected<Directory> Directory::open(const Path& directoryPath) noexcept
+Status File::try_sync_nonblocking_raw(system::BorrowedHandle open_file,
+                                      bool include_metadata) noexcept
 {
-    return foundation::unexpected(GatePath(directoryPath));
+    return InvokeSyscallOnHandle(open_file.is_valid(), op::kVfsSync, include_metadata ? 3U : 2U,
+                                 open_file.raw_value());
 }
-
-foundation::Status Directory::create_directory(const Path& directoryPath, PermissionMask) noexcept
+Expected<Directory> Directory::open(const Path& directory_path) noexcept
 {
-    return GatePath(directoryPath);
+    if (directory_path.empty())
+    {
+        return unexpected(Status{StatusCode::InvalidArgument});
+    }
+    const auto raw = InvokeSyscallHandle(op::kVfsOpen, 2U, HookPtr(&directory_path));
+    return raw ? Expected<Directory>{Directory{
+                     system::DescriptorHandle::adopt_raw(static_cast<RawHandleValue>(raw.value())),
+                     directory_path}}
+               : unexpected(raw.error());
 }
-
-foundation::Status Directory::remove_file(const Path& filePath) noexcept
+Status Directory::create_directory(const Path& directory_path, PermissionMask permissions) noexcept
 {
-    return GatePath(filePath);
+    return VfsPath(op::kVfsCreateDirectory, 0U, directory_path, permissions.bits());
 }
-
-foundation::Status Directory::remove_empty_directory(const Path& directoryPath) noexcept
+Status Directory::remove_file(const Path& file_path) noexcept
 {
-    return GatePath(directoryPath);
+    return VfsPath(op::kVfsUnlink, 0U, file_path);
 }
-
-foundation::Status Directory::rename(const Path& sourcePath, const Path& destinationPath) noexcept
+Status Directory::remove_empty_directory(const Path& directory_path) noexcept
 {
-    return (sourcePath.empty() || destinationPath.empty())
-               ? foundation::Status{foundation::StatusCode::InvalidArgument}
-               : Unattached();
+    return VfsPath(op::kVfsUnlink, 1U, directory_path);
 }
-
-foundation::Status Directory::sync_directory(const Path& directoryPath) noexcept
+Status Directory::rename(const Path& source_path, const Path& destination_path) noexcept
 {
-    return GatePath(directoryPath);
+    return VfsPair(source_path, destination_path, 0U);
 }
-
-foundation::Expected<std::size_t>
-Directory::read_directory_batch_raw(system::BorrowedHandle dirHandle, std::uint64_t,
-                                    std::span<DirectoryEntry>, std::uint64_t&, bool&) noexcept
+Status Directory::sync_directory(const Path& directory_path) noexcept
 {
-    return foundation::unexpected(GateHandle(dirHandle.is_valid()));
+    return VfsPath(op::kVfsSync, 4U, directory_path);
 }
-
-foundation::Expected<std::size_t>
-Directory::try_read_directory_batch_nonblocking_raw(system::BorrowedHandle dirHandle, std::uint64_t,
-                                                    std::span<DirectoryEntry>, std::uint64_t&,
-                                                    bool&) noexcept
+Expected<std::size_t> Directory::read_directory_batch_raw(system::BorrowedHandle dir_handle,
+                                                          std::uint64_t resume_cookie,
+                                                          std::span<DirectoryEntry> out_entries,
+                                                          std::uint64_t& out_next_cookie,
+                                                          bool& out_reached_end) noexcept
 {
-    return foundation::unexpected(GateHandle(dirHandle.is_valid()));
+    return DirBatch(dir_handle, resume_cookie, out_entries, out_next_cookie, out_reached_end, 0U);
 }
-
-// ScopedFileLock / AtomicFileCommitter / FileSystemWatcher
-
-foundation::Status ScopedFileLock::apply_advisory_lock_raw(system::BorrowedHandle openFile,
-                                                           LockMode, FileLockRange, bool,
-                                                           foundation::Deadline) noexcept
+Expected<std::size_t> Directory::try_read_directory_batch_nonblocking_raw(
+    system::BorrowedHandle dir_handle, std::uint64_t resume_cookie,
+    std::span<DirectoryEntry> out_entries, std::uint64_t& out_next_cookie,
+    bool& out_reached_end) noexcept
 {
-    return GateHandle(openFile.is_valid());
+    return DirBatch(dir_handle, resume_cookie, out_entries, out_next_cookie, out_reached_end, 1U);
 }
-
-foundation::Status ScopedFileLock::release_advisory_lock_raw(system::BorrowedHandle openFile,
-                                                             FileLockRange) noexcept
+Status ScopedFileLock::apply_advisory_lock_raw(system::BorrowedHandle open_file,
+                                               LockMode requested_mode, FileLockRange byte_range,
+                                               bool non_blocking, Deadline deadline) noexcept
 {
-    return GateHandle(openFile.is_valid());
+    if (!open_file.is_valid())
+    {
+        return Status{StatusCode::InvalidHandle};
+    }
+    const std::uint64_t ns = HookDeadlineNs(deadline);
+    return InvokeSyscallFrame(op::kVfsAdvisoryLock, non_blocking ? 1U : 0U, open_file.raw_value(),
+                              static_cast<std::uintptr_t>(requested_mode), HookPtr(&byte_range),
+                              Lo32(ns), Hi32(ns));
 }
-
-foundation::Status AtomicFileCommitter::atomic_rename_raw(const Path&, const Path&) noexcept
+Status ScopedFileLock::release_advisory_lock_raw(system::BorrowedHandle open_file,
+                                                 FileLockRange byte_range) noexcept
 {
-    return Unattached();
+    return InvokeSyscallOnHandle(open_file.is_valid(), op::kVfsAdvisoryLock, 2U,
+                                 open_file.raw_value(), HookPtr(&byte_range));
 }
-
-foundation::Status AtomicFileCommitter::try_atomic_rename_nonblocking_raw(const Path&,
-                                                                          const Path&) noexcept
+Status AtomicFileCommitter::atomic_rename_raw(const Path& temp_source,
+                                              const Path& final_target) noexcept
 {
-    return Unattached();
+    return VfsPair(temp_source, final_target, 0U);
 }
-
-foundation::Status AtomicFileCommitter::unlink_temp_file_raw(const Path&) noexcept
+Status AtomicFileCommitter::try_atomic_rename_nonblocking_raw(const Path& temp_source,
+                                                              const Path& final_target) noexcept
 {
-    return Unattached();
+    return VfsPair(temp_source, final_target, 1U);
 }
-
-foundation::Status AtomicFileCommitter::sync_parent_directory_raw(const Path&) noexcept
+Status AtomicFileCommitter::unlink_temp_file_raw(const Path& temp_source) noexcept
 {
-    return Unattached();
+    return VfsPath(op::kVfsUnlink, 0U, temp_source);
 }
-
-foundation::Status
-AtomicFileCommitter::try_sync_parent_directory_nonblocking_raw(const Path&) noexcept
+Status AtomicFileCommitter::sync_parent_directory_raw(const Path& parent_directory) noexcept
 {
-    return Unattached();
+    return VfsPath(op::kVfsSync, 4U, parent_directory);
 }
-
-foundation::Expected<FileSystemWatcher> FileSystemWatcher::create() noexcept
+Status AtomicFileCommitter::try_sync_parent_directory_nonblocking_raw(
+    const Path& parent_directory) noexcept
 {
-    return foundation::unexpected(Unattached());
+    return VfsPath(op::kVfsSync, 5U, parent_directory);
 }
-
-foundation::Expected<WatchSubscriptionId>
-FileSystemWatcher::watch_directory(const Path& directoryPath, WatchEventMask) const noexcept
+Expected<FileSystemWatcher> FileSystemWatcher::create() noexcept
+{
+    const auto raw = InvokeSyscallHandle(op::kVfsWatchCreate);
+    return raw ? Expected<FileSystemWatcher>{FileSystemWatcher{
+                     system::DescriptorHandle::adopt_raw(static_cast<RawHandleValue>(raw.value()))}}
+               : unexpected(raw.error());
+}
+Expected<WatchSubscriptionId>
+FileSystemWatcher::watch_directory(const Path& directory_path,
+                                   WatchEventMask event_mask) const noexcept
 {
     if (!is_valid())
     {
-        return foundation::unexpected(foundation::Status{foundation::StatusCode::InvalidHandle});
+        return unexpected(Status{StatusCode::InvalidHandle});
     }
-    return foundation::unexpected(GatePath(directoryPath));
+    if (directory_path.empty())
+    {
+        return unexpected(Status{StatusCode::InvalidArgument});
+    }
+    std::uintptr_t subId = 0U;
+    const Status st =
+        InvokeSyscallFrame(op::kVfsWatchCreate, 1U, handle_.raw_value(), HookPtr(&directory_path),
+                           event_mask.bits(), 0U, 0U, 0U, &subId);
+    return st.is_ok() ? Expected<WatchSubscriptionId>{WatchSubscriptionId{
+                            static_cast<std::uint32_t>(subId)}}
+                      : unexpected(st);
 }
-
-foundation::Status FileSystemWatcher::unwatch(WatchSubscriptionId) const noexcept
+Status FileSystemWatcher::unwatch(WatchSubscriptionId subscription_id) const noexcept
 {
-    return GateHandle(is_valid());
+    return InvokeSyscallOnHandle(is_valid(), op::kVfsWatchCreate, 2U, handle_.raw_value(),
+                                 subscription_id.raw());
 }
-
-foundation::Expected<std::size_t>
-FileSystemWatcher::read_events(std::span<FileSystemWatchEvent>, foundation::Deadline) const noexcept
+Expected<std::size_t> FileSystemWatcher::read_events(std::span<FileSystemWatchEvent> out_events,
+                                                     Deadline deadline) const noexcept
 {
-    return foundation::unexpected(GateHandle(is_valid()));
+    if (!is_valid())
+    {
+        return unexpected(Status{StatusCode::InvalidHandle});
+    }
+    const std::uint64_t ns = HookDeadlineNs(deadline);
+    std::uintptr_t n = 0U;
+    const Status st =
+        InvokeSyscallFrame(op::kVfsWatchCreate, 3U, handle_.raw_value(), HookPtr(out_events.data()),
+                           out_events.size(), Lo32(ns), Hi32(ns), 0U, &n);
+    return st.is_ok() ? Expected<std::size_t>{n} : unexpected(st);
 }
-
 } // namespace gbx::api::storage

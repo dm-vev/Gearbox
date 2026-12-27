@@ -56,7 +56,7 @@ gbx_xtensa_level_masks:
 
     .macro GBX_HIGH_IRQ_TRAMPOLINE lvl
     wsr.excsave\lvl a0
-    addi    a1, a1, -FRAME_SIZE
+    addi    a1, a1, -FRAME_STACK_BYTES
     s32i    a2, a1, FRAME_A0 + 8
     s32i    a3, a1, FRAME_A0 + 12
     rsr.epc\lvl a3
@@ -261,15 +261,15 @@ gbx_xtensa_vector_table:
     addi    a3, a1, FRAME_STACK_BYTES
     s32i    a3, a1, FRAME_A0 + 4
 
-    /* Clear PS.EXCM (WOE=1, UM=1) with INTLEVEL=5 masking Level 2..5 IRQs while a1 is
-     * temporarily restored to S (interrupted SP) and the saved frame sits below a1.
+    /* Hoist PS.EXCM=0 (WOE=1, UM=1) with INTLEVEL=5 masking Level 2..5 IRQs BEFORE
+     * restoring a1 to S (interrupted SP) while the saved frame sits below S at [S-144..S-1].
      * WindowOverflow is an exception and still fires when PS.EXCM=0 regardless of INTLEVEL. */
     mov     a3, a2
     mov     a2, a1
-    l32i    a1, a1, FRAME_A0 + 4
     movi    a4, PS_WOE_UM_MASK | 5
     wsr.ps  a4
     rsync
+    l32i    a1, a1, FRAME_A0 + 4
     call12  .Lgbx_spill_win1
 
     /* All older windows are now spilled; mark stub window call4-safe, restore frame SP,
@@ -341,8 +341,22 @@ gbx_xtensa_vector_table:
     movi    a3, 0
     s32i    a3, a1, FRAME_EXCVADDR
     GBX_SAVE_SHARED_REGS
+    addi    a3, a1, FRAME_STACK_BYTES
+    s32i    a3, a1, FRAME_A0 + 4
 
-    /* Clear PS.EXCM while masking interrupts up to the active level so call4 is safe. */
+    /* Hoist PS.EXCM=0 (WOE=1, UM=1) with INTLEVEL=5 masking Level 2..5 IRQs BEFORE
+     * restoring a1 to S (interrupted SP), then spill all 15 older register windows. */
+    mov     a2, a1
+    movi    a4, PS_WOE_UM_MASK | 5
+    wsr.ps  a4
+    rsync
+    l32i    a1, a1, FRAME_A0 + 4
+    call12  .Lgbx_spill_win1
+
+    /* All older windows are spilled; mark call4-safe, restore frame SP, and set INTLEVEL=lvl. */
+    movi    a0, 0x40000000
+    mov     a1, a2
+    l32i    a2, a1, FRAME_EXCCAUSE
     movi    a3, PS_WOE_UM_MASK
     or      a3, a3, a2
     wsr.ps  a3
@@ -373,7 +387,7 @@ gbx_xtensa_vector_table:
     l32i    a3, a1, FRAME_PS
     wsr.eps5 a3
     GBX_RESTORE_SHARED_REGS
-    addi    a1, a1, FRAME_SIZE
+    l32i    a1, a1, FRAME_A0 + 4
     rsync
     rfi     5
 .Lgbx_rfi2:
@@ -382,7 +396,7 @@ gbx_xtensa_vector_table:
     l32i    a3, a1, FRAME_PS
     wsr.eps2 a3
     GBX_RESTORE_SHARED_REGS
-    addi    a1, a1, FRAME_SIZE
+    l32i    a1, a1, FRAME_A0 + 4
     rsync
     rfi     2
 .Lgbx_rfi3:
@@ -391,7 +405,7 @@ gbx_xtensa_vector_table:
     l32i    a3, a1, FRAME_PS
     wsr.eps3 a3
     GBX_RESTORE_SHARED_REGS
-    addi    a1, a1, FRAME_SIZE
+    l32i    a1, a1, FRAME_A0 + 4
     rsync
     rfi     3
 .Lgbx_rfi4:
@@ -400,7 +414,7 @@ gbx_xtensa_vector_table:
     l32i    a3, a1, FRAME_PS
     wsr.eps4 a3
     GBX_RESTORE_SHARED_REGS
-    addi    a1, a1, FRAME_SIZE
+    l32i    a1, a1, FRAME_A0 + 4
     rsync
     rfi     4
 

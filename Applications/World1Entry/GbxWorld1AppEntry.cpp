@@ -8,8 +8,8 @@
  *
  * Parameterized standalone World1 `.gbx` ELF32 entrypoint exporting the
  * manifest-derived application descriptor (`gbx_world1_app_descriptor`),
- * `gbx_app_main`, `gbx_world1_entry`, and V1 syscall-table bindings for
- * `api::system::SystemClock::now_utc` and `DescriptorHandle::close_raw_handle`.
+ * `gbx_app_main`, `gbx_world1_entry`, weak `gbx_app_run`, and real V1
+ * syscall-table bindings via `api::system::SystemRuntimeHooks`.
  *
  * Invariants:
  *   - Strictly decoupled from Kernel/, Hardware/, Devices/, and Bootloader/.
@@ -22,6 +22,7 @@
 
 #include "gbx/Api/System/Clock.hpp"
 #include "gbx/Api/System/DescriptorHandle.hpp"
+#include "gbx/Api/System/SystemRuntimeHooks.hpp"
 
 #ifndef GBX_WORLD1_APP_ID
 #define GBX_WORLD1_APP_ID "gbx.sample"
@@ -49,10 +50,6 @@ namespace
 {
 
 constexpr std::uint32_t kDescriptorMagic = 0x47425841U;
-constexpr std::uint32_t kSyscallClockRead = 0x0004U;
-constexpr std::uint32_t kSyscallSystemInfo = 0x0008U;
-constexpr std::uint32_t kSyscallHandleClose = 0x0001U;
-constexpr std::uint32_t kSyscallProcessExit = 0x0304U;
 
 struct World1AbiVersion
 {
@@ -73,6 +70,14 @@ struct World1SyscallFrame
     std::uintptr_t arg4;
     std::uintptr_t arg5;
 };
+
+using gbx::api::system::SystemCallFrame;
+static_assert(sizeof(SystemCallFrame) == sizeof(World1SyscallFrame),
+              "SystemCallFrame size must match World1SyscallFrame");
+static_assert(offsetof(SystemCallFrame, arg0) == offsetof(World1SyscallFrame, arg0),
+              "SystemCallFrame arg0 offset mismatch");
+static_assert(offsetof(SystemCallFrame, arg5) == offsetof(World1SyscallFrame, arg5),
+              "SystemCallFrame arg5 offset mismatch");
 
 using World1InvokeFn = std::int32_t (*)(void* gateContext, const World1SyscallFrame* frame,
                                         std::uintptr_t* outValue0, std::uintptr_t* outValue1);
@@ -118,10 +123,43 @@ const World1SyscallTableV1* g_activeSyscallTable = nullptr;
     return table->invoke(table->gateContext, &frame, out0, out1);
 }
 
+std::int32_t ForwardToWorld1Gate(void* /*context*/, const SystemCallFrame* frame,
+                                 std::uintptr_t* outValue0, std::uintptr_t* outValue1)
+{
+    if (frame == nullptr || g_activeSyscallTable == nullptr ||
+        g_activeSyscallTable->invoke == nullptr ||
+        g_activeSyscallTable->structSize < sizeof(World1SyscallTableV1))
+    {
+        return static_cast<std::int32_t>(gbx::foundation::StatusCode::NotSupported);
+    }
+    const World1SyscallFrame abiFrame{frame->syscallNumber, frame->flags, frame->arg0, frame->arg1,
+                                      frame->arg2,          frame->arg3,  frame->arg4, frame->arg5};
+    return g_activeSyscallTable->invoke(g_activeSyscallTable->gateContext, &abiFrame, outValue0,
+                                        outValue1);
+}
+
+constexpr gbx::api::system::SystemRuntimeHooks kWorld1SyscallHooks{nullptr, &ForwardToWorld1Gate};
+
 } // namespace
 
 extern "C"
 {
+
+    struct GbxWorld1AppContext
+    {
+        const World1SyscallTableV1* syscallTable;
+        std::uint32_t processId;
+        std::uint32_t bootstrapChannel;
+        const World1AppDescriptor* descriptor;
+    };
+
+    // Optional per-app entrypoint hook; apps override to execute real World1 logic.
+    GBX_WORLD1_EXPORT std::int32_t gbx_app_run(const GbxWorld1AppContext* context) noexcept
+        __attribute__((weak));
+    GBX_WORLD1_EXPORT std::int32_t gbx_app_run(const GbxWorld1AppContext* /*context*/) noexcept
+    {
+        return 0;
+    }
 
     extern const World1AppDescriptor gbx_world1_app_descriptor GBX_WORLD1_EXPORT;
     const World1AppDescriptor gbx_world1_app_descriptor{
@@ -147,7 +185,7 @@ extern "C"
 
     GBX_WORLD1_EXPORT std::int32_t gbx_world1_entry(const World1SyscallTableV1* syscallTable,
                                                     std::uint32_t processId,
-                                                    std::uint32_t /*bootstrapChannel*/) noexcept
+                                                    std::uint32_t bootstrapChannel) noexcept
     {
         if (syscallTable == nullptr || syscallTable->invoke == nullptr || processId == 0U)
         {
@@ -158,23 +196,44 @@ extern "C"
             return -2;
         }
         g_activeSyscallTable = syscallTable;
+        gbx::api::system::SetSystemRuntimeHooks(&kWorld1SyscallHooks);
+
         std::uintptr_t nowLo = 0U;
         std::uintptr_t nowHi = 0U;
-        if (InvokeSyscall(syscallTable, kSyscallClockRead, 0U, &nowLo, &nowHi) != 0)
+        if (InvokeSyscall(syscallTable, gbx::api::system::syscall_op::kClockRead, 0U, &nowLo,
+                          &nowHi) != 0)
         {
             return -3;
         }
         std::uintptr_t info0 = 0U;
         std::uintptr_t info1 = 0U;
-        (void)InvokeSyscall(syscallTable, kSyscallSystemInfo, 0U, &info0, &info1);
-        (void)InvokeSyscall(syscallTable, kSyscallProcessExit, 0U, nullptr, nullptr);
-        return 0;
+        (void)InvokeSyscall(syscallTable, gbx::api::system::syscall_op::kSystemInfo, 0U, &info0,
+                            &info1);
+
+        const GbxWorld1AppContext appContext{syscallTable, processId, bootstrapChannel,
+                                             &gbx_world1_app_descriptor};
+        const std::int32_t exitCode = gbx_app_run(&appContext);
+
+        (void)InvokeSyscall(syscallTable, gbx::api::system::syscall_op::kProcessExit,
+                            static_cast<std::uintptr_t>(exitCode), nullptr, nullptr);
+        return exitCode;
     }
 
 } // extern "C"
 
 namespace gbx::api::system
 {
+
+foundation::MonotonicTime SystemClock::now_monotonic() noexcept
+{
+    std::uintptr_t lo = 0U;
+    std::uintptr_t hi = 0U;
+    if (InvokeSyscall(g_activeSyscallTable, syscall_op::kClockRead, 0U, &lo, &hi) != 0)
+    {
+        return foundation::MonotonicTime{0ULL};
+    }
+    return foundation::MonotonicTime{JoinU64(lo, hi)};
+}
 
 foundation::Expected<UtcTimestamp> SystemClock::now_utc() noexcept
 {
@@ -184,13 +243,11 @@ foundation::Expected<UtcTimestamp> SystemClock::now_utc() noexcept
     }
     std::uintptr_t lo = 0U;
     std::uintptr_t hi = 0U;
-    if (InvokeSyscall(g_activeSyscallTable, kSyscallClockRead, 1U, &lo, &hi) != 0)
+    if (InvokeSyscall(g_activeSyscallTable, syscall_op::kClockRead, 1U, &lo, &hi) != 0)
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::NotSupported});
     }
-    const std::uint64_t ticks =
-        (static_cast<std::uint64_t>(hi) << 32U) | static_cast<std::uint64_t>(lo);
-    return UtcTimestamp::from_unix_seconds(static_cast<std::int64_t>(ticks));
+    return UtcTimestamp::from_unix_seconds(static_cast<std::int64_t>(JoinU64(lo, hi)));
 }
 
 foundation::Status DescriptorHandle::close_raw_handle(RawHandleValue raw) noexcept
@@ -200,7 +257,7 @@ foundation::Status DescriptorHandle::close_raw_handle(RawHandleValue raw) noexce
         return foundation::Status{foundation::StatusCode::NotSupported};
     }
     const std::int32_t rc =
-        InvokeSyscall(g_activeSyscallTable, kSyscallHandleClose, raw, nullptr, nullptr);
+        InvokeSyscall(g_activeSyscallTable, syscall_op::kHandleClose, raw, nullptr, nullptr);
     return (rc == 0) ? foundation::Status::ok()
                      : foundation::Status{foundation::StatusCode::InvalidHandle};
 }
