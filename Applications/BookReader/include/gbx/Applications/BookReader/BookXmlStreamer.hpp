@@ -27,6 +27,7 @@
 #include <span>
 #include <string_view>
 
+#include "gbx/Applications/BookReader/EpubZipExtractor.hpp"
 #include "gbx/Foundation/AsciiText.hpp"
 #include "gbx/Foundation/Expected.hpp"
 #include "gbx/Foundation/Status.hpp"
@@ -77,7 +78,17 @@ public:
             std::copy_n(raw.data(), copyLen, outText.data());
             return copyLen;
         }
-        if (format == BookFormat::Fb2Xml || format == BookFormat::EpubXhtml)
+        if (format == BookFormat::EpubXhtml)
+        {
+            const std::span<const std::uint8_t> rawBytes{
+                reinterpret_cast<const std::uint8_t*>(raw.data()), raw.size()};
+            if (EpubZipExtractor::IsZipArchive(rawBytes))
+            {
+                return ExtractEpubArchive(rawBytes, outText);
+            }
+            return StripMarkupToMarkdown(raw, outText);
+        }
+        if (format == BookFormat::Fb2Xml)
         {
             return StripMarkupToMarkdown(raw, outText);
         }
@@ -219,6 +230,39 @@ private:
             EmitChar(raw[i++], out, pos);
         }
         return pos;
+    }
+
+    [[nodiscard]] static foundation::Expected<std::size_t>
+    ExtractEpubArchive(std::span<const std::uint8_t> epubBytes, std::span<char> outText) noexcept
+    {
+        static constexpr std::size_t kMaxChapterBytes = 4096U;
+        std::array<std::uint8_t, kMaxChapterBytes> chapterBuf{};
+        std::size_t totalPos = 0U;
+        for (std::size_t ch = 0U; totalPos < outText.size(); ++ch)
+        {
+            const auto chLen = EpubZipExtractor::ExtractChapterXhtml(epubBytes, chapterBuf, ch);
+            if (!chLen.has_value())
+            {
+                if (ch > 0U && chLen.error().code() == foundation::StatusCode::NotFound)
+                {
+                    break;
+                }
+                return foundation::unexpected(chLen.error());
+            }
+            if (ch > 0U)
+            {
+                EmitNewline(outText, totalPos);
+            }
+            const std::string_view chView{reinterpret_cast<const char*>(chapterBuf.data()),
+                                          chLen.value()};
+            const auto stripped = StripMarkupToMarkdown(chView, outText.subspan(totalPos));
+            if (!stripped.has_value())
+            {
+                return stripped;
+            }
+            totalPos += stripped.value();
+        }
+        return totalPos;
     }
 };
 
