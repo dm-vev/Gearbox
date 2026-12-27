@@ -231,7 +231,9 @@ void BuildTerminalNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) no
     }
     auto& pn = b.Tree().Node(pane);
     pn.i1 = 1;
-    if (tab == 1U || tab == 2U)
+    const bool liveTerm =
+        (shell.LiveContext() != nullptr && shell.LiveContext()->terminal != nullptr);
+    if (!liveTerm && (tab == 1U || tab == 2U))
     {
         pn.userData = (tab == 1U) ? kSshTermLines.data() : kUartTermLines.data();
         pn.i0 = 8;

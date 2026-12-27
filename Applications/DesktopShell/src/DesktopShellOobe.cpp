@@ -213,32 +213,6 @@ void DesktopShell::ApplyPersistedSettings(const LiveSettingsSnapshot& s) noexcep
     SyncStatusBar(m_lastNowMs);
 }
 
-LiveSettingsSnapshot DesktopShell::BuildSettingsSnapshot() const noexcept
-{
-    LiveSettingsSnapshot snap{};
-    const auto& ob = m_security.m_oobe;
-    (void)snap.theme.assign((m_e72Theme == E72ThemeId::SilverWhite)
-                                ? "silver"
-                                : ((m_e72Theme == E72ThemeId::TopazBrown) ? "topaz" : "obsidian"));
-    (void)snap.language.assign(IsRussian() ? "ru" : "en");
-    (void)snap.unlockPin.assign(m_security.m_lock.m_unlockPin.view());
-    (void)snap.panicPin.assign(m_security.m_lock.m_panicPin.view());
-    (void)snap.bridgeHost.assign(ob.m_bridgeHost.view());
-    (void)snap.bridgeToken.assign(ob.m_bridgeToken.view());
-    (void)snap.wifiSsid.assign(ob.m_wifiSsid.view());
-    (void)snap.wifiPassword.assign(ob.m_wifiPassword.view());
-    snap.loraRegion = static_cast<std::uint8_t>(ob.m_loraRegion);
-    snap.tzOffsetMinutes = kTzOffsets[static_cast<std::size_t>(ob.m_timezone) % kTzOffsets.size()];
-    snap.oobeCompleted = ob.m_completed;
-    return snap;
-}
-
-void DesktopShell::NotifySettingsChanged() noexcept
-{
-    if (m_liveCtx != nullptr && m_liveCtx->persistSettings != nullptr)
-        m_liveCtx->persistSettings(m_liveCtx->hostCtx, BuildSettingsSnapshot());
-}
-
 void DesktopShell::StartOobe(std::uint64_t nowMs) noexcept
 {
     auto& ob = m_security.m_oobe;
@@ -316,13 +290,17 @@ void DesktopShell::BuildOobeNodes(UiBuilder& b, NodeId body) const noexcept
     tr.Node(paper).padY = 4;
 
     if (step == OobeStep::Language)
+    {
         BuildOobeListStep(b, paper,
                           std::array<std::string_view, 2U>{"English (EN)", "Русский (RU)"},
                           ob.m_cursor);
+    }
     else if (step == OobeStep::Wifi)
+    {
         BuildOobeListStep(b, paper, kWifiChoices, ob.m_cursor),
             views::AddSymbianInput(b, paper, ob.m_wifiPassword.view(),
                                    Tr("Wi-Fi password...", "Пароль Wi-Fi..."), true);
+    }
     else if (step == OobeStep::Bridge)
     {
         views::AddFormRow(b, paper, Tr("Host:", "Сервер:"), ob.m_bridgeHost.view(),
@@ -335,15 +313,19 @@ void DesktopShell::BuildOobeNodes(UiBuilder& b, NodeId body) const noexcept
         b.SetTexts(skip, Tr("Skip Bridge Pairing", "Пропустить"));
     }
     else if (step == OobeStep::Pin)
+    {
         views::AddFormRow(b, paper, "PIN:", ob.m_pin.view(), "1234", true, 54, true, 28),
             views::AddInfoRow(b, paper, Tr("Panic PIN", "Тревож. PIN"),
                               m_security.m_lock.m_panicPin.view(), false, true);
+    }
     else
+    {
         BuildOobeListStep(b, paper,
                           (step == OobeStep::LoraRegion)
                               ? std::span<const std::string_view>{kLoraChoices}
                               : std::span<const std::string_view>{kTzChoices},
                           ob.m_cursor);
+    }
 }
 
 } // namespace gbx::apps::desktop_shell

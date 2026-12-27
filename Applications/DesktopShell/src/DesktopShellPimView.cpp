@@ -22,6 +22,9 @@ void BuildContactsListNodes(UiBuilder&, NodeId, std::span<const sv>, sz, sv) noe
 void BuildContactCardNodes(UiBuilder&, NodeId, sv, sv, std::span<const sv>, sz, bool, sz) noexcept;
 void BuildContactEditNodes(UiBuilder&, NodeId, std::span<const sv>, sz) noexcept;
 void BuildEventDetailNodes(UiBuilder&, NodeId, std::span<const sv>, sz) noexcept;
+void SeedPimDefaults(pocket_pim::PimNotebookModel& m,
+                     std::array<std::array<foundation::StaticString<31U>, 4U>,
+                                pocket_pim::PimNotebookModel::kMaxContacts>& meta) noexcept;
 std::string_view FormatWeekDayDate(const LiveWallClockSnapshot& c, std::uint8_t monIdx,
                                    std::span<char, 28U> out) noexcept;
 namespace
@@ -154,15 +157,23 @@ void HandleNotesTasks(DesktopShell& sh, PimState& st, const ShellInputEvent& ev,
     const auto tk = st.m.GetTaskAt(idx);
     const sv lb = BW{tb}.write(isT ? "Task #" : "Note #").write_u64(st.seq).view();
     if (ch == 'n' || ch == 'N')
+    {
         ++st.seq, (void)(isT ? st.m.AddTask(lb, 1U, 1U) : st.m.AddNote(lb, "Memo.", 1U)),
             cur = (isT ? st.m.GetTaskCount() : st.m.GetNoteCount()) - 1U;
+    }
     else if (k == K::Enter && cnt)
+    {
         isT ? (tk ? (void)st.m.SetTaskCompleted(tk->id, !tk->completed) : void())
             : (st.det = true, void());
+    }
     else if (isT && (ch == 's' || ch == 'S'))
+    {
         st.m.SortTasksByPriority(), cur = 0U;
+    }
     else
+    {
         cur = Step(cur, k, cnt);
+    }
     sh.SetActiveCursor(cur);
 }
 
@@ -206,8 +217,12 @@ void BuildContacts(const PimState& st, UiBuilder& b, NodeId body) noexcept
     auto& sc = SharedScratch();
     const sz n = std::min<sz>(cnt, sc.lines.size());
     for (sz i = 0U; i < n; ++i)
+    {
         if (const auto c = st.m.GetContactAt(hits[i]); c)
+        {
             (void)sc.lines[i].assign(c->name.view()), sc.lineViews[i] = sc.lines[i].view();
+        }
+    }
     BuildContactsListNodes(b, body, {sc.lineViews.data(), n}, cur, {st.q.data(), st.qL});
 }
 
@@ -290,29 +305,7 @@ void InitPimView(DesktopShell& shell, std::uint64_t) noexcept
     auto* st = shell.EmplaceActiveState<PimState>();
     st->liveMode = (shell.LiveContext() != nullptr && shell.LiveContext()->pim != nullptr);
     st->day = u8((shell.LiveClock().weekday + 6U) % 7U);
-    auto& m = st->m;
-    constexpr sv kN[5]{"Ada Brooks", "Adrian Chen", "Alan Bell", "Alexey Morozov", "Alina Petrova"};
-    constexpr sv kH[5]{"@ada_b", "@adrian_c", "@alan_b", "@alexey_m", "@alina_p"};
-    constexpr sv kP[5]{"+7 999 014-81-02", "+7 999 014-81-15", "+7 999 014-81-44",
-                       "+7 999 014-82-10", "+7 999 014-82-77"};
-    for (sz i = 0U; i < 5U; ++i)
-    {
-        auto& mt = st->meta[i];
-        (void)m.AddContact(kN[i], kH[i], kP[i]), (void)mt[0].assign("Gearbox · Radio engineer");
-        (void)mt[1].assign("!k3pl94b2"), (void)mt[2].assign("alexey@gearbox.local");
-        (void)mt[3].assign("Field Ops");
-    }
-    (void)m.AddNote("Field Plan", "Check LoRa antenna SWR on roof mast.", 1U);
-    (void)m.AddNote("Antenna SWR", "433MHz 1.2:1; 868MHz whip 1.4:1.", 1U);
-    (void)m.AddNote("Frequencies", "EU868 Ch0 868.100 SF7 BW125.", 2U);
-    (void)m.AddNote("Relay Map", "Ridge Gate repeater at 84% battery.", 3U);
-    (void)m.AddTask("Print review notes", 1U, 1U), (void)m.AddTask("Send field log", 2U, 2U);
-    (void)m.SetTaskCompleted(m.AddTask("Book Studio 2", 1U, 1U).value_or(0U), true);
-    (void)m.AddTask("Test spare battery", 2U, 3U), (void)m.AddTask("Update relay map", 3U, 4U);
-    (void)m.AddEvent(5U, 570U, 30U, "Relay Check"),
-        (void)m.AddEvent(5U, 780U, 90U, "Design Review");
-    (void)m.AddEvent(5U, 1050U, 60U, "Field Sync"),
-        (void)m.AddEvent(5U, 1140U, 60U, "Battery Charge");
+    SeedPimDefaults(st->m, st->meta);
 }
 
 void HandlePimInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
@@ -320,15 +313,20 @@ void HandlePimInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t n
     auto* st = sh.ActiveStateAs<PimState>();
     const u8 t = sh.ActiveSubTab() % 4U;
     if (!st || ev.key == K::Back)
+    {
         return !st ? void()
                    : (t == 0U && st->optO
                           ? (st->optO = false, void())
                           : (t == 0U && st->cM
                                  ? (--st->cM, void())
                                  : (st->det ? (st->det = false, void()) : sh.ReturnHome())));
+    }
     if (ev.key == K::Tab)
+    {
+        constexpr u8 kNx[4]{3U, 2U, 0U, 1U};
         return st->det = st->optO = false,
-               (st->wk = (t == 3U && !st->wk)) ? void() : sh.SetActiveSubTab(u8((t + 3U) % 4U));
+               (st->wk = (t == 3U && !st->wk)) ? void() : sh.SetActiveSubTab(kNx[t]);
+    }
     t == 0U ? HandleContacts(sh, *st, ev, nowMs)
             : (t == 3U ? HandleCalendar(sh, *st, ev) : HandleNotesTasks(sh, *st, ev, t == 2U));
 }

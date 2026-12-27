@@ -260,6 +260,31 @@ std::string_view FormatIsoDate(const LiveWallClockSnapshot& clk, std::span<char,
         .view();
 }
 
+std::array<std::uint8_t, 16U> DeriveVaultSalt(std::uint64_t epochSec, std::uint64_t nowMs) noexcept
+{
+    std::array<std::uint8_t, 16U> salt{};
+    const std::uint64_t s0 = epochSec ^ 0x9E3779B97F4A7C15ULL;
+    const std::uint64_t s1 = nowMs ^ 0xBF58476D1CE4E5B9ULL;
+    for (std::size_t i = 0U; i < 8U; ++i)
+    {
+        salt[i] = static_cast<std::uint8_t>((s0 >> (i * 8U)) & 0xFFU);
+        salt[i + 8U] = static_cast<std::uint8_t>((s1 >> (i * 8U)) & 0xFFU);
+    }
+    return salt;
+}
+
+void FormatTotpDigits(std::uint32_t rawCode, std::span<char, 16U> out) noexcept
+{
+    std::uint32_t v = rawCode % 1000000U;
+    std::array<char, 6U> d{};
+    for (std::size_t i = 0U; i < 6U; ++i)
+    {
+        d[5U - i] = static_cast<char>('0' + (v % 10U));
+        v /= 10U;
+    }
+    foundation::BufferWriter{out}.write({d.data(), 3U}).write(" ").write({d.data() + 3U, 3U});
+}
+
 } // namespace views
 
 const api::user_interface::tree::UiTree& DesktopShell::LastUiTree() noexcept

@@ -19,6 +19,8 @@
 namespace gbx::apps::desktop_shell::views
 {
 std::string_view FormatIsoDate(const LiveWallClockSnapshot& clk, std::span<char, 20U> out) noexcept;
+std::array<std::uint8_t, 16U> DeriveVaultSalt(std::uint64_t epochSec, std::uint64_t nowMs) noexcept;
+void FormatTotpDigits(std::uint32_t rawCode, std::span<char, 16U> out) noexcept;
 namespace
 {
 
@@ -45,17 +47,6 @@ std::uint64_t EffectiveUnixSec(const DesktopShell& shell, std::uint64_t nowMs) n
 {
     const std::uint64_t ep = shell.LiveClock().utcEpochSeconds;
     return (ep > 0ULL) ? ep : ((nowMs / 1000ULL) + 1700000000ULL);
-}
-
-std::array<std::uint8_t, 16U> DeriveSalt(std::uint64_t epochSec, std::uint64_t nowMs) noexcept
-{
-    std::array<std::uint8_t, 16U> salt{};
-    const std::uint64_t s0 = epochSec ^ 0x9E3779B97F4A7C15ULL;
-    const std::uint64_t s1 = nowMs ^ 0xBF58476D1CE4E5B9ULL;
-    for (std::size_t i = 0U; i < 8U; ++i)
-        salt[i] = static_cast<std::uint8_t>((s0 >> (i * 8U)) & 0xFFU),
-        salt[i + 8U] = static_cast<std::uint8_t>((s1 >> (i * 8U)) & 0xFFU);
-    return salt;
 }
 
 void ClearPassBuffer() noexcept
@@ -101,18 +92,6 @@ void RefreshCodesFromVault(TotpVaultModel& v, std::uint64_t unixSec, std::uint64
     g_vaultUi.lastUnixSec = static_cast<std::uint32_t>(unixSec);
 }
 
-void FormatTotpCode(std::uint32_t rawCode, std::span<char, 16U> out) noexcept
-{
-    std::uint32_t v = rawCode % 1000000U;
-    std::array<char, 6U> d{};
-    for (std::size_t i = 0U; i < 6U; ++i)
-    {
-        d[5U - i] = static_cast<char>('0' + (v % 10U));
-        v /= 10U;
-    }
-    foundation::BufferWriter{out}.write({d.data(), 3U}).write(" ").write({d.data() + 3U, 3U});
-}
-
 void AttemptUnlock(TotpVaultModel& v, std::uint64_t unixSec, std::uint64_t nowMs) noexcept
 {
     const std::string_view pass =
@@ -122,7 +101,9 @@ void AttemptUnlock(TotpVaultModel& v, std::uint64_t unixSec, std::uint64_t nowMs
         v.Unlock({reinterpret_cast<const std::uint8_t*>(pass.data()), pass.size()}, nowMs);
     ClearPassBuffer(), g_vaultUi.wrongPass = !st.is_ok();
     if (st.is_ok())
+    {
         RefreshCodesFromVault(v, unixSec, nowMs);
+    }
 }
 
 void BuildLockedModal(UiBuilder& b, NodeId body) noexcept
@@ -148,7 +129,9 @@ void BuildLockedModal(UiBuilder& b, NodeId body) noexcept
     std::array<char, 40U> mask{};
     foundation::BufferWriter mw{mask};
     for (std::uint8_t i = 0U; i < std::min<std::uint8_t>(g_vaultUi.passLen, 10U); ++i)
+    {
         mw.write("\xE2\x80\xA2");
+    }
     AddSymbianInput(b, card, mw.view(), "Enter master PIN", true);
     (void)b.AddNode(card, UiNodeKind::DottedDivider, 2, UiSizeMode::Fixed);
     const NodeId keys = b.AddNode(card, UiNodeKind::HStack, 20, UiSizeMode::Fixed);
@@ -166,7 +149,7 @@ void BuildTotpCodesTab(const DesktopShell& shell, std::size_t count, UiBuilder& 
     for (std::size_t i = 0U; i < count; ++i)
     {
         std::array<char, 16U> cb{};
-        FormatTotpCode(g_vaultUi.codes[i], cb);
+        FormatTotpDigits(g_vaultUi.codes[i], cb);
         (void)sc.labels[i].assign(cb.data());
         const NodeId row = b.AddNode(body, UiNodeKind::ListRow, 34, UiSizeMode::Fixed);
         auto& rn = b.Tree().Node(row);
@@ -192,24 +175,26 @@ void BuildTotpCodesTab(const DesktopShell& shell, std::size_t count, UiBuilder& 
 void BuildLoginsTab(const DesktopShell& shell, std::size_t count, UiBuilder& b,
                     NodeId body) noexcept
 {
-    const std::size_t idx = std::min(shell.ActiveCursor(), count > 0U ? count - 1U : 0U);
+    const NodeId panel = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
+    b.Tree().Node(panel).padY = 4, b.Tree().Node(panel).gap = 2;
+    if (count == 0U)
+    {
+        return AddInfoRow(b, panel, "Vault", "No entries saved", true);
+    }
+    const std::size_t idx = std::min(shell.ActiveCursor(), count - 1U);
     const auto& meta = kVaultMeta[idx];
     std::array<char, 16U> cb{};
-    FormatTotpCode(g_vaultUi.codes[idx], cb);
-    const NodeId panel = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
-    b.Tree().Node(panel).padY = 4;
-    b.Tree().Node(panel).gap = 2;
-    AddInfoRow(b, panel, "Service", meta.service, true);
-    AddInfoRow(b, panel, "Username", meta.username);
+    std::array<char, 20U> upd{};
+    FormatTotpDigits(g_vaultUi.codes[idx], cb);
+    AddInfoRow(b, panel, "Service", meta.service, true),
+        AddInfoRow(b, panel, "Username", meta.username);
     AddInfoRow(b, panel, "Password",
                "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2"
                "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2");
-    AddInfoRow(b, panel, "TOTP", cb.data());
-    std::array<char, 20U> upd{};
-    AddInfoRow(b, panel, "Updated", FormatIsoDate(shell.LiveClock(), upd));
-    AddInfoRow(b, panel, "Notes", meta.notes);
+    AddInfoRow(b, panel, "TOTP", cb.data()),
+        AddInfoRow(b, panel, "Updated", FormatIsoDate(shell.LiveClock(), upd)),
+        AddInfoRow(b, panel, "Notes", meta.notes);
 }
-
 void BuildPolicyTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const std::array<std::pair<std::string_view, std::string_view>, 4U> rows{{
@@ -237,23 +222,23 @@ void InitVaultView(DesktopShell& shell, std::uint64_t nowMs) noexcept
     ClearPassBuffer();
     g_vaultUi.liveMode = (shell.LiveContext() != nullptr && shell.LiveContext()->vault != nullptr);
     const std::uint64_t unixSec = EffectiveUnixSec(shell, nowMs);
-    const auto salt = DeriveSalt(unixSec, nowMs);
+    const auto salt = DeriveVaultSalt(unixSec, nowMs);
     (void)v->Initialize(
         {reinterpret_cast<const std::uint8_t*>(kDefaultPass.data()), kDefaultPass.size()}, salt, 1U,
         60000ULL, nowMs);
     if (g_vaultUi.liveMode)
     {
-        // Live mode awaits caller-supplied VaultFileHooks (/sd/sys/vault.enc) without invoking
-        // World1 DescriptorHandle file syscalls directly inside the bare-metal system image.
-        RefreshCodesFromVault(*v, unixSec, nowMs);
-        return;
+        // Bare-metal World0 awaits caller-supplied VaultFileHooks (/sd/sys/vault.enc).
+        return RefreshCodesFromVault(*v, unixSec, nowMs);
     }
     for (const auto& meta : kVaultMeta)
     {
         std::array<std::uint8_t, 20U> sec{};
         if (const auto slen = TotpVaultModel::DecodeBase32(meta.secretB32, sec); slen)
+        {
             (void)v->AddEntry({meta.service, meta.username, "demo", {sec.data(), *slen}, 30U, 6U},
                               nowMs);
+        }
     }
     RefreshCodesFromVault(*v, unixSec, nowMs);
 }
@@ -262,22 +247,32 @@ void HandleVaultInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
 {
     auto* v = shell.ActiveStateAs<TotpVaultModel>();
     if (!v)
+    {
         return;
+    }
     if (ev.key == ShellKey::Back)
+    {
         return shell.ReturnHome();
+    }
     if (v->State() != VaultState::Unlocked)
     {
         std::size_t len = g_vaultUi.passLen;
         if (EditLineInput(g_vaultUi.passBuf.data(), g_vaultUi.passBuf.size(), len, ev))
+        {
             g_vaultUi.passLen = static_cast<std::uint8_t>(len), g_vaultUi.wrongPass = false;
+        }
         else if (ev.key == ShellKey::Enter)
+        {
             AttemptUnlock(*v, EffectiveUnixSec(shell, nowMs), nowMs);
+        }
         return;
     }
     const std::uint8_t tab = static_cast<std::uint8_t>(shell.ActiveSubTab() % 3U);
     if (ev.key == ShellKey::Tab)
+    {
         shell.SetActiveSubTab(static_cast<std::uint8_t>((tab + 1U) % 3U)),
             shell.SetActiveCursor(0U);
+    }
     else if ((ev.key == ShellKey::Char && ev.ascii == 'l') ||
              (tab == 2U && ev.key == ShellKey::Enter && (shell.ActiveCursor() % 4U) == 3U))
     {
@@ -292,8 +287,10 @@ void HandleVaultInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
         slot = static_cast<std::uint8_t>((slot + 1U) % 3U);
     }
     else
+    {
         StepCursor(shell, ev.key,
                    (tab == 2U) ? 4U : std::min<std::size_t>(v->OccupiedCount(), kVaultMeta.size()));
+    }
 }
 
 void TickVaultView(DesktopShell& shell, std::uint64_t nowMs) noexcept
@@ -322,8 +319,9 @@ void BuildVaultNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexc
     }
     const std::size_t count = std::min<std::size_t>(v->OccupiedCount(), kVaultMeta.size());
     const std::uint64_t unixSec = EffectiveUnixSec(shell, shell.LastNowMs());
-    if (g_vaultUi.entryCount == 0U ||
-        (unixSec / 30ULL) != (static_cast<std::uint64_t>(g_vaultUi.lastUnixSec) / 30ULL))
+    if (!(g_vaultUi.liveMode && count == 0U) &&
+        (g_vaultUi.entryCount == 0U ||
+         (unixSec / 30ULL) != (static_cast<std::uint64_t>(g_vaultUi.lastUnixSec) / 30ULL)))
     {
         RefreshCodesForTime(unixSec);
     }

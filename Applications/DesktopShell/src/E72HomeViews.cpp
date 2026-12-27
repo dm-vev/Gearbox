@@ -97,20 +97,24 @@ foundation::StaticString<40U> g_bridgeRowBuf{};
 [[nodiscard]] std::string_view TaskLabelForApp(ActiveAppId app, bool ru) noexcept
 {
     using A = ActiveAppId;
-    if (app == A::TelegramCommunicator)
-        return ru ? "Телеграм" : "Telegram";
-    if (app == A::MeshCommunicator)
-        return ru ? "Сеть" : "Mesh";
-    if (app == A::PocketPim)
-        return ru ? "Календарь" : "Calendar";
-    if (app == A::Calculator)
-        return ru ? "Калькул." : "Calc";
-    if (app == A::Clock)
-        return ru ? "Часы" : "Clock";
+    if (app == A::TelegramCommunicator || app == A::MeshCommunicator || app == A::PocketPim ||
+        app == A::Calculator || app == A::Clock)
+    {
+        return (app == A::TelegramCommunicator)
+                   ? (ru ? "Телеграм" : "Telegram")
+                   : ((app == A::MeshCommunicator)
+                          ? (ru ? "Сеть" : "Mesh")
+                          : ((app == A::PocketPim)
+                                 ? (ru ? "Календарь" : "Calendar")
+                                 : ((app == A::Calculator) ? (ru ? "Калькул." : "Calc")
+                                                           : (ru ? "Часы" : "Clock"))));
+    }
     for (const auto& entry : views::kApps)
     {
         if (entry.app == app)
+        {
             return ru ? entry.ru : entry.en;
+        }
     }
     return ru ? "Прилож." : "App";
 }

@@ -305,4 +305,33 @@ void DesktopShell::Tick(std::uint64_t nowMs) noexcept
     SyncStatusBar(nowMs);
 }
 
+LiveSettingsSnapshot DesktopShell::BuildSettingsSnapshot() const noexcept
+{
+    constexpr std::array<std::int16_t, 6U> kTzOffsets{180, 0, 60, -300, 540, 0};
+    LiveSettingsSnapshot snap{};
+    const auto& ob = m_security.m_oobe;
+    (void)snap.theme.assign((m_e72Theme == E72ThemeId::SilverWhite)
+                                ? "silver"
+                                : ((m_e72Theme == E72ThemeId::TopazBrown) ? "topaz" : "obsidian"));
+    (void)snap.language.assign(IsRussian() ? "ru" : "en");
+    (void)snap.unlockPin.assign(m_security.m_lock.m_unlockPin.view());
+    (void)snap.panicPin.assign(m_security.m_lock.m_panicPin.view());
+    (void)snap.bridgeHost.assign(ob.m_bridgeHost.view());
+    (void)snap.bridgeToken.assign(ob.m_bridgeToken.view());
+    (void)snap.wifiSsid.assign(ob.m_wifiSsid.view());
+    (void)snap.wifiPassword.assign(ob.m_wifiPassword.view());
+    snap.loraRegion = static_cast<std::uint8_t>(ob.m_loraRegion);
+    snap.tzOffsetMinutes = kTzOffsets[static_cast<std::size_t>(ob.m_timezone) % kTzOffsets.size()];
+    snap.oobeCompleted = ob.m_completed;
+    return snap;
+}
+
+void DesktopShell::NotifySettingsChanged() noexcept
+{
+    if (m_liveCtx != nullptr && m_liveCtx->persistSettings != nullptr)
+    {
+        m_liveCtx->persistSettings(m_liveCtx->hostCtx, BuildSettingsSnapshot());
+    }
+}
+
 } // namespace gbx::apps::desktop_shell

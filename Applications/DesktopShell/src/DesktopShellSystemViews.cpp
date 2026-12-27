@@ -81,13 +81,17 @@ void SyncFromLiveVfs(file_manager::FileBrowserLiveVfs& vfs, FilesViewState& st) 
     {
         const auto* e = vfs.EntryAt(i);
         if (!e)
+        {
             continue;
+        }
         auto& slot = st.items[st.itemCount++];
         slot.isDir = (e->kind == file_manager::FileKind::Directory), slot.modified = "VFS";
         (void)slot.name.assign(e->name.view());
         if (slot.isDir)
+        {
             (void)slot.name.append("/"), (void)slot.sizeDate.assign("DIR"),
                 slot.sizeOnly = "--", slot.typeLabel = "Folder";
+        }
         else
         {
             std::array<char, 20U> sb{};
@@ -211,27 +215,37 @@ void ApplyFilePopupAction(DesktopShell& shell, FilesViewState& st) noexcept
     const std::size_t idx = st.itemCount ? std::min(shell.ActiveCursor(), st.itemCount - 1U) : 0U;
     auto* vfs = LiveFiles(shell);
     if (act == 0U || act == 5U)
+    {
         (vfs && act == 0U && vfs->EntryCount() && vfs->OpenSelected().has_value())
             ? (SyncFromLiveVfs(*vfs, st), shell.SetActiveCursor(0U))
             : static_cast<void>(st.tab = (st.tab == 0U) ? 1U : 2U);
+    }
     else if (act == 1U || act == 2U)
+    {
         (vfs && vfs->EntryCount())
             ? static_cast<void>(vfs->StageSelected(act == 1U ? file_manager::ClipboardOp::Copy
                                                              : file_manager::ClipboardOp::Move))
             : static_cast<void>(act == 1U ? st.model.StageCopy("/sd/README.md")
                                           : st.model.StageMove("/sd/README.md"));
+    }
     else if (act == 3U && st.itemCount && !st.items[idx].isDir)
+    {
         (vfs && vfs->RenameSelected("renamed.bak").is_ok())
             ? SyncFromLiveVfs(*vfs, st)
             : static_cast<void>(st.items[idx].name.assign("relay_log_old.txt"));
+    }
     else if (act == 4U && st.itemCount && vfs && vfs->DeleteSelected().is_ok())
+    {
         SyncFromLiveVfs(*vfs, st),
             shell.SetActiveCursor(st.itemCount ? std::min(idx, st.itemCount - 1U) : 0U);
+    }
     else if (act == 4U && st.itemCount > 1U)
+    {
         std::copy(st.items.begin() + static_cast<std::ptrdiff_t>(idx + 1U),
                   st.items.begin() + static_cast<std::ptrdiff_t>(st.itemCount),
                   st.items.begin() + static_cast<std::ptrdiff_t>(idx)),
             --st.itemCount, shell.SetActiveCursor(std::min(idx, st.itemCount - 1U));
+    }
 }
 
 void HandleFilePopupKey(DesktopShell& shell, FilesViewState& st, const ShellInputEvent& ev) noexcept
@@ -251,29 +265,42 @@ void InitFilesView(DesktopShell& shell, std::uint64_t) noexcept
     auto* st = shell.EmplaceActiveState<FilesViewState>();
     st->driveIdx = 1U;
     if (auto* vfs = LiveFiles(shell); vfs && vfs->NavigateTo("/sd").is_ok())
+    {
         return SyncFromLiveVfs(*vfs, *st), st->tab = 1U, shell.SetActiveCursor(0U);
+    }
     SeedDefaultDirectory(*st), st->tab = 0U, shell.SetActiveCursor(1U);
 }
 void HandleFilesInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t) noexcept
 {
     auto* st = shell.ActiveStateAs<FilesViewState>();
     if (!st)
+    {
         return;
+    }
     if (st->popupOpen)
+    {
         return HandleFilePopupKey(shell, *st, ev);
+    }
     auto* vfs = LiveFiles(shell);
     if (ev.key == ShellKey::Menu || (ev.key == ShellKey::Char && ev.ascii == 'o'))
+    {
         st->popupOpen = true, st->popupCursor = 0U;
+    }
     else if (ev.key == ShellKey::Tab)
-        st->tab = static_cast<std::uint8_t>((st->tab + 1U) % 3U),
-        shell.SetActiveCursor((st->tab == 0U) ? st->driveIdx
-                                              : std::min<std::size_t>(3U, st->itemCount - 1U));
+    {
+        st->tab = static_cast<std::uint8_t>((st->tab + 1U) % 3U);
+        const std::size_t maxIdx =
+            (st->itemCount > 0U) ? std::min<std::size_t>(3U, st->itemCount - 1U) : 0U;
+        shell.SetActiveCursor((st->tab == 0U) ? st->driveIdx : maxIdx);
+    }
     else if (ev.key == ShellKey::Back)
+    {
         (st->tab == 2U)
             ? static_cast<void>(st->tab = 1U)
             : (st->tab == 1U
                    ? static_cast<void>((st->tab = 0U, shell.SetActiveCursor(st->driveIdx)))
                    : shell.ReturnHome());
+    }
     else if (ev.key == ShellKey::Enter && st->tab == 0U)
     {
         st->driveIdx = static_cast<std::uint8_t>(shell.ActiveCursor() % kDrives.size());
@@ -283,28 +310,36 @@ void HandleFilesInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
         st->tab = 1U;
     }
     else if (ev.key == ShellKey::Enter && st->tab == 1U && st->itemCount > 0U)
+    {
         (vfs && st->items[std::min(shell.ActiveCursor(), st->itemCount - 1U)].isDir &&
          vfs->OpenSelected().has_value())
             ? (SyncFromLiveVfs(*vfs, *st), shell.SetActiveCursor(0U))
             : static_cast<void>(st->tab = 2U);
+    }
     else if (st->tab != 2U)
     {
         StepCursor(shell, ev.key, (st->tab == 0U) ? kDrives.size() : st->itemCount);
         if (st->tab == 1U && vfs && vfs->EntryCount() > 0U)
+        {
             vfs->MoveCursor(static_cast<std::int32_t>(shell.ActiveCursor()) -
                             static_cast<std::int32_t>(vfs->CursorIndex()));
+        }
     }
 }
 void BuildFilesNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const auto* st = shell.ActiveStateAs<FilesViewState>();
     if (!st)
+    {
         return AddTabStrip(b, body, {"Roots", "Browse", "Info"}, 0U);
+    }
     const auto tab = static_cast<std::uint8_t>(st->tab % 3U);
     (tab == 0U)   ? BuildStorageRoots(shell, b, body)
     : (tab == 2U) ? BuildFilePreview(shell, *st, b, body)
                   : BuildDirectoryBrowser(shell, *st, b, body);
     if (st->popupOpen)
+    {
         AddPopupOverlay(b, body, kFileOptions, st->popupCursor, 4, 160);
+    }
 }
 } // namespace gbx::apps::desktop_shell::views

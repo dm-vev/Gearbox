@@ -42,15 +42,6 @@ using native_games::Direction;
 using roguelike::DungeonEngine;
 using roguelike::MoveAction;
 
-void AddCRow(UiBuilder& b, NodeId p, std::int16_t h, E72IconId ic, E72IconSize isz, E72FontFace f,
-             i32 div, bool sel, sv t0, sv t1 = {}, sv t2 = {}) noexcept
-{
-    const NodeId row = b.AddNode(p, UiNodeKind::ListRow, h, UiSizeMode::Fixed);
-    auto& rn = b.Tree().Node(row);
-    rn.icon = ic, rn.iconSize = isz, rn.font = f, rn.i0 = div, rn.i1 = 1;
-    rn.flags |= sel ? kFlagSelected : kFlagNone, b.SetTexts(row, t0, t1, t2);
-}
-
 void DrawArcadeViewport(const void* ctx, Rgb565Canvas& canvas, i32 x, i32 y, i32 w, i32 h) noexcept
 {
     const auto* g = static_cast<const ArcadeGameEngine*>(ctx);
@@ -155,14 +146,20 @@ void HandleRoguelikeInput(DesktopShell& shell, const ShellInputEvent& ev) noexce
     constexpr MoveAction kMv[4]{MoveAction::North, MoveAction::South, MoveAction::West,
                                 MoveAction::East};
     if (!d)
+    {
         return;
+    }
     const K k = ev.key;
     if (k == K::Enter)
+    {
         (!d->IsGameOver() && d->PlayerX() == d->StairsX() && d->PlayerY() == d->StairsY())
             ? (void)d->DescendStairs()
             : d->NewGame(0x2468ACE1U + d->Turns());
+    }
     else if (k >= K::Up && k <= K::Right)
+    {
         (void)d->StepTurn(kMv[sz(k) - sz(K::Up)]);
+    }
 }
 void HandleTerminalInput(DesktopShell& shell, const ShellInputEvent& ev) noexcept
 {
@@ -170,60 +167,49 @@ void HandleTerminalInput(DesktopShell& shell, const ShellInputEvent& ev) noexcep
     auto* tl = (shell.LiveContext() != nullptr) ? shell.LiveContext()->terminal : nullptr;
     const K k = ev.key;
     if (!t)
+    {
         return;
+    }
     if (k == K::Tab)
-        tl ? tl->CycleTab(1)
-           : t->SetActiveTab(terminal::TerminalTab((std::uint8_t(t->GetActiveTab()) + 1U) % 3U));
+    {
+        if (tl != nullptr)
+        {
+            tl->CycleTab(1);
+        }
+        t->SetActiveTab(terminal::TerminalTab((std::uint8_t(t->GetActiveTab()) + 1U) % 3U));
+    }
     else if (k == K::Up || k == K::Down)
-        tl ? (k == K::Up ? tl->ScrollPageUp(1) : tl->ScrollPageDown(1))
-           : t->ScrollBy(k == K::Up ? 1 : -1);
+    {
+        if (tl != nullptr)
+        {
+            if (k == K::Up)
+            {
+                tl->ScrollPageUp(1);
+            }
+            else
+            {
+                tl->ScrollPageDown(1);
+            }
+        }
+        t->ScrollBy(k == K::Up ? 1 : -1);
+    }
     else if (k == K::Char && ev.ascii >= 32 && ev.ascii <= 126)
-        (tl && tl->SendInput({&ev.ascii, 1U}).has_value()) ? void() : t->WriteUtf8({&ev.ascii, 1U});
+    {
+        if (!(tl != nullptr && tl->SendInput({&ev.ascii, 1U}).has_value()))
+        {
+            t->WriteUtf8({&ev.ascii, 1U});
+        }
+    }
     else if (k == K::Enter)
-        (tl && tl->SendInput("\r\n").has_value()) ? void() : t->WriteUtf8("\n$ ");
+    {
+        if (!(tl != nullptr && tl->SendInput("\r\n").has_value()))
+        {
+            t->WriteUtf8("\n$ ");
+        }
+    }
 }
 
 } // namespace
-
-void BuildContactsListNodes(UiBuilder& b, NodeId body, std::span<const sv> names, sz cur,
-                            sv search) noexcept
-{
-    constexpr sz kVis = 5U;
-    const NodeId list = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
-    const sz first = cur >= kVis ? cur - kVis + 1U : 0U;
-    for (sz r = 0U; r < kVis && first + r < names.size(); ++r)
-        AddCRow(b, list, 32, E72IconId::Contacts, E72IconSize::S24, E72FontFace::Row17, 1,
-                first + r == cur, names[first + r]);
-    if (names.size() > kVis)
-    {
-        auto& sn = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 27, 6, 154));
-        sn.i0 = 5, sn.i1 = i32(names.size()), sn.i2 = i32(first);
-    }
-    b.SetTexts(b.AddNode(body, UiNodeKind::SearchBar, 29, UiSizeMode::Fixed), search,
-               "Search contacts...");
-}
-void BuildContactCardNodes(UiBuilder& b, NodeId body, sv name, sv role, std::span<const sv> vals,
-                           sz cur, bool optOpen, sz optCur) noexcept
-{
-    AddCRow(b, body, 46, E72IconId::Contacts, E72IconSize::S32, E72FontFace::Row17, 0, false, name,
-            "", role);
-    for (sz i = 0U; i < std::min<sz>(vals.size(), 5U); ++i)
-        AddCRow(b, body, 29, app_seeds::kCardIcons[i], E72IconSize::S24, E72FontFace::Title16, 1,
-                i == cur, vals[i], app_seeds::kCardLabels[i]);
-    optOpen ? AddPopupOverlay(b, body, app_seeds::kContactOpts, optCur, 3, 164) : void();
-}
-void BuildContactEditNodes(UiBuilder& b, NodeId body, std::span<const sv> vals, sz foc) noexcept
-{
-    for (sz i = 0U; i < std::min<sz>(vals.size(), 6U); ++i)
-        AddFormRow(b, body, app_seeds::kEditLabels[i], vals[i], app_seeds::kEditLabels[i], i == foc,
-                   72, false, 30);
-}
-void BuildEventDetailNodes(UiBuilder& b, NodeId body, std::span<const sv> vals, sz cur) noexcept
-{
-    const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
-    for (sz i = 0U; i < std::min<sz>(vals.size(), 7U); ++i)
-        AddFormRow(b, paper, app_seeds::kEventLabels[i], vals[i], "", i == cur, 74, true, 27);
-}
 
 void BuildCalcTapeNodes(UiBuilder& b, NodeId body, std::span<const sv> exprs,
                         std::span<const sv> ress, sv memStr, sz mBtn) noexcept
@@ -279,8 +265,10 @@ void InitPocketView(DesktopShell& sh, A app, std::uint64_t nowMs) noexcept
         return g->Reset(ArcadeMode::Snake, 0x13579BDFU, true), g->Start();
     }
     if (app == A::Terminal)
+    {
         return sh.EmplaceActiveState<terminal::Vt100TerminalCore>()->WriteUtf8(
             "\x1b[32mgbx@tdeck\x1b[0m:~$ uname -a\nGearbox6 bare-metal ESP32-S3\n$ ");
+    }
     app == A::Roguelike
         ? sh.EmplaceActiveState<DungeonEngine>()->NewGame(0x2468ACE1U)
         : (app == A::Emulators
@@ -317,10 +305,19 @@ void TickPocketView(DesktopShell& sh, std::uint64_t nowMs) noexcept
     const auto dt = std::uint32_t(
         std::min<std::uint64_t>(nowMs > sh.LastTickMs() ? nowMs - sh.LastTickMs() : 0ULL, 500ULL));
     sh.SetLastTickMs(nowMs);
-    if (sh.CurrentApp() == A::Terminal && sh.LiveContext() && sh.LiveContext()->terminal)
+    if (sh.CurrentApp() == A::Terminal && sh.LiveContext() != nullptr &&
+        sh.LiveContext()->terminal != nullptr)
     {
         std::array<char, 64U> rx{};
-        return (void)sh.LiveContext()->terminal->PollReceive(rx);
+        const auto n = sh.LiveContext()->terminal->PollReceive(rx);
+        if (n.has_value() && n.value() > 0U)
+        {
+            if (auto* t = sh.ActiveStateAs<terminal::Vt100TerminalCore>(); t != nullptr)
+            {
+                t->WriteUtf8({rx.data(), n.value()});
+            }
+        }
+        return;
     }
     auto* g = sh.CurrentApp() == A::NativeGames ? sh.ActiveStateAs<ArcadeGameEngine>() : nullptr;
     g ? (void)g->AdvanceMs(dt)
