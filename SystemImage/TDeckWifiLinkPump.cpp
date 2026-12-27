@@ -37,6 +37,7 @@ TDeckWifiLinkPump::TDeckWifiLinkPump(hardware::realizations::Esp32S3WifiBlobBrid
                                      TDeckBridgeSyncPump& bridgeSync) noexcept
     : m_radio(radio)
     , m_bridgeSync(bridgeSync)
+    , m_attachedTcp(&bridgeSync.Tcp())
     , m_dhcp(ToMac(radio.StaMac()), 0x47425836U)
 {
 }
