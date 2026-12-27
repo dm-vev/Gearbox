@@ -58,7 +58,7 @@ public:
         {
             return Fail(foundation::StatusCode::NotFound);
         }
-        if (!LocateLocalData(zip, meta.localOff, dataOff) || (dataOff + meta.compSz) > zip.size())
+        if (!LocateLocalData(zip, meta.localOff, dataOff) || meta.compSz > (zip.size() - dataOff))
         {
             return Fail(foundation::StatusCode::MalformedPayload);
         }
@@ -145,7 +145,8 @@ private:
                 const std::uint32_t cdSz = foundation::read_little_endian_u32(zip.data() + i + 12U);
                 const std::uint32_t cdOf = foundation::read_little_endian_u32(zip.data() + i + 16U);
                 const std::uint16_t cm = foundation::read_little_endian_u16(zip.data() + i + 20U);
-                if ((i + 22U + cm) <= zip.size() && (static_cast<std::size_t>(cdOf) + cdSz) <= i)
+                if (cm <= (zip.size() - i) && (zip.size() - i - cm) >= 22U && cdOf <= i &&
+                    cdSz <= (i - cdOf))
                 {
                     return (outOff = cdOf, outSz = cdSz, true);
                 }
@@ -203,15 +204,14 @@ private:
     [[nodiscard]] static bool LocateLocalData(std::span<const std::uint8_t> zip, std::size_t off,
                                               std::size_t& outDataOff) noexcept
     {
-        if ((off + 30U) > zip.size() ||
+        if (off > zip.size() || (zip.size() - off) < 30U ||
             foundation::read_little_endian_u32(zip.data() + off) != 0x04034B50U)
         {
             return false;
         }
-        const std::uint16_t nLen = foundation::read_little_endian_u16(zip.data() + off + 26U);
-        const std::uint16_t eLen = foundation::read_little_endian_u16(zip.data() + off + 28U);
-        outDataOff = off + 30U + nLen + eLen;
-        return outDataOff <= zip.size();
+        const std::size_t hdr = 30U + foundation::read_little_endian_u16(zip.data() + off + 26U) +
+                                foundation::read_little_endian_u16(zip.data() + off + 28U);
+        return (hdr <= (zip.size() - off)) ? (outDataOff = off + hdr, true) : false;
     }
 
     [[nodiscard]] static std::string_view ReadXmlAttr(std::string_view tag,

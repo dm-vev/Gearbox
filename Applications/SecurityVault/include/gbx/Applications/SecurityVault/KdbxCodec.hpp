@@ -327,7 +327,7 @@ ReadHashedBlocks(std::span<const std::uint8_t> src, std::span<std::uint8_t> out)
                        : foundation::Expected<std::size_t>{foundation::unexpected(
                              foundation::Status{foundation::StatusCode::CheckpointCorrupt})};
         }
-        if ((p + sz) > src.size() || (outPos + sz) > out.size())
+        if (sz > (src.size() - p) || sz > (out.size() - outPos))
         {
             return foundation::unexpected(
                 foundation::Status{foundation::StatusCode::BufferTooSmall});
