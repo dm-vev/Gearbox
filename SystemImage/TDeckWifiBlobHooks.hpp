@@ -97,17 +97,20 @@ inline void SetIsr(std::int32_t line, void* fn, void* arg) noexcept
         return;
     }
     const auto idx = static_cast<std::size_t>(line);
-    g_wifiIsrTable[idx] = WifiIsrSlot{fn, arg};
+    const std::uint32_t savedPs = IrqSave(nullptr);
     auto& exc = kernel::architecture::isa::xtensa::XtensaExceptionHandler::Active();
     if (fn != nullptr)
     {
+        g_wifiIsrTable[idx] = WifiIsrSlot{fn, arg};
         static_cast<void>(exc.RegisterInterruptHandler(static_cast<std::uint8_t>(line),
                                                        &DispatchWifiLineIsr, &g_wifiIsrTable[idx]));
     }
     else
     {
         static_cast<void>(exc.UnregisterInterruptHandler(static_cast<std::uint8_t>(line)));
+        g_wifiIsrTable[idx] = WifiIsrSlot{};
     }
+    IrqRestore(nullptr, savedPs);
 }
 
 inline void IntsOn(std::uint32_t mask) noexcept
