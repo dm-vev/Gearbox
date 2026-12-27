@@ -7,14 +7,12 @@
  * File:   Esp32S3UsbModeController.hpp
  *
  * OS-runtime switchable USB-C controller supporting Charge-Only isolation,
- * USB Mass Storage (BOT+SCSI), CDC-ACM Serial Shell, Composite mode, and
- * decoupled one-shot Fastboot Boot Control Block (BCB) handoff.
+ * DWC2 (0x60080000) register/FIFO polling, MSC BOT+SCSI (EP1), CDC-ACM
+ * (data EP2, notify EP3), Composite mode, and Fastboot BCB handoff.
  *
  * Invariants:
  *   - Freestanding C++20 (-fno-exceptions -fno-rtti); zero FreeRTOS, zero heap.
  *   - Uses native USB D- (GPIO 19) / D+ (GPIO 20); never touches GPIO 26..37.
- *   - Fastboot BCB latching is injected via callback to avoid coupling Hardware/
- *     to Bootloader/.
  */
 
 #pragma once
@@ -26,6 +24,7 @@
 #include "gbx/Foundation/Expected.hpp"
 #include "gbx/Foundation/Status.hpp"
 #include "gbx/Hardware/Abstract/UsbDeviceController.hpp"
+#include "gbx/Hardware/Realizations/Esp32S3UsbDwc2Engine.hpp"
 #include "gbx/Hardware/Realizations/UsbCdcSerial.hpp"
 #include "gbx/Hardware/Realizations/UsbMassStorageBot.hpp"
 
@@ -49,12 +48,20 @@ public:
 
     Esp32S3UsbModeController() noexcept = default;
 
-    /// @brief Binds the caller-supplied 512-byte sector bounce buffer required for MSC mode.
-    [[nodiscard]] foundation::Status
-    BindMscBounceBuffer(std::span<std::uint8_t> bounceBuffer) noexcept;
-
-    /// @brief Registers a platform hook that persists a one-shot Fastboot BCB request.
-    void RegisterFastbootLatchCallback(FastbootBcbLatchCallback cb, void* context) noexcept;
+    [[nodiscard]] foundation::Status BindMscBounceBuffer(std::span<std::uint8_t> buf) noexcept
+    {
+        if (buf.size() < 512U)
+        {
+            return foundation::StatusCode::InvalidArgument;
+        }
+        m_mscBounce = buf.first(512U);
+        return foundation::Status::ok();
+    }
+    void RegisterFastbootLatchCallback(FastbootBcbLatchCallback cb, void* ctx) noexcept
+    {
+        m_fastbootCb = cb;
+        m_fastbootCtx = ctx;
+    }
 
     [[nodiscard]] std::string_view component_name() const noexcept override
     {
@@ -64,26 +71,31 @@ public:
     [[nodiscard]] foundation::Status Shutdown() noexcept;
     [[nodiscard]] foundation::Status
     set_power_state(abstract::HardwarePowerState targetState) noexcept override;
-    [[nodiscard]] abstract::HardwarePowerState power_state() const noexcept override;
-    [[nodiscard]] abstract::HardwareHealthReport health_report() const noexcept override;
-
+    [[nodiscard]] abstract::HardwarePowerState power_state() const noexcept override
+    {
+        return m_powerState;
+    }
+    [[nodiscard]] abstract::HardwareHealthReport health_report() const noexcept override
+    {
+        abstract::HardwareHealthReport rep{};
+        rep.operational = m_initialized;
+        return rep;
+    }
     [[nodiscard]] bool is_vbus_present() const noexcept override { return m_vbusPresent; }
     [[nodiscard]] abstract::UsbLinkState link_state() const noexcept override
     {
         return m_linkState;
     }
     [[nodiscard]] abstract::UsbDeviceMode active_mode() const noexcept override { return m_mode; }
-
     [[nodiscard]] foundation::Status configure_mode(
         abstract::UsbDeviceMode mode,
         const abstract::UsbMassStorageLunBinding* massStorageLun = nullptr) noexcept override;
-
     [[nodiscard]] foundation::Status poll_mass_storage_io() noexcept override;
+    [[nodiscard]] foundation::Status PollCdcIo() noexcept;
     [[nodiscard]] bool was_mass_storage_ejected_by_host() const noexcept override
     {
         return m_msc.WasEjectedByHost();
     }
-
     [[nodiscard]] bool is_cdc_terminal_connected() const noexcept override
     {
         return m_cdc.IsDtrAsserted();
@@ -97,38 +109,101 @@ public:
     [[nodiscard]] foundation::Expected<std::size_t>
     cdc_read(std::span<std::uint8_t> outBuffer, foundation::Duration timeout) noexcept override;
     [[nodiscard]] foundation::Status cdc_flush(foundation::Duration timeout) noexcept override;
-
-    [[nodiscard]] foundation::Status
-    register_vbus_callback(abstract::UsbVbusChangeCallback callback,
-                           void* callbackContext) noexcept override;
+    [[nodiscard]] foundation::Status register_vbus_callback(abstract::UsbVbusChangeCallback cb,
+                                                            void* ctx) noexcept override
+    {
+        m_vbusCb = cb;
+        m_vbusCtx = ctx;
+        return foundation::Status::ok();
+    }
     [[nodiscard]] abstract::UsbControllerStatistics statistics() const noexcept override;
 
-    /// @brief Updates simulated or sensed VBUS presence and triggers registered callback.
     void NotifyVbusState(bool vbusPresent) noexcept;
-
-    /// @brief Requests a clean switch into bootloader USB Fastboot mode via the BCB hook.
     [[nodiscard]] foundation::Status RequestFastbootHandoff(std::uint32_t reasonCode) noexcept;
+    void BuildDeviceDescriptor(std::span<std::uint8_t, 18U> out) const noexcept
+    {
+        usb_dwc2::WriteDeviceDescriptor(m_mode, kVendorId, kProductIdCdc, kProductIdMsc,
+                                        kProductIdComposite, out);
+    }
+    [[nodiscard]] std::size_t
+    BuildConfigurationDescriptor(std::span<std::uint8_t> out) const noexcept
+    {
+        return usb_dwc2::WriteConfigurationDescriptor(m_mode, out);
+    }
+    [[nodiscard]] bool ProcessEp0Setup(std::span<const std::uint8_t, 8U> setup,
+                                       std::span<std::uint8_t> respOut, std::size_t& respLen,
+                                       bool& outStall) noexcept;
+    [[nodiscard]] foundation::Status FeedMscBulkOut(std::span<const std::uint8_t> p) noexcept
+    {
+        if (!p.empty() && ModeHasMsc())
+        {
+            if (m_msc.Phase() == UsbMscPhase::CommandIdle && p.size() == UsbBotConstants::kCbwSize)
+            {
+                return m_msc.ProcessCbw(p);
+            }
+            if (m_msc.Phase() == UsbMscPhase::DataOutPending)
+            {
+                const auto wr = m_msc.WriteDataOut(p);
+                return wr.has_value() ? foundation::Status::ok() : wr.error();
+            }
+        }
+        return foundation::Status::ok();
+    }
+    [[nodiscard]] std::size_t DrainMscBulkIn(std::span<std::uint8_t, 64U> out) noexcept
+    {
+        if (m_msc.Phase() == UsbMscPhase::DataInPending)
+        {
+            const auto rd = m_msc.ReadDataIn(out);
+            return rd.has_value() ? rd.value() : 0U;
+        }
+        std::array<std::uint8_t, UsbBotConstants::kCswSize> csw{};
+        if (m_msc.Phase() == UsbMscPhase::StatusPending && m_msc.BuildCsw(csw).is_ok())
+        {
+            std::memcpy(out.data(), csw.data(), csw.size());
+            return csw.size();
+        }
+        return 0U;
+    }
+    void OnDwc2ResetEvent() noexcept
+    {
+        m_vbusPresent = true;
+        m_linkState = abstract::UsbLinkState::VbusPresentUnattached;
+    }
 
-    /// @brief Builds the USB device descriptor for the currently active mode.
-    void BuildDeviceDescriptor(std::span<std::uint8_t, 18U> out) const noexcept;
-
-    /// @brief Accessor for the embedded BOT+SCSI Mass Storage protocol engine.
     [[nodiscard]] UsbMassStorageBot& MassStorage() noexcept { return m_msc; }
     [[nodiscard]] const UsbMassStorageBot& MassStorage() const noexcept { return m_msc; }
-
-    /// @brief Accessor for the embedded CDC-ACM virtual serial engine.
     [[nodiscard]] UsbCdcSerial& CdcSerial() noexcept { return m_cdc; }
     [[nodiscard]] const UsbCdcSerial& CdcSerial() const noexcept { return m_cdc; }
-
-    /// @brief Returns true if a one-shot Fastboot BCB handoff has been latched.
     [[nodiscard]] bool IsFastbootHandoffPending() const noexcept { return m_fastbootPending; }
+    [[nodiscard]] bool IsConfigured() const noexcept { return m_dwc2.configured; }
+    [[nodiscard]] std::uint8_t DeviceAddress() const noexcept { return m_dwc2.devAddress; }
 
 private:
     void ApplyHardwarePhyMode(abstract::UsbDeviceMode mode) noexcept;
+    void PollDwc2Hardware() noexcept;
+    [[nodiscard]] bool HandleEp0StdReq(std::uint8_t req, std::uint8_t bm, std::uint16_t wVal,
+                                       std::span<std::uint8_t> out, std::size_t& av,
+                                       bool& done) noexcept;
+    [[nodiscard]] bool HandleEp0ClassReq(std::uint8_t req, std::uint16_t wVal,
+                                         std::span<std::uint8_t> out, std::size_t& av,
+                                         bool& done) noexcept;
+    [[nodiscard]] bool ModeHasMsc() const noexcept
+    {
+        return m_mode == abstract::UsbDeviceMode::MassStorageBlockBridge ||
+               m_mode == abstract::UsbDeviceMode::CompositeConsoleMassStorage;
+    }
+    [[nodiscard]] bool ModeHasCdc() const noexcept
+    {
+        return m_mode == abstract::UsbDeviceMode::CdcAcmSerial ||
+               m_mode == abstract::UsbDeviceMode::CompositeConsoleMassStorage;
+    }
 
     UsbMassStorageBot m_msc{};
     UsbCdcSerial m_cdc{};
+    usb_dwc2::Dwc2PollState m_dwc2{};
     std::span<std::uint8_t> m_mscBounce{};
+    abstract::IBlockStorageDevice* m_lunDevice{nullptr};
+    bool m_lunReadOnly{false};
     abstract::HardwarePowerState m_powerState{abstract::HardwarePowerState::PoweredOff};
     abstract::UsbDeviceMode m_mode{abstract::UsbDeviceMode::Disabled};
     abstract::UsbLinkState m_linkState{abstract::UsbLinkState::DetachedNoVbus};

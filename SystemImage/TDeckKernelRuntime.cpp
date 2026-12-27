@@ -48,7 +48,7 @@ namespace bl_esp = gbx::bootloader::esp32s3;
 namespace xt = gbx::kernel::architecture::isa::xtensa;
 
 TDeckKernelRuntime* g_activeRuntime = nullptr;
-constexpr std::uint32_t kCore0StackSentinelBase = 0x3FCC8000U;
+constexpr std::uint32_t kCore0StackSentinelBase = 0x3FCD0000U;
 
 } // namespace
 
@@ -235,7 +235,15 @@ TDeckKernelRuntime::HarvestPendingPanic() noexcept
 
 void TDeckKernelRuntime::RunCore1Step(std::uint64_t nowMs) noexcept
 {
+    if (__atomic_load_n(&m_sleepParkFlag, __ATOMIC_ACQUIRE) != 0U)
+    {
+        return;
+    }
     (void)m_dualCore.RunCore1Iteration();
+    if (m_core1WorkFn != nullptr)
+    {
+        m_core1WorkFn(nowMs, m_core1WorkCtx);
+    }
     (void)FeedCore1Watchdog(nowMs);
 }
 
@@ -246,12 +254,21 @@ void TDeckKernelRuntime::RunCore1Entry() noexcept
         return;
     }
 #if defined(__XTENSA__)
-    // Periodically feed TIMG1 & software heartbeat so Core 1 never triggers WDT panic.
     std::uint64_t lastFeedMs = 0ULL;
     while (m_dualCore.IsCore1Running())
     {
+        if (__atomic_load_n(&m_sleepParkFlag, __ATOMIC_ACQUIRE) != 0U)
+        {
+            xt::gbx_xtensa_park_core_loop(&m_sleepParkFlag, &m_sleepParkAck);
+            lastFeedMs = 0ULL;
+            continue;
+        }
         const std::uint64_t nowMs = m_socRuntime.ReadSystimerNanoseconds() / 1000000ULL;
         (void)m_dualCore.RunCore1Iteration();
+        if (m_core1WorkFn != nullptr)
+        {
+            m_core1WorkFn(nowMs, m_core1WorkCtx);
+        }
         if (lastFeedMs == 0ULL || (nowMs - lastFeedMs) >= 100ULL)
         {
             lastFeedMs = nowMs;

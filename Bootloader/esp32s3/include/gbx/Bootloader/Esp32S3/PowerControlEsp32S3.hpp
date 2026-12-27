@@ -98,6 +98,8 @@ public:
     void ResetHostState() noexcept;
 
 private:
+    static u32 PauseTimg1Watchdog() noexcept;
+    static void RestoreTimg1Watchdog(u32 savedCfg0) noexcept;
     void SetClockGate(bool bank1, u32 bit, bool enabled) noexcept;
     void ArmRtcSleepTimer(u64 sleepTicks) noexcept;
     void DisarmRtcSleepTimer() noexcept;
