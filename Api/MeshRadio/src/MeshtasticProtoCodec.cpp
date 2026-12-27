@@ -12,6 +12,7 @@
 #include "gbx/Api/MeshRadio/MeshtasticProtoCodec.hpp"
 
 #include <cstring>
+#include <limits>
 
 #include "gbx/Foundation/ByteOrder.hpp"
 
@@ -72,6 +73,10 @@ constexpr std::uint8_t kWireFixed32 = 5U;
     for (std::uint32_t shift = 0U; off < src.size() && shift < 64U; shift += 7U)
     {
         const std::uint8_t b = src[off++];
+        if (shift == 63U && b > 0x01U)
+        {
+            return false;
+        }
         outVal |= static_cast<std::uint64_t>(b & 0x7FU) << shift;
         if ((b & 0x80U) == 0U)
         {
@@ -79,6 +84,29 @@ constexpr std::uint8_t kWireFixed32 = 5U;
         }
     }
     return false;
+}
+
+[[nodiscard]] bool DecodeFieldTag(std::span<const std::uint8_t> src, std::size_t& off,
+                                  std::uint32_t& outField, std::uint8_t& outWire) noexcept
+{
+    std::uint64_t tag = 0ULL;
+    if (!ReadVarint(src, off, tag))
+    {
+        return false;
+    }
+    const std::uint64_t rawField = tag >> 3U;
+    if (rawField == 0ULL || rawField > std::numeric_limits<std::uint32_t>::max())
+    {
+        return false;
+    }
+    outField = static_cast<std::uint32_t>(rawField);
+    outWire = static_cast<std::uint8_t>(tag & 0x07U);
+    return true;
+}
+
+[[nodiscard]] foundation::Status MalformedStatus() noexcept
+{
+    return foundation::Status{foundation::StatusCode::MalformedPayload};
 }
 
 [[nodiscard]] bool ReadFixed32(std::span<const std::uint8_t> src, std::size_t& off,
@@ -173,23 +201,29 @@ MeshtasticProtoCodec::DecodeData(std::span<const std::uint8_t> wireBytes) noexce
     std::size_t off = 0U;
     while (off < wireBytes.size())
     {
-        std::uint64_t tag = 0ULL;
-        if (!ReadVarint(wireBytes, off, tag))
+        std::uint32_t field = 0U;
+        std::uint8_t wire = 0U;
+        if (!DecodeFieldTag(wireBytes, off, field, wire))
         {
-            return foundation::unexpected(
-                foundation::Status{foundation::StatusCode::MalformedPayload});
+            return foundation::unexpected(MalformedStatus());
         }
-        const auto field = static_cast<std::uint32_t>(tag >> 3U);
-        const auto wire = static_cast<std::uint8_t>(tag & 0x07U);
         std::uint64_t uv = 0ULL;
         std::uint32_t fv = 0U;
-        if (field == 1U && wire == kWireVarint && ReadVarint(wireBytes, off, uv))
+        if (field == 1U && wire == kWireVarint)
         {
+            if (!ReadVarint(wireBytes, off, uv))
+            {
+                return foundation::unexpected(MalformedStatus());
+            }
             out.portNum = static_cast<MeshtasticPortNum>(uv);
         }
-        else if (field == 2U && wire == kWireBytes && ReadVarint(wireBytes, off, uv) &&
-                 uv <= MeshtasticDataProto::kMaxPayloadBytes && uv <= (wireBytes.size() - off))
+        else if (field == 2U && wire == kWireBytes)
         {
+            if (!ReadVarint(wireBytes, off, uv) || uv > MeshtasticDataProto::kMaxPayloadBytes ||
+                uv > (wireBytes.size() - off))
+            {
+                return foundation::unexpected(MalformedStatus());
+            }
             out.payloadLen = static_cast<std::uint8_t>(uv);
             if (uv > 0U)
             {
@@ -198,19 +232,25 @@ MeshtasticProtoCodec::DecodeData(std::span<const std::uint8_t> wireBytes) noexce
                 off += static_cast<std::size_t>(uv);
             }
         }
-        else if (field == 3U && wire == kWireVarint && ReadVarint(wireBytes, off, uv))
+        else if (field == 3U && wire == kWireVarint)
         {
+            if (!ReadVarint(wireBytes, off, uv))
+            {
+                return foundation::unexpected(MalformedStatus());
+            }
             out.wantResponse = (uv != 0ULL);
         }
-        else if ((field == 4U || field == 5U || field == 6U) && wire == kWireFixed32 &&
-                 ReadFixed32(wireBytes, off, fv))
+        else if ((field == 4U || field == 5U || field == 6U) && wire == kWireFixed32)
         {
+            if (!ReadFixed32(wireBytes, off, fv))
+            {
+                return foundation::unexpected(MalformedStatus());
+            }
             (field == 4U ? out.dest : (field == 5U ? out.source : out.requestId)) = fv;
         }
         else if (!SkipUnknownField(wireBytes, off, wire))
         {
-            return foundation::unexpected(
-                foundation::Status{foundation::StatusCode::MalformedPayload});
+            return foundation::unexpected(MalformedStatus());
         }
     }
     return out;
@@ -256,19 +296,20 @@ MeshtasticProtoCodec::DecodePosition(std::span<const std::uint8_t> wireBytes) no
     std::size_t off = 0U;
     while (off < wireBytes.size())
     {
-        std::uint64_t tag = 0ULL;
-        if (!ReadVarint(wireBytes, off, tag))
+        std::uint32_t field = 0U;
+        std::uint8_t wire = 0U;
+        if (!DecodeFieldTag(wireBytes, off, field, wire))
         {
-            return foundation::unexpected(
-                foundation::Status{foundation::StatusCode::MalformedPayload});
+            return foundation::unexpected(MalformedStatus());
         }
-        const auto field = static_cast<std::uint32_t>(tag >> 3U);
-        const auto wire = static_cast<std::uint8_t>(tag & 0x07U);
         std::uint64_t uv = 0ULL;
         std::uint32_t fv = 0U;
-        if ((field == 1U || field == 2U || field == 4U) && wire == kWireFixed32 &&
-            ReadFixed32(wireBytes, off, fv))
+        if ((field == 1U || field == 2U || field == 4U) && wire == kWireFixed32)
         {
+            if (!ReadFixed32(wireBytes, off, fv))
+            {
+                return foundation::unexpected(MalformedStatus());
+            }
             if (field == 1U)
             {
                 out.latitudeI = static_cast<std::int32_t>(fv);
@@ -282,9 +323,12 @@ MeshtasticProtoCodec::DecodePosition(std::span<const std::uint8_t> wireBytes) no
                 out.timeEpochSec = fv;
             }
         }
-        else if ((field == 3U || field == 19U) && wire == kWireVarint &&
-                 ReadVarint(wireBytes, off, uv))
+        else if ((field == 3U || field == 19U) && wire == kWireVarint)
         {
+            if (!ReadVarint(wireBytes, off, uv))
+            {
+                return foundation::unexpected(MalformedStatus());
+            }
             if (field == 3U)
             {
                 out.altitudeMeters = static_cast<std::int32_t>(uv);
@@ -296,8 +340,7 @@ MeshtasticProtoCodec::DecodePosition(std::span<const std::uint8_t> wireBytes) no
         }
         else if (!SkipUnknownField(wireBytes, off, wire))
         {
-            return foundation::unexpected(
-                foundation::Status{foundation::StatusCode::MalformedPayload});
+            return foundation::unexpected(MalformedStatus());
         }
     }
     return out;

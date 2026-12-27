@@ -44,6 +44,7 @@ ComputeMeshCoreMac(std::span<const std::uint8_t, 32U> macKey, std::uint32_t send
     foundation::write_little_endian_u32(hdr.data(), senderNode);
     foundation::write_little_endian_u32(hdr.data() + 4U, packetId);
     std::array<std::uint8_t, 32U> fullTag{};
+    security::ScopedMemoryZeroizer fullTagGuard{fullTag};
     if (const auto s = hmac.Init(macKey); !s.is_ok())
     {
         return foundation::unexpected(s);
@@ -71,7 +72,8 @@ MeshChannelCrypto::SealMeshCorePayload(std::span<const std::uint8_t, kAes256KeyB
                                        std::span<const std::uint8_t> plaintext,
                                        std::span<std::uint8_t> outCipherWithMac) noexcept
 {
-    if (outCipherWithMac.size() < plaintext.size() + kMeshCoreMacBytes)
+    if (outCipherWithMac.size() < kMeshCoreMacBytes ||
+        plaintext.size() > (outCipherWithMac.size() - kMeshCoreMacBytes))
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::BufferTooSmall});
     }
@@ -133,12 +135,8 @@ MeshChannelCrypto::OpenMeshCorePayload(std::span<const std::uint8_t, kAes256KeyB
     {
         return foundation::unexpected(mac.error());
     }
-    std::uint8_t diff = 0U;
-    for (std::size_t i = 0U; i < kMeshCoreMacBytes; ++i)
-    {
-        diff = static_cast<std::uint8_t>(diff | ((*mac)[i] ^ cipherWithMac[ctLen + i]));
-    }
-    if (diff != 0U)
+    if (!security::constant_time_equals(std::span<const std::uint8_t>{*mac},
+                                        cipherWithMac.subspan(ctLen, kMeshCoreMacBytes)))
     {
         security::secure_zero_bytes(outPlaintext.subspan(0U, ctLen));
         return foundation::unexpected(

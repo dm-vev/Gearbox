@@ -19,6 +19,41 @@ namespace gbx::api::networking
 {
 namespace fnd = foundation;
 
+namespace
+{
+
+[[nodiscard]] bool IsValidRst(TcpState state, std::uint32_t sndNxt, std::uint32_t rcvNxt,
+                              std::uint16_t rcvWin, const TcpSegment& seg) noexcept
+{
+    if (state == TcpState::SynSent)
+    {
+        return (seg.flags & TcpFlags::kAck) != 0U && seg.ackNum == sndNxt;
+    }
+    return seg.seqNum == rcvNxt ||
+           static_cast<std::uint32_t>(seg.seqNum - rcvNxt) < static_cast<std::uint32_t>(rcvWin);
+}
+
+void ApplyIncomingAck(TcpState& state, std::uint32_t& sndUna, std::uint32_t sndNxt,
+                      std::uint32_t ackNum) noexcept
+{
+    const std::uint32_t unacked = static_cast<std::uint32_t>(sndNxt - sndUna);
+    const std::uint32_t acked = static_cast<std::uint32_t>(ackNum - sndUna);
+    if (acked > 0U && acked <= unacked)
+    {
+        sndUna = ackNum;
+    }
+    if (ackNum == sndNxt && state == TcpState::FinWait1)
+    {
+        state = TcpState::FinWait2;
+    }
+    else if (ackNum == sndNxt && state == TcpState::LastAck)
+    {
+        state = TcpState::Closed;
+    }
+}
+
+} // namespace
+
 void BareMetalTcpConnection::AttachRxBuffer(std::span<std::uint8_t> rxRingBuffer) noexcept
 {
     m_rxBuf = rxRingBuffer;
@@ -78,10 +113,7 @@ BareMetalTcpConnection::EncodeSegment(Ipv4Address srcIp, Ipv4Address dstIp, cons
     destination[12U] = 0x50U;
     destination[13U] = seg.flags;
     fnd::write_big_endian_u16(destination.data() + 14U, seg.windowSize);
-    destination[16U] = 0U;
-    destination[17U] = 0U;
-    destination[18U] = 0U;
-    destination[19U] = 0U;
+    std::memset(destination.data() + 16U, 0, 4U);
     if (!seg.payload.empty())
     {
         std::memcpy(destination.data() + TcpSegment::kMinHeaderBytes, seg.payload.data(),
@@ -99,9 +131,11 @@ fnd::Expected<TcpSegment>
 BareMetalTcpConnection::DecodeSegment(Ipv4Address srcIp, Ipv4Address dstIp,
                                       std::span<const std::uint8_t> bytes) noexcept
 {
-    if (bytes.size() < TcpSegment::kMinHeaderBytes)
+    if (bytes.size() < TcpSegment::kMinHeaderBytes || bytes.size() > 65535U)
     {
-        return fnd::unexpected(fnd::Status{fnd::StatusCode::MalformedPayload});
+        return fnd::unexpected(fnd::Status{bytes.size() > 65535U
+                                               ? fnd::StatusCode::MessageTooLarge
+                                               : fnd::StatusCode::MalformedPayload});
     }
     const std::size_t dataOffset = static_cast<std::size_t>(bytes[12U] >> 4U) * 4U;
     if (dataOffset < TcpSegment::kMinHeaderBytes || dataOffset > bytes.size())
@@ -137,13 +171,10 @@ BareMetalTcpConnection::EmitControl(std::uint8_t flags, std::uint64_t nowMs,
     seg.flags = flags;
     seg.windowSize = AdvertisedWindow();
     const auto len = EncodeSegment(m_localIp, m_remoteIp, seg, outSegment);
-    if (len.has_value())
+    if (len.has_value() && (flags & (TcpFlags::kSyn | TcpFlags::kFin)) != 0U)
     {
-        if ((flags & (TcpFlags::kSyn | TcpFlags::kFin)) != 0U)
-        {
-            ++m_sndNxt;
-            m_lastTxMs = nowMs;
-        }
+        ++m_sndNxt;
+        m_lastTxMs = nowMs;
     }
     return len;
 }
@@ -189,18 +220,26 @@ BareMetalTcpConnection::HandleSegment(Ipv4Address srcIp, Ipv4Address dstIp,
         return fnd::unexpected(dec.error());
     }
     const TcpSegment& seg = *dec;
+    if (m_state == TcpState::Closed || dstIp != m_localIp || seg.dstPort != m_localPort ||
+        (m_state != TcpState::Listen && (srcIp != m_remoteIp || seg.srcPort != m_remotePort)))
+    {
+        return std::size_t{0U};
+    }
     if ((seg.flags & TcpFlags::kRst) != 0U)
     {
-        m_state = TcpState::Closed;
+        if (m_state != TcpState::Listen &&
+            IsValidRst(m_state, m_sndNxt, m_rcvNxt, AdvertisedWindow(), seg))
+        {
+            m_state = TcpState::Closed;
+        }
         return std::size_t{0U};
     }
     m_peerWindow = seg.windowSize;
-
     if (m_state == TcpState::Listen && (seg.flags & TcpFlags::kSyn) != 0U)
     {
         m_remoteIp = srcIp;
         m_remotePort = seg.srcPort;
-        m_rcvNxt = seg.seqNum + 1U;
+        m_rcvNxt = static_cast<std::uint32_t>(seg.seqNum + 1U);
         m_state = TcpState::SynReceived;
         return EmitControl(TcpFlags::kSyn | TcpFlags::kAck, nowMs, outReplySegment);
     }
@@ -209,7 +248,7 @@ BareMetalTcpConnection::HandleSegment(Ipv4Address srcIp, Ipv4Address dstIp,
         seg.ackNum == m_sndNxt)
     {
         m_sndUna = seg.ackNum;
-        m_rcvNxt = seg.seqNum + 1U;
+        m_rcvNxt = static_cast<std::uint32_t>(seg.seqNum + 1U);
         m_state = TcpState::Established;
         return EmitControl(TcpFlags::kAck, nowMs, outReplySegment);
     }
@@ -220,40 +259,35 @@ BareMetalTcpConnection::HandleSegment(Ipv4Address srcIp, Ipv4Address dstIp,
         m_state = TcpState::Established;
         return std::size_t{0U};
     }
-    if ((seg.flags & TcpFlags::kAck) != 0U && seg.ackNum == m_sndNxt)
+    if ((seg.flags & TcpFlags::kAck) != 0U)
     {
-        m_sndUna = seg.ackNum;
-        if (m_state == TcpState::FinWait1)
+        ApplyIncomingAck(m_state, m_sndUna, m_sndNxt, seg.ackNum);
+        if (m_state == TcpState::Closed)
         {
-            m_state = TcpState::FinWait2;
-        }
-        else if (m_state == TcpState::LastAck)
-        {
-            m_state = TcpState::Closed;
             return std::size_t{0U};
         }
     }
-
     bool needAck = false;
-    if (!seg.payload.empty() && seg.seqNum == m_rcvNxt && m_state == TcpState::Established)
+    const bool canRx = (m_state == TcpState::Established || m_state == TcpState::FinWait1 ||
+                        m_state == TcpState::FinWait2);
+    if (!seg.payload.empty() && seg.seqNum == m_rcvNxt && canRx)
     {
         const std::size_t space = (m_rxBuf.size() > m_rxCount) ? (m_rxBuf.size() - m_rxCount) : 0U;
         const std::size_t accept = (seg.payload.size() < space) ? seg.payload.size() : space;
         AppendRxBytes(seg.payload.subspan(0U, accept));
-        m_rcvNxt += static_cast<std::uint32_t>(accept);
+        m_rcvNxt = static_cast<std::uint32_t>(m_rcvNxt + static_cast<std::uint32_t>(accept));
         needAck = true;
     }
-    if ((seg.flags & TcpFlags::kFin) != 0U && seg.seqNum + seg.payload.size() == m_rcvNxt)
+    const std::uint32_t finSeq =
+        static_cast<std::uint32_t>(seg.seqNum + static_cast<std::uint32_t>(seg.payload.size()));
+    if ((seg.flags & TcpFlags::kFin) != 0U && finSeq == m_rcvNxt)
     {
-        ++m_rcvNxt;
-        if (m_state == TcpState::Established)
-        {
-            m_state = TcpState::CloseWait;
-        }
-        else if (m_state == TcpState::FinWait2 || m_state == TcpState::FinWait1)
-        {
-            m_state = TcpState::TimeWait;
-        }
+        m_rcvNxt = static_cast<std::uint32_t>(m_rcvNxt + 1U);
+        m_state = (m_state == TcpState::Established)
+                      ? TcpState::CloseWait
+                      : ((m_state == TcpState::FinWait2 || m_state == TcpState::FinWait1)
+                             ? TcpState::TimeWait
+                             : m_state);
         needAck = true;
     }
     return needAck ? EmitControl(TcpFlags::kAck, nowMs, outReplySegment)

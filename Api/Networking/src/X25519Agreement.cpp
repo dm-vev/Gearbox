@@ -14,6 +14,8 @@
 #include <array>
 #include <cstring>
 
+#include "gbx/Api/Security/SecureBuffer.hpp"
+
 namespace gbx::api::networking
 {
 namespace
@@ -109,6 +111,7 @@ void ScalarMult(std::span<const std::uint8_t, 32U> scalar, std::span<const std::
                 std::span<std::uint8_t, 32U> outPoint) noexcept
 {
     std::array<std::uint8_t, 32U> z{};
+    security::ScopedMemoryZeroizer zGuard{z};
     std::memcpy(z.data(), scalar.data(), 32U);
     z[0] = static_cast<std::uint8_t>(z[0] & 248U);
     z[31] = static_cast<std::uint8_t>((z[31] & 127U) | 64U);

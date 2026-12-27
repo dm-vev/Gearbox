@@ -63,7 +63,8 @@ BareMetalNetif::EncodeEthernetFrame(const MacAddress& dstMac, const MacAddress& 
                                     EtherType etherType, std::span<const std::uint8_t> payload,
                                     std::span<std::uint8_t> destination) noexcept
 {
-    if (destination.size() < kEthernetHeaderBytes + payload.size())
+    if (destination.size() < kEthernetHeaderBytes ||
+        payload.size() > (destination.size() - kEthernetHeaderBytes))
     {
         return fnd::unexpected(fnd::Status{fnd::StatusCode::BufferTooSmall});
     }
@@ -95,11 +96,14 @@ fnd::Expected<std::size_t>
 BareMetalNetif::EncodeIpv4Packet(const Ipv4Header& hdr, std::span<const std::uint8_t> payload,
                                  std::span<std::uint8_t> destination) noexcept
 {
-    const std::size_t total = Ipv4Header::kMinHeaderBytes + payload.size();
-    if (total > 65535U || destination.size() < total)
+    if (payload.size() > (65535U - Ipv4Header::kMinHeaderBytes))
     {
-        return fnd::unexpected(fnd::Status{total > 65535U ? fnd::StatusCode::MessageTooLarge
-                                                          : fnd::StatusCode::BufferTooSmall});
+        return fnd::unexpected(fnd::Status{fnd::StatusCode::MessageTooLarge});
+    }
+    const std::size_t total = Ipv4Header::kMinHeaderBytes + payload.size();
+    if (destination.size() < total)
+    {
+        return fnd::unexpected(fnd::Status{fnd::StatusCode::BufferTooSmall});
     }
     destination[0U] = 0x45U;
     destination[1U] = hdr.dscpEcn;
@@ -144,12 +148,17 @@ BareMetalNetif::DecodeIpv4Packet(std::span<const std::uint8_t> packet, Ipv4Heade
     {
         return fnd::unexpected(fnd::Status{fnd::StatusCode::MalformedPayload});
     }
+    const std::uint16_t flagsFragment = fnd::read_big_endian_u16(packet.data() + 6U);
+    if ((flagsFragment & 0x3FFFU) != 0U)
+    {
+        return fnd::unexpected(fnd::Status{fnd::StatusCode::NotSupported});
+    }
     outHdr = Ipv4Header{
         packet[0U],
         packet[1U],
         totalLen,
         fnd::read_big_endian_u16(packet.data() + 4U),
-        fnd::read_big_endian_u16(packet.data() + 6U),
+        flagsFragment,
         packet[8U],
         static_cast<IpProtocol>(packet[9U]),
         fnd::read_big_endian_u16(packet.data() + 10U),
@@ -163,6 +172,10 @@ fnd::Expected<std::size_t>
 BareMetalNetif::EncodeIcmpEcho(const IcmpEchoPacket& pkt,
                                std::span<std::uint8_t> destination) noexcept
 {
+    if (pkt.payload.size() > (65535U - IcmpEchoPacket::kHeaderBytes))
+    {
+        return fnd::unexpected(fnd::Status{fnd::StatusCode::MessageTooLarge});
+    }
     const std::size_t total = IcmpEchoPacket::kHeaderBytes + pkt.payload.size();
     if (destination.size() < total)
     {
@@ -202,11 +215,14 @@ fnd::Expected<std::size_t> BareMetalNetif::EncodeUdp(Ipv4Address srcIp, Ipv4Addr
                                                      const UdpDatagram& dgram,
                                                      std::span<std::uint8_t> destination) noexcept
 {
-    const std::size_t total = UdpDatagram::kHeaderBytes + dgram.payload.size();
-    if (total > 65535U || destination.size() < total)
+    if (dgram.payload.size() > (65535U - UdpDatagram::kHeaderBytes))
     {
-        return fnd::unexpected(fnd::Status{total > 65535U ? fnd::StatusCode::MessageTooLarge
-                                                          : fnd::StatusCode::BufferTooSmall});
+        return fnd::unexpected(fnd::Status{fnd::StatusCode::MessageTooLarge});
+    }
+    const std::size_t total = UdpDatagram::kHeaderBytes + dgram.payload.size();
+    if (destination.size() < total)
+    {
+        return fnd::unexpected(fnd::Status{fnd::StatusCode::BufferTooSmall});
     }
     fnd::write_big_endian_u16(destination.data() + 0U, dgram.srcPort);
     fnd::write_big_endian_u16(destination.data() + 2U, dgram.dstPort);
