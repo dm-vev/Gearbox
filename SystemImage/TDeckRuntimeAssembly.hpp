@@ -1,12 +1,14 @@
 /*
- * Gearbox6 OS — System Image (LilyGO T-Deck Plus): TDeckRuntimeAssembly.hpp
- * Disjoint PSRAM placement (zero internal DRAM, zero overlap):
- *   - reservedMargin (112 KiB): PubSub/Rpc brokers + TDeckBridgeSyncPump
- *   - mapTileCache (64 KiB): RadioAudio + DaemonExecutor + WifiLinkPump
- *   - PID 1 pinned arena (128 KiB): TDeckShellBridge + 18 live adapters
- *   - audioStreamScratch [48..64 KiB): BridgeSync scratch; loader tail [128..256 KiB)
- *   - wifiNetScratch [0..128 KiB): ESP32-S3 Wi-Fi OSI pool/objects
- * Core 0 (32 KiB stack) runs audio decode; Core 1 (8 KiB) runs SX1262 LoRa + WDT.
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  System Image — LilyGO T-Deck Plus Integration
+ * Module: gbx_tdeck_os
+ * File:   TDeckRuntimeAssembly.hpp
+ *
+ * Disjoint PSRAM placement (zero DRAM overlap): reservedMargin (Brokers + BridgeSync),
+ * mapTileCache (RadioAudio + DaemonExec + WifiLink), PID 1 arena (ShellBridge + 18).
+ * Core 0 (32 KiB) runs audio decode; Core 1 (8 KiB) runs SX1262 LoRa + WDT.
  */
 
 #pragma once
