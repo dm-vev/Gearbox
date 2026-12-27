@@ -6,14 +6,15 @@
  * Module: GbxEnvironment
  * File:   Mp3StreamDecoder.hpp
  *
- * Streaming MPEG-1/2/2.5 Layer III container parser, ID3v2 skipper, Xing VBR
- * reader, and side-information unpacker backed by a caller-supplied work arena.
+ * Streaming MPEG-1/2/2.5 Layer III decoder, ID3v2 skipper, Xing VBR reader,
+ * and side-information unpacker backed by a caller-supplied work arena.
  *
  * Invariants:
- *   - Pure Layer 3 C++20 (-fno-exceptions -fno-rtti); zero static `.bss` > 2.5 KiB.
- *   - Zero heap allocation; never emits synthetic audio/noise for compressed frames.
- *   - Returns `StatusCode::NotSupported` for full Huffman-coded Layer III PCM decode
- *     until an approved ISO 11172-3 Huffman codebook backend is linked.
+ *   - Pure Layer 3 C++20 (-fno-exceptions -fno-rtti); zero static `.bss` state.
+ *   - Zero heap allocation; decoder state lives inside caller-supplied arena
+ *     (`SystemPsramWorkspace::audioStreamScratch` on firmware targets).
+ *   - Keeps public header free of third-party codec includes (`minimp3.h` is
+ *     confined strictly to `Mp3StreamDecoder.cpp`).
  */
 
 #pragma once
@@ -66,15 +67,15 @@ struct Mp3FrameSideInfo
     std::array<std::array<Mp3GranuleSideInfo, 2U>, 2U> granules{};
 };
 
-/// @brief Compact streaming MP3 frame/metadata decoder backed by caller memory.
+/// @brief Streaming MP3 Layer III decoder backed by caller-owned work arena memory.
 class Mp3StreamDecoder
 {
 public:
-    static constexpr std::size_t kMinWorkArenaBytes = 1024U;
+    static constexpr std::size_t kMinWorkArenaBytes = 8192U;
 
     Mp3StreamDecoder() noexcept = default;
 
-    /// @brief Binds a caller-allocated working buffer used for bitstream parsing.
+    /// @brief Binds and initializes decoder state inside a caller-allocated work arena.
     [[nodiscard]] foundation::Status BindWorkArena(std::span<std::uint8_t> workArena) noexcept;
 
     /// @brief Computes ID3v2 tag length to skip at the beginning of an MP3 stream.
@@ -98,10 +99,8 @@ public:
     ParseSideInfo(const api::media::Mp3FrameHeaderInfo& header,
                   std::span<const std::uint8_t> frameBytes) noexcept;
 
-    /// @brief Synchronizes, parses header + Xing + side-info, and advances `outConsumed`.
-    ///
-    /// Does NOT synthesize fake audio waveforms: returns `StatusCode::NotSupported` for
-    /// Huffman-compressed Layer III PCM decode until an approved codebook backend is attached.
+    /// @brief Synchronizes, parses metadata, decodes one Layer III frame into signed 16-bit
+    /// interleaved PCM (`outPcm`), updates `outConsumed`, and returns samples per channel.
     [[nodiscard]] foundation::Expected<std::size_t>
     DecodeFrame(std::span<const std::uint8_t> streamBytes, std::span<std::int16_t> outPcm,
                 std::size_t& outConsumed) noexcept;
@@ -117,6 +116,7 @@ public:
 
 private:
     std::span<std::uint8_t> m_workArena{};
+    void* m_decoderState{nullptr};
     api::media::Mp3FrameHeaderInfo m_lastHeader{};
     Mp3FrameSideInfo m_lastSideInfo{};
     Mp3XingMetadata m_xing{};

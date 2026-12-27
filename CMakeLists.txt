@@ -630,6 +630,9 @@ set(GBX_ALL_API_TARGETS
 # Layer 3 — Operating System Environment Daemons (Environment/*)
 # Strict visibility: links ONLY Api/* + Foundation + Coroutines
 # ---------------------------------------------------------------------------
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/minimp3"
+                 "${CMAKE_BINARY_DIR}/ThirdParty/minimp3")
+
 add_library(GbxEnvironment STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/DisplayCompositor/src/FrameCompositor.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Environment/DisplayCompositor/src/LiveCompositorRuntime.cpp"
@@ -705,6 +708,9 @@ target_link_libraries(GbxEnvironment PUBLIC
   GbxFoundation
   GbxCoroutines
   ${GBX_ALL_API_TARGETS}
+)
+target_link_libraries(GbxEnvironment PRIVATE
+  GbxThirdPartyMiniMp3
 )
 
 # ---------------------------------------------------------------------------
