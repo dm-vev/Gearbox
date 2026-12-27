@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <string_view>
 
+#include "gbx/Applications/DesktopShell/DesktopShellLiveContext.hpp"
 #include "gbx/Foundation/StaticString.hpp"
 
 namespace gbx::apps::desktop_shell
@@ -147,7 +148,8 @@ struct OobeConfig
     bool m_russianLocale{false};
     foundation::StaticString<31U> m_wifiSsid{"FieldNet-2.4G"};
     foundation::StaticString<31U> m_wifiPassword{};
-    foundation::StaticString<31U> m_bridgeHost{"bridge.local:8443"};
+    foundation::StaticString<47U> m_bridgeHost{kDefaultBridgeHost};
+    foundation::StaticString<47U> m_bridgeSpkiPin{kDefaultBridgeSpkiPin};
     foundation::StaticString<15U> m_bridgeToken{};
     foundation::StaticString<8U> m_pin{"1234"};
     LoraRegionId m_loraRegion{LoraRegionId::Eu868};

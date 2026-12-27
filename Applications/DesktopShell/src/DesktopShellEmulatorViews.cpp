@@ -15,9 +15,12 @@
 
 #include "DesktopShellDemoRoms.hpp"
 #include "gbx/Applications/Emulators/Chip8Vm.hpp"
+#include "gbx/Applications/Emulators/EmulatorLiveRuntime.hpp"
 #include "gbx/Applications/Emulators/GameBoyVm.hpp"
 #include "gbx/Applications/Emulators/NesVm.hpp"
 #include "gbx/Applications/Emulators/ZMachineVm.hpp"
+#include "gbx/Applications/NativeGames/ArcadeSavePersistence.hpp"
+#include "gbx/Applications/Roguelike/DungeonSavePersistence.hpp"
 #include "gbx/Foundation/Format.hpp"
 
 namespace gbx::apps::desktop_shell::views
@@ -176,7 +179,12 @@ void LoadCore(DesktopShell& sh, u8 core) noexcept
 } // namespace
 void InitEmulatorView(DesktopShell& sh, std::uint64_t) noexcept
 {
-    g_ui = {}, std::copy_n(kDgTpl.data(), 325U, g_ui.map.data()), LoadCore(sh, 0U);
+    g_ui = {}, std::copy_n(kDgTpl.data(), 325U, g_ui.map.data());
+    if (auto* ctx = sh.LiveContext(); ctx != nullptr && ctx->emulators != nullptr)
+    {
+        (void)ctx->emulators->ScanSystemRoms(EmulatorSystemKind::GameBoy);
+    }
+    LoadCore(sh, 0U);
 }
 void HandleEmulatorInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t) noexcept
 {
@@ -277,20 +285,27 @@ void BuildEmulatorViewNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) n
     auto& tr = b.Tree();
     if (scr == 1U)
     {
+        auto* lib = (sh.LiveContext() != nullptr) ? sh.LiveContext()->emulators : nullptr;
+        const bool liveRoms = (lib != nullptr && lib->RomCount() > 0U);
+        const std::size_t rowCount =
+            liveRoms ? (2U + std::min<std::size_t>(lib->RomCount(), 4U)) : 6U;
         const NodeId list = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
         tr.Node(list).padX = 3;
-        const std::size_t cur = std::min<std::size_t>(sh.ActiveCursor(), 5U);
-        for (std::size_t i = 0U; i < 6U; ++i)
+        const std::size_t cur = std::min<std::size_t>(sh.ActiveCursor(), rowCount - 1U);
+        for (std::size_t i = 0U; i < rowCount; ++i)
         {
             const NodeId row = b.AddNode(list, UiNodeKind::ListRow, 32, UiSizeMode::Fixed);
             auto& n = tr.Node(row);
             n.wMode = UiSizeMode::Fixed, n.fixedW = 305, n.i0 = 0, n.i1 = 1;
             n.icon = E72IconId::Games, n.iconSize = E72IconSize::S24, n.font = F::Row17;
             n.flags |= i == cur ? kFlagSelected : kFlagNone;
-            b.SetTexts(row, kHub[i], i < 2U ? "Built-in" : "SD");
+            const auto* re = (liveRoms && i >= 2U) ? lib->RomAt(i - 2U) : nullptr;
+            b.SetTexts(row, re ? re->filename.view() : kHub[i],
+                       i < 2U ? "Built-in" : (liveRoms ? "SD:/roms" : "SD"));
         }
         auto& sb = tr.Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 311, 25, 6, 190));
-        return (sb.i0 = 6, sb.i1 = 6, sb.i2 = 0, void());
+        return (sb.i0 = static_cast<i32>(rowCount), sb.i1 = static_cast<i32>(rowCount), sb.i2 = 0,
+                void());
     }
     if (scr == 2U || scr == 3U)
     {

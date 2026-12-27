@@ -134,6 +134,10 @@ void DesktopShell::OpenApp(ActiveAppId appId, std::uint64_t nowMs) noexcept
 
 void DesktopShell::OpenCatalogApp(std::string_view appId, std::uint64_t nowMs) noexcept
 {
+    if (!appId.empty() && m_liveCtx != nullptr && m_liveCtx->launchGbxPackage != nullptr)
+    {
+        static_cast<void>(m_liveCtx->launchGbxPackage(m_liveCtx->hostCtx, appId));
+    }
     for (const auto& entry : views::kApps)
     {
         if (!entry.id.empty() && entry.id == appId)
@@ -197,14 +201,23 @@ void DesktopShell::SyncStatusBar(std::uint64_t nowMs) noexcept
     m_statusBar.m_radioMode = pol.loraRxEnabled ? api::user_interface::StatusRadioMode::MeshCore
                                                 : api::user_interface::StatusRadioMode::Off;
     m_statusBar.m_rssiBars = pol.loraRxEnabled ? 4U : 0U;
-    m_statusBar.m_wifiMode = pol.wifiAutoSyncEnabled
-                                 ? api::user_interface::StatusWifiMode::Connected
-                                 : api::user_interface::StatusWifiMode::Sleeping;
+    m_statusBar.m_wifiMode =
+        (m_liveCtx != nullptr)
+            ? (m_liveCtx->bridgeStatus.wifiConnected
+                   ? api::user_interface::StatusWifiMode::Connected
+                   : api::user_interface::StatusWifiMode::Sleeping)
+            : (pol.wifiAutoSyncEnabled ? api::user_interface::StatusWifiMode::Connected
+                                       : api::user_interface::StatusWifiMode::Sleeping);
     m_statusBar.m_unreadCount = 5U;
-    m_statusBar.m_outboxCount = 2U;
+    m_statusBar.m_outboxCount = (m_liveCtx != nullptr)
+                                    ? static_cast<std::uint8_t>(std::min<std::uint16_t>(
+                                          m_liveCtx->bridgeStatus.pendingOutbox, 255U))
+                                    : 2U;
     const std::uint64_t totalMin = (nowMs / 60000ULL) + (18ULL * 60ULL + 3ULL);
-    m_statusBar.m_hour = static_cast<std::uint8_t>((totalMin / 60ULL) % 24ULL);
-    m_statusBar.m_minute = static_cast<std::uint8_t>(totalMin % 60ULL);
+    m_statusBar.m_hour = m_liveClock.synced ? m_liveClock.hour
+                                            : static_cast<std::uint8_t>((totalMin / 60ULL) % 24ULL);
+    m_statusBar.m_minute =
+        m_liveClock.synced ? m_liveClock.minute : static_cast<std::uint8_t>(totalMin % 60ULL);
     m_statusBar.m_batteryPercent = m_batteryPercent;
     m_statusBar.m_charging = m_charging;
     m_statusBar.m_lowWarning = (!m_charging && m_batteryPercent <= 15U);
@@ -290,6 +303,35 @@ void DesktopShell::Tick(std::uint64_t nowMs) noexcept
                                       : views::TickPocketView(*this, nowMs);
     }
     SyncStatusBar(nowMs);
+}
+
+LiveSettingsSnapshot DesktopShell::BuildSettingsSnapshot() const noexcept
+{
+    constexpr std::array<std::int16_t, 6U> kTzOffsets{180, 0, 60, -300, 540, 0};
+    LiveSettingsSnapshot snap{};
+    const auto& ob = m_security.m_oobe;
+    (void)snap.theme.assign((m_e72Theme == E72ThemeId::SilverWhite)
+                                ? "silver"
+                                : ((m_e72Theme == E72ThemeId::TopazBrown) ? "topaz" : "obsidian"));
+    (void)snap.language.assign(IsRussian() ? "ru" : "en");
+    (void)snap.unlockPin.assign(m_security.m_lock.m_unlockPin.view());
+    (void)snap.panicPin.assign(m_security.m_lock.m_panicPin.view());
+    (void)snap.bridgeHost.assign(ob.m_bridgeHost.view());
+    (void)snap.bridgeToken.assign(ob.m_bridgeToken.view());
+    (void)snap.wifiSsid.assign(ob.m_wifiSsid.view());
+    (void)snap.wifiPassword.assign(ob.m_wifiPassword.view());
+    snap.loraRegion = static_cast<std::uint8_t>(ob.m_loraRegion);
+    snap.tzOffsetMinutes = kTzOffsets[static_cast<std::size_t>(ob.m_timezone) % kTzOffsets.size()];
+    snap.oobeCompleted = ob.m_completed;
+    return snap;
+}
+
+void DesktopShell::NotifySettingsChanged() noexcept
+{
+    if (m_liveCtx != nullptr && m_liveCtx->persistSettings != nullptr)
+    {
+        m_liveCtx->persistSettings(m_liveCtx->hostCtx, BuildSettingsSnapshot());
+    }
 }
 
 } // namespace gbx::apps::desktop_shell

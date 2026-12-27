@@ -42,6 +42,19 @@ constexpr std::array<std::string_view, 6U> kTzChoices{
     "UTC+3 Moscow",   "UTC+0 London", "UTC+1 Berlin",
     "UTC-5 New York", "UTC+9 Tokyo",  "UTC+0 Universal",
 };
+constexpr std::array<std::int16_t, 6U> kTzOffsets{180, 0, 60, -300, 540, 0};
+
+[[nodiscard]] TimezoneId TzFromOffset(std::int16_t off) noexcept
+{
+    for (std::size_t i = 0U; i < kTzOffsets.size(); ++i)
+    {
+        if (kTzOffsets[i] == off)
+        {
+            return static_cast<TimezoneId>(i);
+        }
+    }
+    return TimezoneId::UtcPlus3Moscow;
+}
 
 std::size_t OptionCountForStep(OobeStep step) noexcept
 {
@@ -66,26 +79,25 @@ template <std::size_t Cap>
 bool AppendOrBackspace(foundation::StaticString<Cap>& field, const ShellInputEvent& ev,
                        bool digitsOnly) noexcept
 {
+    if (ev.key == ShellKey::Backspace && !field.empty())
+    {
+        return (void)field.assign(field.view().substr(0U, field.size() - 1U)), true;
+    }
     if (ev.key == ShellKey::Backspace)
     {
-        const auto v = field.view();
-        if (!v.empty())
-        {
-            (void)field.assign(v.substr(0U, v.size() - 1U));
-        }
         return true;
     }
-    if (ev.key == ShellKey::Char)
+    if (ev.key != ShellKey::Char)
     {
-        const bool okChar =
-            digitsOnly ? (ev.ascii >= '0' && ev.ascii <= '9') : (ev.ascii >= 32 && ev.ascii <= 126);
-        if (okChar && field.size() < Cap)
-        {
-            (void)field.append_char(ev.ascii);
-        }
-        return true;
+        return false;
     }
-    return false;
+    const bool ok =
+        digitsOnly ? (ev.ascii >= '0' && ev.ascii <= '9') : (ev.ascii >= 32 && ev.ascii <= 126);
+    if (ok && field.size() < Cap)
+    {
+        (void)field.append_char(ev.ascii);
+    }
+    return true;
 }
 
 void CommitOobeStep(DesktopShell& shell, OobeConfig& ob, OobeStep step,
@@ -97,9 +109,11 @@ void CommitOobeStep(DesktopShell& shell, OobeConfig& ob, OobeStep step,
         ob.m_russianLocale = (ob.m_cursor == 1U);
         shell.SetLocale(ob.m_russianLocale ? DesktopShell::Locale::Russian
                                            : DesktopShell::Locale::English);
+        shell.NotifySettingsChanged();
         break;
     case OobeStep::Wifi:
         (void)ob.m_wifiSsid.assign(kWifiChoices[ob.m_cursor % kWifiChoices.size()]);
+        shell.NotifySettingsChanged();
         break;
     case OobeStep::Bridge:
         if (ob.m_cursor == 1U)
@@ -109,8 +123,19 @@ void CommitOobeStep(DesktopShell& shell, OobeConfig& ob, OobeStep step,
         }
         else if (ob.m_bridgeHost.empty())
         {
-            (void)ob.m_bridgeHost.assign("bridge.local:8443");
+            (void)ob.m_bridgeHost.assign(kDefaultBridgeHost);
         }
+        (void)ob.m_bridgeSpkiPin.assign(kDefaultBridgeSpkiPin);
+        if (auto* ctx = shell.LiveContext(); ctx != nullptr)
+        {
+            (void)ctx->bridgeStatus.endpoint.assign(ob.m_bridgeHost.view());
+            if (ctx->configureBridge != nullptr)
+            {
+                (void)ctx->configureBridge(ctx->hostCtx, ob.m_bridgeHost.view(),
+                                           ob.m_bridgeToken.view());
+            }
+        }
+        shell.NotifySettingsChanged();
         break;
     case OobeStep::Pin:
         if (ob.m_pin.size() >= 4U)
@@ -120,10 +145,12 @@ void CommitOobeStep(DesktopShell& shell, OobeConfig& ob, OobeStep step,
         break;
     case OobeStep::LoraRegion:
         ob.m_loraRegion = static_cast<LoraRegionId>(ob.m_cursor % kLoraChoices.size());
+        shell.NotifySettingsChanged();
         break;
     case OobeStep::Timezone:
         ob.m_timezone = static_cast<TimezoneId>(ob.m_cursor % kTzChoices.size());
         ob.m_completed = true;
+        shell.NotifySettingsChanged();
         shell.ReturnHome();
         shell.SyncStatusBar(nowMs);
         return;
@@ -149,6 +176,42 @@ void BuildOobeListStep(UiBuilder& b, NodeId paper, std::span<const std::string_v
 }
 
 } // namespace
+
+void DesktopShell::ApplyPersistedSettings(const LiveSettingsSnapshot& s) noexcept
+{
+    const std::string_view th = s.theme.view();
+    SetE72Theme((th == "silver" || th == "day" || th == "daylight")
+                    ? E72ThemeId::SilverWhite
+                    : ((th == "topaz") ? E72ThemeId::TopazBrown : E72ThemeId::ZodiumGraphite));
+    auto& ob = m_security.m_oobe;
+    auto& lk = m_security.m_lock;
+    ob.m_russianLocale = (s.language.view() == "ru");
+    m_launcher.SetLocale(ob.m_russianLocale ? Locale::Russian : Locale::English);
+    if (s.unlockPin.size() >= 4U && s.unlockPin.size() <= 8U)
+    {
+        (void)lk.m_unlockPin.assign(s.unlockPin.view()), (void)ob.m_pin.assign(s.unlockPin.view());
+    }
+    if (s.panicPin.size() >= 4U && s.panicPin.size() <= 8U &&
+        s.panicPin.view() != lk.m_unlockPin.view())
+    {
+        (void)lk.m_panicPin.assign(s.panicPin.view());
+    }
+    (void)ob.m_bridgeHost.assign(s.bridgeHost.empty() ? kDefaultBridgeHost : s.bridgeHost.view());
+    (void)ob.m_bridgeSpkiPin.assign(kDefaultBridgeSpkiPin);
+    (void)ob.m_bridgeToken.assign(s.bridgeToken.view());
+    (void)ob.m_wifiSsid.assign(s.wifiSsid.view());
+    (void)ob.m_wifiPassword.assign(s.wifiPassword.view());
+    ob.m_loraRegion = static_cast<LoraRegionId>((s.loraRegion < 4U) ? s.loraRegion : 0U);
+    ob.m_timezone = TzFromOffset(s.tzOffsetMinutes);
+    m_liveClock.tzOffsetMinutes = s.tzOffsetMinutes;
+    ob.m_completed = s.oobeCompleted;
+    if (m_liveCtx != nullptr)
+    {
+        (void)m_liveCtx->bridgeStatus.endpoint.assign(ob.m_bridgeHost.view());
+    }
+    m_dirty = true;
+    SyncStatusBar(m_lastNowMs);
+}
 
 void DesktopShell::StartOobe(std::uint64_t nowMs) noexcept
 {
@@ -228,19 +291,20 @@ void DesktopShell::BuildOobeNodes(UiBuilder& b, NodeId body) const noexcept
 
     if (step == OobeStep::Language)
     {
-        const std::array<std::string_view, 2U> langs{"English (EN)", "Русский (RU)"};
-        BuildOobeListStep(b, paper, langs, ob.m_cursor);
+        BuildOobeListStep(b, paper,
+                          std::array<std::string_view, 2U>{"English (EN)", "Русский (RU)"},
+                          ob.m_cursor);
     }
     else if (step == OobeStep::Wifi)
     {
-        BuildOobeListStep(b, paper, kWifiChoices, ob.m_cursor);
-        views::AddSymbianInput(b, paper, ob.m_wifiPassword.view(),
-                               Tr("Wi-Fi password...", "Пароль Wi-Fi..."), true);
+        BuildOobeListStep(b, paper, kWifiChoices, ob.m_cursor),
+            views::AddSymbianInput(b, paper, ob.m_wifiPassword.view(),
+                                   Tr("Wi-Fi password...", "Пароль Wi-Fi..."), true);
     }
     else if (step == OobeStep::Bridge)
     {
         views::AddFormRow(b, paper, Tr("Host:", "Сервер:"), ob.m_bridgeHost.view(),
-                          "bridge.local:8443", ob.m_cursor == 0U, 54, true, 26);
+                          kDefaultBridgeHost, ob.m_cursor == 0U, 54, true, 26);
         views::AddSymbianInput(b, paper, ob.m_bridgeToken.view(),
                                Tr("Pairing token...", "Код сопряжения..."), ob.m_cursor == 0U);
         const NodeId skip = b.AddNode(paper, UiNodeKind::ListRow, 28, UiSizeMode::Fixed);
@@ -250,16 +314,17 @@ void DesktopShell::BuildOobeNodes(UiBuilder& b, NodeId body) const noexcept
     }
     else if (step == OobeStep::Pin)
     {
-        views::AddFormRow(b, paper, "PIN:", ob.m_pin.view(), "1234", true, 54, true, 28);
-        views::AddInfoRow(b, paper, Tr("Panic PIN", "Тревож. PIN"),
-                          m_security.m_lock.m_panicPin.view(), false, true);
+        views::AddFormRow(b, paper, "PIN:", ob.m_pin.view(), "1234", true, 54, true, 28),
+            views::AddInfoRow(b, paper, Tr("Panic PIN", "Тревож. PIN"),
+                              m_security.m_lock.m_panicPin.view(), false, true);
     }
     else
     {
-        const auto list = (step == OobeStep::LoraRegion)
+        BuildOobeListStep(b, paper,
+                          (step == OobeStep::LoraRegion)
                               ? std::span<const std::string_view>{kLoraChoices}
-                              : std::span<const std::string_view>{kTzChoices};
-        BuildOobeListStep(b, paper, list, ob.m_cursor);
+                              : std::span<const std::string_view>{kTzChoices},
+                          ob.m_cursor);
     }
 }
 

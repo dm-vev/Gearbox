@@ -56,6 +56,66 @@ void FormatClock(std::uint8_t hour, std::uint8_t minute, bool ru24h,
     }
 }
 
+std::string_view FormatHomeDate(const LiveWallClockSnapshot& clk, bool ru,
+                                std::span<char, 28U> out) noexcept
+{
+    constexpr std::array<std::string_view, 7U> kWdEn{"Sun", "Mon", "Tue", "Wed",
+                                                     "Thu", "Fri", "Sat"};
+    constexpr std::array<std::string_view, 7U> kWdRu{"Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"};
+    const std::size_t wd = clk.weekday % 7U;
+    const std::uint8_t day = (clk.day >= 1U && clk.day <= 31U) ? clk.day : 1U;
+    const std::uint8_t mon = (clk.month >= 1U && clk.month <= 12U) ? clk.month : 1U;
+    const std::uint16_t yr = (clk.year >= 2000U) ? clk.year : 2026U;
+    foundation::BufferWriter w{out};
+    w.write(ru ? kWdRu[wd] : kWdEn[wd]).write(" ");
+    if (day < 10U)
+    {
+        w.write("0");
+    }
+    w.write_u64(day).write(ru ? "." : "/");
+    if (mon < 10U)
+    {
+        w.write("0");
+    }
+    return w.write_u64(mon).write(ru ? "." : "/").write_u64(yr).view();
+}
+
+std::int64_t DaysFromCivil(int y, unsigned m, unsigned d) noexcept
+{
+    y -= (m <= 2U) ? 1 : 0;
+    const int era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(y - era * 400);
+    const unsigned doy = (153U * (m + (m > 2U ? -3U : 9U)) + 2U) / 5U + d - 1U;
+    return static_cast<std::int64_t>(era) * 146097 + yoe * 365U + yoe / 4U - yoe / 100U + doy -
+           719468;
+}
+
+std::string_view FormatCivilDay(std::int64_t zRaw, unsigned wd, std::span<char, 28U> out) noexcept
+{
+    constexpr std::array<std::string_view, 7U> kWd{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    constexpr std::array<std::string_view, 12U> kMo{"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                                    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    const std::int64_t z = zRaw + 719468;
+    const std::int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    const unsigned doe = static_cast<unsigned>(z - era * 146097);
+    const unsigned yoe = (doe - doe / 1460U + doe / 36524U - doe / 146096U) / 365U;
+    const int y = static_cast<int>(yoe) + static_cast<int>(era) * 400;
+    const unsigned doy = doe - (365U * yoe + yoe / 4U - yoe / 100U);
+    const unsigned mp = (5U * doy + 2U) / 153U;
+    const unsigned d = doy - (153U * mp + 2U) / 5U + 1U;
+    const unsigned m = mp + (mp < 10U ? 3U : -9U);
+    const int yr = y + (m <= 2U ? 1 : 0);
+    return foundation::BufferWriter{out}
+        .write(kWd[wd % 7U])
+        .write(" ")
+        .write_u64(d)
+        .write(" ")
+        .write(kMo[m - 1U])
+        .write(" ")
+        .write_u64(static_cast<std::uint64_t>(yr))
+        .view();
+}
+
 SoftKeySpec ResolveSoftKeys(const DesktopShell& sh, std::string_view clk) noexcept
 {
     if (sh.ActiveModal() != MenuModalKind::None)
@@ -149,6 +209,84 @@ void BuildSceneBody(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 
 } // namespace
 
+namespace views
+{
+
+std::string_view FormatLongClockDate(const LiveWallClockSnapshot& c,
+                                     std::span<char, 28U> out) noexcept
+{
+    const unsigned d = (c.day >= 1U && c.day <= 31U) ? c.day : 1U;
+    const unsigned m = (c.month >= 1U && c.month <= 12U) ? c.month : 1U;
+    const int y = (c.year >= 2000U) ? c.year : 2026;
+    return FormatCivilDay(DaysFromCivil(y, m, d), c.weekday, out);
+}
+
+std::string_view FormatWeekDayDate(const LiveWallClockSnapshot& c, std::uint8_t monIdx,
+                                   std::span<char, 28U> out) noexcept
+{
+    const unsigned d = (c.day >= 1U && c.day <= 31U) ? c.day : 1U;
+    const unsigned m = (c.month >= 1U && c.month <= 12U) ? c.month : 1U;
+    const int y = (c.year >= 2000U) ? c.year : 2026;
+    const int delta = static_cast<int>(monIdx % 7U) - static_cast<int>((c.weekday + 6U) % 7U);
+    return FormatCivilDay(DaysFromCivil(y, m, d) + delta, (monIdx + 1U) % 7U, out);
+}
+
+std::string_view FormatClockTzLabel(std::int16_t offMin, std::span<char, 28U> out) noexcept
+{
+    const std::string_view city =
+        (offMin == 180)
+            ? "Moscow"
+            : ((offMin == 60)
+                   ? "Berlin"
+                   : ((offMin == -300) ? "New York" : ((offMin == 540) ? "Tokyo" : "UTC")));
+    const std::int32_t absM = (offMin < 0) ? -offMin : offMin;
+    foundation::BufferWriter w{out};
+    w.write(city)
+        .write(" \xC2\xB7 UTC")
+        .write(offMin < 0 ? "-" : "+")
+        .write_u64(static_cast<std::uint64_t>(absM / 60));
+    return (absM % 60) ? w.write(":").write_u64(static_cast<std::uint64_t>(absM % 60)).view()
+                       : w.view();
+}
+
+std::string_view FormatIsoDate(const LiveWallClockSnapshot& clk, std::span<char, 20U> out) noexcept
+{
+    return foundation::BufferWriter{out}
+        .write_u64(clk.year >= 2000U ? clk.year : 2026U)
+        .write(clk.month < 10U ? "-0" : "-")
+        .write_u64(clk.month ? clk.month : 1U)
+        .write(clk.day < 10U ? "-0" : "-")
+        .write_u64(clk.day ? clk.day : 1U)
+        .view();
+}
+
+std::array<std::uint8_t, 16U> DeriveVaultSalt(std::uint64_t epochSec, std::uint64_t nowMs) noexcept
+{
+    std::array<std::uint8_t, 16U> salt{};
+    const std::uint64_t s0 = epochSec ^ 0x9E3779B97F4A7C15ULL;
+    const std::uint64_t s1 = nowMs ^ 0xBF58476D1CE4E5B9ULL;
+    for (std::size_t i = 0U; i < 8U; ++i)
+    {
+        salt[i] = static_cast<std::uint8_t>((s0 >> (i * 8U)) & 0xFFU);
+        salt[i + 8U] = static_cast<std::uint8_t>((s1 >> (i * 8U)) & 0xFFU);
+    }
+    return salt;
+}
+
+void FormatTotpDigits(std::uint32_t rawCode, std::span<char, 16U> out) noexcept
+{
+    std::uint32_t v = rawCode % 1000000U;
+    std::array<char, 6U> d{};
+    for (std::size_t i = 0U; i < 6U; ++i)
+    {
+        d[5U - i] = static_cast<char>('0' + (v % 10U));
+        v /= 10U;
+    }
+    foundation::BufferWriter{out}.write({d.data(), 3U}).write(" ").write({d.data() + 3U, 3U});
+}
+
+} // namespace views
+
 const api::user_interface::tree::UiTree& DesktopShell::LastUiTree() noexcept
 {
     return g_uiTree;
@@ -167,8 +305,10 @@ void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
     FormatClock(m_statusBar.m_hour, m_statusBar.m_minute, IsRussian(), clkBuf);
     const std::string_view clk{clkBuf.data()};
     const bool flight = (m_profiles.ActiveProfile() == profiles::ProfileId::Airplane);
-    const std::string_view rightDate =
-        (m_viewMode == ShellViewMode::HomeGrid) ? Tr("Fri 27/11/2009", "Пт 27.11.2009") : "";
+    std::array<char, 28U> dateBuf{};
+    const std::string_view rightDate = (m_viewMode == ShellViewMode::HomeGrid)
+                                           ? FormatHomeDate(m_liveClock, IsRussian(), dateBuf)
+                                           : "";
     const std::int32_t statusExtras =
         static_cast<std::int32_t>(m_statusBar.m_unreadCount & 0xFFU) |
         ((m_statusBar.m_wifiMode == api::user_interface::StatusWifiMode::Connected) ? 0x100 : 0) |

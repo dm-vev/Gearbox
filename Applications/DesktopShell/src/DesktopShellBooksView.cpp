@@ -11,10 +11,26 @@
 #include <algorithm>
 #include <array>
 
+#include "gbx/Applications/BookReader/BookLibraryVfs.hpp"
+#include "gbx/Applications/Terminal/Vt100TerminalCore.hpp"
+
 namespace gbx::apps::desktop_shell::views
 {
 namespace
 {
+
+constexpr std::array<std::string_view, 8U> kSshTermLines{"ops@bridge:~$ systemctl status relay",
+                                                         "* relay.service - Gearbox6 relay",
+                                                         "Loaded: loaded (enabled)",
+                                                         "Active: active (running) 2h 14min",
+                                                         "Main PID: 418 (relay)",
+                                                         "15:52:01 bridge relay[418]: started",
+                                                         "18:06:01 bridge relay[418]: link up",
+                                                         "ops@bridge:~$ _"};
+constexpr std::array<std::string_view, 8U> kUartTermLines{
+    "ESP-ROM:esp32s3-20210327", "[INF] Gearbox6 r0.4 boot", "[INF] PSRAM 8MB ok",
+    "[INF] SD mounted 32GB",    "[INF] SX1262 EU868 ok",    "[INF] RX 868.1 MHz  SF7  BW125",
+    "[WRN] RSSI -114 dBm",      "[INF] Packet 418 received"};
 
 using namespace books_detail;
 
@@ -51,11 +67,51 @@ void HandleChaptersInput(DesktopShell& shell, BooksViewState& st,
     }
 }
 
+void HandleLibraryInput(DesktopShell& shell, BooksViewState& st, const ShellInputEvent& ev) noexcept
+{
+    auto* lib = (shell.LiveContext() != nullptr) ? shell.LiveContext()->books : nullptr;
+    const bool liveLib = (lib != nullptr && lib->BookCount() > 0U);
+    const std::size_t count = liveLib ? lib->BookCount() : kBooks.size();
+    if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
+    {
+        StepCursor(shell, ev.key, count);
+        if (liveLib)
+        {
+            lib->MoveCursor(ev.key == ShellKey::Down ? 1 : -1);
+        }
+    }
+    else if (ev.key == ShellKey::Enter)
+    {
+        const std::size_t idx = std::min(shell.ActiveCursor(), count - 1U);
+        if (liveLib)
+        {
+            std::array<std::uint8_t, 512U> raw{};
+            std::array<char, 512U> parsed{};
+            std::array<std::uint8_t, 256U> bmk{};
+            (void)lib->OpenBookAt(idx, st.engine, raw, parsed, bmk);
+            st.paperPage = 1U;
+        }
+        else
+        {
+            st.paperPage = kBooks[idx].page;
+        }
+        st.tab = kTabPaper;
+    }
+}
+
 } // namespace
 
 void InitBooksView(DesktopShell& shell, std::uint64_t) noexcept
 {
     auto* st = shell.EmplaceActiveState<BooksViewState>();
+    if (auto* ctx = shell.LiveContext(); ctx != nullptr && ctx->books != nullptr)
+    {
+        if (ctx->books->RefreshLibrary().is_ok() && ctx->books->BookCount() > 0U)
+        {
+            shell.SetActiveCursor(0U);
+            return;
+        }
+    }
     (void)st->engine.LoadDocument("The Quiet Channel", kBookSource, 38U, 6U);
     (void)st->engine.AddBookmark(0U, "The girl at the oars");
     shell.SetActiveCursor(0U);
@@ -101,15 +157,7 @@ void HandleBooksInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
     }
     if (st->tab == kTabLibrary)
     {
-        if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
-        {
-            StepCursor(shell, ev.key, kBooks.size());
-        }
-        else if (ev.key == ShellKey::Enter)
-        {
-            st->paperPage = kBooks[std::min(shell.ActiveCursor(), kBooks.size() - 1U)].page;
-            st->tab = kTabPaper;
-        }
+        HandleLibraryInput(shell, *st, ev);
     }
     else if (st->tab == kTabPaper || st->tab == kTabSepia)
     {
@@ -121,6 +169,15 @@ void HandleBooksInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
         else if (ev.key == ShellKey::Left || ev.key == ShellKey::Up)
         {
             pg = static_cast<std::uint16_t>(std::max<std::uint16_t>(pg > 1U ? pg - 1U : 1U, 1U));
+        }
+        else if (ev.key == ShellKey::Char && (ev.ascii == 'b' || ev.ascii == 'B'))
+        {
+            (void)st->engine.AddBookmark(pg, "Bookmark");
+            if (auto* ctx = shell.LiveContext(); ctx != nullptr && ctx->books != nullptr)
+            {
+                std::array<std::uint8_t, 256U> bmk{};
+                (void)ctx->books->SaveBookmarks(st->engine, bmk);
+            }
         }
         else if (ev.key == ShellKey::Char && (ev.ascii == 't' || ev.ascii == 'T'))
         {
@@ -158,6 +215,54 @@ void BuildBooksNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexc
                                                                    : "[ ] Night mode"};
         AddPopupOverlay(b, body, items, 0U, 4, 156);
     }
+}
+
+void BuildTerminalNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
+{
+    const auto* term = shell.ActiveStateAs<terminal::Vt100TerminalCore>();
+    auto& sc = SharedScratch();
+    const std::uint8_t tab =
+        (term != nullptr) ? static_cast<std::uint8_t>(term->GetActiveTab()) % 3U : 0U;
+    AddTabStrip(b, body, {"Local", "SSH", "UART"}, tab);
+    const NodeId pane = b.AddNode(body, UiNodeKind::TerminalPane, 0, UiSizeMode::Fill);
+    if (pane == api::user_interface::tree::kInvalidNode)
+    {
+        return;
+    }
+    auto& pn = b.Tree().Node(pane);
+    pn.i1 = 1;
+    const bool liveTerm =
+        (shell.LiveContext() != nullptr && shell.LiveContext()->terminal != nullptr);
+    if (!liveTerm && (tab == 1U || tab == 2U))
+    {
+        pn.userData = (tab == 1U) ? kSshTermLines.data() : kUartTermLines.data();
+        pn.i0 = 8;
+        return;
+    }
+    if (term == nullptr)
+    {
+        return;
+    }
+    const std::size_t off = term->GetScrollOffset();
+    const std::size_t usable =
+        std::min<std::size_t>(term->GetTotalLines(), terminal::Vt100TerminalCore::kRows);
+    const std::size_t rows = (usable > off) ? std::min<std::size_t>(usable - off, 8U) : 0U;
+    for (std::size_t r = 0U; r < rows; ++r)
+    {
+        std::array<char, 52U> buf{};
+        std::size_t len = 0U;
+        for (std::size_t c = 0U; c < terminal::Vt100TerminalCore::kColumns; ++c)
+        {
+            const auto cell = term->GetCell(off + (rows - 1U - r), c);
+            const char32_t g = cell.has_value() ? cell.value().GetGlyph() : U' ';
+            buf[c] = (g >= 32U && g <= 126U) ? static_cast<char>(g) : ' ';
+            len = (buf[c] != ' ') ? (c + 1U) : len;
+        }
+        (void)sc.lines[r].assign({buf.data(), len});
+        sc.lineViews[r] = sc.lines[r].view();
+    }
+    pn.userData = sc.lineViews.data();
+    pn.i0 = static_cast<std::int32_t>(rows);
 }
 
 } // namespace gbx::apps::desktop_shell::views
