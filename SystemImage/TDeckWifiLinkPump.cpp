@@ -263,7 +263,7 @@ void TDeckWifiLinkPump::HandleInboundDhcp(std::span<const std::uint8_t> udpPaylo
     {
         return;
     }
-    if (m_dhcp.State() == net::DhcpState::Requesting)
+    if (m_dhcp.State() == net::DhcpState::Selecting && !m_dhcp.Lease().offeredIp.is_unspecified())
     {
         m_phase = WifiLinkPhase::DhcpRequest;
         m_lastRetryMs = 0ULL;

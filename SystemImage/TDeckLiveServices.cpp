@@ -138,7 +138,6 @@ TDeckLiveServices::~TDeckLiveServices() noexcept
 LiveServicesBootReport TDeckLiveServices::StartAll(std::uint64_t nowMs) noexcept
 {
     LiveServicesBootReport report{};
-
     report.xipMmuReady = m_xipMmu.Initialize().is_ok();
     if (!m_hasDaemonCallbacks)
     {
@@ -158,7 +157,6 @@ LiveServicesBootReport TDeckLiveServices::StartAll(std::uint64_t nowMs) noexcept
     }
     ScanPackages();
     report.packagesRegistered = m_pkgIndex.Count();
-
     environment::mesh_radio_service::MeshDaemonConfig meshCfg{};
     meshCfg.capabilityMask = environment::mesh_radio_service::MeshDaemon::kCapMeshRadioRaw;
     meshCfg.capabilityName = environment::mesh_radio_service::MeshDaemon::kRequiredCapability;
@@ -182,6 +180,7 @@ LiveServicesBootReport TDeckLiveServices::StartAll(std::uint64_t nowMs) noexcept
     {
         auto* ext = new (ws + kExtOff) ExtT(m_wifiOsi, nullptr, {}, pool);
         g_wifiBlobBridge = new (ws + kBridgeOff) BridgeT();
+        m_wifiBlobBridge = g_wifiBlobBridge;
         hardware::realizations::BindWifiBlobOsiRuntime(
             ext, wifi_hooks::MakeIrqCallbacks(g_wifiIrqRouter));
         static_cast<void>(
@@ -213,9 +212,9 @@ void TDeckLiveServices::TickAll(std::uint64_t nowMs) noexcept
     (void)m_wifiController.TickScheduler(nowMs);
     (void)m_wifiOsi.PollTimers(nowMs * 1000ULL);
 #if defined(GEARBOX_TARGET_ESP32S3)
-    if (g_wifiBlobBridge != nullptr)
+    if (!m_externalWifiPump && m_wifiBlobBridge != nullptr)
     {
-        static_cast<void>(g_wifiBlobBridge->DrainRxToNetif(&HookBlobRxToNetif, &m_netif));
+        static_cast<void>(m_wifiBlobBridge->DrainRxToNetif(&HookBlobRxToNetif, &m_netif));
     }
 #else
     static_cast<void>(&HookBlobRxToNetif);

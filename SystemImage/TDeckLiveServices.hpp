@@ -55,6 +55,7 @@
 #include "gbx/Hardware/Realizations/Esp32S3GnssUartDriver.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3I2sAudioDriver.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3UsbModeController.hpp"
+#include "gbx/Hardware/Realizations/Esp32S3WifiBlobOsiV9.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3WifiOsiAdapter.hpp"
 #include "gbx/Kernel/Architecture/Realizations/EspressifEsp32S3/HybridXipMmu.hpp"
 #include "gbx/Kernel/ImageLoader/GbxImageLoader.hpp"
@@ -114,6 +115,15 @@ public:
     /// @brief When true, Core 1 owns `MeshDaemon::Pump()` so `TickAll()` skips it.
     void SetExternalMeshPump(bool external) noexcept { m_externalMeshPump = external; }
 
+    /// @brief When true, an external pump (e.g. `TDeckWifiLinkPump`) owns RX ring draining.
+    void SetExternalWifiPump(bool external) noexcept { m_externalWifiPump = external; }
+
+    /// @brief Attaches an external or test-injected `Esp32S3WifiBlobBridge`.
+    void SetWifiBlobBridge(hardware::realizations::Esp32S3WifiBlobBridge* bridge) noexcept
+    {
+        m_wifiBlobBridge = bridge;
+    }
+
     /// @brief Switches USB-C into Mass Storage mode backed by the mounted `/sd` block device.
     [[nodiscard]] foundation::Status EnableUsbMassStorageSd() noexcept;
 
@@ -172,6 +182,10 @@ public:
     [[nodiscard]] hardware::realizations::Esp32S3WifiOsiAdapter& WifiOsi() noexcept
     {
         return m_wifiOsi;
+    }
+    [[nodiscard]] hardware::realizations::Esp32S3WifiBlobBridge* WifiBlobBridge() noexcept
+    {
+        return m_wifiBlobBridge;
     }
     [[nodiscard]] kernel::loader::GbxImageLoader& ImageLoader() noexcept { return m_imageLoader; }
     [[nodiscard]] environment::package_registry_service::PackageRegistryIndex&
@@ -247,6 +261,8 @@ private:
     bool m_audioStreamPlaying{false};
     bool m_hasDaemonCallbacks{false};
     bool m_externalMeshPump{false};
+    bool m_externalWifiPump{false};
+    hardware::realizations::Esp32S3WifiBlobBridge* m_wifiBlobBridge{nullptr};
     environment::init_supervisor::DaemonIpcCallbacks m_daemonCallbacks{};
 };
 

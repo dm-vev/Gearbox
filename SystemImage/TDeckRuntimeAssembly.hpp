@@ -6,21 +6,9 @@
  * Module: gbx_tdeck_os
  * File:   TDeckRuntimeAssembly.hpp
  *
- * Placement-constructs all live Wave 5 runtime subsystems strictly in disjoint
- * PSRAM regions of `SystemPsramWorkspace` + a pinned 128 KiB `PsramPoolManager`
- * system arena (zero internal DRAM, zero overlap):
- *   - `reservedMargin` (112 KiB): `PubSubBroker` + `RpcChannelBroker` + `TDeckBridgeSyncPump`
- *   - `mapTileCache`    (64 KiB): `TDeckRadioAudioPump` + `TDeckDaemonExecutor`
- *   - `PsramPoolManager` (PID 1, pinned, 128 KiB): `TDeckShellBridge` + all 18 adapters
- *   - `audioStreamScratch` [48..64 KiB): 16 KiB `TDeckBridgeSyncPump` TCP/TLS scratch
- *   - `loaderSnapshotScratch` [128..256 KiB): 128 KiB `TDeckDaemonExecutor` loader scratch
- *   - `wifiNetScratch` [0..128 KiB): untouched — dedicated to ESP32-S3 Wi-Fi OSI pool/objects
- *
- * Stack & Core Safety:
- *   - `Mp3StreamDecoder::DecodeFrame` needs >= 20 KiB stack (`mp3dec_scratch_t`),
- *     while Core 1 has an 8 KiB stack (`kCore1KernelStackBytes`). Therefore
- *     audio decoding (`PumpAudio`) runs strictly on Core 0 (32 KiB stack), while
- *     Core 1 runs stack-light SX1262 LoRa polling (`PumpRadio`) + `TIMG1` WDT.
+ * Disjoint PSRAM placement (zero DRAM overlap): reservedMargin (Brokers + BridgeSync),
+ * mapTileCache (RadioAudio + DaemonExec + WifiLink), PID 1 arena (ShellBridge + 18).
+ * Core 0 (32 KiB) runs audio decode; Core 1 (8 KiB) runs SX1262 LoRa + WDT.
  */
 
 #pragma once
@@ -39,6 +27,7 @@
 #include "TDeckRadioAudioPump.hpp"
 #include "TDeckShellBridge.hpp"
 #include "TDeckStorageClock.hpp"
+#include "TDeckWifiLinkPump.hpp"
 
 namespace gbx::system_image
 {
@@ -56,32 +45,31 @@ struct Wave5PsramLayout
     static constexpr std::size_t kLoaderTailOffset = 128U * 1024U;
     static constexpr GbxProcessId kShellBridgeOwnerPid = 1U;
     static constexpr std::size_t kShellBridgeArenaBytes = 128U * 1024U;
-
     static constexpr std::size_t kKernelIpcBytes =
         AlignPsram32(sizeof(kernel::messaging::PubSubBroker)) +
         AlignPsram32(sizeof(kernel::messaging::RpcChannelBroker));
     static constexpr std::size_t kBridgeSyncOffset = kKernelIpcBytes;
     static constexpr std::size_t kBridgeSyncEnd =
         kBridgeSyncOffset + AlignPsram32(sizeof(TDeckBridgeSyncPump));
-
     static constexpr std::size_t kRadioAudioOffset = 0U;
     static constexpr std::size_t kDaemonExecOffset =
         kRadioAudioOffset + AlignPsram32(sizeof(TDeckRadioAudioPump));
-    static constexpr std::size_t kMapTileUsedEnd =
+    static constexpr std::size_t kWifiLinkOffset =
         kDaemonExecOffset + AlignPsram32(sizeof(TDeckDaemonExecutor));
+    static constexpr std::size_t kMapTileUsedEnd =
+        kWifiLinkOffset + AlignPsram32(sizeof(TDeckWifiLinkPump));
 };
-
 static_assert(TDeckRadioAudioPump::kMixedScratchOffset +
                       (TDeckRadioAudioPump::kPcmChunkSamples * sizeof(std::int16_t)) <=
                   Wave5PsramLayout::kBridgeScratchOffset,
-              "BridgeSync PSRAM scratch overlaps RadioAudio scratch");
+              "BridgeSync scratch overlaps RadioAudio");
 static_assert(Wave5PsramLayout::kBridgeScratchOffset + TDeckBridgeSyncPump::kMinPsramScratchBytes <=
                   SystemPsramWorkspace::kAudioStreamBytes,
-              "BridgeSync PSRAM scratch overflows audioStreamScratch");
+              "BridgeSync scratch overflows audioStreamScratch");
 static_assert(Wave5PsramLayout::kBridgeSyncEnd <= SystemPsramWorkspace::kReservedMarginBytes,
-              "BridgeSync exceeds remaining reservedMargin PSRAM region");
+              "BridgeSync exceeds reservedMargin");
 static_assert(Wave5PsramLayout::kMapTileUsedEnd <= SystemPsramWorkspace::kMapTileCacheBytes,
-              "RadioAudio + DaemonExecutor exceed mapTileCache PSRAM region");
+              "Wave5+6 objects exceed mapTileCache");
 static_assert(Wave5PsramLayout::kLoaderTailOffset < SystemPsramWorkspace::kLoaderSnapshotBytes,
               "Loader tail offset exceeds loaderSnapshotScratch");
 
@@ -132,18 +120,18 @@ public:
             TDeckDaemonExecutor(kernel, storageClock, services, loaderTail);
         services.SetDaemonIpcCallbacks(m_daemonExec->MakeSupervisorCallbacks());
         rep.daemonExecReady = true;
-
         const auto bridgeScratch = std::span<std::uint8_t>(
             psram.audioStreamScratch.data() + Wave5PsramLayout::kBridgeScratchOffset,
             TDeckBridgeSyncPump::kMinPsramScratchBytes);
-        const bool scratchOk = m_bridgeSync->BindPsramScratch(bridgeScratch).is_ok();
-        rep.bridgeSyncOk = scratchOk && m_bridgeSync->Initialize().is_ok();
+        rep.bridgeSyncOk = m_bridgeSync->BindPsramScratch(bridgeScratch).is_ok() &&
+                           m_bridgeSync->Initialize().is_ok();
+        m_wifiLinkSlot = tiles + Wave5PsramLayout::kWifiLinkOffset;
+        EnsureWifiLinkAttached(0ULL);
         if (rep.bridgeSyncOk && !liveCtx.bridgeStatus.endpoint.empty() &&
             liveCtx.bridgeStatus.endpoint.view() != TDeckBridgeSyncPump::kDefaultHostPort)
         {
             (void)m_bridgeSync->ConfigureEndpoint(liveCtx.bridgeStatus.endpoint.view(), {});
         }
-
         rep.reservedMarginUsedBytes = Wave5PsramLayout::kBridgeSyncEnd;
         rep.mapTileCacheUsedBytes = Wave5PsramLayout::kMapTileUsedEnd;
         rep.shellBridgeBytes = TDeckShellBridge::RequiredPsramBytes();
@@ -192,6 +180,11 @@ public:
                 static_cast<std::uint64_t>(utc.unix_seconds > 0LL ? utc.unix_seconds : 0LL);
             const bool synced =
                 (m_storageClock->Clock().SyncSource() != api::system::TimeSyncSource::Unsynced);
+            EnsureWifiLinkAttached(nowMs);
+            if (m_wifiLink != nullptr)
+            {
+                m_wifiLink->Tick(nowMs, epochSec, synced);
+            }
             m_bridgeSync->Tick(nowMs, epochSec, synced);
         }
         if (m_shellBridge != nullptr && m_liveCtx != nullptr)
@@ -225,31 +218,21 @@ public:
             foundation::PlatformSyncHooks::cpu_pause();
         }
         m_radioBusy.clear(std::memory_order_release);
-        if (m_shellBridge != nullptr)
-        {
-            m_shellBridge->~TDeckShellBridge();
-            m_shellBridge = nullptr;
-        }
+        DestroyPtr(m_shellBridge);
         if (m_psramPool != nullptr)
         {
             (void)m_psramPool->ReleaseProcessArena(Wave5PsramLayout::kShellBridgeOwnerPid, false);
             m_psramPool = nullptr;
         }
-        if (m_daemonExec != nullptr)
+        DestroyPtr(m_wifiLink);
+        m_wifiLinkSlot = nullptr;
+        if (m_services != nullptr)
         {
-            m_daemonExec->~TDeckDaemonExecutor();
-            m_daemonExec = nullptr;
+            m_services->SetExternalWifiPump(false);
         }
-        if (m_bridgeSync != nullptr)
-        {
-            m_bridgeSync->~TDeckBridgeSyncPump();
-            m_bridgeSync = nullptr;
-        }
-        if (m_radioAudio != nullptr)
-        {
-            m_radioAudio->~TDeckRadioAudioPump();
-            m_radioAudio = nullptr;
-        }
+        DestroyPtr(m_daemonExec);
+        DestroyPtr(m_bridgeSync);
+        DestroyPtr(m_radioAudio);
         m_services = nullptr;
         m_storageClock = nullptr;
         m_liveCtx = nullptr;
@@ -257,6 +240,7 @@ public:
 
     [[nodiscard]] TDeckRadioAudioPump* RadioAudio() noexcept { return m_radioAudio; }
     [[nodiscard]] TDeckBridgeSyncPump* BridgeSync() noexcept { return m_bridgeSync; }
+    [[nodiscard]] TDeckWifiLinkPump* WifiLink() noexcept { return m_wifiLink; }
     [[nodiscard]] TDeckDaemonExecutor* DaemonExecutor() noexcept { return m_daemonExec; }
     [[nodiscard]] TDeckShellBridge* ShellBridge() noexcept { return m_shellBridge; }
     [[nodiscard]] std::uint32_t Core1RadioTicks() const noexcept
@@ -265,6 +249,38 @@ public:
     }
 
 private:
+    template <typename T> static void DestroyPtr(T*& ptr) noexcept
+    {
+        if (ptr != nullptr)
+        {
+            ptr->~T();
+            ptr = nullptr;
+        }
+    }
+
+    void EnsureWifiLinkAttached(std::uint64_t nowMs) noexcept
+    {
+        if (m_services == nullptr || m_bridgeSync == nullptr || m_storageClock == nullptr)
+        {
+            return;
+        }
+        if (m_wifiLink == nullptr)
+        {
+            if (m_wifiLinkSlot == nullptr || m_services->WifiBlobBridge() == nullptr)
+            {
+                return;
+            }
+            m_wifiLink = new (m_wifiLinkSlot)
+                TDeckWifiLinkPump(*m_services->WifiBlobBridge(), *m_bridgeSync);
+            m_services->SetExternalWifiPump(true);
+        }
+        if (m_wifiLink->Phase() == WifiLinkPhase::Idle &&
+            m_wifiLink->LoadFromSettings(m_storageClock->Settings().Store()))
+        {
+            static_cast<void>(m_wifiLink->Start(nowMs));
+        }
+    }
+
     /// @brief Places `TDeckShellBridge` in a pinned 128 KiB PSRAM arena (PID 1).
     [[nodiscard]] bool AllocateShellBridge(TDeckKernelRuntime& kernel,
                                            TDeckStorageClock& storageClock,
@@ -321,6 +337,8 @@ private:
     apps::desktop_shell::DesktopShellLiveContext* m_liveCtx{nullptr};
     TDeckRadioAudioPump* m_radioAudio{nullptr};
     TDeckBridgeSyncPump* m_bridgeSync{nullptr};
+    TDeckWifiLinkPump* m_wifiLink{nullptr};
+    std::uint8_t* m_wifiLinkSlot{nullptr};
     TDeckDaemonExecutor* m_daemonExec{nullptr};
     TDeckShellBridge* m_shellBridge{nullptr};
     std::atomic<bool> m_core1Ready{false};
