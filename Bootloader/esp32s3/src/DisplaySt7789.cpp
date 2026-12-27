@@ -212,6 +212,7 @@ void DisplaySt7789::BlitRgb565(const u16* pixels) noexcept
         return;
     }
 
+    const u32 yieldsBefore = m_yieldCount;
     const u64 startUs = ReadSystimerUs();
     if (!m_hasPrevFrame)
     {
@@ -224,7 +225,7 @@ void DisplaySt7789::BlitRgb565(const u16* pixels) noexcept
         }
         BlitRect(pixels, 0, 0, kRecoveryDisplayWidth - 1, kRecoveryDisplayHeight - 1);
         m_lastBlitDirtyRows = kRecoveryDisplayHeight;
-        m_hasPrevFrame = true;
+        m_hasPrevFrame = (m_yieldCount == yieldsBefore);
         const u64 endUs = ReadSystimerUs();
         m_lastBlitDurationUs = (endUs >= startUs) ? static_cast<u32>(endUs - startUs) : 0u;
         return;
@@ -258,9 +259,14 @@ void DisplaySt7789::BlitRgb565(const u16* pixels) noexcept
                      static_cast<u16>(((bandColMax + 1u) * kTileColWidth) - 1u), bandEnd);
             inBand = false;
             cleanGap = 0;
+            if (m_yieldCount != yieldsBefore)
+            {
+                m_hasPrevFrame = false;
+                break;
+            }
         }
     }
-    if (inBand)
+    if (inBand && m_yieldCount == yieldsBefore)
     {
         BlitRect(pixels, static_cast<u16>(bandColMin * kTileColWidth), bandStart,
                  static_cast<u16>(((bandColMax + 1u) * kTileColWidth) - 1u), bandEnd);
@@ -319,7 +325,7 @@ void DisplaySt7789::EnterSleep() noexcept
         SendCommand(0x28U); // DISPOFF
         SendCommand(0x10U); // SLPIN
     }
-    SetSpi2ClockEnabled(false);
+    // Leave SYSTEM_SPI2_CLK_EN untouched: microSD (CS=39) and LoRa SX1262 (CS=9) share GP-SPI2.
     m_sleeping = true;
 }
 

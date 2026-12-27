@@ -24,7 +24,6 @@ namespace
 namespace r = regs;
 
 inline constexpr u32 kSampleCount = 5U;
-inline constexpr u32 kPollSpinLimit = 10000U;
 inline constexpr u16 kChargeThresholdMv = 4180U;
 inline constexpr u16 kChargeDeltaMv = 25U;
 inline constexpr u16 kChargeDropHystMv = 10U;
@@ -32,6 +31,15 @@ inline constexpr u8 kChargeSustainedCount = 2U;
 inline constexpr u8 kCriticalCount = 3U;
 
 constinit BatteryAdcEsp32S3 g_batteryAdc{};
+#if defined(__XTENSA__)
+inline constexpr u32 kPollSpinLimit = 10000U;
+inline constexpr u32 kUsbOtgDstsReg = r::kUsbOtgBase + 0x808U;
+inline constexpr u32 kUsbOtgDstsSuspStsBit = 1U << 0U;
+inline constexpr u32 kUsbOtgDstsSofFnShift = 8U;
+inline constexpr u32 kUsbOtgDstsSofFnMask = 0x3FFFU;
+constinit u16 g_lastUsbOtgSofFrame = 0U;
+constinit bool g_usbOtgSofPrimed = false;
+#endif
 
 [[nodiscard]] u16 MedianOfFive(u16 (&values)[kSampleCount]) noexcept
 {
@@ -168,9 +176,28 @@ bool BatteryAdcEsp32S3::DetectUsbVbusActivity() noexcept
 {
 #if defined(__XTENSA__)
     const u16 frameNow = static_cast<u16>(r::ReadReg(r::kUsbSerialJtagFramNumReg) & 0x7FFU);
-    const bool sofTicked = (frameNow != m_lastUsbFrameNum);
+    const bool serialJtagSofTicked = (frameNow != m_lastUsbFrameNum);
     m_lastUsbFrameNum = frameNow;
-    return sofTicked;
+
+    bool otgActive = false;
+    if ((r::ReadReg(r::kSystemPeripClkEn0Reg) & r::kSystemUsbClkEn) != 0U)
+    {
+        // Note: GOTGCTL.B_SESS_VLD is tied to CONST_ONE on T-Deck Plus (no VBUS sense pin).
+        // Detect a live USB-OTG host strictly via non-suspended DSTS and advancing SOF frame.
+        const u32 dsts = r::ReadReg(kUsbOtgDstsReg);
+        const bool notSuspended = (dsts & kUsbOtgDstsSuspStsBit) == 0U;
+        const u16 otgFrameNow =
+            static_cast<u16>((dsts >> kUsbOtgDstsSofFnShift) & kUsbOtgDstsSofFnMask);
+        const bool otgSofTicked = g_usbOtgSofPrimed && (otgFrameNow != g_lastUsbOtgSofFrame);
+        g_lastUsbOtgSofFrame = otgFrameNow;
+        g_usbOtgSofPrimed = true;
+        otgActive = notSuspended && otgSofTicked;
+    }
+    else
+    {
+        g_usbOtgSofPrimed = false;
+    }
+    return serialJtagSofTicked || otgActive;
 #else
     return m_hostUsbPresent;
 #endif
