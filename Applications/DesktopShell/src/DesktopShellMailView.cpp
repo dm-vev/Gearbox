@@ -1,6 +1,8 @@
 /*
- * Gearbox6 OS — Layer 4 DesktopShell — DesktopShellMailView.cpp
- * Mail inbox, scrollable reader, compose form, and Options popup.
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications | Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellMailView.cpp — Mail inbox, reader, compose & Options popup.
  */
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
@@ -40,8 +42,6 @@ struct MailViewState
     std::array<std::size_t, 4U> flen{};
     [[nodiscard]] SV Field(std::size_t i) const noexcept { return {fld[i].data(), flen[i]}; }
 };
-
-// Date formatting lives in live_comms::FormatMailDate.
 
 SV FormatTime(std::uint64_t tsMs, std::span<char, 16U> out) noexcept
 {

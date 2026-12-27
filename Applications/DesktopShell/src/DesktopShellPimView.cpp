@@ -1,6 +1,8 @@
 /*
- * Gearbox6 OS — Layer 4 DesktopShell — DesktopShellPimView.cpp
- * Pocket PIM desktop shell views for calendar, contacts, notes, and tasks.
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications | Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellPimView.cpp — Calendar, contacts, notes, and tasks views.
  */
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include "gbx/Applications/PocketPim/PimNotebookModel.hpp"

@@ -275,7 +275,8 @@ namespace gbx::api::system
 // Bare-metal World0 system image always passes VFS `VaultFileHooks` into
 // `TotpVaultPersistence::{SaveToFile,LoadFromFile}`; its fallback `api::storage::File`
 // path is unreachable here, so return `NotSupported` for non-zero raw handles.
-foundation::Status DescriptorHandle::close_raw_handle(RawHandleValue raw) noexcept
+__attribute__((weak)) foundation::Status
+DescriptorHandle::close_raw_handle(RawHandleValue raw) noexcept
 {
     return (raw == kInvalidRawHandle) ? foundation::Status::ok()
                                       : foundation::Status{foundation::StatusCode::NotSupported};
