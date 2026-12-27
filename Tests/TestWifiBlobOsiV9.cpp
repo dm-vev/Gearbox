@@ -107,6 +107,15 @@ void TestTieredAllocatorNetifBridge()
     osi->freeFn(ctrlPtr);
     Check(pool.Stats().activeBytes == 0U, "Pool leak after free");
 
+    // Verify exact itemSize copy in queueSend/queueRecv (ASan catches any 64-byte stack smash).
+    void* q = osi->queueCreate(4U, sizeof(std::uint32_t));
+    Check(q != nullptr, "queueCreate(4, u32) failed");
+    std::uint32_t txWord = 0xCAFEBABEU;
+    std::uint32_t rxWord = 0U;
+    Check(osi->queueSend(q, &txWord, 0U) == 1, "queueSend(u32) failed");
+    Check(osi->queueRecv(q, &rxWord, 0U) == 1 && rxWord == txWord, "queueRecv(u32) mismatch");
+    osi->queueDelete(q);
+
     // Verify SPSC RX/TX Ethernet II frame bridge.
     Esp32S3WifiBlobBridge bridge{};
     Check(bridge.Initialize(BuildDefaultWifiInitConfig()).is_ok(), "Bridge Initialize failed");

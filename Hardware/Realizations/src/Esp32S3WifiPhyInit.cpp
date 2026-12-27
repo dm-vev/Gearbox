@@ -50,7 +50,8 @@ namespace
 {
 
 std::uint32_t g_phySavedIrq = 0U;
-std::array<std::uint8_t, 128> g_phyCalData{};
+std::uint32_t g_phyCritDepth = 0U;
+alignas(4) std::array<std::uint8_t, 2048> g_phyCalData{};
 char* g_strtokCursor = nullptr;
 
 int HexNibble(char ch) noexcept
@@ -89,16 +90,28 @@ extern "C"
 
     void phy_enter_critical()
     {
-        auto* osi = GetBoundWifiBlobOsi();
-        g_phySavedIrq = (osi != nullptr) ? osi->Base().EnterCritical() : 0U;
+        if (g_phyCritDepth == 0U)
+        {
+            auto* osi = GetBoundWifiBlobOsi();
+            g_phySavedIrq = (osi != nullptr) ? osi->Base().EnterCritical() : 0U;
+        }
+        ++g_phyCritDepth;
     }
 
     void phy_exit_critical()
     {
-        auto* osi = GetBoundWifiBlobOsi();
-        if (osi != nullptr)
+        if (g_phyCritDepth == 0U)
         {
-            osi->Base().ExitCritical(g_phySavedIrq);
+            return;
+        }
+        --g_phyCritDepth;
+        if (g_phyCritDepth == 0U)
+        {
+            auto* osi = GetBoundWifiBlobOsi();
+            if (osi != nullptr)
+            {
+                osi->Base().ExitCritical(g_phySavedIrq);
+            }
         }
     }
 

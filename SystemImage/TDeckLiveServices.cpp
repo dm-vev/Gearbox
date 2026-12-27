@@ -11,6 +11,7 @@
  */
 
 #include "TDeckLiveServices.hpp"
+#include "TDeckWifiBlobHooks.hpp"
 
 #include <new>
 
@@ -63,27 +64,10 @@ constexpr std::array<DaemonSpec, TDeckLiveServices::kDaemonCount> kDaemonTable{{
     return kDaemonTable.size();
 }
 
-std::uint32_t HookOsiIrqSave(void*) noexcept
-{
-#if defined(__XTENSA__)
-    std::uint32_t ps = 0U;
-    asm volatile("rsil %0, 15" : "=r"(ps)::"memory");
-    return ps;
-#else
-    return 0U;
-#endif
-}
-void HookOsiIrqRestore(void*, std::uint32_t ps) noexcept
-{
-#if defined(__XTENSA__)
-    asm volatile("wsr.ps %0; rsync" ::"r"(ps) : "memory");
-#else
-    static_cast<void>(ps);
-#endif
-}
 #if defined(GEARBOX_TARGET_ESP32S3)
 alignas(16) std::array<std::uint8_t, 16U * 1024U> g_wifiDramDmaArena{};
 hardware::realizations::Esp32S3WifiBlobBridge* g_wifiBlobBridge = nullptr;
+kernel::architecture::isa::xtensa::XtensaInterruptRouter* g_wifiIrqRouter = nullptr;
 #endif
 void HookBlobRxToNetif(void* ctx, std::span<const std::uint8_t> ethFrame) noexcept
 {
@@ -120,7 +104,8 @@ TDeckLiveServices::TDeckLiveServices(TDeckKernelRuntime& kernel, TDeckStorageClo
                     m_relocator, kernel.PsramPool())
     , m_pkgScanner(m_pkgIndex)
     , m_wifiOsi(hardware::realizations::WifiOsiHooks{&TDeckLiveServices::HookOsiNowUs, nullptr,
-                                                     &HookOsiIrqSave, &HookOsiIrqRestore, this})
+                                                     &wifi_hooks::IrqSave, &wifi_hooks::IrqRestore,
+                                                     this})
     , m_wifiController(m_wifiBurst, m_wifiVault, m_netif)
     , m_syncFsm(m_outbox)
 {
@@ -136,6 +121,9 @@ TDeckLiveServices::TDeckLiveServices(TDeckKernelRuntime& kernel, TDeckStorageClo
                   "Package scratch offset exceeds loaderSnapshotScratch");
     m_mesh = new (m_psramWorkspace.loaderSnapshotScratch.data() + kMeshOffset)
         environment::mesh_radio_service::MeshDaemon();
+#if defined(GEARBOX_TARGET_ESP32S3)
+    g_wifiIrqRouter = &kernel.SocRuntime().Router();
+#endif
 }
 
 TDeckLiveServices::~TDeckLiveServices() noexcept
@@ -178,15 +166,21 @@ LiveServicesBootReport TDeckLiveServices::StartAll(std::uint64_t nowMs) noexcept
     using PoolT = hardware::realizations::Esp32S3WifiOsiPool;
     using BridgeT = hardware::realizations::Esp32S3WifiBlobBridge;
     using ExtT = hardware::realizations::Esp32S3WifiOsiExtended;
-    static_assert(sizeof(PoolT) <= 8192U && sizeof(BridgeT) <= 24576U &&
-                  (32768U + sizeof(ExtT)) <= SystemPsramWorkspace::kReservedMarginBytes);
-    auto* rm = m_psramWorkspace.reservedMargin.data();
-    auto* pool = new (rm) PoolT();
-    if (pool->AttachBacking(g_wifiDramDmaArena, m_psramWorkspace.wifiNetScratch).is_ok())
+    constexpr std::size_t kWifiCtrlPoolBytes = 96U * 1024U;
+    constexpr std::size_t kPoolOff = kWifiCtrlPoolBytes;
+    constexpr std::size_t kBridgeOff = kPoolOff + ((sizeof(PoolT) + 31U) & ~std::size_t{31U});
+    constexpr std::size_t kExtOff = kBridgeOff + ((sizeof(BridgeT) + 31U) & ~std::size_t{31U});
+    static_assert((kExtOff + sizeof(ExtT)) <= SystemPsramWorkspace::kWifiNetScratchBytes,
+                  "Wi-Fi blob objects overflow wifiNetScratch");
+    auto* ws = m_psramWorkspace.wifiNetScratch.data();
+    auto* pool = new (ws + kPoolOff) PoolT();
+    const std::span<std::uint8_t> ctrlSpan{ws, kWifiCtrlPoolBytes};
+    if (pool->AttachBacking(g_wifiDramDmaArena, ctrlSpan).is_ok())
     {
-        auto* ext = new (rm + 32768U) ExtT(m_wifiOsi, nullptr, {}, pool);
-        g_wifiBlobBridge = new (rm + 8192U) BridgeT();
-        hardware::realizations::BindWifiBlobOsiRuntime(ext, {});
+        auto* ext = new (ws + kExtOff) ExtT(m_wifiOsi, nullptr, {}, pool);
+        g_wifiBlobBridge = new (ws + kBridgeOff) BridgeT();
+        hardware::realizations::BindWifiBlobOsiRuntime(
+            ext, wifi_hooks::MakeIrqCallbacks(g_wifiIrqRouter));
         static_cast<void>(
             g_wifiBlobBridge->Initialize(hardware::realizations::BuildDefaultWifiInitConfig()));
     }
