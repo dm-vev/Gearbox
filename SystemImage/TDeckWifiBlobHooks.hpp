@@ -18,10 +18,13 @@
 #include <cstdint>
 
 #include "gbx/Hardware/Realizations/Esp32S3WifiBlobOsiV9.hpp"
+#include "gbx/Kernel/Architecture/Isa/Xtensa/XtensaExceptionHandler.hpp"
 #include "gbx/Kernel/Architecture/Isa/Xtensa/XtensaInterruptRouter.hpp"
 
 namespace gbx::system_image::wifi_hooks
 {
+
+using WifiBlobIsrFn = void (*)(void*);
 
 struct WifiIsrSlot
 {
@@ -30,6 +33,20 @@ struct WifiIsrSlot
 };
 
 inline std::array<WifiIsrSlot, 32> g_wifiIsrTable{};
+
+#if defined(__XTENSA__)
+__attribute__((section(".iram0.text"), noinline))
+#endif
+inline void
+DispatchWifiLineIsr(std::uint8_t, void* context) noexcept
+{
+    const auto* slot = static_cast<const WifiIsrSlot*>(context);
+    if (slot != nullptr && slot->fn != nullptr)
+    {
+        auto handler = reinterpret_cast<WifiBlobIsrFn>(slot->fn);
+        handler(slot->arg);
+    }
+}
 
 inline std::uint32_t IrqSave(void*) noexcept
 {
@@ -75,10 +92,25 @@ inline void ClearIntr(void* ctx, std::uint32_t src, std::uint32_t num) noexcept
 
 inline void SetIsr(std::int32_t line, void* fn, void* arg) noexcept
 {
-    if (line >= 0 && static_cast<std::size_t>(line) < g_wifiIsrTable.size())
+    if (line < 0 || static_cast<std::size_t>(line) >= g_wifiIsrTable.size())
     {
-        g_wifiIsrTable[static_cast<std::size_t>(line)] = WifiIsrSlot{fn, arg};
+        return;
     }
+    const auto idx = static_cast<std::size_t>(line);
+    const std::uint32_t savedPs = IrqSave(nullptr);
+    auto& exc = kernel::architecture::isa::xtensa::XtensaExceptionHandler::Active();
+    if (fn != nullptr)
+    {
+        g_wifiIsrTable[idx] = WifiIsrSlot{fn, arg};
+        static_cast<void>(exc.RegisterInterruptHandler(static_cast<std::uint8_t>(line),
+                                                       &DispatchWifiLineIsr, &g_wifiIsrTable[idx]));
+    }
+    else
+    {
+        static_cast<void>(exc.UnregisterInterruptHandler(static_cast<std::uint8_t>(line)));
+        g_wifiIsrTable[idx] = WifiIsrSlot{};
+    }
+    IrqRestore(nullptr, savedPs);
 }
 
 inline void IntsOn(std::uint32_t mask) noexcept

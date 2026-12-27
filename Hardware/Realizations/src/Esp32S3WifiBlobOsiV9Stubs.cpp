@@ -18,6 +18,17 @@ namespace gbx::hardware::realizations::blob_osi_detail
 namespace
 {
 std::uint32_t g_sleepLockDepth = 0U;
+
+#if defined(__XTENSA__)
+constexpr std::uint32_t kEfuseRdMacSpiSys0Reg = 0x60007044U;
+constexpr std::uint32_t kEfuseRdMacSpiSys1Reg = 0x60007048U;
+constexpr std::uint32_t kWdevRndReg = 0x600350B0U;
+
+[[nodiscard]] inline std::uint32_t MmioRead(std::uint32_t addr) noexcept
+{
+    return *reinterpret_cast<volatile std::uint32_t*>(static_cast<std::uintptr_t>(addr));
+}
+#endif
 } // namespace
 
 std::int32_t BlobEventPost(const char*, std::int32_t, void*, std::size_t, std::uint32_t)
@@ -43,16 +54,36 @@ int BlobUpdateCountry(const char*)
 {
     return 0;
 }
-int BlobReadMac(std::uint8_t* mac, unsigned int)
+int BlobReadMac(std::uint8_t* mac, unsigned int type)
 {
     if (mac == nullptr)
     {
         return -1;
     }
-    const std::uint8_t def[6] = {0x02U, 0x47U, 0x42U, 0x58U, 0x06U, 0x01U};
+    const std::uint8_t fallback[6] = {0x02U, 0x47U, 0x42U, 0x58U, 0x06U, 0x01U};
+#if defined(__XTENSA__)
+    const std::uint32_t lo = MmioRead(kEfuseRdMacSpiSys0Reg);
+    const std::uint32_t hi = MmioRead(kEfuseRdMacSpiSys1Reg) & 0xFFFFU;
+    const bool valid = !((lo == 0U && hi == 0U) || (lo == 0xFFFFFFFFU && hi == 0xFFFFU));
+    if (valid)
+    {
+        mac[0] = static_cast<std::uint8_t>((hi >> 8U) & 0xFFU);
+        mac[1] = static_cast<std::uint8_t>(hi & 0xFFU);
+        mac[2] = static_cast<std::uint8_t>((lo >> 24U) & 0xFFU);
+        mac[3] = static_cast<std::uint8_t>((lo >> 16U) & 0xFFU);
+        mac[4] = static_cast<std::uint8_t>((lo >> 8U) & 0xFFU);
+        const std::uint8_t offset = (type <= 3U) ? static_cast<std::uint8_t>(type) : 0U;
+        mac[5] = static_cast<std::uint8_t>((lo & 0xFFU) + offset);
+        return 0;
+    }
+#endif
     for (int i = 0; i < 6; ++i)
     {
-        mac[i] = def[i];
+        mac[i] = fallback[i];
+    }
+    if (type <= 3U)
+    {
+        mac[5] = static_cast<std::uint8_t>(mac[5] + static_cast<std::uint8_t>(type));
     }
     return 0;
 }
@@ -158,10 +189,22 @@ int BlobGetRandom(std::uint8_t* buf, std::size_t len)
     {
         return -1;
     }
+#if defined(__XTENSA__)
+    std::size_t off = 0U;
+    while (off < len)
+    {
+        const std::uint32_t word = MmioRead(kWdevRndReg);
+        for (std::uint32_t b = 0U; b < 4U && off < len; ++b)
+        {
+            buf[off++] = static_cast<std::uint8_t>((word >> (b * 8U)) & 0xFFU);
+        }
+    }
+#else
     for (std::size_t i = 0U; i < len; ++i)
     {
         buf[i] = static_cast<std::uint8_t>(BlobRand() & 0xFFU);
     }
+#endif
     return 0;
 }
 int BlobGetTime(void* t)

@@ -16,6 +16,97 @@
 namespace gbx::hardware::realizations
 {
 
+namespace blob_osi_detail
+{
+#if defined(__XTENSA__)
+namespace
+{
+constexpr std::uint32_t kApbCtrlWifiClkEnReg = 0x60026014U;
+constexpr std::uint32_t kApbCtrlWifiRstEnReg = 0x60026018U;
+constexpr std::uint32_t kWifiClkEnMask = 0x00FB9FCFU;
+constexpr std::uint32_t kWifiClkRngEnBit = 1U << 15U;
+constexpr std::uint32_t kWifiMacRstBit = 1U << 2U;
+
+constexpr std::uint32_t kRtcCntlDigPwcReg = 0x60008090U;
+constexpr std::uint32_t kRtcCntlDigIsoReg = 0x60008094U;
+constexpr std::uint32_t kRtcWifiForcePdBit = 1U << 17U;
+constexpr std::uint32_t kRtcWifiForcePuBit = 1U << 18U;
+constexpr std::uint32_t kRtcWifiPdEnBit = 1U << 30U;
+constexpr std::uint32_t kRtcWifiForceIsoBit = 1U << 28U;
+constexpr std::uint32_t kRtcWifiForceNoIsoBit = 1U << 29U;
+
+[[nodiscard]] inline std::uint32_t MmioRead(std::uint32_t addr) noexcept
+{
+    return *reinterpret_cast<volatile std::uint32_t*>(static_cast<std::uintptr_t>(addr));
+}
+inline void MmioWrite(std::uint32_t addr, std::uint32_t val) noexcept
+{
+    *reinterpret_cast<volatile std::uint32_t*>(static_cast<std::uintptr_t>(addr)) = val;
+}
+} // namespace
+#endif
+
+void BlobWifiRtcEnableIso()
+{
+#if defined(__XTENSA__)
+    const std::uint32_t iso = MmioRead(kRtcCntlDigIsoReg);
+    MmioWrite(kRtcCntlDigIsoReg, (iso & ~kRtcWifiForceNoIsoBit) | kRtcWifiForceIsoBit);
+#endif
+}
+
+void BlobWifiRtcDisableIso()
+{
+#if defined(__XTENSA__)
+    const std::uint32_t iso = MmioRead(kRtcCntlDigIsoReg);
+    MmioWrite(kRtcCntlDigIsoReg, (iso & ~kRtcWifiForceIsoBit) | kRtcWifiForceNoIsoBit);
+#endif
+}
+
+void BlobPhyDisable()
+{
+#if defined(__XTENSA__)
+    BlobWifiRtcEnableIso();
+    const std::uint32_t pwc = MmioRead(kRtcCntlDigPwcReg);
+    MmioWrite(kRtcCntlDigPwcReg, (pwc & ~kRtcWifiForcePuBit) | kRtcWifiForcePdBit);
+#endif
+}
+
+void BlobPhyEnable()
+{
+#if defined(__XTENSA__)
+    const std::uint32_t pwc = MmioRead(kRtcCntlDigPwcReg);
+    MmioWrite(kRtcCntlDigPwcReg,
+              (pwc & ~(kRtcWifiForcePdBit | kRtcWifiPdEnBit)) | kRtcWifiForcePuBit);
+    BlobWifiRtcDisableIso();
+#endif
+}
+
+void BlobWifiResetMac()
+{
+#if defined(__XTENSA__)
+    const std::uint32_t rst = MmioRead(kApbCtrlWifiRstEnReg);
+    MmioWrite(kApbCtrlWifiRstEnReg, rst | kWifiMacRstBit);
+    static_cast<void>(MmioRead(kApbCtrlWifiRstEnReg));
+    MmioWrite(kApbCtrlWifiRstEnReg, rst & ~kWifiMacRstBit);
+#endif
+}
+
+void BlobWifiClockEnable()
+{
+#if defined(__XTENSA__)
+    MmioWrite(kApbCtrlWifiClkEnReg, MmioRead(kApbCtrlWifiClkEnReg) | kWifiClkEnMask);
+#endif
+}
+
+void BlobWifiClockDisable()
+{
+#if defined(__XTENSA__)
+    MmioWrite(kApbCtrlWifiClkEnReg,
+              MmioRead(kApbCtrlWifiClkEnReg) & ~(kWifiClkEnMask & ~kWifiClkRngEnBit));
+#endif
+}
+} // namespace blob_osi_detail
+
 using namespace blob_osi_detail;
 
 extern "C"
@@ -73,8 +164,8 @@ extern "C"
         &BlobNoop,
         &BlobSleepLockAcquire,
         &BlobSleepLockRelease,
-        &BlobNoop,
-        &BlobNoop,
+        &BlobPhyDisable,
+        &BlobPhyEnable,
         &BlobUpdateCountry,
         &BlobReadMac,
         &BlobTimerArm,
@@ -82,11 +173,11 @@ extern "C"
         &BlobTimerDone,
         &BlobTimerSetfn,
         &BlobTimerArmUs,
-        &BlobNoop,
-        &BlobNoop,
-        &BlobNoop,
-        &BlobNoop,
-        &BlobNoop,
+        &BlobWifiResetMac,
+        &BlobWifiClockEnable,
+        &BlobWifiClockDisable,
+        &BlobWifiRtcEnableIso,
+        &BlobWifiRtcDisableIso,
         &BlobEspTimerGetTime,
         &BlobNvsSetI8,
         &BlobNvsGetI8,
