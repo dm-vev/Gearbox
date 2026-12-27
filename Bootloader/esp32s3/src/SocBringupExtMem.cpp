@@ -6,15 +6,15 @@
  * Module: GbxBootloaderEsp32S3Drivers
  * File:   SocBringupExtMem.cpp
  *
- * External memory bring-up for ESP32-S3: safe Flash QIO 80 MHz clock/mode setup,
- * Octal PSRAM (APS6408L) OPI initialization over MSPI1/MSPI0, safe 32 KiB ICache /
- * 32 KiB DCache geometry (never overlapping ROM globals at 0x3FCEFFAC..0x3FCEFFE8),
- * and linear 8 MiB PSRAM DBus MMU mapping (entries 128..255 -> 0x3C800000..0x3CFFFFFF).
+ * External memory bring-up for ESP32-S3: preserves ROM's working Flash mode/clock,
+ * initializes Octal PSRAM (APS6408L) via official ROM `esp_rom_opiflash_exec_cmd`
+ * in OPI DTR mode, configures safe 32 KiB ICache / 32 KiB DCache geometry, and maps
+ * the linear 8 MiB PSRAM DBus MMU window (entries 128..255 -> 0x3C800000..0x3CFFFFFF).
  *
  * Invariants:
  *   - Cache writeback/suspend/resume and MSPI edits execute strictly from `.iram1`.
  *   - Never passes GPIO 0 to flash pin mux (GPIO 0 is Trackball Click on T-Deck Plus).
- *   - Uses verified ESP32-S3 EXTMEM MMU bits: bit 14 = INVALID, bit 15 = SPIRAM.
+ *   - Preserves ROM's DIO 80 MHz Flash config on SPI0 (never forces QIO on DIO Flash).
  */
 
 #include "gbx/Bootloader/Esp32S3/Registers.hpp"
@@ -23,15 +23,18 @@
 #include "gbx/Bootloader/Esp32S3/SocBringup.hpp"
 
 #if defined(__XTENSA__)
+#include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"
 #define GBX_IRAM_SOC_FN __attribute__((section(".iram1"), noinline))
 extern "C"
 {
-    void Cache_Set_ICache_Mode(gbx::bootloader::u32 cacheSize, gbx::bootloader::u32 ways,
-                               gbx::bootloader::u32 lineSize);
-    void Cache_Set_DCache_Mode(gbx::bootloader::u32 cacheSize, gbx::bootloader::u32 ways,
-                               gbx::bootloader::u32 lineSize);
     void Cache_WriteBack_All(void);
     void esp_rom_spiflash_wait_idle(void* legacyChip);
+    void esp_rom_spi_set_dtr_swap_mode(int spi, bool wrSwap, bool rdSwap);
+    void esp_rom_opiflash_exec_cmd(int spiNum, gbx::bootloader::u32 mode, gbx::bootloader::u32 cmd,
+                                   int cmdBitLen, gbx::bootloader::u32 addr, int addrBitLen,
+                                   int dummyBits, gbx::bootloader::u8* mosiData, int mosiBitLen,
+                                   gbx::bootloader::u8* misoData, int misoBitLen,
+                                   gbx::bootloader::u32 csMask, bool isWriteErase);
     extern void* rom_spiflash_legacy_data;
 }
 #else
@@ -46,157 +49,134 @@ namespace
 ExtMemStatus g_extMemStatus{};
 
 #if defined(__XTENSA__)
-// MSPI1/MSPI0 user-command & Octal PSRAM (APS6408L) constants.
-inline constexpr u32 kSpi1CmdUsr = 1U << 18U;
-inline constexpr u32 kSpi1UserUsrCmd = 1U << 31U;
-inline constexpr u32 kSpi1UserUsrMosi = 1U << 27U;
-inline constexpr u32 kSpi1UserUsrMiso = 1U << 28U;
-inline constexpr u32 kSpi1UserUsrAddr = 1U << 30U;
-inline constexpr u32 kSpi1UserUsrDummy = 1U << 29U;
-inline constexpr u32 kSpi1User2CmdBitLenShift = 28U;
-inline constexpr u32 kSpi1User1AddrBitLenShift = 26U;
-inline constexpr u32 kSpi1MiscCs0Dis = 1U << 0U;
-inline constexpr u32 kSpi1MiscCs1Dis = 1U << 1U;
-inline constexpr u32 kSpi1WaitLimit = 100000U;
+// Official ESP-IDF v5.3 Octal PSRAM (APS6408L) OPI DTR parameters.
+inline constexpr u32 kModeOpiDtr = 7U;
+inline constexpr u32 kPsramCmdSyncRead = 0x0000U;
+inline constexpr u32 kPsramCmdSyncWrite = 0x8080U;
+inline constexpr u32 kPsramCmdReadReg = 0x4040U;
+inline constexpr u32 kPsramCmdWriteReg = 0xC0C0U;
+inline constexpr int kPsramRdDummyBits = 18; // 2 * (10 - 1)
+inline constexpr u32 kPsramCs1Mask = 1U << 1U;
+inline constexpr u8 kPsramVendorApMem = 0x0DU;
+inline constexpr u32 kSpi1Clk20Mhz = 0x00030103U;
+inline constexpr u32 kSpi0SramClk40Mhz = 0x00010001U;
+inline constexpr u32 kPsramRwProbePattern = 0xA55A1234U;
 
-// APS6408L OPI opcodes & MR addresses.
-inline constexpr u16 kPsramCmdSyncRead = 0x0000U;
-inline constexpr u16 kPsramCmdSyncWrite = 0x8080U;
-inline constexpr u16 kPsramCmdReadReg = 0x4040U;
-inline constexpr u16 kPsramCmdWriteReg = 0xC0C0U;
-inline constexpr u16 kPsramCmdReset = 0xFFFFU;
-inline constexpr u32 kPsramMr0Addr = 0x00U;
-inline constexpr u32 kPsramMr4Addr = 0x04U;
-inline constexpr u32 kPsramMr8Addr = 0x08U;
-inline constexpr u32 kPsramMr0DefaultVal = 0x20U; // Variable latency, drive strength 1/4, LT=0.
-inline constexpr u32 kPsramMr4DefaultVal = 0x00U; // Standard refresh, fast refresh off.
-inline constexpr u32 kPsramMr8DefaultVal = 0x40U; // X16/X8 OPI wrap-16 burst disable.
-
-// SPI0 DDR & SRAM cache control flags (ESP32-S3 TRM).
-inline constexpr u32 kSpi0SramCmdOpiReadEn = 1U << 12U;
-inline constexpr u32 kSpi0SramCmdOpiWriteEn = 1U << 13U;
-inline constexpr u32 kSpi0SramCmdOctAddrEn = 1U << 14U;
-inline constexpr u32 kSpi0SramCmdOctCmdEn = 1U << 15U;
-inline constexpr u32 kSpi0SramCmdDummyCycleShift = 2U;
-inline constexpr u32 kSpi0SramCmdAddrBitLenShift = 22U;
-inline constexpr u32 kSpi0SramCmdBitLenShift = 28U;
-inline constexpr u32 kSpi0DdrSmemDdrEn = 1U << 0U;
-inline constexpr u32 kSpi0DdrSmemVarDummy = 1U << 1U;
-inline constexpr u32 kSpi0DdrSmemDqsLoop = 1U << 5U;
-
-GBX_IRAM_SOC_FN void WaitSpi1Idle() noexcept
+struct SavedSpi1Regs
 {
-    for (u32 spins = kSpi1WaitLimit;
-         spins > 0U && (regs::ReadReg(regs::kSpi1CmdReg) & kSpi1CmdUsr) != 0U; --spins)
+    u32 clock;
+    u32 ddr;
+    u32 ctrl;
+    u32 user;
+    u32 user1;
+    u32 user2;
+    u32 misc;
+};
+
+GBX_IRAM_SOC_FN void ConfigureOctalPsramPinsIram() noexcept
+{
+    constexpr u32 kFunc0MaxDrv = regs::kIoMuxFunIe | (3U << regs::kIoMuxFunDrvShift);
+    constexpr u32 kFunc4MaxDrv =
+        (4U << regs::kIoMuxMcuSelShift) | regs::kIoMuxFunIe | (3U << regs::kIoMuxFunDrvShift);
+
+    regs::WriteReg(regs::kIoMuxSpics1Reg, kFunc0MaxDrv);
+    regs::WriteReg(regs::kIoMuxSpihdReg, kFunc0MaxDrv);
+    regs::WriteReg(regs::kIoMuxSpiwpReg, kFunc0MaxDrv);
+    for (u32 reg = regs::kIoMuxSpiIo4Reg; reg <= regs::kIoMuxSpiDqsReg; reg += 4U)
     {
+        regs::WriteReg(reg, kFunc4MaxDrv);
     }
+
+    const u32 dateVal = (regs::ReadReg(regs::kSpi0DateReg) & ~3U) | (1U << 4U) | 3U;
+    regs::WriteReg(regs::kSpi0DateReg, dateVal);
+    regs::WriteReg(regs::kSpi0SmemAcReg,
+                   (1U << 0U) | (1U << 1U) | (3U << 2U) | (3U << 7U) | (2U << 25U));
+    regs::ClearBits(regs::kSysconSramAce0AttrReg, 1U << 8U);
 }
 
-GBX_IRAM_SOC_FN u32 ExecPsramSpi1Cmd(u16 cmd, u32 addr, u8 addrBits, u8 dummyCycles,
-                                     const u32* txData, u8 txBits, u8 rxBits) noexcept
+GBX_IRAM_SOC_FN void ConfigureMsPi0PsramPhasesIram() noexcept
 {
-    // Select CS1 (PSRAM) only; keep CS0 (Flash) deasserted.
-    const u32 savedMisc = regs::ReadReg(regs::kSpi1MiscReg);
-    regs::WriteReg(regs::kSpi1MiscReg, (savedMisc | kSpi1MiscCs0Dis) & ~kSpi1MiscCs1Dis);
-
-    u32 user = kSpi1UserUsrCmd;
-    if (addrBits > 0U)
-    {
-        user |= kSpi1UserUsrAddr;
-        regs::WriteReg(regs::kSpi1AddrReg, addr);
-    }
-    if (dummyCycles > 0U)
-    {
-        user |= kSpi1UserUsrDummy;
-    }
-    if (txBits > 0U && txData != nullptr)
-    {
-        user |= kSpi1UserUsrMosi;
-        regs::WriteReg(regs::kSpi1W0Reg, *txData);
-        regs::WriteReg(regs::kSpi1MosiDlenReg, static_cast<u32>(txBits - 1U));
-    }
-    if (rxBits > 0U)
-    {
-        user |= kSpi1UserUsrMiso;
-        regs::WriteReg(regs::kSpi1MisoDlenReg, static_cast<u32>(rxBits - 1U));
-    }
-
-    const u32 u1Addr =
-        (addrBits > 0U) ? (static_cast<u32>(addrBits - 1U) << kSpi1User1AddrBitLenShift) : 0U;
-    const u32 u1Dummy = (dummyCycles > 0U) ? static_cast<u32>(dummyCycles - 1U) : 0U;
-    regs::WriteReg(regs::kSpi1UserReg, user);
-    regs::WriteReg(regs::kSpi1User1Reg, u1Addr | u1Dummy);
-    regs::WriteReg(regs::kSpi1User2Reg, (15U << kSpi1User2CmdBitLenShift) | cmd);
-    regs::WriteReg(regs::kSpi1CmdReg, kSpi1CmdUsr);
-    WaitSpi1Idle();
-
-    const u32 rxVal = (rxBits > 0U) ? regs::ReadReg(regs::kSpi1W0Reg) : 0U;
-    regs::WriteReg(regs::kSpi1MiscReg, savedMisc);
-    return rxVal;
+    regs::WriteReg(regs::kSpi0Base + 0xBCU, 0U);              // SPI_MEM_SPI_SMEM_TIMING_CALI_REG(0)
+    regs::ClearBits(regs::kSpi0MiscReg, regs::kSpiMemCs1Dis); // Enable SPICS1 (PSRAM) on MSPI0
+    regs::WriteReg(regs::kSpi0SramClkReg, kSpi0SramClk40Mhz);
+    regs::WriteReg(regs::kSpi0SramDwrCmdReg, (15U << 28U) | kPsramCmdSyncWrite);
+    regs::WriteReg(regs::kSpi0SramDrdCmdReg, (15U << 28U) | kPsramCmdSyncRead);
+    const u32 sctrl = (1U << 0U) | (1U << 3U) | (1U << 4U) | (1U << 5U) | (17U << 6U) |
+                      (31U << 14U) | (1U << 20U) | (1U << 21U) | (7U << 22U);
+    regs::WriteReg(regs::kSpi0CacheSctrlReg, sctrl);
+    const u32 smemDdr = (regs::ReadReg(regs::kSpi0SmemDdrReg) & ~((1U << 2U) | (1U << 3U))) |
+                        (1U << 0U) | (1U << 1U);
+    regs::WriteReg(regs::kSpi0SmemDdrReg, smemDdr);
+    regs::SetBits(regs::kSpi0SramCmdReg, regs::kSpiMemSramOctMask | (1U << 22U));
 }
 
-GBX_IRAM_SOC_FN bool InitOctalPsramAps6408Iram() noexcept
+GBX_IRAM_SOC_FN bool InitOctalPsramAps6408Iram(u32& diagMr01) noexcept
 {
-    // Issue APS6408L global reset and allow tRST recovery.
-    (void)ExecPsramSpi1Cmd(kPsramCmdReset, 0U, 0U, 0U, nullptr, 0U, 0U);
-    ets_delay_us(50U);
+    ConfigureOctalPsramPinsIram();
 
-    // Probe MR0/MR1/MR2 identification registers to confirm OPI PSRAM responds on CS1.
-    const u32 mr0Probe =
-        ExecPsramSpi1Cmd(kPsramCmdReadReg, kPsramMr0Addr, 32U, 6U, nullptr, 0U, 16U);
-    if (mr0Probe == 0U || mr0Probe == 0xFFFFFFFFU)
+    const SavedSpi1Regs saved{
+        regs::ReadReg(regs::kSpi1ClockReg), regs::ReadReg(regs::kSpi1DdrReg),
+        regs::ReadReg(regs::kSpi1CtrlReg),  regs::ReadReg(regs::kSpi1UserReg),
+        regs::ReadReg(regs::kSpi1User1Reg), regs::ReadReg(regs::kSpi1User2Reg),
+        regs::ReadReg(regs::kSpi1MiscReg),
+    };
+
+    regs::WriteReg(regs::kSpi1ClockReg, kSpi1Clk20Mhz);
+    regs::SetBits(regs::kSpi1DdrReg, 1U << 1U); // SPI_MEM_SPI_FMEM_VAR_DUMMY
+    esp_rom_spi_set_dtr_swap_mode(1, false, false);
+
+    alignas(4) u8 mr01[4]{0U, 0U, 0U, 0U};
+    esp_rom_opiflash_exec_cmd(1, kModeOpiDtr, kPsramCmdReadReg, 16, 0x0U, 32, kPsramRdDummyBits,
+                              nullptr, 0, mr01, 16, kPsramCs1Mask, false);
+    mr01[0] = static_cast<u8>((mr01[0] & 0xC0U) | (1U << 5U) | (2U << 2U));
+    esp_rom_opiflash_exec_cmd(1, kModeOpiDtr, kPsramCmdWriteReg, 16, 0x0U, 32, 0, mr01, 16, nullptr,
+                              0, kPsramCs1Mask, false);
+    mr01[0] = 0U;
+    mr01[1] = 0U;
+    esp_rom_opiflash_exec_cmd(1, kModeOpiDtr, kPsramCmdReadReg, 16, 0x0U, 32, kPsramRdDummyBits,
+                              nullptr, 0, mr01, 16, kPsramCs1Mask, false);
+    diagMr01 = (static_cast<u32>(mr01[1]) << 8U) | mr01[0];
+    const bool vendorOk = (mr01[1] & 0x1FU) == kPsramVendorApMem;
+
+    regs::WriteReg(regs::kSpi1DdrReg, saved.ddr);
+    regs::WriteReg(regs::kSpi1ClockReg, saved.clock);
+    regs::WriteReg(regs::kSpi1CtrlReg, saved.ctrl);
+    regs::WriteReg(regs::kSpi1UserReg, saved.user);
+    regs::WriteReg(regs::kSpi1User1Reg, saved.user1);
+    regs::WriteReg(regs::kSpi1User2Reg, saved.user2);
+    regs::WriteReg(regs::kSpi1MiscReg, saved.misc);
+
+    if (!vendorOk)
     {
         return false;
     }
-
-    // Program MR0 (latency/drive), MR4 (refresh), and MR8 (OPI burst) before enabling MSPI0 cache.
-    const u32 mr0Val = kPsramMr0DefaultVal;
-    const u32 mr4Val = kPsramMr4DefaultVal;
-    const u32 mr8Val = kPsramMr8DefaultVal;
-    (void)ExecPsramSpi1Cmd(kPsramCmdWriteReg, kPsramMr0Addr, 32U, 0U, &mr0Val, 16U, 0U);
-    (void)ExecPsramSpi1Cmd(kPsramCmdWriteReg, kPsramMr4Addr, 32U, 0U, &mr4Val, 16U, 0U);
-    (void)ExecPsramSpi1Cmd(kPsramCmdWriteReg, kPsramMr8Addr, 32U, 0U, &mr8Val, 16U, 0U);
-
-    // Configure MSPI0 cache SRAM channel for 80 MHz Octal DDR reads/writes.
-    const u32 sramCmd = kSpi0SramCmdOpiReadEn | kSpi0SramCmdOpiWriteEn | kSpi0SramCmdOctAddrEn |
-                        kSpi0SramCmdOctCmdEn | (5U << kSpi0SramCmdDummyCycleShift) |
-                        (31U << kSpi0SramCmdAddrBitLenShift) | (15U << kSpi0SramCmdBitLenShift);
-    regs::WriteReg(regs::kSpi0SramCmdReg, sramCmd);
-    regs::WriteReg(regs::kSpi0SramDrdCmdReg, kPsramCmdSyncRead);
-    regs::WriteReg(regs::kSpi0SramDwrCmdReg, kPsramCmdSyncWrite);
-    regs::WriteReg(regs::kSpi0SramClkReg, regs::kSpiMemClockEquSysclk);
-    regs::SetBits(regs::kSpi0DdrReg,
-                  kSpi0DdrSmemDdrEn | kSpi0DdrSmemVarDummy | kSpi0DdrSmemDqsLoop);
+    ConfigureMsPi0PsramPhasesIram();
     return true;
 }
 
-GBX_IRAM_SOC_FN bool ConfigureFlashQioPsramOpiIram(ExtMemStatus& status) noexcept
+GBX_IRAM_SOC_FN bool ConfigureFlashQioPsramOpiIram(ExtMemStatus& status, u32& diagMr01,
+                                                   u32& diagRw) noexcept
 {
-    // Flush dirty DCache lines BEFORE suspending cache to prevent data loss.
+    diagMr01 = 0U;
+    diagRw = 0U;
     Cache_WriteBack_All();
     const u32 iAuto = rom_Cache_Suspend_ICache();
     const u32 dAuto = rom_Cache_Suspend_DCache();
 
-    // Preserve ROM's verified flash pin mux (never touch GPIO 0 / Trackball Click!).
+    // Preserve ROM's verified DIO 80 MHz flash config untouched.
     if (rom_spiflash_legacy_data != nullptr)
     {
         esp_rom_spiflash_wait_idle(rom_spiflash_legacy_data);
     }
-    u32 spi0Ctrl = regs::ReadReg(regs::kSpi0CtrlReg);
-    spi0Ctrl |=
-        regs::kSpiMemCtrlFreadQio | regs::kSpiMemCtrlFreadQuad | regs::kSpiMemCtrlFastrdMode;
-    regs::WriteReg(regs::kSpi0CtrlReg, spi0Ctrl);
-    regs::WriteReg(regs::kSpi0ClockReg, regs::kSpiMemClockEquSysclk);
 
-    // Initialize Octal PSRAM (APS6408L) if not already active in MSPI0 SRAM_CMD_REG.
     bool opiActive = (regs::ReadReg(regs::kSpi0SramCmdReg) & regs::kSpiMemSramOctMask) != 0U;
     if (!opiActive)
     {
-        opiActive = InitOctalPsramAps6408Iram();
+        opiActive = InitOctalPsramAps6408Iram(diagMr01);
     }
     if (opiActive)
     {
-        regs::WriteReg(regs::kSpi0SramClkReg, regs::kSpiMemClockEquSysclk);
+        regs::ClearBits(regs::kSpi0MiscReg, regs::kSpiMemCs1Dis);
         for (u32 page = 0U; page < SocBringup::kPsramMmuPageCount; ++page)
         {
             const u32 mmuIdx = SocBringup::kPsramMmuStartEntry + page;
@@ -205,9 +185,7 @@ GBX_IRAM_SOC_FN bool ConfigureFlashQioPsramOpiIram(ExtMemStatus& status) noexcep
         }
     }
 
-    // Safe 32 KiB ICache + 32 KiB DCache geometry (avoids ROM globals at 0x3FCEFFAC..0x3FCEFFE8).
-    Cache_Set_ICache_Mode(32U * 1024U, 8U, 32U);
-    Cache_Set_DCache_Mode(32U * 1024U, 4U, 32U);
+    // Preserve Stage-2's verified cache mode enums; only unshut buses, invalidate, and resume.
     regs::ClearBits(regs::kExtmemIcacheCtrl1Reg,
                     regs::kExtmemIcacheShutCore0Bus | regs::kExtmemIcacheShutCore1Bus);
     regs::ClearBits(regs::kExtmemDcacheCtrl1Reg,
@@ -218,9 +196,20 @@ GBX_IRAM_SOC_FN bool ConfigureFlashQioPsramOpiIram(ExtMemStatus& status) noexcep
     Cache_Resume_ICache(iAuto);
     __asm__ volatile("memw; isync" ::: "memory");
 
+    if (opiActive)
+    {
+        auto* probe = reinterpret_cast<volatile u32*>(SocBringup::kPsramLinearBase);
+        *probe = kPsramRwProbePattern;
+        __asm__ volatile("memw" ::: "memory");
+        diagRw = *probe;
+        const bool rwOk = (diagRw == kPsramRwProbePattern);
+        *probe = 0U;
+        __asm__ volatile("memw" ::: "memory");
+        opiActive = rwOk;
+    }
+
     status.flashQio80Mhz = (regs::ReadReg(regs::kSpi0ClockReg) & regs::kSpiMemClockEquSysclk) != 0U;
-    status.psramOpi80Mhz =
-        opiActive && ((regs::ReadReg(regs::kSpi0SramClkReg) & regs::kSpiMemClockEquSysclk) != 0U);
+    status.psramOpi80Mhz = opiActive;
     status.icacheEnabled =
         (regs::ReadReg(regs::kExtmemIcacheCtrlReg) & regs::kExtmemCacheEnable) != 0U;
     status.dcacheEnabled =
@@ -230,7 +219,7 @@ GBX_IRAM_SOC_FN bool ConfigureFlashQioPsramOpiIram(ExtMemStatus& status) noexcep
     status.dcacheSizeKb = 32U;
     status.cacheLineBytes = 32U;
     status.psramLinearBase = opiActive ? SocBringup::kPsramLinearBase : 0U;
-    return status.icacheEnabled && status.dcacheEnabled;
+    return status.icacheEnabled && status.dcacheEnabled && opiActive;
 }
 
 [[nodiscard]] u32 CountMappedPsramBytes() noexcept
@@ -255,8 +244,22 @@ GBX_IRAM_SOC_FN bool ConfigureFlashQioPsramOpiIram(ExtMemStatus& status) noexcep
 bool SocBringup::ConfigureExtMemCaches() noexcept
 {
 #if defined(__XTENSA__)
-    const bool ok = ConfigureFlashQioPsramOpiIram(g_extMemStatus);
+    u32 diagMr01 = 0U;
+    u32 diagRw = 0U;
+    const bool ok = ConfigureFlashQioPsramOpiIram(g_extMemStatus, diagMr01, diagRw);
     g_extMemStatus.psramBytes = ProbeExternalPsramBytes();
+    if (!ok)
+    {
+        TextBuffer<96> msg{"[PSRAM] fail mr01="};
+        msg.AppendHex(diagMr01, false, true, 4);
+        msg.Append(" rw=");
+        msg.AppendHex(diagRw, false, true, 8);
+        msg.Append(" ic=");
+        msg.AppendUint(g_extMemStatus.icacheEnabled ? 1U : 0U);
+        msg.Append(" dc=");
+        msg.AppendUint(g_extMemStatus.dcacheEnabled ? 1U : 0U);
+        HardwareBringup::Instance().LogLine(msg.View());
+    }
     return ok;
 #else
     g_extMemStatus = ExtMemStatus{
