@@ -13,6 +13,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 #include "gbx/Bootloader/Esp32S3/InputTDeck.hpp"
@@ -61,11 +62,13 @@ public:
 
     [[nodiscard]] bool IsDetected() const noexcept { return m_detected; }
     [[nodiscard]] u8 Address7Bit() const noexcept { return m_addr7; }
+    [[nodiscard]] const std::array<u8, 4>& ProductId() const noexcept { return m_productId; }
 
 private:
     bool m_detected{false};
     bool m_idleIrqLevel{true};
     u8 m_addr7{0u};
+    std::array<u8, 4> m_productId{};
     bool m_wasTouched{false};
     u32 m_lastContactMs{0u};
     u32 m_lastPollMs{0u};

@@ -10,6 +10,7 @@
  * Espressif's ESP32-S3 `wifi_osi_funcs_t` v9 shim (zero FreeRTOS, zero heap).
  */
 
+#include <array>
 #include <cstring>
 
 #include "Esp32S3WifiBlobOsiV9Internal.hpp"
@@ -17,6 +18,104 @@
 
 namespace gbx::hardware::realizations::blob_osi_detail
 {
+namespace
+{
+
+struct WifiStaticQueueSlot
+{
+    void* handle{nullptr};
+    void* storage{nullptr};
+};
+
+std::array<WifiStaticQueueSlot, Esp32S3WifiOsiAdapter::kMaxQueues> g_wifiStaticQueues{};
+
+#if defined(GEARBOX_TARGET_ESP32S3)
+char* g_strtokCursor = nullptr;
+
+int HexNibble(char ch) noexcept
+{
+    if (ch >= '0' && ch <= '9')
+    {
+        return ch - '0';
+    }
+    if (ch >= 'a' && ch <= 'f')
+    {
+        return (ch - 'a') + 10;
+    }
+    if (ch >= 'A' && ch <= 'F')
+    {
+        return (ch - 'A') + 10;
+    }
+    return -1;
+}
+
+bool CharInSet(char ch, const char* set) noexcept
+{
+    for (const char* p = set; *p != '\0'; ++p)
+    {
+        if (*p == ch)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
+} // namespace
+
+void* BlobWifiCreateQueue(int len, int size)
+{
+    if (len <= 0 || size <= 0)
+    {
+        return nullptr;
+    }
+    WifiStaticQueueSlot* freeSlot = nullptr;
+    for (WifiStaticQueueSlot& slot : g_wifiStaticQueues)
+    {
+        if (slot.handle == nullptr)
+        {
+            freeSlot = &slot;
+            break;
+        }
+    }
+    if (freeSlot == nullptr)
+    {
+        return nullptr;
+    }
+    const auto cap = (static_cast<std::size_t>(len) > Esp32S3WifiOsiAdapter::kQueueMaxItems)
+                         ? static_cast<std::uint32_t>(Esp32S3WifiOsiAdapter::kQueueMaxItems)
+                         : static_cast<std::uint32_t>(len);
+    void* qHandle = BlobQueueCreate(cap, static_cast<std::uint32_t>(size));
+    if (qHandle == nullptr)
+    {
+        return nullptr;
+    }
+    freeSlot->handle = qHandle;
+    freeSlot->storage = nullptr;
+    return freeSlot;
+}
+
+void BlobWifiDeleteQueue(void* queue)
+{
+    if (queue == nullptr)
+    {
+        return;
+    }
+    for (WifiStaticQueueSlot& slot : g_wifiStaticQueues)
+    {
+        if (&slot == queue)
+        {
+            if (slot.handle != nullptr)
+            {
+                BlobQueueDelete(slot.handle);
+            }
+            slot = WifiStaticQueueSlot{};
+            return;
+        }
+    }
+    BlobQueueDelete(queue);
+}
 
 std::int32_t BlobTaskCreatePinned(void* fn, const char*, std::uint32_t, void* param, std::uint32_t,
                                   void* handle, std::uint32_t coreId)
@@ -156,3 +255,66 @@ std::uint32_t BlobRand()
 }
 
 } // namespace gbx::hardware::realizations::blob_osi_detail
+
+#if defined(GEARBOX_TARGET_ESP32S3)
+extern "C"
+{
+    char* strtok(char* str, const char* delim)
+    {
+        using gbx::hardware::realizations::blob_osi_detail::CharInSet;
+        using gbx::hardware::realizations::blob_osi_detail::g_strtokCursor;
+        if (str != nullptr)
+        {
+            g_strtokCursor = str;
+        }
+        if (g_strtokCursor == nullptr || delim == nullptr)
+        {
+            return nullptr;
+        }
+        while (*g_strtokCursor != '\0' && CharInSet(*g_strtokCursor, delim))
+        {
+            ++g_strtokCursor;
+        }
+        if (*g_strtokCursor == '\0')
+        {
+            g_strtokCursor = nullptr;
+            return nullptr;
+        }
+        char* start = g_strtokCursor;
+        while (*g_strtokCursor != '\0' && !CharInSet(*g_strtokCursor, delim))
+        {
+            ++g_strtokCursor;
+        }
+        if (*g_strtokCursor != '\0')
+        {
+            *g_strtokCursor = '\0';
+            ++g_strtokCursor;
+        }
+        else
+        {
+            g_strtokCursor = nullptr;
+        }
+        return start;
+    }
+
+    int hexstr2bin(const char* hex, std::uint8_t* buf, std::size_t len)
+    {
+        using gbx::hardware::realizations::blob_osi_detail::HexNibble;
+        if (hex == nullptr || buf == nullptr)
+        {
+            return -1;
+        }
+        for (std::size_t i = 0U; i < len; ++i)
+        {
+            const int hi = HexNibble(hex[i * 2U]);
+            const int lo = HexNibble(hex[(i * 2U) + 1U]);
+            if (hi < 0 || lo < 0)
+            {
+                return -1;
+            }
+            buf[i] = static_cast<std::uint8_t>((hi << 4) | lo);
+        }
+        return 0;
+    }
+}
+#endif

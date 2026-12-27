@@ -145,7 +145,7 @@ inline void LoadPersistedSettingsIntoShell(TDeckStorageClock& sc,
 /// @brief Flushes a `LiveSettingsSnapshot` immediately to `/flash/config/settings.gbx`.
 inline void
 SavePersistedSettingsSnapshot(TDeckStorageClock& sc,
-                              apps::desktop_shell::DesktopShellLiveContext& liveCtx,
+                              apps::desktop_shell::DesktopShellLiveContext* liveCtx,
                               const apps::desktop_shell::LiveSettingsSnapshot& snap) noexcept
 {
     using Scope = environment::settings_broker_service::SettingsScope;
@@ -172,7 +172,10 @@ SavePersistedSettingsSnapshot(TDeckStorageClock& sc,
     (void)store.Set(Scope::System, "sys.tz_offset_min", tzStr);
     (void)store.Set(Scope::System, "wifi.ssid", snap.wifiSsid.view());
     (void)store.Set(Scope::System, "wifi.password", snap.wifiPassword.view());
-    (void)liveCtx.bridgeStatus.endpoint.assign(host);
+    if (liveCtx != nullptr)
+    {
+        (void)liveCtx->bridgeStatus.endpoint.assign(host);
+    }
     if (!snap.wifiSsid.view().empty())
     {
         environment::settings_broker_service::WifiProfileRecord rec{};

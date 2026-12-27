@@ -20,6 +20,10 @@
 
 #include "gbx/Hardware/Realizations/Esp32S3WifiBlobOsiV9.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3Wpa2PskSupplicant.hpp"
+#if defined(GEARBOX_TARGET_ESP32S3) && defined(__XTENSA__)
+extern "C" void GbxWifiDiagLog(const char* msg) noexcept;
+extern "C" void GbxWifiDiagLogRc(const char* tag, int rc) noexcept;
+#endif
 
 namespace gbx::hardware::realizations
 {
@@ -178,33 +182,6 @@ constexpr EspWpaFuncsTable kWpaFuncs{
 
 } // namespace
 
-#if defined(GEARBOX_TARGET_ESP32S3)
-// Minimal non-ROM symbols referenced by Espressif radio archives when Mesh/FTM are disabled.
-// clang-format off
-extern "C"
-{
-    const char* WIFI_EVENT = "WIFI_EVENT";
-    extern const std::uint8_t g_espnow_user_oui[3] = {0x18U, 0xFEU, 0x34U};
-    std::uint8_t g_mt[16]{};
-    extern const std::uint8_t regdomain_table[16]{};
-    extern const std::uint8_t regulatory_data[16]{};
-    int mt_get_peer_info(void*, void*) { return -1; }
-    int mesh_get_rssi_threshold() { return -127; }
-    void mesh_clear_parent_candidate() {}
-    void* mesh_get_parent_candidate() { return nullptr; }
-    void* mesh_get_parent_monitor_config() { return nullptr; }
-    int ieee80211_init_mesh_assoc_ie(void*, void*) { return 0; }
-    int ieee80211_vnd_mesh_quick_get(void*, void*) { return 0; } int ieee80211_vnd_mesh_quick_set(void*, void*) { return 0; }
-    int ieee80211_vnd_mesh_roots_get(void*, void*) { return 0; } int ieee80211_vnd_mesh_roots_set(void*, void*) { return 0; }
-    int mesh_set_ie_crypto_config(void*) { return 0; } int mesh_set_parent_candidate(void*) { return 0; }
-    int mesh_set_parent_monitor_config(void*) { return 0; } int mesh_set_rssi_threshold(int) { return 0; }
-#define GBX_FTM(s) std::int32_t est_PHY_INIT_FTM_COMP_##s=0, est_PHY_INIT_FTM_COMP_##s##_DIS=0, est_PHY_RESP_FTM_COMP_##s=0, est_PHY_RESP_FTM_COMP_##s##_DIS=0
-    GBX_FTM(20_20D_MHZ); GBX_FTM(20_20U_MHZ); GBX_FTM(20_40D_MHZ); GBX_FTM(20_40U_MHZ); GBX_FTM(40_40D_MHZ); GBX_FTM(40_40U_MHZ);
-#undef GBX_FTM
-}
-// clang-format on
-#endif
-
 foundation::Status Esp32S3WifiBlobBridge::Initialize(const EspWifiInitConfig& config) noexcept
 {
     if (config.osiFuncs == nullptr || config.osiFuncs->version != kEspWifiOsAdapterVersion ||
@@ -218,7 +195,6 @@ foundation::Status Esp32S3WifiBlobBridge::Initialize(const EspWifiInitConfig& co
     m_txFrames = 0U;
     m_staState = WifiStaState::Idle;
     g_activeBridge = this;
-
 #if defined(GEARBOX_TARGET_ESP32S3) && defined(__XTENSA__)
     // Zero ESP32-S3 ROM Wi-Fi/PP/Net80211 BSS (not covered by kernel ZeroBss()).
     auto zeroRom = [](std::uintptr_t s, std::uintptr_t e) noexcept
@@ -233,17 +209,23 @@ foundation::Status Esp32S3WifiBlobBridge::Initialize(const EspWifiInitConfig& co
     zeroRom(0x3FF1EE50U, 0x3FF1EE60U);
     asm volatile("memw" ::: "memory");
 #endif
-
     const auto phySt = InitEsp32S3RadioPhy();
     if (!phySt.is_ok())
     {
         return phySt;
     }
 #if defined(GEARBOX_TARGET_ESP32S3) && defined(__XTENSA__)
-    if (esp_wifi_init_internal(&config) != 0 ||
-        esp_wifi_internal_reg_rxcb(static_cast<int>(kEspWifiIfSta),
-                                   &Esp32S3WifiBlobBridge::OnDriverStaRx) != 0)
+    if (const int initRc = esp_wifi_init_internal(&config); initRc != 0)
     {
+        GbxWifiDiagLogRc("[WiFi] init_int rc=", initRc);
+        m_staState = WifiStaState::Error;
+        return foundation::StatusCode::HardwareFault;
+    }
+    if (const int rxRc = esp_wifi_internal_reg_rxcb(static_cast<int>(kEspWifiIfSta),
+                                                    &Esp32S3WifiBlobBridge::OnDriverStaRx);
+        rxRc != 0)
+    {
+        GbxWifiDiagLogRc("[WiFi] rxcb rc=", rxRc);
         m_staState = WifiStaState::Error;
         return foundation::StatusCode::HardwareFault;
     }

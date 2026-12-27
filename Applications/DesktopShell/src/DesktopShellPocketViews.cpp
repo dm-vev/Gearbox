@@ -102,11 +102,13 @@ void BuildRoguelikeNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) n
         bar.flags |= kFlagAccent;
     }
     AddGameViewport(b, body, g_dungeonCb, d);
-    const NodeId log = b.AddNode(body, UiNodeKind::Label, 18, UiSizeMode::Fixed);
-    b.Tree().Node(log).font = E72FontFace::Small13;
-    b.Tree().Node(log).align = E72TextAlign::Center;
-    b.SetTexts(log, d->LogCount() ? d->LogEntry(d->LogCount() - 1U)
-                                  : "Arrows: Move · Enter: Stairs/New");
+    if (d->LogCount() > 0U)
+    {
+        const NodeId log = b.AddNode(body, UiNodeKind::Label, 18, UiSizeMode::Fixed);
+        b.Tree().Node(log).font = E72FontFace::Small13;
+        b.Tree().Node(log).align = E72TextAlign::Center;
+        b.SetTexts(log, d->LogEntry(d->LogCount() - 1U));
+    }
 }
 
 void HandleGameInput(DesktopShell& shell, const ShellInputEvent& ev) noexcept

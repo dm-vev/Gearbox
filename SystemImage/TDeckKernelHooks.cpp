@@ -218,3 +218,21 @@ void TDeckKernelRuntime::OnXtensaException(const GbxXtensaIsaRegisters& frame,
 }
 
 } // namespace gbx::system_image
+
+#if defined(__XTENSA__)
+extern "C" void GbxWifiDiagLog(const char* msg) noexcept
+{
+    if (msg != nullptr)
+    {
+        gbx::bootloader::esp32s3::HardwareBringup::Instance().LogLine(msg);
+    }
+}
+
+extern "C" void GbxWifiDiagLogRc(const char* tag, int rc) noexcept
+{
+    gbx::bootloader::TextBuffer<96> msg{};
+    msg.Append(tag != nullptr ? tag : "[WiFi] rc=");
+    msg.AppendHex(static_cast<gbx::bootloader::u32>(rc), false, true, 8);
+    gbx::bootloader::esp32s3::HardwareBringup::Instance().LogLine(msg.View());
+}
+#endif

@@ -19,6 +19,10 @@
 
 #include "Esp32S3WifiBlobOsiV9Internal.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3WifiBlobOsiV9.hpp"
+#if defined(GEARBOX_TARGET_ESP32S3) && defined(__XTENSA__)
+extern "C" __attribute__((weak)) void GbxWifiDiagLog(const char* /*msg*/) noexcept {}
+extern "C" __attribute__((weak)) void GbxWifiDiagLogRc(const char* /*tag*/, int /*rc*/) noexcept {}
+#endif
 
 namespace gbx::hardware::realizations
 {
@@ -40,7 +44,12 @@ alignas(4) constexpr std::array<std::uint8_t, 128> kDefaultEsp32S3PhyInitData{{
 #if defined(GEARBOX_TARGET_ESP32S3)
 extern "C"
 {
-    int register_chipv7_phy(const void* initData, void* calData, int calMode, int version);
+    void phy_init_param_set(int combo);
+    void phy_bbpll_en_usb(bool en);
+    void phy_wifi_enable_set(int enable);
+    void phy_wakeup_init();
+    void phy_close_rf();
+    int register_chipv7_phy(const void* initData, void* calData, int calMode);
     int esp_wifi_set_mode(int mode);
     int esp_wifi_start();
     int esp_wifi_scan_start(const void* config, bool block);
@@ -52,6 +61,32 @@ extern "C"
 
 } // namespace
 
+namespace blob_osi_detail
+{
+namespace
+{
+bool g_phyCalibrated = false;
+bool g_phyEnabled = false;
+} // namespace
+
+bool IsRadioPhyCalibrated() noexcept
+{
+    return g_phyCalibrated;
+}
+void SetRadioPhyCalibrated(bool calibrated) noexcept
+{
+    g_phyCalibrated = calibrated;
+}
+bool IsRadioPhyEnabled() noexcept
+{
+    return g_phyEnabled;
+}
+void SetRadioPhyEnabled(bool enabled) noexcept
+{
+    g_phyEnabled = enabled;
+}
+} // namespace blob_osi_detail
+
 #if defined(GEARBOX_TARGET_ESP32S3)
 namespace
 {
@@ -59,36 +94,6 @@ namespace
 std::uint32_t g_phySavedIrq = 0U;
 std::uint32_t g_phyCritDepth = 0U;
 alignas(4) std::array<std::uint8_t, 2048> g_phyCalData{};
-char* g_strtokCursor = nullptr;
-
-int HexNibble(char ch) noexcept
-{
-    if (ch >= '0' && ch <= '9')
-    {
-        return ch - '0';
-    }
-    if (ch >= 'a' && ch <= 'f')
-    {
-        return (ch - 'a') + 10;
-    }
-    if (ch >= 'A' && ch <= 'F')
-    {
-        return (ch - 'A') + 10;
-    }
-    return -1;
-}
-
-bool CharInSet(char ch, const char* set) noexcept
-{
-    for (const char* p = set; *p != '\0'; ++p)
-    {
-        if (*p == ch)
-        {
-            return true;
-        }
-    }
-    return false;
-}
 
 } // namespace
 
@@ -120,24 +125,6 @@ extern "C"
                 osi->Base().ExitCritical(g_phySavedIrq);
             }
         }
-    }
-
-    int net80211_printf(const char* /*fmt*/, ...)
-    {
-        return 0;
-    }
-    int pp_printf(const char* /*fmt*/, ...)
-    {
-        return 0;
-    }
-    int phy_printf(const char* /*fmt*/, ...)
-    {
-        return 0;
-    }
-    void coex_pti_print() {}
-    int puts(const char* /*str*/)
-    {
-        return 0;
     }
 
     void free(void* ptr)
@@ -181,72 +168,33 @@ extern "C"
         return static_cast<int>(i);
     }
 
-    char* strtok(char* str, const char* delim)
-    {
-        if (str != nullptr)
-        {
-            g_strtokCursor = str;
-        }
-        if (g_strtokCursor == nullptr || delim == nullptr)
-        {
-            return nullptr;
-        }
-        while (*g_strtokCursor != '\0' && CharInSet(*g_strtokCursor, delim))
-        {
-            ++g_strtokCursor;
-        }
-        if (*g_strtokCursor == '\0')
-        {
-            g_strtokCursor = nullptr;
-            return nullptr;
-        }
-        char* start = g_strtokCursor;
-        while (*g_strtokCursor != '\0' && !CharInSet(*g_strtokCursor, delim))
-        {
-            ++g_strtokCursor;
-        }
-        if (*g_strtokCursor != '\0')
-        {
-            *g_strtokCursor = '\0';
-            ++g_strtokCursor;
-        }
-        else
-        {
-            g_strtokCursor = nullptr;
-        }
-        return start;
-    }
-
-    int hexstr2bin(const char* hex, std::uint8_t* buf, std::size_t len)
-    {
-        if (hex == nullptr || buf == nullptr)
-        {
-            return -1;
-        }
-        for (std::size_t i = 0U; i < len; ++i)
-        {
-            const int hi = HexNibble(hex[i * 2U]);
-            const int lo = HexNibble(hex[(i * 2U) + 1U]);
-            if (hi < 0 || lo < 0)
-            {
-                return -1;
-            }
-            buf[i] = static_cast<std::uint8_t>((hi << 4) | lo);
-        }
-        return 0;
-    }
-
 } // extern "C"
 #endif
 
 foundation::Status InitEsp32S3RadioPhy() noexcept
 {
 #if defined(GEARBOX_TARGET_ESP32S3)
-    blob_osi_detail::BlobPhyEnable();
-    blob_osi_detail::BlobWifiClockEnable();
-    const int rc =
-        register_chipv7_phy(kDefaultEsp32S3PhyInitData.data(), g_phyCalData.data(), 0, 1);
-    return (rc == 0) ? foundation::Status::ok() : foundation::StatusCode::HardwareFault;
+    if (blob_osi_detail::IsRadioPhyCalibrated())
+    {
+        blob_osi_detail::BlobPhyEnable();
+        return foundation::Status::ok();
+    }
+    GbxWifiDiagLog("[WiFi] phy_pwr");
+    blob_osi_detail::BlobWifiPowerDomainOn();
+    phy_init_param_set(1);
+    phy_bbpll_en_usb(true);
+    GbxWifiDiagLog("[WiFi] phy_reg");
+    const int rc = register_chipv7_phy(kDefaultEsp32S3PhyInitData.data(), g_phyCalData.data(), 2);
+    if (rc < 0)
+    {
+        GbxWifiDiagLog("[WiFi] phy_reg FAIL");
+        return foundation::StatusCode::HardwareFault;
+    }
+    blob_osi_detail::SetRadioPhyCalibrated(true);
+    blob_osi_detail::SetRadioPhyEnabled(true);
+    GbxWifiDiagLog("[WiFi] phy_en");
+    phy_wifi_enable_set(1);
+    return foundation::Status::ok();
 #else
     return (kDefaultEsp32S3PhyInitData[111] == 0x74U) ? foundation::Status::ok()
                                                       : foundation::StatusCode::HardwareFault;
@@ -270,7 +218,7 @@ void UpsertWifiScanApRecord(const std::array<std::uint8_t, 256U>& rawRec,
         return;
     }
     const std::string_view ssidView{reinterpret_cast<const char*>(rawRec.data() + 6U), ssidLen};
-    const auto rssi = static_cast<std::int8_t>(rawRec[41U]);
+    const auto rssi = static_cast<std::int8_t>(rawRec[44U]);
     for (std::size_t j = 0U; j < outCount; ++j)
     {
         if (std::string_view{out[j].ssid.data(), out[j].ssidLength} == ssidView)
@@ -279,7 +227,7 @@ void UpsertWifiScanApRecord(const std::array<std::uint8_t, 256U>& rawRec,
             {
                 out[j].rssiDbm = rssi;
                 out[j].channel = rawRec[39U];
-                out[j].authMode = rawRec[44U];
+                out[j].authMode = rawRec[48U];
             }
             return;
         }
@@ -292,7 +240,7 @@ void UpsertWifiScanApRecord(const std::array<std::uint8_t, 256U>& rawRec,
         dst.ssidLength = static_cast<std::uint8_t>(ssidLen);
         dst.channel = rawRec[39U];
         dst.rssiDbm = rssi;
-        dst.authMode = rawRec[44U];
+        dst.authMode = rawRec[48U];
     }
 }
 
@@ -310,24 +258,31 @@ foundation::Status Esp32S3WifiBlobBridge::ScanNearbyNetworks(std::span<WifiScanA
 #if defined(GEARBOX_TARGET_ESP32S3) && defined(__XTENSA__)
     if (!m_initialized)
     {
+        GbxWifiDiagLog("[WiFi] init...");
         const auto initSt = Initialize(BuildDefaultWifiInitConfig());
         if (!initSt.is_ok())
         {
+            GbxWifiDiagLog("[WiFi] init FAIL");
             return initSt;
         }
     }
     if (m_staState == WifiStaState::Idle || m_staState == WifiStaState::Disconnected)
     {
+        GbxWifiDiagLog("[WiFi] start...");
         if (esp_wifi_set_mode(1) != 0 || esp_wifi_start() != 0)
         {
+            GbxWifiDiagLog("[WiFi] start FAIL");
             return foundation::StatusCode::HardwareFault;
         }
     }
+    GbxWifiDiagLog("[WiFi] scan_start...");
     if (esp_wifi_scan_start(nullptr, true) != 0)
     {
+        GbxWifiDiagLog("[WiFi] scan_start FAIL");
         static_cast<void>(esp_wifi_scan_stop());
         return foundation::StatusCode::HardwareFault;
     }
+    GbxWifiDiagLog("[WiFi] scan_done");
     std::uint16_t rawCount = 0U;
     static_cast<void>(esp_wifi_scan_get_ap_num(&rawCount));
     const std::uint16_t limit = (rawCount < 32U) ? rawCount : 32U;
@@ -348,3 +303,29 @@ foundation::Status Esp32S3WifiBlobBridge::ScanNearbyNetworks(std::span<WifiScanA
 }
 
 } // namespace gbx::hardware::realizations
+
+#if defined(GEARBOX_TARGET_ESP32S3)
+// Minimal non-ROM symbols referenced by Espressif radio archives when Mesh/FTM are disabled.
+// clang-format off
+extern "C"
+{
+    const char* WIFI_EVENT = "WIFI_EVENT";
+    extern const std::uint8_t g_espnow_user_oui[3] = {0x18U, 0xFEU, 0x34U};
+    std::uint8_t g_mt[16]{};
+    extern const std::uint8_t regdomain_table[16]{};
+    extern const std::uint8_t regulatory_data[16]{};
+    int mt_get_peer_info(void*, void*) { return -1; }
+    int mesh_get_rssi_threshold() { return -127; }
+    void mesh_clear_parent_candidate() {}
+    void* mesh_get_parent_candidate() { return nullptr; }
+    void* mesh_get_parent_monitor_config() { return nullptr; }
+    int ieee80211_init_mesh_assoc_ie(void*, void*) { return 0; }
+    int ieee80211_vnd_mesh_quick_get(void*, void*) { return 0; } int ieee80211_vnd_mesh_quick_set(void*, void*) { return 0; }
+    int ieee80211_vnd_mesh_roots_get(void*, void*) { return 0; } int ieee80211_vnd_mesh_roots_set(void*, void*) { return 0; }
+    int mesh_set_ie_crypto_config(void*) { return 0; } int mesh_set_parent_candidate(void*) { return 0; } int mesh_set_parent_monitor_config(void*) { return 0; } int mesh_set_rssi_threshold(int) { return 0; }
+#define GBX_FTM(s) std::int32_t est_PHY_INIT_FTM_COMP_##s=0, est_PHY_INIT_FTM_COMP_##s##_DIS=0, est_PHY_RESP_FTM_COMP_##s=0, est_PHY_RESP_FTM_COMP_##s##_DIS=0
+    GBX_FTM(20_20D_MHZ); GBX_FTM(20_20U_MHZ); GBX_FTM(20_40D_MHZ); GBX_FTM(20_40U_MHZ); GBX_FTM(40_40D_MHZ); GBX_FTM(40_40U_MHZ);
+#undef GBX_FTM
+}
+// clang-format on
+#endif

@@ -182,6 +182,26 @@ foundation::Status Esp32S3WifiOsiExtended::LockRecursiveMutex(std::uint32_t hand
     return foundation::StatusCode::Ok;
 }
 
+foundation::Status
+Esp32S3WifiOsiExtended::LockRecursiveMutexWait(std::uint32_t handle,
+                                               std::uint32_t ownerTaskId) noexcept
+{
+    for (std::uint32_t tries = 0U; tries < 2000U; ++tries)
+    {
+        const auto st = LockRecursiveMutex(handle, ownerTaskId);
+        if (st.code() != foundation::StatusCode::Busy || m_schedHooks.yieldWaitTick == nullptr)
+        {
+            return st;
+        }
+        ++m_waitYieldCount;
+        if (!m_schedHooks.yieldWaitTick(m_schedHooks.context, 2000U - tries))
+        {
+            return foundation::StatusCode::TimedOut;
+        }
+    }
+    return foundation::StatusCode::TimedOut;
+}
+
 foundation::Status Esp32S3WifiOsiExtended::UnlockRecursiveMutex(std::uint32_t handle,
                                                                 std::uint32_t ownerTaskId) noexcept
 {

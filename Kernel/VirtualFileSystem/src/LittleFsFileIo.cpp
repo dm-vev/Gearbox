@@ -246,6 +246,52 @@ Expected<std::size_t> LittleFsVolume::Write(std::uint64_t backendHandle, std::ui
                          : Expected<std::size_t>{foundation::unexpected(comSt)};
 }
 
+std::size_t LittleFsVolume::UsedEntryCount() const noexcept
+{
+    std::size_t count = 0U;
+    for (const FileRecord& rec : m_state.entries)
+    {
+        count += rec.used ? 1U : 0U;
+    }
+    return count;
+}
+
+std::size_t LittleFsVolume::ReapStaleEntries() noexcept
+{
+    if (!m_mounted)
+    {
+        return 0U;
+    }
+    SuperblockImage next = m_state;
+    std::size_t removed = 0U;
+    std::size_t crashCount = 0U;
+    for (FileRecord& rec : next.entries)
+    {
+        if (!rec.used)
+        {
+            continue;
+        }
+        const std::string_view p = rec.PathView();
+        const bool isTemp = (p.find(".tmp_") != std::string_view::npos);
+        const bool isCrash = (rec.nodeType == GBX_NODE_REGULAR_FILE) && p.starts_with("crash/");
+        if (isTemp || (isCrash && crashCount >= 4U))
+        {
+            rec = FileRecord{};
+            ++removed;
+            continue;
+        }
+        if (isCrash)
+        {
+            ++crashCount;
+        }
+    }
+    if (removed > 0U && !CommitSuperblock(next).is_ok())
+    {
+        return 0U;
+    }
+    return removed;
+}
+
 LittleFsVolume::OpenHandle* LittleFsVolume::FindHandle(std::uint64_t handleId) noexcept
 {
     for (OpenHandle& h : m_handles)

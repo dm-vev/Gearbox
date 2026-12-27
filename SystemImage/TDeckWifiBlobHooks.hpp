@@ -61,11 +61,30 @@ DispatchWifiLineIsr(std::uint8_t, void* context) noexcept
     __atomic_fetch_sub(&g_wifiIsrDepth, 1U, __ATOMIC_RELEASE);
 }
 
+inline volatile std::uint32_t g_wifiCritLock = 0U;
+inline volatile std::uint32_t g_wifiCritOwner = 0xFFFFFFFFU;
+inline volatile std::uint32_t g_wifiCritDepth = 0U;
+
+[[nodiscard]] inline std::uint32_t ReadCoreId(void*) noexcept;
+
 inline std::uint32_t IrqSave(void*) noexcept
 {
 #if defined(__XTENSA__)
     std::uint32_t ps = 0U;
     asm volatile("rsil %0, 15" : "=r"(ps)::"memory");
+    const std::uint32_t core = ReadCoreId(nullptr);
+    if (__atomic_load_n(&g_wifiCritOwner, __ATOMIC_RELAXED) == core &&
+        __atomic_load_n(&g_wifiCritDepth, __ATOMIC_RELAXED) > 0U)
+    {
+        __atomic_store_n(&g_wifiCritDepth, g_wifiCritDepth + 1U, __ATOMIC_RELAXED);
+        return ps;
+    }
+    while (__atomic_exchange_n(&g_wifiCritLock, 1U, __ATOMIC_ACQUIRE) != 0U)
+    {
+        asm volatile("nop");
+    }
+    __atomic_store_n(&g_wifiCritOwner, core, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_wifiCritDepth, 1U, __ATOMIC_RELAXED);
     return ps;
 #else
     return 0U;
@@ -75,20 +94,29 @@ inline std::uint32_t IrqSave(void*) noexcept
 inline void IrqRestore(void*, std::uint32_t ps) noexcept
 {
 #if defined(__XTENSA__)
+    if (g_wifiCritDepth > 1U)
+    {
+        __atomic_store_n(&g_wifiCritDepth, g_wifiCritDepth - 1U, __ATOMIC_RELAXED);
+        asm volatile("wsr.ps %0; rsync" ::"r"(ps) : "memory");
+        return;
+    }
+    __atomic_store_n(&g_wifiCritDepth, 0U, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_wifiCritOwner, 0xFFFFFFFFU, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_wifiCritLock, 0U, __ATOMIC_RELEASE);
     asm volatile("wsr.ps %0; rsync" ::"r"(ps) : "memory");
 #else
     static_cast<void>(ps);
 #endif
 }
 
-inline void RouteIntr(void* ctx, std::int32_t cpu, std::uint32_t src, std::uint32_t num,
+inline void RouteIntr(void* ctx, std::int32_t /*cpu*/, std::uint32_t src, std::uint32_t num,
                       std::int32_t) noexcept
 {
     auto* r = static_cast<kernel::architecture::isa::xtensa::XtensaInterruptRouter*>(ctx);
     if (r != nullptr)
     {
-        static_cast<void>(r->RoutePeripheral(static_cast<std::uint16_t>(src),
-                                             static_cast<std::uint8_t>(cpu),
+        const auto targetCore = static_cast<std::uint8_t>(ReadCoreId(nullptr));
+        static_cast<void>(r->RoutePeripheral(static_cast<std::uint16_t>(src), targetCore,
                                              static_cast<std::uint8_t>(num)));
     }
 }

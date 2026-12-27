@@ -46,7 +46,7 @@ struct WifiOsiSchedulerHooks
 class Esp32S3WifiOsiExtended
 {
 public:
-    static constexpr std::size_t kMaxRecursiveMutexes = 8U;
+    static constexpr std::size_t kMaxRecursiveMutexes = 16U;
     static constexpr std::size_t kMaxRadioTasks = 4U;
 
     Esp32S3WifiOsiExtended(Esp32S3WifiOsiAdapter& baseAdapter,
@@ -81,6 +81,8 @@ public:
     [[nodiscard]] foundation::Status DestroyRecursiveMutex(std::uint32_t handle) noexcept;
     [[nodiscard]] foundation::Status LockRecursiveMutex(std::uint32_t handle,
                                                         std::uint32_t ownerTaskId) noexcept;
+    [[nodiscard]] foundation::Status LockRecursiveMutexWait(std::uint32_t handle,
+                                                            std::uint32_t ownerTaskId) noexcept;
     [[nodiscard]] foundation::Status UnlockRecursiveMutex(std::uint32_t handle,
                                                           std::uint32_t ownerTaskId) noexcept;
 

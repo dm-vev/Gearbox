@@ -26,6 +26,7 @@ constexpr std::uint32_t kApbCtrlWifiRstEnReg = 0x60026018U;
 constexpr std::uint32_t kWifiClkEnMask = 0x00FB9FCFU;
 constexpr std::uint32_t kWifiClkRngEnBit = 1U << 15U;
 constexpr std::uint32_t kWifiMacRstBit = 1U << 2U;
+constexpr std::uint32_t kModemResetOnPuMask = 0x00002A1FU;
 
 constexpr std::uint32_t kRtcCntlDigPwcReg = 0x60008090U;
 constexpr std::uint32_t kRtcCntlDigIsoReg = 0x60008094U;
@@ -34,6 +35,8 @@ constexpr std::uint32_t kRtcWifiForcePuBit = 1U << 18U;
 constexpr std::uint32_t kRtcWifiPdEnBit = 1U << 30U;
 constexpr std::uint32_t kRtcWifiForceIsoBit = 1U << 28U;
 constexpr std::uint32_t kRtcWifiForceNoIsoBit = 1U << 29U;
+
+bool g_modemResetDone = false;
 
 [[nodiscard]] inline std::uint32_t MmioRead(std::uint32_t addr) noexcept
 {
@@ -62,22 +65,62 @@ void BlobWifiRtcDisableIso()
 #endif
 }
 
-void BlobPhyDisable()
+#if defined(GEARBOX_TARGET_ESP32S3) && defined(__XTENSA__)
+extern "C"
 {
-#if defined(__XTENSA__)
-    BlobWifiRtcEnableIso();
-    const std::uint32_t pwc = MmioRead(kRtcCntlDigPwcReg);
-    MmioWrite(kRtcCntlDigPwcReg, (pwc & ~kRtcWifiForcePuBit) | kRtcWifiForcePdBit);
-#endif
+    void phy_wifi_enable_set(int enable);
+    void phy_wakeup_init();
+    void phy_close_rf();
 }
+#endif
 
-void BlobPhyEnable()
+void BlobWifiPowerDomainOn()
 {
 #if defined(__XTENSA__)
     const std::uint32_t pwc = MmioRead(kRtcCntlDigPwcReg);
     MmioWrite(kRtcCntlDigPwcReg,
               (pwc & ~(kRtcWifiForcePdBit | kRtcWifiPdEnBit)) | kRtcWifiForcePuBit);
     BlobWifiRtcDisableIso();
+    BlobWifiClockEnable();
+    if (!g_modemResetDone)
+    {
+        g_modemResetDone = true;
+        const std::uint32_t rst = MmioRead(kApbCtrlWifiRstEnReg);
+        MmioWrite(kApbCtrlWifiRstEnReg, rst | kModemResetOnPuMask);
+        static_cast<void>(MmioRead(kApbCtrlWifiRstEnReg));
+        MmioWrite(kApbCtrlWifiRstEnReg, rst & ~kModemResetOnPuMask);
+    }
+#endif
+}
+
+void BlobPhyDisable()
+{
+#if defined(__XTENSA__)
+#if defined(GEARBOX_TARGET_ESP32S3)
+    phy_wifi_enable_set(0);
+    phy_close_rf();
+#endif
+    SetRadioPhyEnabled(false);
+#endif
+}
+
+void BlobPhyEnable()
+{
+#if defined(__XTENSA__)
+    if (!IsRadioPhyCalibrated())
+    {
+        static_cast<void>(InitEsp32S3RadioPhy());
+        return;
+    }
+    BlobWifiPowerDomainOn();
+#if defined(GEARBOX_TARGET_ESP32S3)
+    if (!IsRadioPhyEnabled())
+    {
+        phy_wakeup_init();
+        SetRadioPhyEnabled(true);
+    }
+    phy_wifi_enable_set(1);
+#endif
 #endif
 }
 
@@ -207,7 +250,7 @@ extern "C"
         &BlobCallocCtrl,
         &BlobZallocCtrl,
         &BlobWifiCreateQueue,
-        &BlobQueueDelete,
+        &BlobWifiDeleteQueue,
         &BlobReturnZeroInt,
         &BlobNoop,
         &BlobReturnZeroInt,

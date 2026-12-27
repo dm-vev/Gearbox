@@ -160,6 +160,7 @@ bool TDeckStorageClock::MountFlashVolume(const StorageClockConfig& config,
             return false;
         }
     }
+    static_cast<void>(m_littleFs.ReapStaleEntries());
     vfs_ns::MountOptions opts{};
     opts.readCapability = GBX_CAP_VFS_READ;
     opts.writeCapability = GBX_CAP_VFS_WRITE;

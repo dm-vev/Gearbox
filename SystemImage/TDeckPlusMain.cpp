@@ -27,6 +27,7 @@
 #include "TDeckPsramWorkspace.hpp"
 #include "TDeckRuntimeAssembly.hpp"
 #include "TDeckStorageClock.hpp"
+#include "TDeckUsbDiag.hpp"
 #include "gbx/Bootloader/Esp32S3/BoardConfig.hpp"
 #include "gbx/Bootloader/Esp32S3/BootStartup.hpp"
 #include "gbx/Bootloader/Esp32S3/SocBringup.hpp"
@@ -105,7 +106,8 @@ private:
                                       &m_storageClock);
         m_display.Init();
         m_input.Init(true);
-        m_hw.LogLine(m_touch.Init(m_input) ? "[OS] Touch GT911 ok" : "[OS] Touch GT911 absent");
+        (void)m_touch.Init(m_input);
+        detail::LogTouchBootStatus(m_hw, m_touch, m_input);
         m_flash.Init();
         StorageClockConfig sCfg{};
         sCfg.flashParkHooks = m_kernel.MakeFlashCoreParkHooks();
@@ -171,6 +173,7 @@ private:
                 m_hw.LogLine("[OS] OTA slot confirmed healthy");
             }
             UpdateBatteryInputs(shell, services, nowMs);
+            detail::PollUsbDiagCommand(m_hw, m_touch, m_input, m_storageClock, m_liveCtx, shell);
             if (services.IsAudioStreamActive() || services.IsUsbMscActive() ||
                 m_lastServiceMs == 0ULL || (nowMs - m_lastServiceMs) >= 20ULL)
             {
@@ -178,7 +181,8 @@ private:
             }
             m_powerSup.SetWakeLock(WakeLockFlag::WifiBurst, services.IsWifiBurstActive());
             m_powerSup.SetWakeLock(WakeLockFlag::AudioStream, services.IsAudioStreamActive());
-            m_powerSup.SetWakeLock(WakeLockFlag::UsbMsc, services.IsUsbMscActive());
+            m_powerSup.SetWakeLock(WakeLockFlag::UsbMsc, services.IsUsbMscActive() ||
+                                                             detail::IsUsbSerialHostActive(nowMs));
             const esp::BatteryReading& br = m_battery.LastReading();
             const pwr::PowerTargetState target = m_powerSup.Evaluate(
                 {nowMs, m_lastInputMs, detail::MapProfile(shell.ActiveProfile()),
@@ -218,7 +222,6 @@ private:
             }
         }
     }
-
     bool TickRender(DesktopShell& shell, TDeckLiveServices& services,
                     const pwr::PowerTargetState& target, std::uint64_t nowMs) noexcept
     {
@@ -245,7 +248,6 @@ private:
         }
         return false;
     }
-
     void ApplyPowerTarget(DesktopShell& shell, const pwr::PowerTargetState& t,
                           const esp::BatteryReading& br) noexcept
     {
@@ -292,7 +294,7 @@ private:
     static void OnPersistSettings(void* ctx, const LiveSettingsSnapshot& snap) noexcept
     {
         auto* s = static_cast<TDeckOsRunner*>(ctx);
-        detail::SavePersistedSettingsSnapshot(s->m_storageClock, s->m_liveCtx, snap);
+        detail::SavePersistedSettingsSnapshot(s->m_storageClock, &s->m_liveCtx, snap);
     }
     [[nodiscard]] static foundation::Status OnFastbootLatch(void* ctx, std::uint32_t) noexcept
     {

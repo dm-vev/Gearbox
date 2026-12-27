@@ -33,7 +33,7 @@ public:
     static constexpr std::uint32_t kBlockSizeBytes = 4096U;
     static constexpr std::uint32_t kMinBlocks = 8U;
     static constexpr std::uint32_t kMaxBlocks = 512U;
-    static constexpr std::size_t kMaxEntries = 32U;
+    static constexpr std::size_t kMaxEntries = 44U;
     static constexpr std::size_t kMaxBlocksPerFile = 6U;
     static constexpr std::size_t kMaxFileBytes = kMaxBlocksPerFile * kBlockSizeBytes;
     static constexpr std::size_t kMaxPathBytes = 40U;
@@ -82,6 +82,8 @@ public:
 
     [[nodiscard]] bool IsMounted() const noexcept { return m_mounted; }
     [[nodiscard]] WearTelemetry Telemetry() const noexcept;
+    [[nodiscard]] std::size_t UsedEntryCount() const noexcept;
+    std::size_t ReapStaleEntries() noexcept;
 
     // IVfsMountBackend interface
     [[nodiscard]] foundation::Expected<std::uint64_t>

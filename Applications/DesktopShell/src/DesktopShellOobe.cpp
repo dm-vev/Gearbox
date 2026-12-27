@@ -1,6 +1,7 @@
 // Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
 // Layer 4 — World1 Applications / GbxApplications (DesktopShell)
 // DesktopShellOobe.cpp
+#include "DesktopShellOobeLayout.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include <algorithm>
 #include <array>
@@ -92,56 +93,15 @@ void ApplyBridge(DesktopShellLiveContext* ctx, OobeConfig& ob) noexcept
         }
     }
 }
-using R = E72Renderer;
-using F = E72FontFace;
-using I = E72IconId;
-constexpr auto ink = R::C565(0x1906U), blue = R::C565(0x0359U), silver = R::C565(0x8C51U);
-constexpr auto white = R::C565(0xFFFFU), green = R::C565(0x2C65U);
-void DrawDialog(api::graphics::Rgb565Canvas& c, const DesktopShell& s, int step) noexcept
-{
-    constexpr I icons[]{I::Profiles, I::Internet, I::ControlPanel, I::Security, I::Mesh, I::Clock};
-    static constexpr sv text[][4]{
-        {"Language", "Язык", "Choose your language", "Выберите язык"},
-        {"WLAN setup", "Настройка WLAN", "Connect or stay offline", "Выберите сеть"},
-        {"Bridge server", "Сервер Bridge", "Pair your device", "Сопряжение устройства"},
-        {"Device PIN", "PIN устройства", "Enter 4-8 digits", "Введите 4-8 цифр"},
-        {"LoRa region", "Регион LoRa", "Select frequency band", "Выберите диапазон"},
-        {"Time zone", "Часовой пояс", "Set local time", "Местное время"}};
-    R::FillRoundRect(c, 6, 30, 308, 182, 8, ink, 120);
-    detail::DrawBevelBox(c, 6, 28, 308, 182, 8, white, R::C565(0xDEFCU), ink);
-    R::FillRoundGradV(c, 8, 30, 304, 39, 6, R::C565(0xF79EU), R::C565(0xCE59U));
-    R::FillRect(c, 8, 66, 304, 123, R::C565(0xF7BEU));
-    R::DrawLine(c, 8, 66, 311, 66, silver);
-    R::DrawLine(c, 8, 189, 311, 189, silver);
-    R::DrawIcon(c, icons[step], E72IconSize::S32, 14, 32);
-    R::DrawTextVertCentered(c, 53, 30, 18, text[step][s.IsRussian()], ink, F::Title16, 158);
-    R::DrawTextVertCentered(c, 53, 48, 16, text[step][2 + s.IsRussian()], ink, F::Small13, 248);
-    for (int i = 0; i < 6; ++i)
-    {
-        const int x = 220 + 15 * i;
-        R::FillRoundRect(c, x, 37, 9, 9, 4, i < step ? green : i == step ? blue : silver);
-        R::StrokeRoundRect(c, x - 1, 36, 11, 11, 5, white);
-    }
-    const auto hint = s.Tr("Arrows: Choose · Enter: Select", "Стрелки: Выбор · Enter: Далее");
-    R::DrawTextVertCentered(c, 160, 189, 19, g_notice.empty() ? hint : g_notice,
-                            g_notice.empty() ? ink : R::C565(0xA000U), F::Small13, 288,
-                            E72TextAlign::Center);
-}
-constexpr int kRows[]{2, 4, 3, 2, 4, 6};
-struct Layout
-{
-    int step{}, cur{}, nets = step == int(OobeStep::Wifi) ? int(g_count) : 0;
-    int hidden = std::max(0, nets - 3), skip = std::clamp(cur - 4, 0, hidden);
-    int count = kRows[step] + nets - hidden, h = std::min(48, 120 / count),
-        top = 128 - count * h / 2;
-};
+using namespace oobe_ui;
 void DrawWizard(const void* ctx, api::graphics::Rgb565Canvas& c, std::int32_t, std::int32_t,
                 std::int32_t, std::int32_t) noexcept
 {
     const auto& s = *static_cast<const DesktopShell*>(ctx);
     const auto& ob = s.Security().m_oobe;
-    const Layout p{ob.m_step, ob.m_cursor};
-    DrawDialog(c, s, p.step);
+    const Layout p{ob.m_step, ob.m_cursor, (ob.m_step == int(OobeStep::Wifi)) ? int(g_count) : 0};
+    DrawDialog(c, s, p.step, g_notice);
+    DrawScrollbar(c, p);
     using Row = std::array<sv, 3>;
     static constexpr Row languages[]{{"English"}, {"Русский"}};
     const Row wlan[]{Row{s.Tr("Continue offline", "Без подключения")},
@@ -149,7 +109,7 @@ void DrawWizard(const void* ctx, api::graphics::Rgb565Canvas& c, std::int32_t, s
                      {"SSID", ob.m_wifiSsid.view(), s.Tr("Network name", "Имя сети")},
                      {s.Tr("Pass", "Пароль"), kMask.substr(0, ob.m_wifiPassword.size()),
                       s.Tr("Optional", "Необязательно")}};
-    const Row bridge[]{{s.Tr("Host", "Сервер"), ob.m_bridgeHost.view(), kDefaultBridgeHost},
+    const Row bridge[]{{s.Tr("Host", "Хост"), ob.m_bridgeHost.view(), kDefaultBridgeHost},
                        {s.Tr("Token", "Код"), kMask.substr(0, ob.m_bridgeToken.size()),
                         s.Tr("Pairing token", "Код сопряжения")},
                        {s.Tr("Skip pairing", "Пропустить")}};
@@ -161,44 +121,53 @@ void DrawWizard(const void* ctx, api::graphics::Rgb565Canvas& c, std::int32_t, s
         {s.Tr("UTC+1 Berlin", "UTC+1 Берлин")},    {s.Tr("UTC-5 New York", "UTC-5 Нью-Йорк")},
         {s.Tr("UTC+9 Tokyo", "UTC+9 Токио")},      {"UTC+0"}};
     const std::span<const Row> pages[]{languages, wlan, bridge, pin, bands, zones};
-    for (int i = 0; i < p.count; ++i)
+    const int boxRight = 16 + p.rowW - 4;
+    for (int vi = 0; vi < p.vis; ++vi)
     {
-        const int h = p.h, y = p.top + i * h, mid = y + h / 2;
-        const bool apRow = p.nets && i >= 2 && i < p.count - 2;
-        const int index = i < 2 || apRow ? i : i - std::min(p.nets, 3);
-        const int cursor = apRow ? i + p.skip : i >= 2 ? i + p.hidden : i;
+        const int cursor = p.scroll + vi;
+        const int h = p.h, y = p.top + vi * h, mid = y + h / 2;
+        const bool apRow = p.nets > 0 && cursor >= 2 && cursor < 2 + p.nets;
+        const int index = cursor < 2 ? cursor : cursor - p.nets;
         const bool focus = p.cur == cursor;
         const auto [label, value, placeholder] =
             apRow ? Row{g_networks[cursor - 2].ssid.view()} : pages[p.step][index];
-        const auto font = h < 20 ? F::Small13 : h < 26 ? F::Grid14 : F::Row17;
-        detail::DrawSelectionCard(c, 16, y, 288, h - 1, detail::PaletteFor(s.E72Theme()),
+        const auto font = h >= 34 ? F::Row17 : F::Grid14;
+        detail::DrawSelectionCard(c, 16, y + 1, p.rowW, h - 2, detail::PaletteFor(s.E72Theme()),
                                   focus ? 255 : 0);
-        R::FillRoundGradV(c, 18, mid, 284, h / 2 - 3, 2, R::C565(0xB67EU), blue, focus ? 48 : 0);
-        R::DrawTextVertCentered(c, 24, y, h - 2, label, ink, font, placeholder.empty() ? 230 : 60);
+        R::FillRoundGradV(c, 18, mid, p.rowW - 4, h / 2 - 3, 2, R::C565(0xB67EU), kBlue,
+                          focus ? 48 : 0);
+        R::DrawTextVertCentered(c, 26, y, h, label, kInk, font,
+                                placeholder.empty() ? (p.rowW - 52) : 56);
         if (!placeholder.empty())
         {
-            const int bh = std::min(h - 3, 26), top = mid - bh / 2;
-            detail::DrawBevelBox(c, 88, top, 212, bh, 3, white, white, focus ? blue : silver);
-            R::DrawTextVertCentered(c, 94, y, h - 2, value.empty() ? placeholder : value,
-                                    value.empty() ? silver : ink, font, 200);
+            const int bx = 88, bw = boxRight - bx, bh = 22, top = mid - bh / 2;
+            detail::DrawBevelBox(c, bx, top, bw, bh, 3, kWhite, kWhite, focus ? kBlue : kSilver);
+            R::DrawTextVertCentered(c, bx + 6, y, h, value.empty() ? placeholder : value,
+                                    value.empty() ? kSilver : kInk, font, bw - 12);
         }
         else if (apRow)
         {
             const auto& ap = g_networks[cursor - 2];
+            const int sigX = boxRight - 36;
             for (int j = 0; j < 4; ++j)
             {
-                R::FillRect(c, 263 + 5 * j, mid + 2 - 3 * j, 3, 3 + 3 * j,
-                            ap.rssiDbm >= -90 + 12 * j ? blue : silver);
+                R::FillRect(c, sigX + 5 * j, mid + 3 - 3 * j, 3, 3 + 3 * j,
+                            ap.rssiDbm >= -90 + 12 * j ? kBlue : kSilver);
             }
-            R::StrokeRoundRect(c, 288, mid - 5, 7, 8, 3, ink, ap.authMode ? 255 : 0);
-            R::FillRoundRect(c, 288, mid - 2, 7, 7, 3, ap.authMode ? ink : green);
+            const int lockX = boxRight - 11;
+            R::StrokeRoundRect(c, lockX, mid - 5, 7, 8, 3, kInk, ap.authMode ? 255 : 0);
+            R::FillRoundRect(c, lockX, mid - 2, 7, 7, 3, ap.authMode ? kInk : kGreen);
         }
         else if (p.step == int(OobeStep::Language) || p.step >= int(OobeStep::LoraRegion))
         {
-            R::StrokeRoundRect(c, 282, mid - 7, 13, 13, 6, focus ? blue : silver);
-            R::FillRoundRect(c, 285, mid - 4, 7, 7, 3, focus ? blue : white);
+            const int rx = boxRight - 18;
+            R::StrokeRoundRect(c, rx, mid - 7, 13, 13, 6, focus ? kBlue : kSilver);
+            R::FillRoundRect(c, rx + 3, mid - 4, 7, 7, 3, focus ? kBlue : kWhite);
         }
-        detail::DrawDottedLine(c, 20, 300, y + h - 1, R::C565(0xBDF7U));
+        if (vi + 1 < p.vis)
+        {
+            detail::DrawDottedLine(c, 22, 16 + p.rowW - 6, y + h - 1, R::C565(0xBDF7U));
+        }
     }
 }
 } // namespace
@@ -332,14 +301,15 @@ void DesktopShell::HandleOobeInput(const ShellInputEvent& ev, std::uint64_t) noe
 }
 void DesktopShell::BuildOobeNodes(UiBuilder& b, NodeId body) const noexcept
 {
-    const Layout p{m_security.m_oobe.m_step, m_security.m_oobe.m_cursor};
-    for (int i = 0, y = p.top; i < p.count + p.hidden; ++i)
+    const Layout p{m_security.m_oobe.m_step, m_security.m_oobe.m_cursor,
+                   (m_security.m_oobe.m_step == int(OobeStep::Wifi)) ? int(g_count) : 0};
+    for (int i = 0; i < p.total; ++i)
     {
-        const bool hide = i >= 2 && i < 2 + p.nets && (i < 2 + p.skip || i >= 5 + p.skip);
+        const bool vis = (i >= p.scroll && i < p.scroll + p.vis);
+        const int y = vis ? (p.top + (i - p.scroll) * p.h) : 0;
         auto& n =
-            b.Tree().Node(b.AddAbsolute(body, UiNodeKind::ListRow, 16, y, 288, hide ? 0 : p.h));
-        n.flags |= i == p.cur ? kFlagSelected : kFlagNone;
-        y += n.h;
+            b.Tree().Node(b.AddAbsolute(body, UiNodeKind::ListRow, 16, y, p.rowW, vis ? p.h : 0));
+        n.flags |= (i == p.cur) ? kFlagSelected : kFlagNone;
     }
     static PixelViewportCallback callback{DrawWizard, nullptr};
     callback.ctx = this;

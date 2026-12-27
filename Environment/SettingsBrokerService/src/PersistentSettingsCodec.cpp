@@ -60,8 +60,8 @@ template <std::size_t Capacity>
 
 Status PersistentSettingsRepository::SaveFlashState(StoragePersistenceCoordinator& storage) noexcept
 {
-    std::array<std::uint8_t, SettingsStore::kMaxCheckpointBytes> env{};
-    std::array<std::uint8_t, SettingsStore::kMaxSerializedPayloadBytes> scratch{};
+    static std::array<std::uint8_t, SettingsStore::kMaxCheckpointBytes> env{};
+    static std::array<std::uint8_t, SettingsStore::kMaxSerializedPayloadBytes> scratch{};
     const auto settingsSz = m_store.SaveCheckpoint(env, scratch);
     if (!settingsSz.has_value())
     {
@@ -86,7 +86,7 @@ Status PersistentSettingsRepository::SaveFlashState(StoragePersistenceCoordinato
 
 Status PersistentSettingsRepository::LoadFlashState(StoragePersistenceCoordinator& storage) noexcept
 {
-    std::array<std::uint8_t, SettingsStore::kMaxCheckpointBytes> env{};
+    static std::array<std::uint8_t, SettingsStore::kMaxCheckpointBytes> env{};
     const auto rdSet = storage.ReadFlash(kSettingsFlashRelPath, env);
     if (rdSet.has_value())
     {

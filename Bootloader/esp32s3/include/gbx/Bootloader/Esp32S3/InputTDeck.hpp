@@ -72,6 +72,8 @@ public:
     [[nodiscard]] static I2c0TimingConfig ComputeI2c0Timing(u32 busKhz) noexcept;
     /// Steps I2C0 down to fallback clock after repeated keyboard NACKs.
     void NoteKeyboardNack() noexcept;
+    /// Explicitly configures the I2C0 bus clock (clamped 100..400 kHz).
+    void SetI2cClockKhz(u32 busKhz) noexcept;
 
     /// Sets the minimum polling interval for the I2C keyboard (clamped 8..500 ms).
     void SetI2cPollIntervalMs(u32 intervalMs) noexcept

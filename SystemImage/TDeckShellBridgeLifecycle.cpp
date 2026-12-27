@@ -85,8 +85,7 @@ fnd::Status WriteVfsFileHelper(TDeckStorageClock& sc, std::string_view path,
 
 void PersistShellSettings(ShellBridgeDeps& deps, const ds::LiveSettingsSnapshot& snap) noexcept
 {
-    ds::DesktopShellLiveContext scratchCtx{};
-    detail::SavePersistedSettingsSnapshot(deps.storageClock, scratchCtx, snap);
+    detail::SavePersistedSettingsSnapshot(deps.storageClock, nullptr, snap);
     const std::string_view host =
         snap.bridgeHost.view().empty() ? ds::kDefaultBridgeHost : snap.bridgeHost.view();
     (void)deps.bridgeSync.ConfigureEndpoint(host, snap.bridgeToken.view());

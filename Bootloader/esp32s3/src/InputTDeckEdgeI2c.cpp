@@ -55,7 +55,16 @@ void InputTDeck::NoteKeyboardNack() noexcept
 {
     if (m_i2cClockKhz > kFallbackI2cKhz)
     {
-        m_i2cClockKhz = kFallbackI2cKhz;
+        SetI2cClockKhz(kFallbackI2cKhz);
+    }
+}
+
+void InputTDeck::SetI2cClockKhz(u32 busKhz) noexcept
+{
+    const u32 clamped = (busKhz < 100U) ? 100U : ((busKhz > 400U) ? 400U : busKhz);
+    if (m_i2cClockKhz != clamped)
+    {
+        m_i2cClockKhz = clamped;
         if (m_i2cEnabled && !m_i2cSuspended)
         {
             InitI2c0();

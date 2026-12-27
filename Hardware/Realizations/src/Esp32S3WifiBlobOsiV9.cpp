@@ -192,7 +192,7 @@ std::int32_t BlobMutexLock(void* mutex)
     {
         return 0;
     }
-    return g_blobOsi->LockRecursiveMutex(DecodeHandle(mutex), g_blobOsi->ActiveTaskId()).is_ok()
+    return g_blobOsi->LockRecursiveMutexWait(DecodeHandle(mutex), g_blobOsi->ActiveTaskId()).is_ok()
                ? 1
                : 0;
 }

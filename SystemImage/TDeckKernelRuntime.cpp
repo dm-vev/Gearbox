@@ -117,6 +117,12 @@ foundation::Status TDeckKernelRuntime::Boot(const KernelRuntimeConfig& config) n
     {
         return routeSt;
     }
+#if defined(__XTENSA__)
+    // Clear PS.INTLEVEL so routed Wi-Fi Level-1 interrupts can fire on Core 0.
+    std::uint32_t oldPs = 0U;
+    asm volatile("rsil %0, 0" : "=r"(oldPs)::"memory");
+    static_cast<void>(oldPs);
+#endif
 
     // 3. Place non-DMA IPC brokers & ArenaManager inside PSRAM workspace.
     if (const auto placeSt = PlacePsramKernelServices(config.psramWorkspace); !placeSt.is_ok())
@@ -254,6 +260,10 @@ void TDeckKernelRuntime::RunCore1Entry() noexcept
         return;
     }
 #if defined(__XTENSA__)
+    // Clear PS.INTLEVEL so routed Wi-Fi Level-1 interrupts can fire on Core 1.
+    std::uint32_t oldPs = 0U;
+    asm volatile("rsil %0, 0" : "=r"(oldPs)::"memory");
+    static_cast<void>(oldPs);
     while (m_dualCore.IsCore1Running())
     {
         ServiceCore1RadioYield(m_socRuntime.ReadSystimerNanoseconds() / 1000000ULL);

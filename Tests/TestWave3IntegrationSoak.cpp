@@ -300,7 +300,7 @@ void TestWave5UsbPowerImePersistence(SoakEnv& env) noexcept
     (void)snap.unlockPin.assign("4242");
     (void)snap.bridgeHost.assign("198.244.165.114:8443");
     snap.oobeCompleted = true;
-    sys::detail::SavePersistedSettingsSnapshot(env.storageClock, liveCtx, snap);
+    sys::detail::SavePersistedSettingsSnapshot(env.storageClock, &liveCtx, snap);
     sys::detail::LoadPersistedSettingsIntoShell(env.storageClock, *shell, liveCtx, 100ULL);
     sys::detail::PushLiveClockGnss(env.storageClock, svc, *shell);
     sys::detail::RouteKeyboardByteThroughIme('q', svc, *shell, 200ULL);

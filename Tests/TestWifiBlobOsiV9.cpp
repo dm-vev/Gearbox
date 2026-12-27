@@ -117,14 +117,16 @@ void TestTieredAllocatorNetifBridge()
     osi->queueDelete(q);
     void* qClamped = osi->wifiCreateQueue(200, 8);
     Check(qClamped != nullptr, "wifiCreateQueue(200, 8) must clamp to kQueueMaxItems");
+    void* qClampedHandle = *static_cast<void**>(qClamped);
+    Check(qClampedHandle != nullptr, "wifiCreateQueue must return valid wifi_static_queue_t*");
     std::uint64_t item64 = 0x1122334455667788ULL;
     for (std::size_t i = 0U; i < Esp32S3WifiOsiAdapter::kQueueMaxItems; ++i)
     {
-        Check(osi->queueSend(qClamped, &item64, 0U) == 1, "clamped queue enqueue failed");
+        Check(osi->queueSend(qClampedHandle, &item64, 0U) == 1, "clamped queue enqueue failed");
     }
-    Check(osi->queueMsgWaiting(qClamped) == Esp32S3WifiOsiAdapter::kQueueMaxItems,
+    Check(osi->queueMsgWaiting(qClampedHandle) == Esp32S3WifiOsiAdapter::kQueueMaxItems,
           "clamped queue depth mismatch");
-    osi->queueDelete(qClamped);
+    osi->wifiDeleteQueue(qClamped);
 
     // Verify SPSC RX/TX Ethernet II frame bridge.
     Esp32S3WifiBlobBridge bridge{};
