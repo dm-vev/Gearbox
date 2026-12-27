@@ -101,6 +101,7 @@ public:
         m_pagedStory = story;
         if (story == nullptr)
         {
+            m_storySize = 0U, m_loaded = false, Reset();
             return;
         }
         const std::size_t dyn =
@@ -179,16 +180,13 @@ public:
 private:
     [[nodiscard]] std::uint8_t ReadU8(std::uint32_t addr) const noexcept
     {
-        if (m_pagedStory != nullptr)
+        const std::uint32_t dynLimit =
+            (m_staticMemBase >= kHeaderBytes && m_staticMemBase <= kMaxStoryBytes)
+                ? static_cast<std::uint32_t>(m_staticMemBase)
+                : static_cast<std::uint32_t>(kMaxStoryBytes);
+        if (m_pagedStory != nullptr && addr >= dynLimit)
         {
-            const std::uint32_t dynLimit =
-                (m_staticMemBase >= kHeaderBytes && m_staticMemBase <= kMaxStoryBytes)
-                    ? static_cast<std::uint32_t>(m_staticMemBase)
-                    : static_cast<std::uint32_t>(kMaxStoryBytes);
-            if (addr >= dynLimit)
-            {
-                return m_pagedStory->ReadU8(addr);
-            }
+            return m_pagedStory->ReadU8(addr);
         }
         return (addr < m_storySize && addr < kMaxStoryBytes) ? m_memory[addr] : 0U;
     }
@@ -199,7 +197,7 @@ private:
     }
     void WriteU16(std::uint32_t addr, std::uint16_t val) noexcept
     {
-        if (addr + 1U < m_storySize && addr + 1U < kMaxStoryBytes)
+        if (addr < kMaxStoryBytes - 1U && addr + 1U < m_storySize)
         {
             m_memory[addr] = static_cast<std::uint8_t>(val >> 8U);
             m_memory[addr + 1U] = static_cast<std::uint8_t>(val & 0xFFU);

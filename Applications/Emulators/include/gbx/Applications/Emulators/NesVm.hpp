@@ -194,11 +194,9 @@ public:
             }
             const auto pa = static_cast<std::uint16_t>(m_ppuAddr & 0x3FFFU);
             const std::uint8_t prev = m_ppuReadBuf;
-            const std::uint8_t chr =
-                (m_bankedCart != nullptr) ? m_bankedCart->ReadChr(pa) : m_chrRom[pa];
             m_ppuReadBuf =
                 (pa < 0x2000U)
-                    ? chr
+                    ? ((m_bankedCart != nullptr) ? m_bankedCart->ReadChr(pa) : m_chrRom[pa])
                     : ((pa < 0x3F00U) ? m_nametable[(pa - 0x2000U) % kNametableBytes] : prev);
             m_ppuAddr = static_cast<std::uint16_t>(m_ppuAddr + ((m_ppuCtrl & 4U) != 0U ? 32U : 1U));
             return (pa >= 0x3F00U) ? m_palette[pa % kPaletteBytes] : prev;

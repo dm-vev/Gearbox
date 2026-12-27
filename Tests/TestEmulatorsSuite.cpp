@@ -404,8 +404,10 @@ bool TestCartridgeMappers() noexcept
     g_nes.WriteByte(0x4002U, 0xFDU), g_nes.WriteByte(0x4003U, 0x00U);
     ok = ok && Check(g_nes.SynthesizeAudioFrame(16000U).is_ok() && sink.samples > beforeNes,
                      "nes apu pcm");
-    g_nes.AttachBankedCartridge(nullptr);
-    return ok;
+    g_nes.AttachBankedCartridge(nullptr), g_nes.WriteNametable(0U, 0x42U);
+    g_nes.WriteByte(0x2006U, 0x20U), g_nes.WriteByte(0x2006U, 0x00U);
+    static_cast<void>(g_nes.ReadByte(0x2007U));
+    return ok && Check(g_nes.ReadByte(0x2007U) == 0x42U, "nes $2007 nt safe");
 }
 
 bool TestPagedZmChip8Audio() noexcept
@@ -419,27 +421,26 @@ bool TestPagedZmChip8Audio() noexcept
     ok = ok && Check(g_zm.ReadMemoryByte(0x5000U) == 0xC3U, "zm read >16KB");
     ok = ok && Check(g_zm.RunSteps(8U).is_ok() && g_zm.HasQuit(), "zm exec >16KB");
     g_zm.AttachPagedStory(nullptr);
+    ok = ok && Check(!g_zm.IsRunning() && g_zm.ReadMemoryByte(0x5000U) == 0U, "zm detach clears");
     TestAudioSink sink{};
     Chip8Vm c8{};
     constexpr std::uint8_t kC8Beep[] = {0x60U, 0x02U, 0xF0U, 0x18U};
     c8.AttachAudioSink(&sink);
     ok = ok && Check(c8.LoadRom(kC8Beep).is_ok() && c8.RunCycles(2U).is_ok(), "c8 beep rom");
-    const std::size_t beforeC8 = sink.samples;
+    const std::size_t b0 = sink.samples;
+    c8.TickTimers(16000U), c8.TickTimers(16000U);
+    const std::size_t b1 = sink.samples;
     c8.TickTimers(16000U);
-    const std::size_t afterC8 = sink.samples;
-    c8.TickTimers(16000U);
-    const std::size_t afterMute = sink.samples;
-    c8.TickTimers(16000U);
-    return ok && Check(afterC8 > beforeC8 && c8.SoundTimer() == 0U && sink.samples == afterMute,
-                       "c8 buzzer pcm and mute");
+    return ok &&
+           Check(b1 > b0 && c8.SoundTimer() == 0U && sink.samples == b1, "c8 buzzer pcm and mute");
 }
 } // namespace
 
 int main()
 {
-    bool ok = TestGameBoyCpuBankingJoypad() && TestGameBoyRenderState();
-    ok = TestNesCpuControllerRenderCheckpoint() && TestZMachineExecTranscript() && ok;
-    ok = TestZMachineCheckpoint() && TestCartridgeMappers() && TestPagedZmChip8Audio() && ok;
+    bool ok = TestGameBoyCpuBankingJoypad() && TestGameBoyRenderState() &&
+              TestNesCpuControllerRenderCheckpoint() && TestZMachineExecTranscript() &&
+              TestZMachineCheckpoint() && TestCartridgeMappers() && TestPagedZmChip8Audio();
     if (!ok)
     {
         return 1;
