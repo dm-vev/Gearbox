@@ -274,6 +274,42 @@ void TestWpa2FourWayHandshake()
     Check(install.keyCalls == 2 && install.authDone, "PTK/GTK + authDone callbacks not invoked");
 }
 
+void TestStaLifecycleEthBridge()
+{
+    Esp32S3WifiBlobBridge bridge{};
+    Check(!bridge.StartSta("GearboxLab", "secret123").is_ok(),
+          "StartSta must fail before Initialize");
+    Check(bridge.Initialize(BuildDefaultWifiInitConfig()).is_ok(), "Bridge Initialize failed");
+    Check(!bridge.StartSta("", "secret123").is_ok(), "StartSta must reject empty SSID");
+    Check(!bridge.StartSta("GearboxLab", "short").is_ok(),
+          "StartSta must reject WPA2 passphrase < 8 chars");
+    Check(bridge.StartSta("GearboxLab", "correct-horse-battery").is_ok(),
+          "StartSta WPA2-PSK failed");
+    Check(bridge.IsStaConnected(), "Host loopback STA must reach Associated");
+    Check(bridge.ConfiguredSsid() == "GearboxLab", "Configured SSID mismatch");
+    Check(bridge.RssiDbm() < 0, "Expected realistic negative RSSI");
+
+    // Verify open network acceptance and L2 Ethernet II RX/TX PopRxFrame path.
+    Check(bridge.DisconnectSta().is_ok() && !bridge.IsStaConnected(), "DisconnectSta failed");
+    Check(bridge.StartSta("OpenBench", "").is_ok() && bridge.IsStaConnected(),
+          "Open STA connect failed");
+
+    std::array<std::uint8_t, 60> eth{};
+    std::memset(eth.data(), 0xFF, 6U);
+    std::memcpy(eth.data() + 6U, bridge.StaMac().data(), 6U);
+    eth[12] = 0x08U;
+    eth[13] = 0x06U;
+    Check(bridge.TransmitFrame(eth).is_ok(), "STA TX Ethernet II failed");
+    std::array<std::uint8_t, 64> rx{};
+    Check(bridge.PopLoopbackTxForTest(rx) == eth.size(), "STA TX loopback len mismatch");
+    Check(bridge.InjectRxFrameForTest(eth), "STA RX inject failed");
+    Check(bridge.PopRxFrame(rx) == eth.size() &&
+              std::memcmp(rx.data(), eth.data(), eth.size()) == 0,
+          "PopRxFrame Ethernet II mismatch");
+    Check(bridge.DisconnectSta().is_ok(), "Final DisconnectSta failed");
+    Check(bridge.PopRxFrame(rx) == 0U, "DisconnectSta must clear RX ring");
+}
+
 } // namespace
 
 int main()
@@ -282,9 +318,10 @@ int main()
     TestTieredAllocatorNetifBridge();
     TestPbkdf2AesKeyUnwrapKats();
     TestWpa2FourWayHandshake();
+    TestStaLifecycleEthBridge();
     if (g_failures == 0)
     {
-        std::printf("[PASS] TestWifiBlobOsiV9 (ABI v9, tiered pool, SPSC bridge, WPA2-PSK)\n");
+        std::printf("[PASS] TestWifiBlobOsiV9 (ABI v9, tiered pool, SPSC bridge, WPA2-PSK, STA)\n");
         return 0;
     }
     return 1;
