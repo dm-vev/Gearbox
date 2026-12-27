@@ -27,8 +27,12 @@
 #include "gbx/Api/Graphics/TextShaper.hpp"
 #include "gbx/Api/Input/InputMethodEngine.hpp"
 #include "gbx/Api/Input/TouchEvent.hpp"
+#include "gbx/Api/Ipc/Channel.hpp"
 #include "gbx/Api/Ipc/MessageReader.hpp"
 #include "gbx/Api/Ipc/MessageWriter.hpp"
+#include "gbx/Api/Storage/File.hpp"
+#include "gbx/Api/System/Event.hpp"
+#include "gbx/Api/System/SystemRuntimeHooks.hpp"
 #include "gbx/Api/MeshRadio/ModemPreset.hpp"
 #include "gbx/Api/MeshRadio/NodeIdentity.hpp"
 #include "gbx/Api/MeshRadio/RadioRegion.hpp"
@@ -325,6 +329,98 @@ void test_api_security() noexcept {
   CHECK(otp.value().decoded_secret.size() == 10U);
 }
 
+struct MockWorld1Kernel
+{
+    std::uint32_t nextHandle{10U}, eventSignals{0U}, closedCount{0U}, clockCalls{0U};
+    std::array<std::uint8_t, 64> ipcBuf{}, fileBuf{};
+    std::size_t ipcLen{0U}, fileLen{0U};
+    gbx::api::ipc::MessageHeader ipcHdr{};
+};
+
+std::int32_t MockWorld1Dispatch(void* ctx, const gbx::api::system::SystemCallFrame* f,
+                                std::uintptr_t* o0, std::uintptr_t* o1) noexcept
+{
+    using namespace gbx::api::system;
+    using namespace gbx::api::ipc;
+    auto* k = static_cast<MockWorld1Kernel*>(ctx);
+    const auto copy = [](std::uint8_t* d, const std::uint8_t* s, std::size_t n) noexcept {
+        for (std::size_t i = 0U; i < n; ++i) { d[i] = s[i]; }
+    };
+    switch (f->syscallNumber)
+    {
+    case syscall_op::kHandleClose: ++k->closedCount; return 0;
+    case syscall_op::kClockRead:
+        ++k->clockCalls; *o0 = Lo32(123'456'789ULL); *o1 = Hi32(123'456'789ULL); return 0;
+    case syscall_op::kEventCreate:
+        *o0 = k->nextHandle++;
+        k->eventSignals = f->arg1 ? static_cast<std::uint32_t>(WaitSignal::Readable) : 0U;
+        return 0;
+    case syscall_op::kObjectSignal:
+        if (f->flags == 0U) { k->eventSignals = (k->eventSignals & ~static_cast<std::uint32_t>(f->arg1)) | static_cast<std::uint32_t>(f->arg2); }
+        else if (f->flags == 1U && o0 != nullptr) { *o0 = k->eventSignals; }
+        return 0;
+    case syscall_op::kChannelCreatePair: *o0 = k->nextHandle++; *o1 = k->nextHandle++; return 0;
+    case syscall_op::kChannelSendAsync:
+        k->ipcHdr = *reinterpret_cast<const MessageHeader*>(f->arg1);
+        k->ipcLen = (f->arg3 < k->ipcBuf.size()) ? f->arg3 : k->ipcBuf.size();
+        copy(k->ipcBuf.data(), reinterpret_cast<const std::uint8_t*>(f->arg2), k->ipcLen);
+        return 0;
+    case syscall_op::kChannelReceive:
+    {
+        auto* pkt = reinterpret_cast<ReceivedChannelPacket*>(f->arg1);
+        const std::size_t n = (k->ipcLen < f->arg3) ? k->ipcLen : f->arg3;
+        pkt->header = k->ipcHdr;
+        pkt->actual_payload_bytes = pkt->copied_payload_bytes = static_cast<std::uint32_t>(n);
+        copy(reinterpret_cast<std::uint8_t*>(f->arg2), k->ipcBuf.data(), n);
+        return 0;
+    }
+    case syscall_op::kVfsOpen: *o0 = k->nextHandle++; return 0;
+    case syscall_op::kVfsWritev:
+        k->fileLen = (f->arg2 < k->fileBuf.size()) ? f->arg2 : k->fileBuf.size();
+        copy(k->fileBuf.data(), reinterpret_cast<const std::uint8_t*>(f->arg1), k->fileLen);
+        *o0 = k->fileLen;
+        return 0;
+    case syscall_op::kVfsReadv:
+    {
+        const std::size_t n = (k->fileLen < f->arg2) ? k->fileLen : f->arg2;
+        copy(reinterpret_cast<std::uint8_t*>(f->arg1), k->fileBuf.data(), n);
+        *o0 = n;
+        return 0;
+    }
+    default: return static_cast<std::int32_t>(gbx::foundation::StatusCode::NotSupported);
+    }
+}
+
+void test_world1_runtime_hooks() noexcept
+{
+    using namespace gbx::api::system;
+    using namespace gbx::api::ipc;
+    using namespace gbx::api::storage;
+    MockWorld1Kernel kernel{};
+    const SystemRuntimeHooks hooks{&kernel, &MockWorld1Dispatch};
+    {
+        const ScopedSystemRuntimeHooks scoped{&hooks};
+        std::uintptr_t tLo = 0U, tHi = 0U;
+        CHECK(DispatchSystemCall(SystemCallFrame{syscall_op::kClockRead, 0U, 0U}, &tLo, &tHi).is_ok());
+        CHECK(JoinU64(tLo, tHi) == 123'456'789ULL && kernel.clockCalls == 1U);
+        CHECK(SystemClock::now_monotonic().nanoseconds() > 0ULL);
+        auto ev = Event::create(EventResetMode::ManualReset, false);
+        CHECK(ev.has_value() && ev.value().signal().is_ok());
+        CHECK(ev.value().is_signaled().value() && ev.value().wait().is_ok());
+        auto pair = Channel::create_pair();
+        const std::array<std::uint8_t, 4> tx{'G', 'B', 'X', '6'};
+        std::array<std::uint8_t, 4> rx{};
+        const auto hdr = MessageHeader::make_request(ProtocolId{0x10U}, 4U, TransactionId{9U});
+        CHECK(pair.has_value() && pair.value().first.send(hdr, tx).is_ok());
+        const auto got = pair.value().second.receive(rx);
+        CHECK(got.has_value() && got.value().copied_payload_bytes == 4U && rx == tx);
+        auto file = File::open("/sd/test.bin", OpenOptions::read_write_create());
+        CHECK(file.has_value() && file.value().write(tx).value() == 4U);
+        CHECK(file.value().read(rx).value() == 4U && rx == tx);
+    }
+    CHECK(Event::create().error().code() == gbx::foundation::StatusCode::NotSupported);
+}
+
 }  // namespace
 
 int main() {
@@ -336,6 +432,7 @@ int main() {
   test_api_navigation();
   test_api_networking();
   test_api_security();
+  test_world1_runtime_hooks();
 
   if (g_failures != 0) {
     std::fprintf(stderr, "TestApiLayers: %d failure(s)\n", g_failures);
