@@ -6,16 +6,14 @@
  * Module: GbxApiNetworking
  * File:   TlsRecordSession.cpp
  *
- * RFC 8446 TLS 1.3 AEAD record layer implementation using AES-256-GCM and
- * HKDF-Expand-Label with scoped zeroization of ephemeral secrets and nonces.
+ * RFC 8446 TLS 1.3 AEAD record layer implementation using TLS_AES_128_GCM_SHA256
+ * (0x1301) and HKDF-Expand-Label with scoped zeroization of ephemeral secrets.
  */
 
 #include "gbx/Api/Networking/TlsRecordSession.hpp"
 
 #include <cstring>
-#include <string_view>
 
-#include "gbx/Api/Security/HmacEngine.hpp"
 #include "gbx/Api/Security/SecureBuffer.hpp"
 #include "gbx/Foundation/ByteOrder.hpp"
 
@@ -25,36 +23,10 @@ namespace gbx::api::networking
 using foundation::Expected;
 using foundation::Status;
 using foundation::StatusCode;
-using security::Aes256Cipher;
-using security::HmacEngine;
 using security::ScopedMemoryZeroizer;
 
 namespace
 {
-
-constexpr std::string_view kTls13Prefix = "tls13 ";
-constexpr std::size_t kMaxHkdfLabelBytes = 2U + 1U + 6U + 16U + 1U;
-
-[[nodiscard]] Status HkdfExpandLabel(std::span<const std::uint8_t> secret, std::string_view label,
-                                     std::span<std::uint8_t> out) noexcept
-{
-    const std::size_t fullLabelLen = kTls13Prefix.size() + label.size();
-    const std::size_t infoLen = 2U + 1U + fullLabelLen + 1U;
-    if (out.size() > 0xFFFFU || infoLen > kMaxHkdfLabelBytes ||
-        fullLabelLen >= kMaxHkdfLabelBytes - 3U)
-    {
-        return StatusCode::InvalidArgument;
-    }
-
-    std::array<std::uint8_t, kMaxHkdfLabelBytes> info{};
-    foundation::write_big_endian_u16(info.data(), static_cast<std::uint16_t>(out.size()));
-    info[2U] = static_cast<std::uint8_t>(fullLabelLen);
-    std::memcpy(info.data() + 3U, kTls13Prefix.data(), kTls13Prefix.size());
-    std::memcpy(info.data() + 3U + kTls13Prefix.size(), label.data(), label.size());
-    info[3U + fullLabelLen] = 0U;
-
-    return HmacEngine::HkdfExpand(secret, std::span<const std::uint8_t>{info.data(), infoLen}, out);
-}
 
 void WriteRecordHeader(std::span<std::uint8_t, TlsRecordSession::kHeaderBytes> header,
                        std::size_t payloadLength) noexcept
@@ -72,17 +44,18 @@ TlsRecordSession::~TlsRecordSession() noexcept
     Wipe();
 }
 
-Status TlsRecordSession::DeriveKeyIv(std::span<const std::uint8_t> secret, Aes256Cipher& outCipher,
+Status TlsRecordSession::DeriveKeyIv(std::span<const std::uint8_t> secret,
+                                     Tls13Aes128Gcm& outCipher,
                                      std::span<std::uint8_t, kIvBytes> outIv) noexcept
 {
     std::array<std::uint8_t, kKeyBytes> key{};
     ScopedMemoryZeroizer keyGuard{key};
 
-    if (const Status st = HkdfExpandLabel(secret, "key", key); !st.is_ok())
+    if (const Status st = Tls13KeySchedule::HkdfExpandLabel(secret, "key", {}, key); !st.is_ok())
     {
         return st;
     }
-    if (const Status st = HkdfExpandLabel(secret, "iv", outIv); !st.is_ok())
+    if (const Status st = Tls13KeySchedule::HkdfExpandLabel(secret, "iv", {}, outIv); !st.is_ok())
     {
         security::secure_zero_bytes(outIv);
         return st;
@@ -96,14 +69,15 @@ Status TlsRecordSession::DeriveKeyIv(std::span<const std::uint8_t> secret, Aes25
 }
 
 Status TlsRecordSession::RotateDirection(std::array<std::uint8_t, kSecretBytes>& secret,
-                                         Aes256Cipher& cipher,
+                                         Tls13Aes128Gcm& cipher,
                                          std::array<std::uint8_t, kIvBytes>& iv,
                                          std::uint64_t& sequence) noexcept
 {
     std::array<std::uint8_t, kSecretBytes> nextSecret{};
     ScopedMemoryZeroizer secretGuard{nextSecret};
 
-    if (const Status st = HkdfExpandLabel(secret, "traffic upd", nextSecret); !st.is_ok())
+    if (const Status st = Tls13KeySchedule::HkdfExpandLabel(secret, "traffic upd", {}, nextSecret);
+        !st.is_ok())
     {
         return st;
     }

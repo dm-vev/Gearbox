@@ -168,21 +168,39 @@ void TestTls13HandshakeWifiVault() noexcept
 {
     using namespace gbx::api::networking;
     using namespace gbx::environment::network_manager;
+    // Minimal RFC 5280 DER X.509 v3 cert: validity 2020-01-01..2030-01-01, EC SPKI TLV.
+    constexpr std::array<std::uint8_t, 82U> kTestCertDer = {
+        0x30, 0x50, 0x30, 0x43, 0xA0, 0x03, 0x02, 0x01, 0x02, 0x02, 0x01, 0x01, 0x30, 0x02,
+        0x05, 0x00, 0x30, 0x00, 0x30, 0x1E, 0x17, 0x0D, '2',  '0',  '0',  '1',  '0',  '1',
+        '0',  '0',  '0',  '0',  '0',  '0',  'Z',  0x17, 0x0D, '3',  '0',  '0',  '1',  '0',
+        '1',  '0',  '0',  '0',  '0',  '0',  '0',  'Z',  0x30, 0x00, 0x30, 0x11, 0x30, 0x07,
+        0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x0A, 0x03, 0x06, 0x00, 0x04, 0x01, 0x02, 0x03,
+        0x04, 0x30, 0x02, 0x05, 0x00, 0x03, 0x05, 0x00, 0xDE, 0xAD, 0xBE, 0xEF};
+    const auto pinHex = TlsPinValidator::ParsePin(
+        "6ee980e7173cf25753d58cd1b2aefb1ba20b538d87326724e1c66cebf2817caa");
+    const auto pinB64 = TlsPinValidator::ParsePin("bumA5xc88ldT1YzRsq77G6ILU42HMmck4cZs6/KBfKo=");
+    CHECK_NET(pinHex.has_value() && pinB64.has_value() && *pinHex == *pinB64);
+    const auto certSpki = gbx::api::security::Sha256Engine::Compute(
+        std::span<const std::uint8_t>{kTestCertDer.data() + 52U, 19U});
     TlsPinValidator pins{};
-    SpkiSha256Digest spki{};
-    spki.fill(0x42U);
-    CHECK_NET(pins.AddPin(spki, false, 100ULL, 9999ULL).is_ok());
+    CHECK_NET(pins.AddPin(certSpki, false, 1577836800ULL, 1893456000ULL).is_ok());
     Tls13Handshake cHs{}, sHs{};
     TlsRecordSession cTls{}, sTls{};
     std::array<std::uint8_t, 32U> cRnd{}, sRnd{}, cPrv{}, sPrv{};
     cPrv.fill(0x31U);
     sPrv.fill(0x73U);
-    std::array<std::uint8_t, 160U> ch{}, sh{}, sf{}, cf{};
+    std::array<std::uint8_t, 256U> ch{};
+    std::array<std::uint8_t, 512U> flight{}, scratch{}, reasm{};
+    std::array<std::uint8_t, 128U> cf{};
+    const auto ipCh = cHs.BuildClientHello("198.244.165.114", cRnd, cPrv, ch);
+    CHECK_NET(ipCh.has_value() && *ipCh == 119U && ch[0] == 0x16U && ch[5] == 0x01U);
     const auto chLen = cHs.BuildClientHello("bridge.local", cRnd, cPrv, ch);
-    const auto shLen = sHs.ServerProcessClientHello({ch.data(), *chLen}, sRnd, sPrv, sh, sf, sTls);
-    const auto cfLen = cHs.ClientProcessServerFlight({sh.data(), *shLen}, {sf.data(), 36U}, pins,
-                                                     Tls13PeerCertInfo{spki, 100ULL, 9000ULL},
-                                                     500ULL, true, false, cf, cTls);
+    CHECK_NET(chLen.has_value() && *chLen == 119U + 9U + 12U);
+    const auto flLen = sHs.ServerProcessClientHello({ch.data(), *chLen}, sRnd, sPrv, kTestCertDer,
+                                                    flight, scratch, sTls);
+    CHECK_NET(flLen.has_value());
+    const auto cfLen = cHs.ProcessServerFlight({flight.data(), *flLen}, pins, 1700000000ULL, true,
+                                               false, scratch, reasm, cf, cTls);
     CHECK_NET(cfLen.has_value() && sHs.ServerVerifyClientFinished({cf.data(), *cfLen}).is_ok());
     const std::array<std::uint8_t, 4U> payload{'T', 'L', 'S', '!'};
     std::array<std::uint8_t, 64U> tlsRec{}, tlsPt{};
