@@ -48,6 +48,18 @@ public:
     static constexpr std::string_view kArticleCachePath = "/sd/rss/articles.gbx";
 
     [[nodiscard]] static foundation::Expected<std::size_t>
+    BuildListFeedsFrame(std::uint32_t seqId, std::span<std::uint8_t> outFrame) noexcept;
+
+    [[nodiscard]] static foundation::Expected<std::size_t>
+    BuildRefreshFrame(std::uint32_t seqId, bool filterFeed, std::uint64_t feedId,
+                      std::span<std::uint8_t> outFrame) noexcept;
+
+    [[nodiscard]] static foundation::Expected<std::size_t>
+    BuildSyncItemsFrame(std::uint32_t seqId, bool filterFeed, std::uint64_t feedId, bool refresh,
+                        std::uint64_t sinceArticleId, std::uint16_t limit,
+                        std::span<std::uint8_t> outFrame) noexcept;
+
+    [[nodiscard]] static foundation::Expected<std::size_t>
     ParseFeedXml(std::string_view xml, std::span<ParsedRssArticle> outArticles) noexcept;
 
     [[nodiscard]] static foundation::Expected<std::size_t>

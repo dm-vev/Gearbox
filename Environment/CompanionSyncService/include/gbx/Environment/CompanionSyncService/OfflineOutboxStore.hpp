@@ -41,7 +41,7 @@ enum class OutboxEntryKind : std::uint8_t
 /// Single fixed-capacity record stored in OfflineOutboxStore.
 struct OutboxEntry
 {
-    static constexpr std::size_t kMaxPayloadBytes = 128U;
+    static constexpr std::size_t kMaxPayloadBytes = 384U;
 
     std::uint64_t id{0ULL};
     OutboxEntryKind kind{OutboxEntryKind::TelegramReply};
@@ -64,7 +64,7 @@ struct OutboxEntry
 class OfflineOutboxStore
 {
 public:
-    static constexpr std::size_t kCapacity = 16U;
+    static constexpr std::size_t kCapacity = 8U;
     static constexpr std::uint32_t kCheckpointMagic = 0x584F4247U;
     static constexpr std::uint32_t kCheckpointSchemaVersion = 1U;
     static constexpr std::uint64_t kBaseBackoffMs = 1000ULL;

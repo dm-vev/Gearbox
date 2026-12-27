@@ -13,6 +13,8 @@
 
 #include <cstring>
 
+#include "gbx/Api/Companion/BridgeFrameCodec.hpp"
+#include "gbx/Api/Companion/CborMiniCodec.hpp"
 #include "gbx/Environment/CompanionSyncService/TelegramMailBackends.hpp"
 #include "gbx/Foundation/AsciiText.hpp"
 #include "gbx/Foundation/BinaryReader.hpp"
@@ -82,6 +84,60 @@ namespace
 }
 
 } // namespace
+
+fnd::Expected<std::size_t>
+RssSyncBackend::BuildListFeedsFrame(std::uint32_t seqId, std::span<std::uint8_t> outFrame) noexcept
+{
+    std::array<std::uint8_t, 64U> cbor{};
+    api::companion::CborWriter w{cbor};
+    if (!w.WriteMapHeader(1U).is_ok() || !w.WriteText("op").is_ok() ||
+        !w.WriteText("rss_list_feeds").is_ok())
+    {
+        return fnd::unexpected(w.GetStatus());
+    }
+    return api::companion::BridgeFrameCodec::Encode(api::companion::BridgeMessageType::OutboxPush,
+                                                    seqId, w.WrittenSpan(), outFrame);
+}
+
+fnd::Expected<std::size_t>
+RssSyncBackend::BuildRefreshFrame(std::uint32_t seqId, bool filterFeed, std::uint64_t feedId,
+                                  std::span<std::uint8_t> outFrame) noexcept
+{
+    std::array<std::uint8_t, 96U> cbor{};
+    api::companion::CborWriter w{cbor};
+    const bool ok =
+        w.WriteMapHeader(filterFeed ? 2U : 1U).is_ok() && w.WriteText("op").is_ok() &&
+        w.WriteText("rss_refresh").is_ok() &&
+        (!filterFeed || (w.WriteText("feed_id").is_ok() && w.WriteUInt(feedId).is_ok()));
+    if (!ok)
+    {
+        return fnd::unexpected(w.GetStatus());
+    }
+    return api::companion::BridgeFrameCodec::Encode(api::companion::BridgeMessageType::OutboxPush,
+                                                    seqId, w.WrittenSpan(), outFrame);
+}
+
+fnd::Expected<std::size_t>
+RssSyncBackend::BuildSyncItemsFrame(std::uint32_t seqId, bool filterFeed, std::uint64_t feedId,
+                                    bool refresh, std::uint64_t sinceArticleId, std::uint16_t limit,
+                                    std::span<std::uint8_t> outFrame) noexcept
+{
+    std::array<std::uint8_t, 128U> cbor{};
+    api::companion::CborWriter w{cbor};
+    const std::size_t fields = filterFeed ? 4U : 3U;
+    const bool ok =
+        w.WriteMapHeader(fields).is_ok() &&
+        (!filterFeed || (w.WriteText("feed_id").is_ok() && w.WriteUInt(feedId).is_ok())) &&
+        w.WriteText("refresh").is_ok() && w.WriteBool(refresh).is_ok() &&
+        w.WriteText("since_article_id").is_ok() && w.WriteUInt(sinceArticleId).is_ok() &&
+        w.WriteText("limit").is_ok() && w.WriteUInt(limit).is_ok();
+    if (!ok)
+    {
+        return fnd::unexpected(w.GetStatus());
+    }
+    return api::companion::BridgeFrameCodec::Encode(api::companion::BridgeMessageType::RssItem,
+                                                    seqId, w.WrittenSpan(), outFrame);
+}
 
 fnd::Expected<std::size_t>
 RssSyncBackend::ParseFeedXml(std::string_view xml, std::span<ParsedRssArticle> outArticles) noexcept
