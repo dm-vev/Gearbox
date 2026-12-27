@@ -25,6 +25,7 @@
 #include "TDeckPlusCrypto.hpp"
 #include "TDeckPowerSupervisor.hpp"
 #include "TDeckPsramWorkspace.hpp"
+#include "TDeckRuntimeAssembly.hpp"
 #include "TDeckStorageClock.hpp"
 #include "Wave3SoakMocks.hpp"
 #include "gbx/Bootloader/BootControlBlock.hpp"
@@ -88,7 +89,6 @@ void Check(bool cond, const char* msg) noexcept
         ++g_failures;
     }
 }
-
 struct SoakEnv
 {
     std::array<std::uint8_t, kTestFlashBytes> flashMem{};
@@ -156,12 +156,10 @@ void TestBootSequencePsram(SoakEnv& env) noexcept
           "/flash formatted, panic harvested, absent /sd non-fatal");
     Check(env.storageClock.Storage().FlashFileExists("crash/kernel_0.dmp"),
           "Harvested panic file exists in /flash/crash/kernel_0.dmp");
-
     auto* shell = new (ws->shellStorage.data()) gbx::apps::desktop_shell::DesktopShell();
     shell->Render(ws->FramebufferPixels());
     shell->~DesktopShell();
 }
-
 void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
 {
     bl::BootOtaMetadata ota = bl::BootMetadataStore::DefaultOta();
@@ -191,7 +189,6 @@ void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
               reloaded.slots[0].health_state == bl::BootSlotHealthState::ConfirmedHealthy,
           "OTA slot persisted as ConfirmedHealthy");
 }
-
 void TestSoakLiveServices(SoakEnv& env) noexcept
 {
     sys::SystemPsramWorkspace* ws = sys::detail::ResolveSystemPsramWorkspace();
@@ -211,7 +208,6 @@ void TestSoakLiveServices(SoakEnv& env) noexcept
               env.storageClock.Clock().AddAlarm(7U, 30U, 0x7FU, "Wake").has_value() &&
               env.storageClock.NowLocal().year == 2026,
           "WallClock restored real year 2026 with alarm");
-
     services.Ime().ToggleLayout();
     Check(services.Ime().ActiveLayout() == gbx::api::input::KeyboardLayoutId::RussianJcuken,
           "IME toggled to Russian JCUKEN");
@@ -223,7 +219,6 @@ void TestSoakLiveServices(SoakEnv& env) noexcept
     fault.instructionPointer = 0x42400100ULL;
     Check(env.kernel.HandleWorld1Fault(fault, "test_app", dumpBuf).has_value(),
           "World1 fault contained and Tier-1 minidump written");
-
     env.powerSup.Initialize();
     std::uint64_t nowMs = 10000ULL;
     for (int hour = 0; hour < 72; ++hour)
@@ -261,7 +256,6 @@ void TestSoakLiveServices(SoakEnv& env) noexcept
     Check(env.powerSup.PreCutoffFlushCount() >= 1U,
           "3.30 V battery cutoff invoked SyncAllMounted() flush");
 }
-
 void TestPowerCutSdRoundTrip() noexcept
 {
     std::array<std::uint8_t, kTestFlashBytes> mem{};
@@ -311,18 +305,13 @@ void TestPowerCutSdRoundTrip() noexcept
     sys::SystemPsramWorkspace* ws = sys::detail::ResolveSystemPsramWorkspace();
     std::array<std::uint8_t, 8U * 65536U> poolMem{};
     sys::TDeckKernelRuntime kRuntime{};
-    sys::KernelRuntimeConfig kCfg{};
-    kCfg.psramWorkspace = ws;
-    kCfg.psramAppBaseOverride = poolMem.data();
-    kCfg.psramAppBytesOverride = poolMem.size();
-    kCfg.launchHardwareCore1 = false;
+    sys::KernelRuntimeConfig kCfg{poolMem.data(), poolMem.size(), ws, 5000U, 0ULL, false, {}};
     Check(kRuntime.Boot(kCfg).is_ok(), "Booted local kernel for package scan");
     sys::TDeckLiveServices svc(kRuntime, sc, *ws);
     Check(svc.StartAll(0ULL).packagesRegistered >= 1U,
           "ScanPackages discovered real /flash/apps/demo.gbx via VfsRouter::ReadDir");
     Check(svc.EnableUsbMassStorageSd().is_ok(), "Bound mounted /sd device to USB-MSC LUN");
 }
-
 void TestWave5UsbPowerImePersistence(SoakEnv& env) noexcept
 {
     sys::SystemPsramWorkspace* ws = sys::detail::ResolveSystemPsramWorkspace();
@@ -403,6 +392,42 @@ void TestWave5UsbPowerImePersistence(SoakEnv& env) noexcept
     shell->~DesktopShell();
 }
 
+void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
+{
+    sys::SystemPsramWorkspace* ws = sys::detail::ResolveSystemPsramWorkspace();
+    sys::TDeckLiveServices svc(env.kernel, env.storageClock, *ws);
+    gbx::apps::desktop_shell::DesktopShellLiveContext liveCtx{};
+    sys::TDeckRuntimeAssembly assembly{};
+    const auto rep = assembly.Initialize(env.kernel, env.storageClock, svc, *ws, liveCtx);
+    Check(rep.psramLayoutOk && rep.bridgeSyncOk && rep.daemonExecReady && rep.shellBridgeOk &&
+              rep.all18Bound,
+          "TDeckRuntimeAssembly wired all 18 live bindings in disjoint PSRAM");
+    Check(liveCtx.persistSettings != nullptr && liveCtx.launchGbxPackage != nullptr &&
+              liveCtx.setUsbMode != nullptr && liveCtx.configureBridge != nullptr &&
+              liveCtx.bridgeStatus.endpoint.view() == "198.244.165.114:8443" &&
+              assembly.BridgeSync()->EndpointText() == "198.244.165.114:8443",
+          "Shell callbacks and default 198.244.165.114:8443 endpoint live");
+    Check(svc.StartAll(500ULL).daemonsStarted == sys::TDeckLiveServices::kDaemonCount &&
+              assembly.DaemonExecutor()->Stats().daemonsRunning == 14U,
+          "TDeckDaemonExecutor started all 14 daemons");
+    gbx::apps::desktop_shell::LiveSettingsSnapshot pSnap{};
+    (void)pSnap.unlockPin.assign("7391");
+    pSnap.oobeCompleted = true;
+    liveCtx.persistSettings(liveCtx.hostCtx, pSnap);
+    const auto& st = env.storageClock.Settings().Store();
+    const auto sc = gbx::environment::settings_broker_service::SettingsScope::System;
+    Check(st.Get(sc, "sys.oobe_done").has_value() && st.Get(sc, "sys.oobe_done").value() == "1" &&
+              st.Get(sc, "auth.unlock_pin").has_value() &&
+              st.Get(sc, "auth.unlock_pin").value() == "7391",
+          "ShellBridge persistSettings saved OOBE and unlock PIN");
+    (void)assembly.StartRadioCore1(env.kernel);
+    const std::uint32_t before = assembly.Core1RadioTicks();
+    env.kernel.RunCore1Step(600ULL);
+    assembly.TickCore0(600ULL);
+    Check(assembly.Core1RadioTicks() == before + 1U, "Core 1 pumped SX1262 radio callback");
+    assembly.Destroy();
+    env.kernel.RunCore1Step(700ULL);
+}
 } // namespace
 
 int main()
@@ -413,6 +438,7 @@ int main()
     TestSoakLiveServices(*env);
     TestPowerCutSdRoundTrip();
     TestWave5UsbPowerImePersistence(*env);
+    TestWave5RuntimeAssembly(*env);
     if (g_failures != 0)
     {
         (void)std::fprintf(stderr, "TestWave3IntegrationSoak: %d failure(s)\n", g_failures);

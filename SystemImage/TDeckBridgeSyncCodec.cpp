@@ -114,26 +114,30 @@ bool TDeckBridgeSyncPump::DecodeSpkiPinBase64(std::string_view b64,
 }
 
 fnd::Status TDeckBridgeSyncPump::ProcessTlsServerFlight(
-    std::span<const std::uint8_t> serverHelloMsg, std::span<const std::uint8_t> serverFinishedMsg,
-    const net::Tls13PeerCertInfo& peerCert, std::uint64_t utcEpochSeconds, bool clockSynced,
-    std::uint64_t nowMs) noexcept
+    std::span<const std::uint8_t> serverFlightRecords,
+    std::span<const std::uint8_t> /*serverFinishedMsg*/, const net::Tls13PeerCertInfo& /*peerCert*/,
+    std::uint64_t utcEpochSeconds, bool clockSynced, std::uint64_t nowMs) noexcept
 {
     if (m_psramScratch.size() < kMinPsramScratchBytes)
     {
         return fnd::StatusCode::BufferTooSmall;
     }
-    auto finOut = m_psramScratch.subspan(kTcpRxRingBytes + 256U, 256U);
-    const auto finLen = m_tlsHandshake.ClientProcessServerFlight(
-        serverHelloMsg, serverFinishedMsg, m_pinValidator, peerCert, utcEpochSeconds, clockSynced,
-        false, finOut, m_tlsRecord);
+    // Disjoint PSRAM slices inside the 16 KiB scratch buffer (after 8 KiB TCP RX ring).
+    auto clientFinishedBuf = m_psramScratch.subspan(kTcpRxRingBytes + 256U, 512U);
+    auto tcpOut = m_psramScratch.subspan(kTcpRxRingBytes + 768U, 1024U);
+    auto plaintextScratch = m_psramScratch.subspan(kTcpRxRingBytes + 1792U, 2048U);
+    auto hsReasmBuf = m_psramScratch.subspan(kTcpRxRingBytes + 3840U, 4352U);
+    const auto finLen = m_tlsHandshake.ProcessServerFlight(
+        serverFlightRecords, m_pinValidator, utcEpochSeconds, clockSynced, false, plaintextScratch,
+        hsReasmBuf, clientFinishedBuf, m_tlsRecord);
     if (!finLen.has_value())
     {
         m_bridgeConnected = false;
         m_tlsRecord.Wipe();
         return finLen.error();
     }
-    auto tcpOut = m_psramScratch.subspan(kTcpRxRingBytes + 768U, 1024U);
-    const auto segLen = m_tcp.BuildDataSegment(finOut.subspan(0U, finLen.value()), nowMs, tcpOut);
+    const auto segLen =
+        m_tcp.BuildDataSegment(clientFinishedBuf.subspan(0U, finLen.value()), nowMs, tcpOut);
     if (!segLen.has_value())
     {
         return segLen.error();

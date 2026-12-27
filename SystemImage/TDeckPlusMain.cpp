@@ -25,6 +25,7 @@
 #include "TDeckPlusCrypto.hpp"
 #include "TDeckPowerSupervisor.hpp"
 #include "TDeckPsramWorkspace.hpp"
+#include "TDeckRuntimeAssembly.hpp"
 #include "TDeckStorageClock.hpp"
 #include "gbx/Bootloader/Esp32S3/BoardConfig.hpp"
 #include "gbx/Bootloader/Esp32S3/BootStartup.hpp"
@@ -72,7 +73,6 @@ private:
     {
         detail::RebootWithBcbMode(m_store, m_hw, mode);
     }
-
     void InitHardwareKernel() noexcept
     {
         m_hw.DisableWatchdogs();
@@ -140,11 +140,14 @@ private:
         auto* services =
             new (m_servicesStorage.data()) TDeckLiveServices(m_kernel, m_storageClock, *m_psram);
         services->SetFastbootLatchCallback(&TDeckOsRunner::OnFastbootLatch, this);
-        const LiveServicesBootReport lRep =
-            services->StartAll(static_cast<std::uint64_t>(m_hw.MonotonicMs()));
-        m_hw.LogLine(lRep.daemonsStarted == TDeckLiveServices::kDaemonCount
-                         ? "[OS] 14 daemons online"
-                         : "[OS] Daemon startup partial");
+        const auto aRep =
+            m_assembly.Initialize(m_kernel, m_storageClock, *services, *m_psram, m_liveCtx);
+        const auto lRep = services->StartAll(static_cast<std::uint64_t>(m_hw.MonotonicMs()));
+        const bool rOk = m_assembly.StartRadioCore1(m_kernel);
+        m_hw.LogLine(
+            (aRep.all18Bound && lRep.daemonsStarted == TDeckLiveServices::kDaemonCount && rOk)
+                ? "[OS] Live services + 18 bindings + Core1 online"
+                : "[OS] Live services partial");
         return services;
     }
 
@@ -165,6 +168,7 @@ private:
             }
             UpdateBatteryInputs(shell, services, nowMs);
             services.TickAll(nowMs);
+            m_assembly.TickCore0(nowMs);
             m_powerSup.SetWakeLock(WakeLockFlag::WifiBurst, services.IsWifiBurstActive());
             m_powerSup.SetWakeLock(WakeLockFlag::AudioStream, services.IsAudioStreamActive());
             m_powerSup.SetWakeLock(WakeLockFlag::UsbMsc, services.IsUsbMscActive());
@@ -268,7 +272,6 @@ private:
             m_hw.DelayUs(1000U);
         }
     }
-
     void EnterImmediateSleep() noexcept
     {
         detail::ApplyDisplaySleepState(true, m_lastBacklightPercent, m_display, m_periph, m_input,
@@ -284,25 +287,22 @@ private:
 
     static void OnPersistSettings(void* ctx, const LiveSettingsSnapshot& snap) noexcept
     {
-        auto* self = static_cast<TDeckOsRunner*>(ctx);
-        detail::SavePersistedSettingsSnapshot(self->m_storageClock, self->m_liveCtx, snap);
+        auto* s = static_cast<TDeckOsRunner*>(ctx);
+        detail::SavePersistedSettingsSnapshot(s->m_storageClock, s->m_liveCtx, snap);
     }
-
     [[nodiscard]] static foundation::Status OnFastbootLatch(void* ctx, std::uint32_t) noexcept
     {
-        auto* self = static_cast<TDeckOsRunner*>(ctx);
+        auto* s = static_cast<TDeckOsRunner*>(ctx);
         bl::BootControlBlock bcb = bl::BootMetadataStore::DefaultControlBlock();
-        (void)self->m_store.LoadControlBlock(bcb);
+        (void)s->m_store.LoadControlBlock(bcb);
         bcb.request_mode = bl::BootRequestMode::Fastboot;
-        return self->m_store.CommitControlBlock(bcb);
+        return s->m_store.CommitControlBlock(bcb);
     }
-
     static void OnSystemAction(void* ctx, SystemAction action) noexcept
     {
-        auto* self = static_cast<TDeckOsRunner*>(ctx);
-        detail::DispatchShellSystemAction(action, self->m_storageClock, self->m_liveCtx,
-                                          self->m_store, self->m_hw,
-                                          [self]() noexcept { self->EnterImmediateSleep(); });
+        auto* s = static_cast<TDeckOsRunner*>(ctx);
+        detail::DispatchShellSystemAction(action, s->m_storageClock, s->m_liveCtx, s->m_store,
+                                          s->m_hw, [s]() noexcept { s->EnterImmediateSleep(); });
     }
 
     esp::HardwareBringup& m_hw;
@@ -319,6 +319,7 @@ private:
     TDeckStorageClock m_storageClock;
     TDeckPowerSupervisor m_powerSup;
     DesktopShellLiveContext m_liveCtx{};
+    TDeckRuntimeAssembly m_assembly{};
     DesktopShell* m_shell{nullptr};
     SystemPsramWorkspace* m_psram{nullptr};
     alignas(
