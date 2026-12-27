@@ -151,6 +151,7 @@ public:
         return m_syncFsm;
     }
     [[nodiscard]] api::networking::BareMetalNetif& Netif() noexcept { return m_netif; }
+    [[nodiscard]] api::networking::BareMetalTcpConnection& Tcp() noexcept { return m_tcp; }
 
 private:
     [[nodiscard]] foundation::Status

@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string_view>
 
 #include "gbx/Foundation/Status.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3WifiBlobOsiV9Types.hpp"
@@ -118,32 +119,128 @@ void BindWifiBlobOsiRuntime(Esp32S3WifiOsiExtended* extended,
 [[nodiscard]] EspWifiInitConfig BuildDefaultWifiInitConfig() noexcept;
 [[nodiscard]] Esp32S3WifiOsiExtended* GetBoundWifiBlobOsi() noexcept;
 
+enum class WifiStaState : std::uint8_t
+{
+    Idle = 0U,
+    Initializing = 1U,
+    Connecting = 2U,
+    Associated = 3U,
+    Disconnected = 4U,
+    Error = 5U,
+};
+
 // High-level radio blob lifecycle & Ethernet II SPSC netif bridge.
 class Esp32S3WifiBlobBridge
 {
 public:
     static constexpr std::size_t kRxRingCapacity = 8U;
     static constexpr std::size_t kTxRingCapacity = 4U;
+    static constexpr std::size_t kMaxSsidBytes = 32U;
+    static constexpr std::size_t kMaxPassphraseBytes = 64U;
 
     using NetifRxSink = void (*)(void* ctx, std::span<const std::uint8_t> ethFrame) noexcept;
 
     Esp32S3WifiBlobBridge() noexcept = default;
 
     [[nodiscard]] foundation::Status Initialize(const EspWifiInitConfig& config) noexcept;
+    [[nodiscard]] foundation::Status StartSta(std::string_view ssid,
+                                              std::string_view passphrase) noexcept;
+    [[nodiscard]] foundation::Status DisconnectSta() noexcept;
     [[nodiscard]] foundation::Status TransmitFrame(std::span<const std::uint8_t> ethFrame) noexcept;
-    std::size_t DrainRxToNetif(NetifRxSink sink, void* ctx) noexcept;
-    [[nodiscard]] bool InjectRxFrameForTest(std::span<const std::uint8_t> ethFrame) noexcept;
-    [[nodiscard]] std::size_t PopLoopbackTxForTest(std::span<std::uint8_t> outFrame) noexcept;
+    [[nodiscard]] std::size_t PopRxFrame(std::span<std::uint8_t> outFrame) noexcept
+    {
+        return m_rxRing.Pop(outFrame);
+    }
+    std::size_t DrainRxToNetif(NetifRxSink sink, void* ctx) noexcept
+    {
+        if (sink == nullptr)
+        {
+            return 0U;
+        }
+        std::size_t drained = 0U;
+        for (std::size_t len = m_rxRing.Pop(m_drainScratch); len > 0U;
+             len = m_rxRing.Pop(m_drainScratch))
+        {
+            sink(ctx, std::span<const std::uint8_t>{m_drainScratch.data(), len});
+            ++drained;
+        }
+        return drained;
+    }
+    [[nodiscard]] bool InjectRxFrameForTest(std::span<const std::uint8_t> ethFrame) noexcept
+    {
+        if (!m_rxRing.Push(ethFrame))
+        {
+            return false;
+        }
+        ++m_rxFrames;
+        return true;
+    }
+    [[nodiscard]] std::size_t PopLoopbackTxForTest(std::span<std::uint8_t> outFrame) noexcept
+    {
+        return m_txRing.Pop(outFrame);
+    }
     [[nodiscard]] bool IsInitialized() const noexcept { return m_initialized; }
+    [[nodiscard]] bool IsStaConnected() const noexcept
+    {
+        return m_staState == WifiStaState::Associated;
+    }
+    [[nodiscard]] WifiStaState StaState() const noexcept { return m_staState; }
+    [[nodiscard]] std::int8_t RssiDbm() const noexcept { return m_rssiDbm; }
+    [[nodiscard]] const std::array<std::uint8_t, 6>& StaMac() const noexcept { return m_staMac; }
+    void SetStaMac(const std::array<std::uint8_t, 6>& mac) noexcept { m_staMac = mac; }
+    void MarkStaConnected(bool connected, std::int8_t rssiDbm = -55) noexcept
+    {
+        m_staState = connected ? WifiStaState::Associated : WifiStaState::Disconnected;
+        m_rssiDbm = connected ? rssiDbm : static_cast<std::int8_t>(0);
+    }
+    [[nodiscard]] std::string_view ConfiguredSsid() const noexcept
+    {
+        return std::string_view{m_ssid.data(), m_ssidLen};
+    }
+    [[nodiscard]] std::string_view ConfiguredPassphrase() const noexcept
+    {
+        return std::string_view{m_passphrase.data(), m_passLen};
+    }
     [[nodiscard]] std::uint32_t RxFrames() const noexcept { return m_rxFrames; }
     [[nodiscard]] std::uint32_t TxFrames() const noexcept { return m_txFrames; }
 
     static int OnDriverStaRx(void* buffer, std::uint16_t len, void* eb) noexcept;
 
 private:
+    [[nodiscard]] bool StoreStaCredentials(std::string_view ssid,
+                                           std::string_view passphrase) noexcept
+    {
+        if (ssid.empty() || ssid.size() > kMaxSsidBytes ||
+            passphrase.size() > kMaxPassphraseBytes ||
+            (!passphrase.empty() && passphrase.size() < 8U))
+        {
+            return false;
+        }
+        m_ssid.fill('\0');
+        m_passphrase.fill('\0');
+        for (std::size_t i = 0U; i < ssid.size(); ++i)
+        {
+            m_ssid[i] = ssid[i];
+        }
+        for (std::size_t i = 0U; i < passphrase.size(); ++i)
+        {
+            m_passphrase[i] = passphrase[i];
+        }
+        m_ssidLen = static_cast<std::uint8_t>(ssid.size());
+        m_passLen = static_cast<std::uint8_t>(passphrase.size());
+        return true;
+    }
+
     WifiBlobFrameRing<kRxRingCapacity> m_rxRing{};
     WifiBlobFrameRing<kTxRingCapacity> m_txRing{};
     std::array<std::uint8_t, WifiBlobFrameSlot::kMaxFrameBytes> m_drainScratch{};
+    std::array<std::uint8_t, 6> m_staMac{0x02U, 0x47U, 0x42U, 0x58U, 0x06U, 0x01U};
+    std::array<char, kMaxSsidBytes + 1U> m_ssid{};
+    std::array<char, kMaxPassphraseBytes + 1U> m_passphrase{};
+    std::uint8_t m_ssidLen{0U};
+    std::uint8_t m_passLen{0U};
+    std::int8_t m_rssiDbm{0};
+    WifiStaState m_staState{WifiStaState::Idle};
     std::uint32_t m_rxFrames{0U};
     std::uint32_t m_txFrames{0U};
     bool m_initialized{false};
