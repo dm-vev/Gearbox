@@ -7,17 +7,15 @@
  * AI Assist conversation scroll, presets, quick prompts, and feed dispatch.
  */
 #include "DesktopShellAppSeeds.hpp"
+#include "DesktopShellCommsLive.hpp"
+#include "DesktopShellSeeds.hpp"
+#include "gbx/Applications/AiAssistant/AiSessionModel.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
-
+#include "gbx/Foundation/AsciiText.hpp"
 #include <algorithm>
 #include <array>
 #include <span>
 #include <utility>
-
-#include "DesktopShellSeeds.hpp"
-#include "gbx/Applications/AiAssistant/AiSessionModel.hpp"
-#include "gbx/Foundation/AsciiText.hpp"
-#include "gbx/Foundation/Format.hpp"
 
 namespace gbx::apps::desktop_shell::views
 {
@@ -45,9 +43,13 @@ constexpr std::array<AiPreset, 4U> kAiPresets{{
 }};
 constexpr auto& kAiPrompts = app_seeds::kAiPrompts;
 
+constexpr std::size_t kAiCkptBytes =
+    foundation::CheckpointHeader::kEncodedBytes + AiSessionModel::kMaxPayloadBytes + 64U;
+
 struct AiViewState
 {
     AiSessionModel model{};
+    std::array<std::uint8_t, kAiCkptBytes> ckpt{};
     std::uint8_t tabIdx{0U}, presetIdx{1U}, chatScroll{0U};
     std::size_t optCursor{1U}, inputLen{0U};
     bool optionsOpen{false};
@@ -56,8 +58,13 @@ struct AiViewState
     SV notice{};
 };
 
-void SubmitAiPrompt(AiViewState& st, SV prompt, std::uint64_t nowMs) noexcept
+void SubmitAiPrompt(DesktopShell* sh, AiViewState& st, SV prompt, std::uint64_t nowMs) noexcept
 {
+    if (sh && sh->LiveContext() && sh->LiveContext()->ai)
+    {
+        st.notice = live_comms::SubmitAiLivePrompt(*sh, st.model, st.ckpt, prompt, nowMs);
+        return;
+    }
     const bool localOff = !kAiPresets[st.presetIdx].online && !st.model.IsOnline();
     st.model.SetOnline(localOff ? true : st.model.IsOnline());
     const auto res = st.model.SubmitUserPrompt(prompt, nowMs);
@@ -119,8 +126,12 @@ void InitAiView(DesktopShell& sh, std::uint64_t nowMs) noexcept
 {
     auto* st = sh.EmplaceActiveState<AiViewState>();
     (void)st->model.SetModelPreset(AiModelPreset::BalancedCloud);
+    if (live_comms::SyncAiFromLive(sh, st->model, st->ckpt))
+    {
+        return;
+    }
     st->model.SetOnline(true);
-    SubmitAiPrompt(*st, "Can you summarize Alex's email?", nowMs);
+    SubmitAiPrompt(nullptr, *st, "Can you summarize Alex's email?", nowMs);
     const std::uint32_t used = st->model.UsedTokens();
     st->contextBaseTokens = (412U > used) ? (412U - used) : 0U;
 }
@@ -170,7 +181,7 @@ void HandleAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t no
              !EditLineInput(st->input.data(), st->input.size(), st->inputLen, ev) &&
              ev.key == ShellKey::Enter && st->inputLen > 0U)
     {
-        SubmitAiPrompt(*st, {st->input.data(), st->inputLen}, nowMs);
+        SubmitAiPrompt(&sh, *st, {st->input.data(), st->inputLen}, nowMs);
         st->chatScroll = 0U, st->input[0U] = '\0', st->inputLen = 0U;
     }
     else if (st->tabIdx == 1U)
@@ -187,36 +198,38 @@ void HandleAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t no
         (ev.key == ShellKey::Enter)
             ? static_cast<void>(
                   SubmitAiPrompt(
-                      *st, kAiPrompts[std::min(sh.ActiveCursor(), kAiPrompts.size() - 1U)].second,
+                      &sh, *st,
+                      kAiPrompts[std::min(sh.ActiveCursor(), kAiPrompts.size() - 1U)].second,
                       nowMs),
                   st->tabIdx = 0U, sh.SetActiveCursor(0U))
             : StepCursor(sh, ev.key, kAiPrompts.size());
     }
 }
 
-void BuildAiChat(const AiViewState& st, UiBuilder& b, NodeId body) noexcept
+void BuildAiChat(const DesktopShell& sh, const AiViewState& st, UiBuilder& b, NodeId body) noexcept
 {
     if (const NodeId strip = b.AddNode(body, UiNodeKind::Panel, 20, UiSizeMode::Fixed);
         strip != kInvalidNode)
     {
-        b.Tree().Node(strip).alpha = 96U;
-        b.Tree().Node(strip).padX = 12;
-        std::array<char, 48U> sb{};
-        const SV txt = foundation::BufferWriter{sb}
-                           .write(kAiPresets[st.presetIdx].name)
-                           .write(" · ")
-                           .write(st.model.IsOnline() ? "Online" : "Offline")
-                           .write(st.notice.empty() ? "" : " · ")
-                           .write(st.notice)
-                           .view();
+        b.Tree().Node(strip).alpha = 96U, b.Tree().Node(strip).padX = 12;
+        const bool isLive = (sh.LiveContext() && sh.LiveContext()->ai);
+        const auto* ctx = sh.LiveContext();
+        std::array<char, 64U> sb{};
+        const SV txt =
+            foundation::BufferWriter{sb}
+                .write(isLive ? ctx->bridgeStatus.endpoint.view() : kAiPresets[st.presetIdx].name)
+                .write((isLive ? ctx->bridgeStatus.bridgeConnected : st.model.IsOnline())
+                           ? " · Online"
+                           : " · Offline")
+                .write(st.notice.empty() ? "" : " · ")
+                .write(st.notice)
+                .view();
         const NodeId lbl = b.AddNode(strip, UiNodeKind::Label, 0, UiSizeMode::Fill);
-        b.Tree().Node(lbl).font = E72FontFace::Small13;
-        b.Tree().Node(lbl).customColor = 0xEF5DU;
-        b.SetTexts(lbl, txt);
+        auto& ln = b.Tree().Node(lbl);
+        ln.font = E72FontFace::Small13, ln.customColor = 0xEF5DU, b.SetTexts(lbl, txt);
     }
     const NodeId feed = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
-    b.Tree().Node(feed).wMode = UiSizeMode::Fixed;
-    b.Tree().Node(feed).fixedW = 312;
+    b.Tree().Node(feed).wMode = UiSizeMode::Fixed, b.Tree().Node(feed).fixedW = 312;
     const std::size_t count = st.model.TurnCount();
     const std::size_t maxSc = (count > 2U) ? (count - 2U) : 0U;
     const std::size_t endIdx = count - std::min<std::size_t>(st.chatScroll, maxSc);
@@ -231,15 +244,9 @@ void BuildAiChat(const AiViewState& st, UiBuilder& b, NodeId body) noexcept
         {
             b.Tree().Node(c).flags |=
                 static_cast<std::uint8_t>(kFlagActive | (isAi ? kFlagSelected : kFlagNone));
-            const std::uint32_t m = 610U + t->turnId, h24 = (m / 60U) % 24U;
             std::array<char, 16U> ts{};
-            const SV tsV = foundation::BufferWriter{ts}
-                               .write_u64((h24 % 12U == 0U) ? 12U : (h24 % 12U))
-                               .write((m % 60U) < 10U ? ":0" : ":")
-                               .write_u64(m % 60U)
-                               .write(h24 >= 12U ? " pm" : " am")
-                               .view();
-            b.SetTexts(c, isAi ? "AI Assist" : "You", tsV, t->text.view());
+            b.SetTexts(c, isAi ? "AI Assist" : "You",
+                       live_comms::FormatTime12h(610U + t->turnId, ts), t->text.view());
         }
     }
     if (count > 2U)
@@ -259,8 +266,8 @@ void BuildAiPresets(const DesktopShell& sh, const AiViewState& st, UiBuilder& b,
         AddAiRow(b, body, 31, kAiPresets[i].icon, i == cur, false, kAiPresets[i].name,
                  on ? "Online" : "Offline");
     }
-    const std::uint32_t cap = st.model.GetTokenBudget();
-    const std::uint32_t used = std::min(st.contextBaseTokens + st.model.UsedTokens(), cap);
+    const std::uint32_t cap = st.model.GetTokenBudget(),
+                        used = std::min(st.contextBaseTokens + st.model.UsedTokens(), cap);
     std::array<char, 32U> tb{};
     const SV tok = foundation::BufferWriter{tb}
                        .write("Tokens: ")
@@ -273,8 +280,7 @@ void BuildAiPresets(const DesktopShell& sh, const AiViewState& st, UiBuilder& b,
     {
         auto& pn = b.Tree().Node(pb);
         pn.flags |= static_cast<std::uint8_t>(kFlagExpanded | kFlagActive);
-        pn.i0 = static_cast<std::int32_t>(used);
-        pn.i1 = static_cast<std::int32_t>(cap);
+        pn.i0 = static_cast<std::int32_t>(used), pn.i1 = static_cast<std::int32_t>(cap);
         b.SetTexts(pb, "Context Window", tok);
     }
 }
@@ -283,28 +289,25 @@ void BuildAiPrompts(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 {
     const std::size_t cur = std::min(sh.ActiveCursor(), kAiPrompts.size() - 1U);
     const NodeId list = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
-    b.Tree().Node(list).wMode = UiSizeMode::Fixed;
-    b.Tree().Node(list).fixedW = 310;
+    b.Tree().Node(list).wMode = UiSizeMode::Fixed, b.Tree().Node(list).fixedW = 310;
     for (std::size_t i = 0U; i < kAiPrompts.size(); ++i)
     {
         AddAiRow(b, list, 28, kAiPrompts[i].first, i == cur, i > 0U, kAiPrompts[i].second, {});
     }
     AddAppScrollbar(b, body, 47, 168, kAiPrompts.size(), kAiPrompts.size(), 0U);
 }
-
 } // namespace
-
 void BuildAiNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 {
     const auto* st = sh.ActiveStateAs<AiViewState>();
-    if (st == nullptr)
+    if (!st)
     {
         return;
     }
     AddTabStrip(b, body, {"Chat", "Presets", "Prompts"}, st->tabIdx, false);
-    (st->tabIdx == 1U)
+    st->tabIdx == 1U
         ? BuildAiPresets(sh, *st, b, body)
-        : ((st->tabIdx == 2U) ? BuildAiPrompts(sh, b, body) : BuildAiChat(*st, b, body));
+        : (st->tabIdx == 2U ? BuildAiPrompts(sh, b, body) : BuildAiChat(sh, *st, b, body));
     if (st->optionsOpen)
     {
         auto opts = kAiOpts;
@@ -313,37 +316,35 @@ void BuildAiNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
     }
 }
 
-void InitFeedView(DesktopShell& sh, ActiveAppId app, std::uint64_t ms) noexcept
+void InitFeedView(DesktopShell& sh, ActiveAppId a, std::uint64_t ms) noexcept
 {
-    (app == ActiveAppId::MailClient)             ? InitMailView(sh, ms)
-    : (app == ActiveAppId::RssReader)            ? InitRssAiView(sh, app, ms)
-    : (app == ActiveAppId::AiAssistant)          ? InitAiView(sh, ms)
-    : (app == ActiveAppId::TelegramCommunicator) ? InitTelegramView(sh, ms)
-    : (app == ActiveAppId::MeshCommunicator)     ? InitMeshView(sh, ms)
-                                                 : static_cast<void>(0);
+    a == ActiveAppId::MailClient             ? InitMailView(sh, ms)
+    : a == ActiveAppId::RssReader            ? InitRssAiView(sh, a, ms)
+    : a == ActiveAppId::AiAssistant          ? InitAiView(sh, ms)
+    : a == ActiveAppId::TelegramCommunicator ? InitTelegramView(sh, ms)
+    : a == ActiveAppId::MeshCommunicator     ? InitMeshView(sh, ms)
+                                             : static_cast<void>(0);
 }
-
 void HandleFeedInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t ms) noexcept
 {
-    const ActiveAppId app = sh.CurrentApp();
-    (app == ActiveAppId::MailClient)             ? HandleMailInput(sh, ev, ms)
-    : (app == ActiveAppId::RssReader)            ? HandleRssAiInput(sh, ev, ms)
-    : (app == ActiveAppId::AiAssistant)          ? HandleAiInput(sh, ev, ms)
-    : (app == ActiveAppId::TelegramCommunicator) ? HandleTelegramInput(sh, ev, ms)
-    : (app == ActiveAppId::MeshCommunicator)     ? HandleMeshInput(sh, ev, ms)
-    : (ev.key == ShellKey::Back)                 ? sh.ReturnHome()
-                                                 : static_cast<void>(0);
+    const ActiveAppId a = sh.CurrentApp();
+    a == ActiveAppId::MailClient             ? HandleMailInput(sh, ev, ms)
+    : a == ActiveAppId::RssReader            ? HandleRssAiInput(sh, ev, ms)
+    : a == ActiveAppId::AiAssistant          ? HandleAiInput(sh, ev, ms)
+    : a == ActiveAppId::TelegramCommunicator ? HandleTelegramInput(sh, ev, ms)
+    : a == ActiveAppId::MeshCommunicator     ? HandleMeshInput(sh, ev, ms)
+    : ev.key == ShellKey::Back               ? sh.ReturnHome()
+                                             : static_cast<void>(0);
 }
-
 void BuildFeedViewNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 {
-    const ActiveAppId app = sh.CurrentApp();
-    (app == ActiveAppId::MailClient)             ? BuildMailNodes(sh, b, body)
-    : (app == ActiveAppId::RssReader)            ? BuildRssNodes(sh, b, body)
-    : (app == ActiveAppId::AiAssistant)          ? BuildAiNodes(sh, b, body)
-    : (app == ActiveAppId::TelegramCommunicator) ? BuildTelegramNodes(sh, b, body)
-    : (app == ActiveAppId::MeshCommunicator)     ? BuildMeshNodes(sh, b, body)
-                                                 : static_cast<void>(0);
+    const ActiveAppId a = sh.CurrentApp();
+    a == ActiveAppId::MailClient             ? BuildMailNodes(sh, b, body)
+    : a == ActiveAppId::RssReader            ? BuildRssNodes(sh, b, body)
+    : a == ActiveAppId::AiAssistant          ? BuildAiNodes(sh, b, body)
+    : a == ActiveAppId::TelegramCommunicator ? BuildTelegramNodes(sh, b, body)
+    : a == ActiveAppId::MeshCommunicator     ? BuildMeshNodes(sh, b, body)
+                                             : static_cast<void>(0);
 }
 
 } // namespace gbx::apps::desktop_shell::views

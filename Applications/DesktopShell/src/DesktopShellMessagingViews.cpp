@@ -12,6 +12,7 @@
 #include <array>
 #include <utility>
 
+#include "DesktopShellCommsLive.hpp"
 #include "DesktopShellMeshState.hpp"
 #include "gbx/Foundation/Format.hpp"
 
@@ -22,6 +23,7 @@ namespace
 
 using namespace api::graphics::e72;
 using namespace api::user_interface::tree;
+using live_comms::MeshLiveBox;
 using namespace mesh_detail;
 
 void BuildChatsTab(const MeshViewState& st, UiBuilder& b, NodeId body) noexcept
@@ -51,8 +53,17 @@ void BuildChatsTab(const MeshViewState& st, UiBuilder& b, NodeId body) noexcept
 void BuildNodesTab(const DesktopShell& shell, const MeshChatController& mesh, UiBuilder& b,
                    NodeId body) noexcept
 {
+    const auto* ctx = shell.LiveContext();
+    const bool isLive = (ctx != nullptr && ctx->mesh != nullptr);
     std::array<NodeRecord, kMaxNodes> nodes{};
     const std::size_t count = mesh.SnapshotFilteredNodes(nodes);
+    if (isLive && count == 0U)
+    {
+        const NodeId r = b.AddNode(body, UiNodeKind::Label, 40, UiSizeMode::Fixed);
+        b.Tree().Node(r).align = E72TextAlign::Center;
+        b.SetTexts(r, shell.Tr("No LoRa nodes heard", "Нет LoRa узлов"));
+        return;
+    }
     const std::size_t cur = count ? std::min(shell.ActiveCursor(), count - 1U) : 0U;
     const NodeId list = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
     b.Tree().Node(list).wMode = UiSizeMode::Fixed;
@@ -70,18 +81,22 @@ void BuildNodesTab(const DesktopShell& shell, const MeshChatController& mesh, Ui
             (n.role == NodeRole::Router)
                 ? E72IconId::Mesh
                 : ((n.role == NodeRole::Repeater) ? E72IconId::Internet : E72IconId::ChatIcon);
-        rn.iconSize = E72IconSize::S24;
-        rn.font = E72FontFace::Bold14;
-        rn.i0 = rn.i1 = 1;
+        rn.iconSize = E72IconSize::S24, rn.font = E72FontFace::Bold14, rn.i0 = rn.i1 = 1;
         rn.flags |= (i == cur) ? kFlagSelected : kFlagNone;
         const SV call = n.short_name.view();
         const SV roleStr = (n.role == NodeRole::Router)
                                ? "Router"
                                : ((n.role == NodeRole::Repeater) ? "Relay" : "Client");
-        const SV dist = (call == "K3PL")
-                            ? "1.4 km · 2m"
-                            : (call == "N7CW" ? "620 m · 4m"
-                                              : (call == "W6DX" ? "3.2 km · 7m" : "5.8 km · 13m"));
+        std::array<char, 24U> dBuf{};
+        const SV dist = isLive ? foundation::BufferWriter{dBuf}
+                                     .write_i64(n.last_rssi_dbm)
+                                     .write(" dBm · ")
+                                     .write(n.hops_away == 0U ? SV{"Dir"} : SV{"Hop"})
+                                     .view()
+                               : (call == "K3PL"   ? "1.4 km · 2m"
+                                  : call == "N7CW" ? "620 m · 4m"
+                                  : call == "W6DX" ? "3.2 km · 7m"
+                                                   : "5.8 km · 13m");
         std::array<char, 28U> tBuf{};
         std::array<char, 36U> sBuf{};
         foundation::BufferWriter sw{sBuf};
@@ -166,10 +181,11 @@ void ExecMeshOption(DesktopShell& shell, MeshViewState& st) noexcept
     }
 }
 
-void HandleChatsInput(MeshViewState& st, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
+void HandleChatsInput(DesktopShell& shell, MeshLiveBox& box, const ShellInputEvent& ev,
+                      std::uint64_t nowMs) noexcept
 {
-    auto& mesh = st.mesh;
-    auto& ui = st.ui;
+    auto& mesh = box.state.mesh;
+    auto& ui = box.state.ui;
     const std::size_t sel = mesh.SelectedThreadIndex();
     if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
     {
@@ -186,6 +202,10 @@ void HandleChatsInput(MeshViewState& st, const ShellInputEvent& ev, std::uint64_
         {
             (void)mesh.SelectThread(sel + 1U);
             ui.channelTab = static_cast<std::uint8_t>(sel + 1U);
+            if (auto* ctx = shell.LiveContext(); ctx != nullptr && ctx->mesh != nullptr)
+            {
+                ctx->mesh->ScrollThread(1);
+            }
         }
     }
     else if (ev.key == ShellKey::Enter)
@@ -193,18 +213,7 @@ void HandleChatsInput(MeshViewState& st, const ShellInputEvent& ev, std::uint64_
         if (const auto* th = mesh.ActiveThread(); th && !th->draftUtf8.view().empty())
         {
             const foundation::StaticString<64U> sent{th->draftUtf8.view()};
-            std::array<std::uint8_t, 256U> wire{};
-            const auto txRes = mesh.ComposeWireMessage(th->draftUtf8.view(), wire, nowMs);
-            if (txRes.has_value())
-            {
-                mesh.MarkActiveRead();
-                PushFeed(ui, "YOU · Direct TX", "10:12", sent.view());
-                ui.dutyPermille = std::min<std::uint32_t>(ui.dutyPermille + 1U, 10U);
-            }
-            else
-            {
-                PushFeed(ui, "ERR · TX Failed", "10:12", sent.view());
-            }
+            live_comms::DispatchMeshTx(shell, box, sent.view(), nowMs);
         }
     }
     else if (const auto* th = mesh.ActiveThread(); th)
@@ -223,7 +232,12 @@ void HandleChatsInput(MeshViewState& st, const ShellInputEvent& ev, std::uint64_
 
 void InitMeshView(DesktopShell& shell, std::uint64_t /*nowMs*/) noexcept
 {
-    auto* st = shell.EmplaceActiveState<MeshViewState>();
+    auto* box = shell.EmplaceActiveState<MeshLiveBox>();
+    if (live_comms::SyncMeshFromLive(shell, *box))
+    {
+        return;
+    }
+    auto* st = &box->state;
     PushFeed(st->ui, "OPS · Beacon", "10:02", "Ridge solar relay online at 84%.");
     PushFeed(st->ui, "K3PL · 1 hop · +6.5 dB", "10:06", "Can you hear me from the ridge?");
     PushFeed(st->ui, "N7CW · Direct · +9.0 dB", "10:08", "Loud and clear at base camp.");
@@ -243,11 +257,12 @@ void InitMeshView(DesktopShell& shell, std::uint64_t /*nowMs*/) noexcept
 
 void BuildMeshNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
-    const auto* st = shell.ActiveStateAs<MeshViewState>();
-    if (!st)
+    const auto* box = shell.ActiveStateAs<MeshLiveBox>();
+    if (!box)
     {
         return;
     }
+    const auto* st = &box->state;
     const std::uint8_t tab = shell.ActiveSubTab();
     tab == kTabNodes
         ? BuildNodesTab(shell, st->mesh, b, body)
@@ -260,11 +275,12 @@ void BuildMeshNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexce
 
 void HandleMeshInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
-    auto* st = shell.ActiveStateAs<MeshViewState>();
-    if (!st)
+    auto* box = shell.ActiveStateAs<MeshLiveBox>();
+    if (!box)
     {
         return;
     }
+    auto* st = &box->state;
     auto& mesh = st->mesh;
     auto& ui = st->ui;
     const auto k = ev.key;
@@ -299,11 +315,12 @@ void HandleMeshInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     }
     else if (k == ShellKey::Tab)
     {
-        (void)mesh.HotSwitchProtocol();
+        live_comms::ToggleMeshProtocol(shell, mesh);
     }
     else if (tab == kTabNodes)
     {
         StepCursor(shell, k, std::max<std::size_t>(mesh.NodeCount(), 1U));
+        live_comms::StepMeshNodeCursor(shell, k);
     }
     else if (tab == kTabRadio)
     {
@@ -314,7 +331,7 @@ void HandleMeshInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
         }
         else if (cur == 0U)
         {
-            (void)mesh.HotSwitchProtocol();
+            live_comms::ToggleMeshProtocol(shell, mesh);
         }
         else
         {
@@ -325,7 +342,7 @@ void HandleMeshInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     }
     else
     {
-        HandleChatsInput(*st, ev, nowMs);
+        HandleChatsInput(shell, *box, ev, nowMs);
     }
 }
 

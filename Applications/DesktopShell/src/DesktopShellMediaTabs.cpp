@@ -17,6 +17,8 @@
 #include <algorithm>
 #include <array>
 
+#include "gbx/Applications/MediaPlayer/MediaLiveAudioBinding.hpp"
+
 namespace gbx::apps::desktop_shell::views::media_detail
 {
 namespace
@@ -47,12 +49,74 @@ std::string_view FormatAlbumCodec(std::string_view raw, std::span<char, 48U> out
 
 } // namespace
 
+void PushMemoRecord(MediaViewState& st, std::string_view label, std::uint32_t durMs) noexcept
+{
+    if (st.memoCount == kMaxMemos)
+    {
+        std::copy(st.memoNames.begin() + 1, st.memoNames.end(), st.memoNames.begin());
+        std::copy(st.memoDurationsMs.begin() + 1, st.memoDurationsMs.end(),
+                  st.memoDurationsMs.begin());
+        --st.memoCount;
+    }
+    (void)st.memoNames[st.memoCount].assign(label);
+    st.memoDurationsMs[st.memoCount++] = durMs;
+}
+
+void StartFreshRecording(DesktopShell& shell, MediaViewState& st) noexcept
+{
+    auto* ctx = shell.LiveContext();
+    const bool isLive = (ctx != nullptr && ctx->media != nullptr);
+    if (st.deck.GetRecorderState() != RecorderState::Idle)
+    {
+        PushMemoRecord(st, st.deck.ActiveMemoLabel(), st.recElapsedMs);
+        if (isLive)
+        {
+            (void)ctx->media->StopMemoRecording();
+        }
+        (void)st.deck.StopRecording();
+    }
+    std::array<char, 24U> buf{};
+    foundation::BufferWriter lw{buf};
+    const std::string_view stem = lw.write("Memo_0").write_u64(st.recSeq++).view();
+    const std::size_t stemLen = stem.size();
+    lw.write(".wav");
+    st.recElapsedMs = 0U;
+    (void)st.deck.StartRecording(lw.view(), kSdFreeBytes);
+    if (isLive)
+    {
+        (void)ctx->media->StartMemoRecording({buf.data(), stemLen});
+    }
+}
+
+bool InitLiveMediaDeck(DesktopShell& shell, MediaViewState& st) noexcept
+{
+    auto* ctx = shell.LiveContext();
+    if (ctx == nullptr || ctx->media == nullptr)
+    {
+        return false;
+    }
+    (void)ctx->media->ScanMusicLibrary();
+    (void)ctx->media->ScanRecordings();
+    st.deck.SetVolume(st.volumePct);
+    (void)ctx->media->ApplyVolumeMute(st.volumePct, st.deck.IsMuted());
+    for (std::size_t i = 0U; i < 5U; ++i)
+    {
+        st.dbValues[i] = ctx->media->EqBandDb(i);
+    }
+    st.vuLevel = ctx->media->VuMeter().LevelSegments(19U);
+    st.recElapsedMs = 0U;
+    return true;
+}
+
 void BuildLibraryTabNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     // Full 192px body height (no bogus tab bar), matching Astra 07_music.html library list.
     const NodeId list = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
     b.Tree().Node(list).padY = 4;
     const std::size_t cur = std::min(shell.ActiveCursor(), kLibraryRows.size() - 1U);
+    const auto* ctx = shell.LiveContext();
+    const bool isLive = (ctx != nullptr && ctx->media != nullptr);
+    const auto* st = shell.ActiveStateAs<MediaViewState>();
     for (std::size_t i = 0U; i < kLibraryRows.size(); ++i)
     {
         const NodeId row = b.AddNode(list, UiNodeKind::ListRow, 30, UiSizeMode::Fixed);
@@ -67,7 +131,21 @@ void BuildLibraryTabNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) 
         rn.i0 = 0;
         rn.i1 = 1;
         rn.flags |= (i == cur) ? kFlagSelected : kFlagNone;
-        b.SetTexts(row, kLibraryRows[i].label, kLibraryRows[i].count);
+        std::string_view cnt = kLibraryRows[i].count;
+        std::array<char, 12U> cb{};
+        if (isLive && i == 3U && st != nullptr)
+        {
+            cnt = foundation::BufferWriter{cb}.write_u64(st->deck.TrackCount()).view();
+        }
+        else if (isLive && i == 5U)
+        {
+            cnt = foundation::BufferWriter{cb}.write_u64(ctx->media->RecordingCount()).view();
+        }
+        else if (isLive)
+        {
+            cnt = "SD";
+        }
+        b.SetTexts(row, kLibraryRows[i].label, cnt);
     }
     const NodeId sb = b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 28, 6, 180);
     if (sb != kInvalidNode)
@@ -86,8 +164,17 @@ void BuildPlayingTabNodes(const MediaViewState& st, UiBuilder& b, NodeId body) n
     {
         return;
     }
+    const auto liveTr = st.deck.CurrentTrack();
+    const bool useSeed = liveTr.has_value() && liveTr->path.view() == "/sd/music/track.flac" &&
+                         st.deck.CurrentTrackIndex() < kSeedTracks.size();
     const auto& tr = kSeedTracks[std::min(st.deck.CurrentTrackIndex(), kSeedTracks.size() - 1U)];
-    const std::uint32_t durMs = std::max<std::uint32_t>(tr.durationMs, 1U);
+    const std::string_view title = liveTr.has_value() ? liveTr->title.view() : tr.title;
+    const std::string_view artist =
+        useSeed ? tr.artist : (liveTr.has_value() ? "/sd/music" : tr.artist);
+    const std::string_view metaRaw =
+        useSeed ? tr.albumMeta : (liveTr.has_value() ? liveTr->path.view() : tr.albumMeta);
+    const std::uint32_t durMs =
+        std::max<std::uint32_t>(liveTr.has_value() ? liveTr->durationMs : tr.durationMs, 1U);
     const std::uint32_t posSec =
         std::min<std::uint32_t>(static_cast<std::uint32_t>(st.deck.PositionMs() / 1000ULL), 1023U);
     const std::uint32_t durSec = std::min<std::uint32_t>(durMs / 1000U, 1023U);
@@ -102,7 +189,7 @@ void BuildPlayingTabNodes(const MediaViewState& st, UiBuilder& b, NodeId body) n
         cn.flags |= kFlagActive;
     }
     std::array<char, 48U> metaBuf{};
-    b.SetTexts(card, tr.title, tr.artist, FormatAlbumCodec(tr.albumMeta, metaBuf));
+    b.SetTexts(card, title, artist, FormatAlbumCodec(metaRaw, metaBuf));
 }
 
 void BuildEqTabNodes(const MediaViewState& st, UiBuilder& b, NodeId body) noexcept

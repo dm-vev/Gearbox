@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <array>
 
+#include "gbx/Applications/OfflineMaps/MapLiveOverlay.hpp"
+
 namespace gbx::apps::desktop_shell::views::maps_detail
 {
 namespace
@@ -34,11 +36,35 @@ namespace
 
 void PopulateMapPins(const MapsViewState& st, MapOverlayData& ov) noexcept
 {
-    ov.pins[0U] = {static_cast<std::int16_t>(50 - st.panX),
-                   static_cast<std::int16_t>(-34 - st.panY), 0U, "K3PL"};
-    ov.pins[1U] = {static_cast<std::int16_t>(-104 - st.panX),
-                   static_cast<std::int16_t>(24 - st.panY), 1U, "R4MX"};
-    ov.pinCount = 2U;
+    const std::size_t livePins = st.viewer.GetMeshPinCount();
+    const bool seedPins =
+        (livePins == 2U && st.viewer.GetMeshPinAt(0U).has_value() &&
+         st.viewer.GetMeshPinAt(0U)->nodeId == 101U && st.viewer.GetMeshPinAt(1U).has_value() &&
+         st.viewer.GetMeshPinAt(1U)->nodeId == 102U);
+    ov.pinCount = 0U;
+    if (seedPins)
+    {
+        ov.pins[0U] = {static_cast<std::int16_t>(50 - st.panX),
+                       static_cast<std::int16_t>(-34 - st.panY), 0U, "K3PL"};
+        ov.pins[1U] = {static_cast<std::int16_t>(-104 - st.panX),
+                       static_cast<std::int16_t>(24 - st.panY), 1U, "R4MX"};
+        ov.pinCount = 2U;
+    }
+    else
+    {
+        for (std::size_t i = 0U; i < livePins && ov.pinCount < 6U; ++i)
+        {
+            if (const auto pin = st.viewer.GetMeshPinAt(i); pin.has_value())
+            {
+                const std::int32_t dLat = (pin->latE7 - st.viewer.GetCenterLatE7()) / 200;
+                const std::int32_t dLon = (pin->lonE7 - st.viewer.GetCenterLonE7()) / 200;
+                const auto sx =
+                    static_cast<std::int16_t>(std::clamp<std::int32_t>(dLon, -140, 140));
+                const auto sy = static_cast<std::int16_t>(std::clamp<std::int32_t>(-dLat, -76, 76));
+                ov.pins[ov.pinCount++] = {sx, sy, 0U, pin->label.view()};
+            }
+        }
+    }
     if (st.panX != 0 || st.panY != 0)
     {
         ov.pins[ov.pinCount++] = {static_cast<std::int16_t>(-st.panX),
@@ -134,6 +160,144 @@ void BuildPinsTabNodes(const DesktopShell& shell, const MapsViewState& st, UiBui
     sn.i0 = static_cast<std::int32_t>(kVisiblePinRows);
     sn.i1 = static_cast<std::int32_t>(std::max<std::size_t>(total, kVisiblePinRows));
     sn.i2 = static_cast<std::int32_t>(first);
+}
+
+void WriteCoordPartTabs(foundation::BufferWriter& w, std::int32_t valE7, char posH,
+                        char negH) noexcept
+{
+    const bool neg = (valE7 < 0);
+    const std::int64_t a = neg ? -static_cast<std::int64_t>(valE7) : valE7;
+    const auto frac = static_cast<std::uint64_t>((a / 1000LL) % 10000LL);
+    const char h = neg ? negH : posH;
+    w.write_u64(static_cast<std::uint64_t>(a / 10000000LL))
+        .write(frac < 10ULL ? ".000" : (frac < 100ULL ? ".00" : (frac < 1000ULL ? ".0" : ".")))
+        .write_u64(frac)
+        .write("° ")
+        .write(h == 'N' ? "N" : (h == 'S' ? "S" : (h == 'E' ? "E" : "W")));
+}
+
+std::int32_t FloorDiv256(std::int32_t v) noexcept
+{
+    return (v >= 0) ? (v / 256) : ((v - 255) / 256);
+}
+
+bool ReadLiveTileRow(const void* ctx, std::uint8_t zoom, std::int32_t worldX, std::int32_t worldY,
+                     std::uint16_t* dst, std::int32_t w) noexcept
+{
+    const auto* ov = static_cast<const offline_maps::MapLiveOverlay*>(ctx);
+    if (!ov || !dst || w <= 0)
+    {
+        return false;
+    }
+    const std::int32_t tyS = FloorDiv256(worldY);
+    const auto rowY = static_cast<std::uint16_t>(worldY - tyS * 256);
+    const auto tileY = static_cast<std::uint32_t>(std::max<std::int32_t>(tyS, 0));
+    std::array<std::uint16_t, 256U> tileRow{};
+    bool anyReal = false;
+    for (std::int32_t outX = 0; outX < w;)
+    {
+        const std::int32_t wx = worldX + outX, txS = FloorDiv256(wx);
+        const auto col = static_cast<std::size_t>(wx - txS * 256);
+        const auto tileX = static_cast<std::uint32_t>(std::max<std::int32_t>(txS, 0));
+        const std::size_t take =
+            std::min<std::size_t>(256U - col, static_cast<std::size_t>(w - outX));
+        if (ov->ReadOrFallbackTileRow(zoom, tileX, tileY, rowY, tileRow))
+        {
+            anyReal = true;
+            std::copy_n(tileRow.data() + col, take, dst + outX);
+        }
+        else
+        {
+            std::fill_n(dst + outX, take, std::uint16_t{0xF79EU});
+        }
+        outX += static_cast<std::int32_t>(take);
+    }
+    return anyReal;
+}
+
+void PatchLiveTelemetryLabels(const LiveGnssSnapshot& g, const offline_maps::MapLiveOverlay* maps,
+                              ViewScratch& sc, MapOverlayData& ov) noexcept
+{
+    std::array<char, 32U> tb{};
+    (void)sc.labels[0U].assign(
+        foundation::BufferWriter{tb}.write("Fix: 3D · ").write_u64(g.satellites).view());
+    tb.fill('\0');
+    foundation::BufferWriter latW{tb};
+    WriteCoordPartTabs(latW, g.latMicroDeg * 10, 'N', 'S');
+    (void)sc.labels[1U].assign(latW.view());
+    tb.fill('\0');
+    foundation::BufferWriter lonW{tb};
+    WriteCoordPartTabs(lonW, g.lonMicroDeg * 10, 'E', 'W');
+    (void)sc.labels[2U].assign(lonW.view());
+    tb.fill('\0');
+    (void)sc.labels[3U].assign(
+        foundation::BufferWriter{tb}.write("Alt: ").write_i64(g.altMm / 1000).write(" m").view());
+    tb.fill('\0');
+    (void)sc.labels[4U].assign(foundation::BufferWriter{tb}
+                                   .write("Speed: ")
+                                   .write_u64(ov.speedTenths / 10U)
+                                   .write(".")
+                                   .write_u64(ov.speedTenths % 10U)
+                                   .write(" km/h")
+                                   .view());
+    tb.fill('\0');
+    const bool rec = maps && maps->RecordingMode() == offline_maps::TrackRecordMode::Recording;
+    (void)sc.labels[5U].assign(rec ? foundation::BufferWriter{tb}
+                                         .write("GPX: REC ")
+                                         .write_u64(maps->RecordedPointCount())
+                                         .view()
+                                   : std::string_view{"GPX: Idle"});
+    for (std::size_t i = 0U; i < 6U; ++i)
+    {
+        ov.telemetry[i] = sc.labels[i].view();
+    }
+}
+
+void PatchLiveMapOverlay(const DesktopShell& shell) noexcept
+{
+    const auto* ctx = shell.LiveContext();
+    const bool hasLiveGnss = shell.LiveGnss().hasFix;
+    const auto* maps = (ctx != nullptr) ? ctx->maps : nullptr;
+    if (!hasLiveGnss && maps == nullptr)
+    {
+        return;
+    }
+    auto& sc = SharedScratch();
+    auto& ov = sc.mapOverlay;
+    if (maps != nullptr)
+    {
+        ov.readTileRow = &ReadLiveTileRow;
+        ov.tileCtx = maps;
+        if (maps->RecordingMode() == offline_maps::TrackRecordMode::Recording)
+        {
+            std::array<char, 32U> bb{};
+            (void)sc.labels[7U].assign(foundation::BufferWriter{bb}
+                                           .write("GPX REC ")
+                                           .write_u64(maps->RecordedPointCount())
+                                           .view());
+            ov.sdBadge = sc.labels[7U].view();
+        }
+    }
+    if (hasLiveGnss)
+    {
+        const auto& g = shell.LiveGnss();
+        ov.gpsLocked = true;
+        ov.sats = g.satellites;
+        ov.altM = static_cast<std::int16_t>(std::clamp<std::int32_t>(g.altMm / 1000, -500, 12000));
+        ov.speedTenths =
+            static_cast<std::uint16_t>((static_cast<std::uint32_t>(g.speedCmPerSec) * 36U) / 100U);
+        if (ov.mode == 2U)
+        {
+            PatchLiveTelemetryLabels(g, maps, sc, ov);
+        }
+    }
+    else if (maps != nullptr && ov.mode == 2U)
+    {
+        ov.gpsLocked = false;
+        ov.sats = maps->Telemetry().satellitesInView;
+        ov.telemetry = {"Fix: Searching", "Lat: --",   "Lon: --",
+                        "Alt: --",        "Speed: --", "GPX: Idle"};
+    }
 }
 
 void BuildGpsTabNodes(const MapsViewState& st, UiBuilder& b, NodeId body) noexcept
