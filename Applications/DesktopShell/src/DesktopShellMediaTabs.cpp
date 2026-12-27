@@ -77,12 +77,14 @@ void StartFreshRecording(DesktopShell& shell, MediaViewState& st) noexcept
     }
     std::array<char, 24U> buf{};
     foundation::BufferWriter lw{buf};
-    lw.write("Memo_0").write_u64(st.recSeq++).write(".wav");
+    const std::string_view stem = lw.write("Memo_0").write_u64(st.recSeq++).view();
+    const std::size_t stemLen = stem.size();
+    lw.write(".wav");
     st.recElapsedMs = 0U;
     (void)st.deck.StartRecording(lw.view(), kSdFreeBytes);
     if (isLive)
     {
-        (void)ctx->media->StartMemoRecording(lw.view());
+        (void)ctx->media->StartMemoRecording({buf.data(), stemLen});
     }
 }
 

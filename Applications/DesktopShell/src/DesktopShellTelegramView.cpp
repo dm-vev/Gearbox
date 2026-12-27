@@ -259,11 +259,12 @@ void BuildSearch(const DesktopShell& sh, const TelegramViewState& st, UiBuilder&
 
 void InitTelegramView(DesktopShell& sh, std::uint64_t /*nowMs*/) noexcept
 {
-    auto* st = sh.EmplaceActiveState<TelegramViewState>();
-    if (live_comms::SyncTelegramFromLive(sh, *st))
+    auto* box = sh.EmplaceActiveState<live_comms::TelegramLiveBox>();
+    if (live_comms::SyncTelegramFromLive(sh, *box))
     {
         return;
     }
+    auto* st = &box->state;
     auto& c = st->ctrl;
     (void)c.AddFolder(1U, "Work");
     (void)c.AddFolder(2U, "Channels");
@@ -289,8 +290,9 @@ void InitTelegramView(DesktopShell& sh, std::uint64_t /*nowMs*/) noexcept
 
 void BuildTelegramNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 {
-    if (const auto* st = sh.ActiveStateAs<TelegramViewState>(); st != nullptr)
+    if (const auto* box = sh.ActiveStateAs<live_comms::TelegramLiveBox>(); box != nullptr)
     {
+        const auto* st = &box->state;
         st->inThread
             ? BuildThread(sh, *st, b, body)
             : (st->searchMode ? BuildSearch(sh, *st, b, body) : BuildDialogList(sh, *st, b, body));

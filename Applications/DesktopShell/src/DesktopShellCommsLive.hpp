@@ -36,21 +36,26 @@ namespace gbx::apps::desktop_shell::views::live_comms
 using SV = std::string_view;
 
 inline constexpr std::size_t kMeshEnvBytes = 11264U;
+inline constexpr std::size_t kTgCkptBytes =
+    foundation::CheckpointHeader::kEncodedBytes +
+    telegram_detail::tg::TelegramChatController::kMaxCheckpointPayloadBytes;
 struct MeshLiveBox
 {
     mesh_detail::MeshViewState state{};
     std::array<std::uint8_t, kMeshEnvBytes> env{}, scratch{};
 };
-[[nodiscard]] inline std::span<const std::uint8_t>
-ExtractEnvelope(std::span<const std::uint8_t> buf, std::uint32_t expectedMagic) noexcept
+struct TelegramLiveBox
 {
-    foundation::BinaryReader r{buf};
-    const auto mg = r.ReadU32(), ver = r.ReadU32(), len = r.ReadU32();
-    const std::size_t tot = (mg && ver && len && *mg == expectedMagic)
-                                ? (foundation::CheckpointHeader::kEncodedBytes + *len)
-                                : (buf.size() + 1U);
-    return (tot <= buf.size()) ? buf.subspan(0U, tot) : std::span<const std::uint8_t>{};
-}
+    telegram_detail::TelegramViewState state{};
+    std::array<std::uint8_t, kTgCkptBytes> ckpt{};
+};
+
+[[nodiscard]] std::span<const std::uint8_t> ExtractEnvelope(std::span<const std::uint8_t> buf,
+                                                            std::uint32_t expectedMagic) noexcept;
+[[nodiscard]] SV FormatClockHm(const LiveWallClockSnapshot& clk, std::span<char, 12U> out) noexcept;
+[[nodiscard]] SV FormatClockDateHm(const LiveWallClockSnapshot& clk,
+                                   std::span<char, 40U> out) noexcept;
+[[nodiscard]] SV FormatTime12h(std::uint32_t mins, std::span<char, 16U> out) noexcept;
 
 template <typename LoadFn, typename SaveFn, typename RestoreFn>
 inline void SyncCheckpoint(std::span<std::uint8_t> buf, std::uint32_t magic, LoadFn&& loadFn,
@@ -70,62 +75,18 @@ inline void SyncCheckpoint(std::span<std::uint8_t> buf, std::uint32_t magic, Loa
     }
 }
 
-[[nodiscard]] inline SV FormatClockHm(const LiveWallClockSnapshot& clk,
-                                      std::span<char, 12U> out) noexcept
-{
-    const std::uint64_t h = clk.hour % 24U, m = clk.minute % 60U;
-    return foundation::BufferWriter{out}
-        .write_u64(h)
-        .write(m < 10U ? ":0" : ":")
-        .write_u64(m)
-        .view();
-}
-
-[[nodiscard]] inline SV FormatClockDateHm(const LiveWallClockSnapshot& clk,
-                                          std::span<char, 40U> out) noexcept
-{
-    const std::uint64_t h = clk.hour % 24U, m = clk.minute % 60U;
-    return foundation::BufferWriter{out}
-        .write_u64(clk.year)
-        .write(clk.month < 10U ? "-0" : "-")
-        .write_u64(clk.month)
-        .write(clk.day < 10U ? "-0" : "-")
-        .write_u64(clk.day)
-        .write(", ")
-        .write_u64(h)
-        .write(m < 10U ? ":0" : ":")
-        .write_u64(m)
-        .view();
-}
-
-[[nodiscard]] inline SV FormatTime12h(std::uint32_t mins, std::span<char, 16U> out) noexcept
-{
-    const std::uint32_t h = (mins / 60U) % 24U, m = mins % 60U;
-    return foundation::BufferWriter{out}
-        .write_u64((h % 12U) ? (h % 12U) : 12U)
-        .write(m < 10U ? ":0" : ":")
-        .write_u64(m)
-        .write(h >= 12U ? " pm" : " am")
-        .view();
-}
-
-[[nodiscard]] inline bool SyncTelegramFromLive(DesktopShell& sh,
-                                               telegram_detail::TelegramViewState& st) noexcept
+[[nodiscard]] inline bool SyncTelegramFromLive(DesktopShell& sh, TelegramLiveBox& box) noexcept
 {
     auto* ctx = sh.LiveContext();
     if (ctx == nullptr || ctx->telegram == nullptr)
     {
         return false;
     }
-    constexpr std::size_t kBuf =
-        foundation::CheckpointHeader::kEncodedBytes +
-        telegram_detail::tg::TelegramChatController::kMaxCheckpointPayloadBytes;
-    std::array<std::uint8_t, kBuf> ckpt{};
     SyncCheckpoint(
-        ckpt, telegram_detail::tg::TelegramChatController::kCheckpointMagic,
+        box.ckpt, telegram_detail::tg::TelegramChatController::kCheckpointMagic,
         [&](std::span<std::uint8_t> b) noexcept { (void)ctx->telegram->LoadState(b); },
         [&](std::span<std::uint8_t> b) noexcept { (void)ctx->telegram->SaveState(b); },
-        [&](std::span<const std::uint8_t> e) noexcept { (void)st.ctrl.LoadCheckpoint(e); });
+        [&](std::span<const std::uint8_t> e) noexcept { (void)box.state.ctrl.LoadCheckpoint(e); });
     return true;
 }
 
@@ -331,19 +292,41 @@ inline void DispatchMailOutbox(DesktopShell& sh, std::span<std::uint8_t> ckpt,
     }
 }
 
-[[nodiscard]] inline SV FormatMailDate(const DesktopShell& sh, std::uint64_t tsMs,
-                                       std::uint64_t dayMs, std::span<char, 40U> out) noexcept
+[[nodiscard]] SV FormatMailDate(const DesktopShell& sh, std::uint64_t tsMs, std::uint64_t dayMs,
+                                std::span<char, 40U> out) noexcept;
+void StepMeshNodeCursor(DesktopShell& sh, ShellKey k) noexcept;
+void UnsubscribeRssSlot(rss_reader::RssFeedStore& store, std::span<std::uint32_t> feedIds,
+                        std::span<std::uint8_t> extra, std::size_t& feedCount,
+                        std::size_t cur) noexcept;
+
+template <typename ComposeFn>
+inline void ExecMailAction(DesktopShell& sh, mail_client::MailInboxModel& model,
+                           std::span<std::uint8_t> ckpt, std::size_t opt,
+                           const mail_client::MailMessage* cur, std::uint32_t id,
+                           std::uint64_t nowMs, ComposeFn&& onCompose) noexcept
 {
-    if (sh.LiveContext() && sh.LiveContext()->mail && sh.LiveClock().synced)
+    auto* ctx = sh.LiveContext();
+    if (opt == 3U || (opt <= 2U && cur != nullptr))
     {
-        return FormatClockDateHm(sh.LiveClock(), out);
+        onCompose(opt == 3U ? nullptr : cur, opt == 2U);
     }
-    std::array<char, 16U> tb{};
-    const auto mins = static_cast<std::uint32_t>((tsMs / 60000ULL) % 1440ULL);
-    return foundation::BufferWriter{out}
-        .write(tsMs >= dayMs ? "Fri, 25 Dec 2026, " : "Thu, 24 Dec 2026, ")
-        .write(FormatTime12h(mins, tb))
-        .view();
+    else if (opt == 4U && cur != nullptr)
+    {
+        (void)model.SetRead(id, !cur->IsRead());
+    }
+    else if (opt == 5U && cur != nullptr)
+    {
+        (void)model.MoveToFolder(id, mail_client::MailFolder::Archive);
+        sh.SetActiveDetailOpen(false);
+    }
+    else if (opt == 6U && ctx != nullptr && ctx->mail != nullptr)
+    {
+        (void)SyncMailFromLive(sh, model, ckpt);
+    }
+    else if (opt == 6U && model.PeekNextQueued() != nullptr)
+    {
+        (void)model.MarkQueuedSent(model.PeekNextQueued()->queueId, nowMs);
+    }
 }
 
 } // namespace gbx::apps::desktop_shell::views::live_comms

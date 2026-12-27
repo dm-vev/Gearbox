@@ -304,7 +304,9 @@ void HandleMeshInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     }
     else if (k == ShellKey::Menu ||
              (tab != kTabChats && k == ShellKey::Char && (ev.ascii | 32) == 'o'))
+    {
         ui.optionsOpen = true;
+    }
     else if (k == ShellKey::Left || k == ShellKey::Right)
     {
         shell.SetActiveSubTab(
@@ -312,13 +314,13 @@ void HandleMeshInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
         shell.SetActiveCursor(shell.ActiveSubTab() == kTabChats ? mesh.SelectedThreadIndex() : 0U);
     }
     else if (k == ShellKey::Tab)
+    {
         live_comms::ToggleMeshProtocol(shell, mesh);
+    }
     else if (tab == kTabNodes)
     {
         StepCursor(shell, k, std::max<std::size_t>(mesh.NodeCount(), 1U));
-        if (auto* ctx = shell.LiveContext();
-            ctx && ctx->mesh && (k == ShellKey::Up || k == ShellKey::Down))
-            ctx->mesh->ScrollNodeCursor(k == ShellKey::Up ? -1 : 1);
+        live_comms::StepMeshNodeCursor(shell, k);
     }
     else if (tab == kTabRadio)
     {

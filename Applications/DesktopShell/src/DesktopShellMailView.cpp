@@ -213,17 +213,9 @@ void ExecOpt(DesktopShell& shell, MailViewState& st, const MailMessage* cur, std
 {
     const std::size_t p = st.optionsCursor;
     st.optionsOpen = false;
-    auto* ctx = shell.LiveContext();
-    if (p == 3U || (p <= 2U && cur))
-        StartCompose(st, p == 3U ? nullptr : cur, p == 2U);
-    else if (p == 4U && cur)
-        (void)st.model.SetRead(id, !cur->IsRead());
-    else if (p == 5U && cur)
-        (void)st.model.MoveToFolder(id, MailFolder::Archive), shell.SetActiveDetailOpen(false);
-    else if (p == 6U && ctx && ctx->mail)
-        (void)live_comms::SyncMailFromLive(shell, st.model, st.ckpt);
-    else if (p == 6U && st.model.PeekNextQueued())
-        (void)st.model.MarkQueuedSent(st.model.PeekNextQueued()->queueId, nowMs);
+    live_comms::ExecMailAction(shell, st.model, st.ckpt, p, cur, id, nowMs,
+                               [&](const MailMessage* m, bool fwd) noexcept
+                               { StartCompose(st, m, fwd); });
 }
 
 } // namespace

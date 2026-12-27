@@ -6,20 +6,19 @@
  * File:   DesktopShellRssAiViews.cpp
  * RSS reader feed badges, unread dots, article scroll, and offline options.
  */
-#include "DesktopShellAppSeeds.hpp"
-#include "DesktopShellCommsLive.hpp"
-#include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
-#include "gbx/Applications/RssReader/RssFeedStore.hpp"
 #include <algorithm>
 #include <array>
 #include <numeric>
 #include <span>
 
+#include "DesktopShellAppSeeds.hpp"
+#include "DesktopShellCommsLive.hpp"
+#include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
+#include "gbx/Applications/RssReader/RssFeedStore.hpp"
 namespace gbx::apps::desktop_shell::views
 {
 namespace
 {
-
 using namespace api::graphics::e72;
 using namespace api::user_interface::tree;
 using namespace rss_reader;
@@ -127,10 +126,8 @@ void ExecRssOpt(DesktopShell& sh, RssViewState& st, std::span<std::uint32_t> ids
     }
     else if (op == 6U && st.tabIdx == 1U && cur < st.feedCount)
     {
-        (void)st.store.UnsubscribeFeed(st.feedIds[cur]);
-        for (std::size_t i = cur + 1U; i < st.feedCount; ++i)
-            st.feedIds[i - 1U] = st.feedIds[i], st.extra[i - 1U] = st.extra[i];
-        st.extra[--st.feedCount] = 0U, sh.SetActiveCursor(0U);
+        live_comms::UnsubscribeRssSlot(st.store, st.feedIds, st.extra, st.feedCount, cur);
+        sh.SetActiveCursor(0U);
     }
 }
 void BuildRssReader(const RssViewState& st, UiBuilder& b, NodeId body,
@@ -157,7 +154,9 @@ void BuildRssReader(const RssViewState& st, UiBuilder& b, NodeId body,
         const std::size_t e = std::min(p + 38U, seg);
         const SV ln = text.substr(p, e - p);
         if (lc >= st.readerScroll && lc < st.readerScroll + 7U)
+        {
             AddLbl(b, col, ln.empty() ? 6 : 18, ln, E72FontFace::Title16);
+        }
         p = e + ((e == seg && nl != SV::npos) ? 1U : 0U);
     }
     auto& sb = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 26, 6, 188));
@@ -224,8 +223,10 @@ void BuildRssList(const DesktopShell& sh, const RssViewState& st, UiBuilder& b, 
         }
     }
     if (n == 0U)
+    {
         AddLbl(b, col, 36, sh.Tr("No articles", "Нет статей"), E72FontFace::Title16, 0U,
                E72TextAlign::Center);
+    }
     auto& sb = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 48, 6, 166));
     sb.i0 = 4, sb.i1 = std::max<I32>(static_cast<I32>(n), 4), sb.i2 = static_cast<I32>(first);
 }
