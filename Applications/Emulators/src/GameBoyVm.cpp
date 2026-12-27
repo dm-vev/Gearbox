@@ -55,10 +55,31 @@ struct GbCkptHdr
 }
 } // namespace
 
+Status GameBoyVm::SynthesizeAudioFrame(u32 sampleRateHz) noexcept
+{
+    const auto vol = static_cast<std::int16_t>((m_io[0x12U] >> 4U) & 0x0FU);
+    if (m_audioSink == nullptr || sampleRateHz == 0U || (m_io[0x26U] & 0x80U) == 0U ||
+        !m_ch1Active || vol == 0)
+    {
+        return Status::ok();
+    }
+    static constexpr std::array<u8, 4U> kDuty{{1U, 2U, 4U, 6U}};
+    const u32 reg = (static_cast<u32>(m_io[0x14U] & 0x07U) << 8U) | m_io[0x13U];
+    const u32 freq = 131072U / (2048U - reg), duty = kDuty[(m_io[0x11U] >> 6U) & 3U];
+    const u32 rawP = sampleRateHz / (freq > 0U ? freq : 1U), period = (rawP >= 2U) ? rawP : 2U;
+    const auto amp = static_cast<std::int16_t>(vol * 512);
+    std::array<std::int16_t, 256U> pcm{};
+    for (auto& s : pcm)
+    {
+        s = (((m_audioPhase++ % period) * 8U) < (duty * period)) ? amp
+                                                                 : static_cast<std::int16_t>(-amp);
+    }
+    return m_audioSink->SubmitPcmSamples(pcm, sampleRateHz);
+}
+
 void GameBoyVm::ExecAlu(u8 op, u8 rhs) noexcept
 {
-    u8& a = m_r[7U];
-    u8& f = m_r[6U];
+    u8 &a = m_r[7U], &f = m_r[6U];
     const u8 cin = ((f & kFlagC) != 0U) ? 1U : 0U;
     if (op <= 1U)
     {
@@ -87,9 +108,8 @@ void GameBoyVm::ExecAlu(u8 op, u8 rhs) noexcept
 
 void GameBoyVm::ExecCb(u8 sub) noexcept
 {
-    const auto reg = static_cast<u8>(sub & 7U);
-    const auto grp = static_cast<u8>(sub >> 6U);
-    const auto bit = static_cast<u8>((sub >> 3U) & 7U);
+    const auto reg = static_cast<u8>(sub & 7U), grp = static_cast<u8>(sub >> 6U),
+               bit = static_cast<u8>((sub >> 3U) & 7U);
     u8 v = GetR8(reg);
     if (grp != 0U)
     {
@@ -135,20 +155,17 @@ Status GameBoyVm::ExecControl(u8 op) noexcept
         {
             PushWord(m_pc);
         }
-        m_pc = tk ? dst : m_pc;
-        return Status::ok();
+        return (m_pc = tk ? dst : m_pc), Status::ok();
     }
     if (op == 0xC9U || op == 0xD9U || op == 0xC0U || op == 0xC8U || op == 0xD0U || op == 0xD8U)
     {
         const bool tk = op == 0xC9U || op == 0xD9U || TestCond(static_cast<u8>((op - 0xC0U) >> 3U));
-        m_pc = tk ? PopWord() : m_pc;
-        m_ime = (tk && op == 0xD9U) ? true : m_ime;
+        m_pc = tk ? PopWord() : m_pc, m_ime = (tk && op == 0xD9U) ? true : m_ime;
         return Status::ok();
     }
     if ((op & 0xC7U) == 0xC7U)
     {
-        PushWord(m_pc);
-        m_pc = static_cast<u16>(op & 0x38U);
+        PushWord(m_pc), m_pc = static_cast<u16>(op & 0x38U);
         return Status::ok();
     }
     return StatusCode::NotSupported;
@@ -321,11 +338,9 @@ Status GameBoyVm::RestoreCheckpoint(std::span<const u8> envelope) noexcept
     {
         return StatusCode::CheckpointCorrupt;
     }
-    m_romSize = h.romSize, m_steps = h.steps, m_sp = h.sp, m_pc = h.pc, m_r = h.r;
-    // Mask lower nibble of F because DMG hardware hardwires bits 0-3 of flags to zero.
-    m_r[6U] &= 0xF0U, m_romBank = h.bank, m_joypad = h.joy;
-    m_ime = (h.flags & 1U) != 0U, m_halted = (h.flags & 2U) != 0U,
-    m_romLoaded = (h.flags & 4U) != 0U;
+    m_romSize = h.romSize, m_steps = h.steps, m_sp = h.sp, m_pc = h.pc, m_r = h.r, m_r[6U] &= 0xF0U,
+    m_romBank = h.bank, m_joypad = h.joy, m_ime = (h.flags & 1U) != 0U,
+    m_halted = (h.flags & 2U) != 0U, m_romLoaded = (h.flags & 4U) != 0U;
     return Status::ok();
 }
 

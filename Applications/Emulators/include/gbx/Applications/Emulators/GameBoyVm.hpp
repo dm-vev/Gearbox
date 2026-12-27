@@ -17,6 +17,8 @@
 #include <cstdint>
 #include <span>
 
+#include "gbx/Applications/Emulators/EmulatorLiveRuntime.hpp"
+#include "gbx/Applications/Emulators/GameBoyMbcCartridge.hpp"
 #include "gbx/Foundation/Expected.hpp"
 #include "gbx/Foundation/Status.hpp"
 
@@ -43,24 +45,15 @@ class GameBoyVm
 public:
     static constexpr std::uint32_t kCheckpointMagic = 0x4742564DU; // "GBVM"
     static constexpr std::uint32_t kCheckpointSchemaVersion = 1U;
-    static constexpr std::size_t kRomBankBytes = 16384U;
-    static constexpr std::size_t kMaxRomBanks = 4U;
+    static constexpr std::size_t kRomBankBytes = 16384U, kMaxRomBanks = 4U;
     static constexpr std::size_t kMaxRomBytes = kRomBankBytes * kMaxRomBanks;
-    static constexpr std::size_t kVramBytes = 8192U;
-    static constexpr std::size_t kWramBytes = 8192U;
-    static constexpr std::size_t kOamBytes = 160U;
-    static constexpr std::size_t kIoBytes = 128U;
-    static constexpr std::size_t kHramBytes = 128U;
-    static constexpr std::uint16_t kDisplayWidth = 160U;
-    static constexpr std::uint16_t kDisplayHeight = 144U;
-    static constexpr std::uint16_t kTargetWidth = 320U;
-    static constexpr std::uint16_t kTargetHeight = 240U;
+    static constexpr std::size_t kVramBytes = 8192U, kWramBytes = 8192U;
+    static constexpr std::size_t kOamBytes = 160U, kIoBytes = 128U, kHramBytes = 128U;
+    static constexpr std::uint16_t kDisplayWidth = 160U, kDisplayHeight = 144U;
+    static constexpr std::uint16_t kTargetWidth = 320U, kTargetHeight = 240U;
     static constexpr std::size_t kTargetPixels =
         static_cast<std::size_t>(kTargetWidth) * static_cast<std::size_t>(kTargetHeight);
-    static constexpr std::uint8_t kFlagZ = 0x80U;
-    static constexpr std::uint8_t kFlagN = 0x40U;
-    static constexpr std::uint8_t kFlagH = 0x20U;
-    static constexpr std::uint8_t kFlagC = 0x10U;
+    static constexpr std::uint8_t kFlagZ = 0x80U, kFlagN = 0x40U, kFlagH = 0x20U, kFlagC = 0x10U;
 
     GameBoyVm() noexcept { Reset(); }
 
@@ -78,9 +71,22 @@ public:
         m_pc = 0x0100U;
         m_romBank = 1U;
         m_joypad = 0U;
-        m_ime = m_halted = false;
+        m_audioPhase = 0U;
+        m_ime = m_halted = m_ch1Active = false;
         m_steps = 0U;
     }
+
+    void AttachMbcCartridge(GameBoyMbcCartridge* cart) noexcept
+    {
+        m_mbcCart = cart;
+        m_romLoaded = (cart != nullptr) || (m_romSize > 0U);
+    }
+
+    void AttachAudioSink(IEmulatorAudioSink* sink) noexcept { m_audioSink = sink; }
+
+    /// Synthesizes one video-frame chunk of DMG square-wave PCM into the attached audio sink.
+    [[nodiscard]] foundation::Status
+    SynthesizeAudioFrame(std::uint32_t sampleRateHz = 16000U) noexcept;
 
     [[nodiscard]] foundation::Status LoadRom(std::span<const std::uint8_t> romBytes) noexcept
     {
@@ -133,6 +139,11 @@ public:
 
     [[nodiscard]] std::uint8_t ReadByte(std::uint16_t address) const noexcept
     {
+        if (m_mbcCart != nullptr &&
+            (address < 0x8000U || (address >= 0xA000U && address < 0xC000U)))
+        {
+            return m_mbcCart->Read(address);
+        }
         if (address < kRomBankBytes)
         {
             return m_rom[address];
@@ -159,11 +170,8 @@ public:
         if (address == 0xFF00U)
         {
             const auto sel = static_cast<std::uint8_t>(m_io[0U] & 0x30U);
-            const auto d =
-                ((sel & 0x10U) == 0U) ? static_cast<std::uint8_t>(~m_joypad & 0x0FU) : 0x0FU;
-            const auto b = ((sel & 0x20U) == 0U)
-                               ? static_cast<std::uint8_t>(~(m_joypad >> 4U) & 0x0FU)
-                               : 0x0FU;
+            const auto d = ((sel & 0x10U) == 0U) ? (~m_joypad & 0x0FU) : 0x0FU;
+            const auto b = ((sel & 0x20U) == 0U) ? (~(m_joypad >> 4U) & 0x0FU) : 0x0FU;
             return static_cast<std::uint8_t>(0xC0U | sel | (d & b));
         }
         return (address >= 0xFF80U) ? m_hram[address - 0xFF80U]
@@ -172,6 +180,12 @@ public:
 
     void WriteByte(std::uint16_t address, std::uint8_t value) noexcept
     {
+        if (m_mbcCart != nullptr &&
+            (address < 0x8000U || (address >= 0xA000U && address < 0xC000U)))
+        {
+            m_mbcCart->Write(address, value);
+            return;
+        }
         if (address >= 0x2000U && address < 0x4000U)
         {
             m_romBank = ((value & 0x1FU) == 0U) ? 1U : static_cast<std::uint8_t>(value & 0x1FU);
@@ -192,6 +206,14 @@ public:
         {
             m_io[address - 0xFF00U] =
                 (address == 0xFF00U) ? static_cast<std::uint8_t>(value & 0x30U) : value;
+            if (address == 0xFF14U && (value & 0x80U) != 0U)
+            {
+                m_ch1Active = true;
+            }
+            else if (address == 0xFF26U && (value & 0x80U) == 0U)
+            {
+                m_ch1Active = false;
+            }
         }
         else if (address >= 0xFF80U)
         {
@@ -213,7 +235,11 @@ public:
     {
         return static_cast<std::uint16_t>((static_cast<std::uint16_t>(m_r[4U]) << 8U) | m_r[5U]);
     }
-    [[nodiscard]] std::uint8_t ActiveRomBank() const noexcept { return m_romBank; }
+    [[nodiscard]] std::uint8_t ActiveRomBank() const noexcept
+    {
+        return (m_mbcCart != nullptr) ? static_cast<std::uint8_t>(m_mbcCart->ActiveRomBank())
+                                      : m_romBank;
+    }
     [[nodiscard]] bool InterruptsEnabled() const noexcept { return m_ime; }
     [[nodiscard]] bool IsHalted() const noexcept { return m_halted; }
     [[nodiscard]] bool IsRomLoaded() const noexcept { return m_romLoaded; }
@@ -313,15 +339,12 @@ private:
     std::array<std::uint8_t, kIoBytes> m_io{};
     std::array<std::uint8_t, kHramBytes> m_hram{};
     std::array<std::uint8_t, 8U> m_r{}; // {B, C, D, E, H, L, F, A}
-    std::uint32_t m_romSize{0U};
-    std::uint32_t m_steps{0U};
-    std::uint16_t m_sp{0xFFFEU};
-    std::uint16_t m_pc{0x0100U};
-    std::uint8_t m_romBank{1U};
-    std::uint8_t m_joypad{0U};
-    bool m_ime{false};
-    bool m_halted{false};
-    bool m_romLoaded{false};
+    std::uint32_t m_romSize{0U}, m_steps{0U}, m_audioPhase{0U};
+    std::uint16_t m_sp{0xFFFEU}, m_pc{0x0100U};
+    std::uint8_t m_romBank{1U}, m_joypad{0U};
+    GameBoyMbcCartridge* m_mbcCart{nullptr};
+    IEmulatorAudioSink* m_audioSink{nullptr};
+    bool m_ime{false}, m_halted{false}, m_romLoaded{false}, m_ch1Active{false};
 };
 
 } // namespace gbx::apps::emulators
