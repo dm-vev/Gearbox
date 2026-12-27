@@ -313,12 +313,13 @@ void InitPimView(DesktopShell& sh, std::uint64_t) noexcept
     (c && c->pimPort) ? (void)pocket_pim::PimStorageSync::LoadAll(st->m, *c->pimPort, st->io)
                       : SeedPimDefaults(st->m, st->meta);
 }
-
 void HandlePimInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
     auto* st = sh.ActiveStateAs<PimState>();
     const u8 t = sh.ActiveSubTab() % 4U;
-    return !st || ev.key == K::Back
+    const bool isBack =
+        (ev.key == K::Back) || (ev.key == K::Backspace && (st && (st->optO || t == 3U)));
+    return !st || isBack
                ? (!st ? void()
                       : (t == 0U && st->optO
                              ? (st->optO = false, void())
@@ -332,7 +333,6 @@ void HandlePimInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t n
                           : (t == 3U ? HandleCalendar(sh, *st, ev)
                                      : HandleNotesTasks(sh, *st, ev, t == 2U)));
 }
-
 void BuildPimNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 {
     const auto* st = sh.ActiveStateAs<PimState>();

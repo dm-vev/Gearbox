@@ -251,7 +251,8 @@ void ApplyFilePopupAction(DesktopShell& shell, FilesViewState& st) noexcept
 void HandleFilePopupKey(DesktopShell& shell, FilesViewState& st, const ShellInputEvent& ev) noexcept
 {
     const std::size_t n = kFileOptions.size();
-    (ev.key == ShellKey::Back || ev.key == ShellKey::Menu) ? static_cast<void>(st.popupOpen = false)
+    (ev.key == ShellKey::Back || ev.key == ShellKey::Backspace || ev.key == ShellKey::Menu)
+        ? static_cast<void>(st.popupOpen = false)
     : (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
         ? static_cast<void>(st.popupCursor = static_cast<std::uint8_t>(
                                 (st.popupCursor + ((ev.key == ShellKey::Up) ? (n - 1U) : 1U)) % n))
@@ -293,7 +294,7 @@ void HandleFilesInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
             (st->itemCount > 0U) ? std::min<std::size_t>(3U, st->itemCount - 1U) : 0U;
         shell.SetActiveCursor((st->tab == 0U) ? st->driveIdx : maxIdx);
     }
-    else if (ev.key == ShellKey::Back)
+    else if (ev.key == ShellKey::Back || ev.key == ShellKey::Backspace)
     {
         (st->tab == 2U)
             ? static_cast<void>(st->tab = 1U)

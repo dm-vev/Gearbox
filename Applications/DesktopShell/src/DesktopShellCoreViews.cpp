@@ -182,7 +182,7 @@ void HandleShellKey(DesktopShell& shell, ShellViewState& st, const ShellInputEve
     if (st.popupOpen)
     {
         const std::size_t n = kShellOptions.size();
-        (ev.key == ShellKey::Back || ev.key == ShellKey::Menu)
+        (ev.key == ShellKey::Back || ev.key == ShellKey::Backspace || ev.key == ShellKey::Menu)
             ? static_cast<void>(st.popupOpen = false)
             : ((ev.key == ShellKey::Up || ev.key == ShellKey::Down)
                    ? static_cast<void>(
@@ -192,13 +192,14 @@ void HandleShellKey(DesktopShell& shell, ShellViewState& st, const ShellInputEve
                                                   : static_cast<void>(0)));
         return;
     }
-    if (ev.key == ShellKey::Menu || ev.key == ShellKey::Back || ev.key == ShellKey::Tab)
+    const bool isBack =
+        (ev.key == ShellKey::Back) || (ev.key == ShellKey::Backspace && st.inputLen == 0U);
+    if (ev.key == ShellKey::Menu || isBack || ev.key == ShellKey::Tab)
     {
         (ev.key == ShellKey::Menu)
             ? static_cast<void>((st.popupOpen = true, st.popupCursor = 0U))
-            : ((ev.key == ShellKey::Back)
-                   ? shell.ReturnHome()
-                   : static_cast<void>(st.tab = static_cast<std::uint8_t>((st.tab + 1U) % 3U)));
+            : (isBack ? shell.ReturnHome()
+                      : static_cast<void>(st.tab = static_cast<std::uint8_t>((st.tab + 1U) % 3U)));
         return;
     }
     if (!EditLineInput(st.input.data(), st.input.size(), st.inputLen, ev))

@@ -21,6 +21,9 @@
 #include "TDeckStorageClock.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Foundation/Format.hpp"
+#if defined(__XTENSA__)
+#include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"
+#endif
 
 namespace gbx::system_image::detail
 {
@@ -109,6 +112,10 @@ inline void LoadPersistedSettingsIntoShell(TDeckStorageClock& sc,
         {
             (void)snap.wifiPassword.assign(wp->secret.view());
         }
+        else if (const auto pw = store.Get(Scope::System, "wifi.password"); pw.has_value())
+        {
+            (void)snap.wifiPassword.assign(pw.value());
+        }
     }
     if (const auto lr = store.Get(Scope::System, "radio.lora_region");
         lr.has_value() && lr.value().size() == 1U && lr.value()[0U] >= '0' && lr.value()[0U] <= '3')
@@ -123,6 +130,10 @@ inline void LoadPersistedSettingsIntoShell(TDeckStorageClock& sc,
     snap.tzOffsetMinutes = tzMin;
     const auto oobe = store.Get(Scope::System, "sys.oobe_done");
     snap.oobeCompleted = (oobe.has_value() && oobe.value() == "1");
+#if defined(__XTENSA__)
+    bootloader::esp32s3::HardwareBringup::Instance().LogLine(
+        snap.oobeCompleted ? "[OS] Settings loaded oobe=1" : "[OS] Settings loaded oobe=0");
+#endif
     shell.ApplyPersistedSettings(snap);
     (void)liveCtx.bridgeStatus.endpoint.assign(resolved);
     if (!snap.oobeCompleted)
@@ -160,6 +171,7 @@ SavePersistedSettingsSnapshot(TDeckStorageClock& sc,
                            .view();
     (void)store.Set(Scope::System, "sys.tz_offset_min", tzStr);
     (void)store.Set(Scope::System, "wifi.ssid", snap.wifiSsid.view());
+    (void)store.Set(Scope::System, "wifi.password", snap.wifiPassword.view());
     (void)liveCtx.bridgeStatus.endpoint.assign(host);
     if (!snap.wifiSsid.view().empty())
     {
@@ -172,7 +184,25 @@ SavePersistedSettingsSnapshot(TDeckStorageClock& sc,
     const auto tzOff = api::system::TimeZoneOffset::from_hours_minutes(snap.tzOffsetMinutes / 60,
                                                                        snap.tzOffsetMinutes % 60);
     (void)sc.Clock().SetTimeZoneOffset(tzOff, &sc.RtcAdapter());
-    (void)repo.SaveFlashState(sc.Storage());
+    const auto saveSt = repo.SaveFlashState(sc.Storage());
+#if defined(__XTENSA__)
+    auto& hw = bootloader::esp32s3::HardwareBringup::Instance();
+    if (saveSt.is_ok())
+    {
+        const bool exists = sc.Storage().FlashFileExists("config/settings.gbx");
+        hw.LogLine(exists ? (snap.oobeCompleted ? "[OS] Settings saved oobe=1"
+                                                : "[OS] Settings saved oobe=0")
+                          : "[OS] Settings save MISSING");
+    }
+    else
+    {
+        bootloader::TextBuffer<64> msg{"[OS] Settings save FAIL rc="};
+        msg.AppendUint(static_cast<bootloader::u32>(saveSt.code()));
+        hw.LogLine(msg.View());
+    }
+#else
+    (void)saveSt;
+#endif
     (void)sc.SyncAllMounted();
 }
 
@@ -236,5 +266,55 @@ inline void PushLiveClockGnss(TDeckStorageClock& sc, TDeckLiveServices& services
     }
     shell.SetLiveGnss(gnss);
 }
+
+#if defined(__XTENSA__)
+/// @brief Logs Frame0 render and SPI2 blit durations in microseconds.
+template <typename HwT>
+inline void LogFrame0Timing(HwT& hw, std::uint64_t t0, std::uint64_t t1, std::uint64_t t2) noexcept
+{
+    bootloader::TextBuffer<64> ft{"[OS] Frame0 render="};
+    ft.AppendUint(static_cast<bootloader::u32>(t1 - t0));
+    ft.Append("us blit=");
+    ft.AppendUint(static_cast<bootloader::u32>(t2 - t1));
+    ft.Append("us");
+    hw.LogLine(ft.View());
+}
+
+/// @brief Applies power target CPU frequency, display sleep, backlight, GPS, and LoRa mode.
+template <typename ShellT, typename TargetT, typename ReadingT, typename PowerT, typename DisplayT,
+          typename PeriphT, typename CpuT, typename LoraT, typename SleepFn>
+inline std::uint8_t ApplyHardwarePowerTarget(ShellT& shell, const TargetT& t, const ReadingT& br,
+                                             PowerT& power, DisplayT& display, PeriphT& periph,
+                                             CpuT cpu, LoraT lora, SleepFn&& applySleep,
+                                             std::uint8_t lastBl) noexcept
+{
+    if (power.CurrentFrequency() != cpu)
+    {
+        (void)power.SetCpuFrequency(cpu);
+    }
+    applySleep();
+    if (!t.displaySleep && display.BacklightPercent() != t.targetBacklightPercent)
+    {
+        lastBl = t.targetBacklightPercent;
+        display.SetBacklightPercent(t.targetBacklightPercent);
+    }
+    if (const bool gpsBackup = !shell.NeedsGpsFix(); periph.IsGpsInBackup() != gpsBackup)
+    {
+        periph.SetGpsBackupMode(gpsBackup);
+    }
+    if (periph.LoraPowerMode() != lora)
+    {
+        periph.ConfigureLoraPowerMode(lora);
+    }
+    if (shell.CurrentApp() == apps::desktop_shell::ActiveAppId::Profiles)
+    {
+        const auto rem = static_cast<std::uint16_t>(t.estimatedRemainingMinutes / 6U);
+        shell.SetPowerTelemetry({br.voltageMv, t.targetCpuFreqMhz, t.estimatedCurrentMa, rem,
+                                 static_cast<std::uint8_t>(t.tier), t.targetBacklightPercent,
+                                 static_cast<std::uint8_t>(t.loraMode), periph.IsGpsInBackup()});
+    }
+    return lastBl;
+}
+#endif
 
 } // namespace gbx::system_image::detail

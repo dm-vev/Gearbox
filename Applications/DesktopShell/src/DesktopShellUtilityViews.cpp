@@ -214,7 +214,7 @@ void HandleControlPanelEnter(DesktopShell& shell) noexcept
 void HandleProfilesInput(DesktopShell& shell, const ShellInputEvent& ev,
                          std::uint64_t nowMs) noexcept
 {
-    if (ev.key == ShellKey::Back)
+    if (ev.key == ShellKey::Back || ev.key == ShellKey::Backspace)
     {
         shell.ReturnHome();
         return;

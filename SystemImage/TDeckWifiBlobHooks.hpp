@@ -17,9 +17,14 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "TDeckKernelRuntime.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3WifiBlobOsiV9.hpp"
+#include "gbx/Hardware/Realizations/Esp32S3WifiOsiExtended.hpp"
 #include "gbx/Kernel/Architecture/Isa/Xtensa/XtensaExceptionHandler.hpp"
 #include "gbx/Kernel/Architecture/Isa/Xtensa/XtensaInterruptRouter.hpp"
+#if defined(__XTENSA__)
+#include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"
+#endif
 
 namespace gbx::system_image::wifi_hooks
 {
@@ -33,6 +38,12 @@ struct WifiIsrSlot
 };
 
 inline std::array<WifiIsrSlot, 32> g_wifiIsrTable{};
+inline volatile std::uint32_t g_wifiIsrDepth = 0U;
+
+[[nodiscard]] inline bool IsInWifiIsr(void*) noexcept
+{
+    return __atomic_load_n(&g_wifiIsrDepth, __ATOMIC_ACQUIRE) != 0U;
+}
 
 #if defined(__XTENSA__)
 __attribute__((section(".iram0.text"), noinline))
@@ -40,12 +51,14 @@ __attribute__((section(".iram0.text"), noinline))
 inline void
 DispatchWifiLineIsr(std::uint8_t, void* context) noexcept
 {
+    __atomic_fetch_add(&g_wifiIsrDepth, 1U, __ATOMIC_ACQUIRE);
     const auto* slot = static_cast<const WifiIsrSlot*>(context);
     if (slot != nullptr && slot->fn != nullptr)
     {
         auto handler = reinterpret_cast<WifiBlobIsrFn>(slot->fn);
         handler(slot->arg);
     }
+    __atomic_fetch_sub(&g_wifiIsrDepth, 1U, __ATOMIC_RELEASE);
 }
 
 inline std::uint32_t IrqSave(void*) noexcept
@@ -133,6 +146,90 @@ inline void IntsOff(std::uint32_t mask) noexcept
 #else
     static_cast<void>(mask);
 #endif
+}
+
+[[nodiscard]] inline std::uint32_t ReadCoreId(void*) noexcept
+{
+#if defined(__XTENSA__)
+    std::uint32_t prid = 0U;
+    asm volatile("rsr.prid %0" : "=r"(prid));
+    return (prid >> 13U) & 1U;
+#else
+    return 0U;
+#endif
+}
+
+struct WifiSchedCtx
+{
+    TDeckKernelRuntime* kernel{nullptr};
+    hardware::realizations::Esp32S3WifiOsiAdapter* osi{nullptr};
+    std::uint32_t core0WaitCount{0U};
+};
+
+inline WifiSchedCtx g_wifiSchedCtx{};
+
+[[nodiscard]] inline std::uint32_t CurrentTaskIdHook(void* ctx) noexcept
+{
+    auto* s = static_cast<WifiSchedCtx*>(ctx);
+    if (ReadCoreId(nullptr) == 1U && s != nullptr && s->kernel != nullptr)
+    {
+        return s->kernel->Core1WifiTaskId();
+    }
+    return 0xFF00U;
+}
+
+inline void OnTaskCreatedHook(void* ctx, std::uint32_t taskId,
+                              hardware::realizations::WifiOsiTaskEntry entry, void* arg) noexcept
+{
+    auto* s = static_cast<WifiSchedCtx*>(ctx);
+    if (s != nullptr && s->kernel != nullptr && entry != nullptr)
+    {
+        s->kernel->LaunchCore1WifiTask(entry, arg, taskId);
+    }
+}
+
+[[nodiscard]] inline bool YieldWaitTickHook(void* ctx, std::uint32_t) noexcept
+{
+    auto* s = static_cast<WifiSchedCtx*>(ctx);
+    if (s == nullptr || s->kernel == nullptr || s->osi == nullptr)
+    {
+        return false;
+    }
+    const std::uint64_t nowUs = s->osi->MonotonicTimeUs();
+    const std::uint64_t nowMs = nowUs / 1000ULL;
+    if (ReadCoreId(nullptr) == 1U)
+    {
+        s->kernel->ServiceCore1RadioYield(nowMs);
+        (void)s->osi->PollTimers(nowUs);
+#if defined(__XTENSA__)
+        bootloader::esp32s3::HardwareBringup::Instance().DelayUs(250U);
+#endif
+        return true;
+    }
+    s->core0WaitCount = (s->core0WaitCount >= 6000U) ? 0U : (s->core0WaitCount + 1U);
+    if (s->core0WaitCount == 0U)
+    {
+        return false;
+    }
+#if defined(__XTENSA__)
+    auto& hw = bootloader::esp32s3::HardwareBringup::Instance();
+    hw.FeedWatchdog();
+    (void)s->kernel->FeedCore0Watchdog(nowMs);
+    (void)s->osi->PollTimers(nowUs);
+    hw.DelayUs(1000U);
+#else
+    (void)s->osi->PollTimers(nowUs);
+#endif
+    return true;
+}
+
+[[nodiscard]] inline hardware::realizations::WifiOsiSchedulerHooks
+MakeSchedulerHooks(TDeckKernelRuntime* kernel,
+                   hardware::realizations::Esp32S3WifiOsiAdapter* osi) noexcept
+{
+    g_wifiSchedCtx = WifiSchedCtx{kernel, osi, 0U};
+    return hardware::realizations::WifiOsiSchedulerHooks{
+        &CurrentTaskIdHook, &YieldWaitTickHook, &g_wifiSchedCtx, &OnTaskCreatedHook, &IsInWifiIsr};
 }
 
 [[nodiscard]] inline hardware::realizations::WifiBlobIrqCallbacks

@@ -24,7 +24,7 @@ namespace
 {
 
 namespace xt = gbx::kernel::architecture::isa::xtensa;
-constexpr std::uint32_t kFlashParkMaxSpins = 4000000U;
+constexpr std::uint32_t kFlashParkMaxSpins = 24000000U;
 
 } // namespace
 
@@ -108,6 +108,35 @@ void TDeckKernelRuntime::HookWdtPanic(std::uint8_t stalledCoreId, std::uint64_t 
     {
         __asm__ volatile("waiti 15");
     }
+#endif
+}
+
+void TDeckKernelRuntime::ServiceCore1RadioYield(std::uint64_t nowMs) noexcept
+{
+#if defined(__XTENSA__)
+    if (__atomic_load_n(&m_sleepParkFlag, __ATOMIC_ACQUIRE) != 0U)
+    {
+        xt::gbx_xtensa_park_core_loop(&m_sleepParkFlag, &m_sleepParkAck);
+        m_core1LastFeedMs = 0ULL;
+        m_core1LastWorkMs = 0ULL;
+    }
+    m_dualCore.ServicePendingFlashPark();
+    if (m_core1LastWorkMs == 0ULL || (nowMs - m_core1LastWorkMs) >= 20ULL)
+    {
+        m_core1LastWorkMs = nowMs;
+        (void)m_dualCore.RunCore1Iteration();
+        if (m_core1WorkFn != nullptr)
+        {
+            m_core1WorkFn(nowMs, m_core1WorkCtx);
+        }
+    }
+    if (m_core1LastFeedMs == 0ULL || (nowMs - m_core1LastFeedMs) >= 100ULL)
+    {
+        m_core1LastFeedMs = nowMs;
+        (void)FeedCore1Watchdog(nowMs);
+    }
+#else
+    (void)nowMs;
 #endif
 }
 

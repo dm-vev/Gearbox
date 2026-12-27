@@ -139,6 +139,7 @@ public:
         rep.shellBridgeOk = (m_shellBridge != nullptr) && m_shellBridge->IsReady();
         if (rep.shellBridgeOk)
         {
+            m_shellBridge->SetWifiLink(m_wifiLink);
             m_shellBridge->PopulateContext(liveCtx);
             rep.all18Bound = AreAll18BindingsNonNull(liveCtx);
         }
@@ -273,6 +274,10 @@ private:
             m_wifiLink = new (m_wifiLinkSlot)
                 TDeckWifiLinkPump(*m_services->WifiBlobBridge(), *m_bridgeSync);
             m_services->SetExternalWifiPump(true);
+            if (m_shellBridge != nullptr)
+            {
+                m_shellBridge->SetWifiLink(m_wifiLink);
+            }
         }
         if (m_wifiLink->Phase() == WifiLinkPhase::Idle &&
             m_wifiLink->LoadFromSettings(m_storageClock->Settings().Store()))
@@ -280,7 +285,6 @@ private:
             static_cast<void>(m_wifiLink->Start(nowMs));
         }
     }
-
     /// @brief Places `TDeckShellBridge` in a pinned 128 KiB PSRAM arena (PID 1).
     [[nodiscard]] bool AllocateShellBridge(TDeckKernelRuntime& kernel,
                                            TDeckStorageClock& storageClock,
@@ -306,7 +310,6 @@ private:
             *m_bridgeSync, psram);
         return m_shellBridge != nullptr;
     }
-
     /// @brief Stack-light Core 1 callback (NO MP3 decode — 8 KiB Core 1 stack!).
     static void Core1WorkCallback(std::uint64_t nowMs, void* ctx) noexcept
     {
@@ -323,13 +326,11 @@ private:
             self->m_radioBusy.clear(std::memory_order_release);
         }
     }
-
     // Internal-DRAM I2S1 RX driver & DMA ping-pong arena (NEVER placed in external PSRAM).
     alignas(16)
         std::array<std::uint8_t,
                    hardware::realizations::Esp32S3I2sConfig::kTotalDmaArenaBytes> m_i2sRxDmaArena{};
     hardware::realizations::Esp32S3I2sAudioInput m_audioIn{};
-
     TDeckKernelRuntime* m_kernel{nullptr};
     TDeckLiveServices* m_services{nullptr};
     TDeckStorageClock* m_storageClock{nullptr};
@@ -345,5 +346,4 @@ private:
     std::atomic<std::uint32_t> m_core1RadioTicks{0U};
     std::atomic_flag m_radioBusy = ATOMIC_FLAG_INIT;
 };
-
 } // namespace gbx::system_image

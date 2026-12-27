@@ -48,6 +48,15 @@ fnd::Status TDeckWifiLinkPump::Start(std::uint64_t nowMs) noexcept
     {
         return fnd::StatusCode::InvalidState;
     }
+    if (!m_radio.IsInitialized())
+    {
+        const auto initSt =
+            m_radio.Initialize(hardware::realizations::BuildDefaultWifiInitConfig());
+        if (!initSt.is_ok())
+        {
+            return initSt;
+        }
+    }
     const auto st = m_radio.StartSta(m_ssid.view(), m_passphrase.view());
     if (!st.is_ok())
     {
@@ -254,7 +263,6 @@ void TDeckWifiLinkPump::HandleInboundIpv4(std::span<const std::uint8_t> ipBytes,
         HandleInboundTcp(ipHdr, l4.value(), nowMs, utcEpochSeconds, clockSynced);
     }
 }
-
 void TDeckWifiLinkPump::HandleInboundDhcp(std::span<const std::uint8_t> udpPayload,
                                           std::uint64_t nowMs) noexcept
 {
@@ -285,7 +293,6 @@ void TDeckWifiLinkPump::HandleInboundDhcp(std::span<const std::uint8_t> udpPaylo
         m_lastRetryMs = 0ULL;
     }
 }
-
 void TDeckWifiLinkPump::HandleInboundTcp(const net::Ipv4Header& ipHdr,
                                          std::span<const std::uint8_t> tcpBytes,
                                          std::uint64_t nowMs, std::uint64_t utcEpochSeconds,
@@ -339,5 +346,4 @@ void TDeckWifiLinkPump::HandleInboundTcp(const net::Ipv4Header& ipHdr,
         static_cast<void>(m_bridgeSync.ProcessInboundTcpPayload(seg->payload, nowMs));
     }
 }
-
 } // namespace gbx::system_image

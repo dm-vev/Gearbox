@@ -98,7 +98,7 @@ void DesktopShell::BuildModalNodes(UiBuilder& b, NodeId screen) const noexcept
     }};
     const std::int32_t py = 54 + m_animator.PopupOffsetY();
     const NodeId pop =
-        b.AddAbsolute(screen, UiNodeKind::PopupMenu, 76, static_cast<std::int16_t>(py), 197, 152);
+        b.AddAbsolute(screen, UiNodeKind::PopupMenu, 6, static_cast<std::int16_t>(py), 198, 152);
     auto& pn = b.Tree().Node(pop);
     pn.alpha = m_animator.PopupAlpha();
     pn.i0 = static_cast<std::int32_t>(g_popupItems.size());

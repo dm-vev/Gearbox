@@ -163,7 +163,7 @@ bool InputTDeck::RunI2cTransaction(bool* outNack) noexcept
         *outNack = false;
     }
 #if defined(__XTENSA__)
-    constexpr u32 kI2cTimeoutSpins = 4000;
+    constexpr u32 kI2cTimeoutSpins = 40000;
     regs::SetBits(regs::kI2c0CtrReg, regs::kI2cCtrConfUpgate | regs::kI2cCtrTransStart);
     constexpr u32 kErrMask =
         regs::kI2cIntNackRaw | regs::kI2cIntTimeOutRaw | regs::kI2cIntArbLostRaw;

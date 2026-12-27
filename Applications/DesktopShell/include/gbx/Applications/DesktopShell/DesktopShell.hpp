@@ -94,8 +94,19 @@ public:
     [[nodiscard]] const DesktopShellLiveContext* LiveContext() const noexcept { return m_liveCtx; }
     void SetLiveWallClock(const LiveWallClockSnapshot& clock) noexcept
     {
+        const bool secView =
+            (m_viewMode == ShellViewMode::ActiveApp && m_activeApp == ActiveAppId::Clock);
+        const bool changed =
+            (clock.hour != m_liveClock.hour) || (clock.minute != m_liveClock.minute) ||
+            (clock.day != m_liveClock.day) || (clock.month != m_liveClock.month) ||
+            (clock.year != m_liveClock.year) || (clock.synced != m_liveClock.synced) ||
+            (clock.tzOffsetMinutes != m_liveClock.tzOffsetMinutes) ||
+            (secView && clock.second != m_liveClock.second);
         m_liveClock = clock;
-        m_dirty = true;
+        if (changed)
+        {
+            m_dirty = true;
+        }
     }
     [[nodiscard]] const LiveWallClockSnapshot& LiveClock() const noexcept { return m_liveClock; }
     void SetLiveGnss(const LiveGnssSnapshot& gnss) noexcept { m_liveGnss = gnss; }
@@ -167,7 +178,12 @@ public:
     void ToggleLocale() noexcept { SetLocale(IsRussian() ? Locale::English : Locale::Russian); }
     void SetBatteryState(std::uint8_t percent, bool charging) noexcept
     {
-        m_batteryPercent = (percent <= 100U) ? percent : 100U;
+        const std::uint8_t clamped = (percent <= 100U) ? percent : 100U;
+        if (clamped == m_batteryPercent && charging == m_charging)
+        {
+            return;
+        }
+        m_batteryPercent = clamped;
         m_charging = charging;
         m_dirty = true;
         SyncStatusBar(m_lastNowMs);
@@ -224,7 +240,6 @@ public:
     void SetActiveDetailOpen(bool open) noexcept { m_activeDetailOpen = open; }
     [[nodiscard]] std::uint64_t LastTickMs() const noexcept { return m_lastTickMs; }
     void SetLastTickMs(std::uint64_t ms) noexcept { m_lastTickMs = ms; }
-
     template <typename StateT> [[nodiscard]] StateT* ActiveStateAs() noexcept
     {
         return m_activeStorageUsed ? reinterpret_cast<StateT*>(m_activeStorage.data()) : nullptr;
@@ -251,7 +266,6 @@ public:
             m_activeStorageUsed = nullptr;
         }
     }
-
     [[nodiscard]] bool IsRussian() const noexcept { return CurrentLocale() == Locale::Russian; }
     [[nodiscard]] std::string_view Tr(std::string_view en, std::string_view ru) const noexcept
     {
@@ -288,7 +302,6 @@ private:
     void ActivateMenuSlot(std::size_t index, std::uint64_t nowMs) noexcept;
     void BuildStandbyNodes(UiBuilder& b, NodeId body, e72_ui::E72HomeMode mode,
                            std::int32_t offsetX) const noexcept;
-
     launcher::LauncherModel m_launcher{};
     ProfileModel m_profiles{};
     ThemePalette m_theme{};
@@ -333,7 +346,5 @@ private:
     alignas(
         kActiveAppStorageAlign) std::array<std::uint8_t, kActiveAppStorageBytes> m_activeStorage{};
 };
-
 static_assert(sizeof(DesktopShell) <= 86016U, "DesktopShell must fit in <= 84 KiB static memory");
-
 } // namespace gbx::apps::desktop_shell

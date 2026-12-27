@@ -118,6 +118,9 @@ public:
     /// @brief When true, an external pump (e.g. `TDeckWifiLinkPump`) owns RX ring draining.
     void SetExternalWifiPump(bool external) noexcept { m_externalWifiPump = external; }
 
+    /// @brief Skips UART1 GNSS register polling while the receiver is in backup mode.
+    void SetGpsInBackup(bool inBackup) noexcept { m_gpsInBackup = inBackup; }
+
     /// @brief Attaches an external or test-injected `Esp32S3WifiBlobBridge`.
     void SetWifiBlobBridge(hardware::realizations::Esp32S3WifiBlobBridge* bridge) noexcept
     {
@@ -262,6 +265,7 @@ private:
     bool m_hasDaemonCallbacks{false};
     bool m_externalMeshPump{false};
     bool m_externalWifiPump{false};
+    bool m_gpsInBackup{false};
     hardware::realizations::Esp32S3WifiBlobBridge* m_wifiBlobBridge{nullptr};
     environment::init_supervisor::DaemonIpcCallbacks m_daemonCallbacks{};
 };

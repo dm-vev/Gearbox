@@ -286,7 +286,7 @@ void HandleMeshInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     const auto k = ev.key;
     if (ui.optionsOpen)
     {
-        (k == ShellKey::Back || k == ShellKey::Menu)
+        (k == ShellKey::Back || k == ShellKey::Backspace || k == ShellKey::Menu)
             ? static_cast<void>(ui.optionsOpen = false)
             : (k == ShellKey::Enter
                    ? ExecMeshOption(shell, *st)
@@ -298,7 +298,7 @@ void HandleMeshInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
         return;
     }
     const std::uint8_t tab = shell.ActiveSubTab();
-    if (k == ShellKey::Back)
+    if (k == ShellKey::Back || (k == ShellKey::Backspace && tab != kTabChats))
     {
         shell.ReturnHome();
     }

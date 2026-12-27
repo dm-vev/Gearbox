@@ -129,7 +129,10 @@ SoftKeySpec ResolveSoftKeys(const DesktopShell& sh, std::string_view clk) noexce
     }
     if (vm == ShellViewMode::OobeWizard)
     {
-        return {sh.Tr("Next", "Далее"), clk, sh.Tr("Back", "Назад"), true, false};
+        const auto step = static_cast<OobeStep>(sh.Security().m_oobe.m_step);
+        return {step == OobeStep::Timezone ? sh.Tr("Finish", "Готово") : sh.Tr("Next", "Далее"),
+                clk, step == OobeStep::Language ? sh.Tr("Skip", "Пропуск") : sh.Tr("Back", "Назад"),
+                true, false};
     }
     if (vm == ShellViewMode::HomeGrid)
     {

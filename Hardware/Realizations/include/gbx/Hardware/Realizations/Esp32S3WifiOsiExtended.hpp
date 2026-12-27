@@ -34,6 +34,9 @@ struct WifiOsiSchedulerHooks
     std::uint32_t (*currentTaskId)(void* context) noexcept {nullptr};
     bool (*yieldWaitTick)(void* context, std::uint32_t remainingTicks) noexcept {nullptr};
     void* context{nullptr};
+    void (*onTaskCreated)(void* context, std::uint32_t taskId, WifiOsiTaskEntry entry,
+                          void* arg) noexcept {nullptr};
+    bool (*isInIsr)(void* context) noexcept {nullptr};
 };
 
 // Extended zero-RTOS Core-0 radio OSI runtime complementing Esp32S3WifiOsiAdapter:
@@ -53,6 +56,10 @@ public:
 
     [[nodiscard]] Esp32S3WifiOsiAdapter& Base() noexcept { return m_base; }
     [[nodiscard]] std::uint32_t ActiveTaskId() const noexcept;
+    [[nodiscard]] bool IsInIsr() const noexcept
+    {
+        return (m_schedHooks.isInIsr != nullptr) && m_schedHooks.isInIsr(m_schedHooks.context);
+    }
     [[nodiscard]] std::uint32_t WaitYieldCount() const noexcept { return m_waitYieldCount; }
 
     [[nodiscard]] foundation::Expected<void*> AllocateTiered(std::size_t sizeBytes,

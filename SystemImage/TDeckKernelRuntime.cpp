@@ -254,25 +254,19 @@ void TDeckKernelRuntime::RunCore1Entry() noexcept
         return;
     }
 #if defined(__XTENSA__)
-    std::uint64_t lastFeedMs = 0ULL;
     while (m_dualCore.IsCore1Running())
     {
-        if (__atomic_load_n(&m_sleepParkFlag, __ATOMIC_ACQUIRE) != 0U)
+        ServiceCore1RadioYield(m_socRuntime.ReadSystimerNanoseconds() / 1000000ULL);
+        if (auto entry = __atomic_exchange_n(&m_core1WifiTaskEntry, nullptr, __ATOMIC_ACQ_REL))
         {
-            xt::gbx_xtensa_park_core_loop(&m_sleepParkFlag, &m_sleepParkAck);
-            lastFeedMs = 0ULL;
+            entry(m_core1WifiTaskArg);
             continue;
         }
-        const std::uint64_t nowMs = m_socRuntime.ReadSystimerNanoseconds() / 1000000ULL;
-        (void)m_dualCore.RunCore1Iteration();
-        if (m_core1WorkFn != nullptr)
+        for (std::uint32_t p = 0U; p < 64U && !m_dualCore.IsFlashParkRequested() &&
+                                   __atomic_load_n(&m_sleepParkFlag, __ATOMIC_ACQUIRE) == 0U;
+             ++p)
         {
-            m_core1WorkFn(nowMs, m_core1WorkCtx);
-        }
-        if (lastFeedMs == 0ULL || (nowMs - lastFeedMs) >= 100ULL)
-        {
-            lastFeedMs = nowMs;
-            (void)FeedCore1Watchdog(nowMs);
+            foundation::PlatformSyncHooks::cpu_pause();
         }
     }
 #else

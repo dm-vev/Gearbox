@@ -65,9 +65,10 @@ constexpr std::array<DaemonSpec, TDeckLiveServices::kDaemonCount> kDaemonTable{{
 }
 
 #if defined(GEARBOX_TARGET_ESP32S3)
-alignas(16) std::array<std::uint8_t, 16U * 1024U> g_wifiDramDmaArena{};
+alignas(16) std::array<std::uint8_t, 24U * 1024U> g_wifiDramDmaArena{};
 hardware::realizations::Esp32S3WifiBlobBridge* g_wifiBlobBridge = nullptr;
 kernel::architecture::isa::xtensa::XtensaInterruptRouter* g_wifiIrqRouter = nullptr;
+TDeckKernelRuntime* g_wifiKernelRuntime = nullptr;
 #endif
 void HookBlobRxToNetif(void* ctx, std::span<const std::uint8_t> ethFrame) noexcept
 {
@@ -103,9 +104,9 @@ TDeckLiveServices::TDeckLiveServices(TDeckKernelRuntime& kernel, TDeckStorageClo
                                                  &TDeckLiveServices::HookFlushXipCaches},
                     m_relocator, kernel.PsramPool())
     , m_pkgScanner(m_pkgIndex)
-    , m_wifiOsi(hardware::realizations::WifiOsiHooks{&TDeckLiveServices::HookOsiNowUs, nullptr,
-                                                     &wifi_hooks::IrqSave, &wifi_hooks::IrqRestore,
-                                                     this})
+    , m_wifiOsi(hardware::realizations::WifiOsiHooks{&TDeckLiveServices::HookOsiNowUs,
+                                                     &wifi_hooks::ReadCoreId, &wifi_hooks::IrqSave,
+                                                     &wifi_hooks::IrqRestore, this})
     , m_wifiController(m_wifiBurst, m_wifiVault, m_netif)
     , m_syncFsm(m_outbox)
 {
@@ -123,6 +124,7 @@ TDeckLiveServices::TDeckLiveServices(TDeckKernelRuntime& kernel, TDeckStorageClo
         environment::mesh_radio_service::MeshDaemon();
 #if defined(GEARBOX_TARGET_ESP32S3)
     g_wifiIrqRouter = &kernel.SocRuntime().Router();
+    g_wifiKernelRuntime = &kernel;
 #endif
 }
 
@@ -175,16 +177,15 @@ LiveServicesBootReport TDeckLiveServices::StartAll(std::uint64_t nowMs) noexcept
                   "Wi-Fi blob objects overflow wifiNetScratch");
     auto* ws = m_psramWorkspace.wifiNetScratch.data();
     auto* pool = new (ws + kPoolOff) PoolT();
-    const std::span<std::uint8_t> ctrlSpan{ws, kWifiCtrlPoolBytes};
-    if (pool->AttachBacking(g_wifiDramDmaArena, ctrlSpan).is_ok())
+    if (pool->AttachBacking(g_wifiDramDmaArena, {ws, kWifiCtrlPoolBytes}).is_ok())
     {
-        auto* ext = new (ws + kExtOff) ExtT(m_wifiOsi, nullptr, {}, pool);
+        auto* ext = new (ws + kExtOff)
+            ExtT(m_wifiOsi, nullptr,
+                 wifi_hooks::MakeSchedulerHooks(g_wifiKernelRuntime, &m_wifiOsi), pool);
         g_wifiBlobBridge = new (ws + kBridgeOff) BridgeT();
         m_wifiBlobBridge = g_wifiBlobBridge;
         hardware::realizations::BindWifiBlobOsiRuntime(
             ext, wifi_hooks::MakeIrqCallbacks(g_wifiIrqRouter));
-        // Defer register_chipv7_phy() / esp_wifi_init_internal() until Wi-Fi STA is requested
-        // post-OOBE so Setup never faults on unclocked RF hardware during early boot.
     }
 #endif
     report.wifiArmed = true;

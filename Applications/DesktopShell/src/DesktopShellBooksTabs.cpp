@@ -117,7 +117,7 @@ void BuildLibraryNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noe
         hn.font = E72FontFace::Small13;
         hn.align = E72TextAlign::End;
         hn.customColor = 0xDEDBU;
-        b.SetTexts(hdr, "SD:/books/  ");
+        b.SetTexts(hdr, "SD:/books   ");
     }
     const auto* lib = (shell.LiveContext() != nullptr) ? shell.LiveContext()->books : nullptr;
     const bool liveLib = (lib != nullptr && lib->BookCount() > 0U);

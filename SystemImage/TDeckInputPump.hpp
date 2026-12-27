@@ -161,22 +161,33 @@ inline bool PumpShellInputs(bootloader::esp32s3::InputTDeck& input,
                             std::uint64_t nowMs) noexcept
 {
     bool any = false;
-    if (const bootloader::BootInputEvent ev = input.PollTrackball(); ev.pressed)
+    for (int i = 0; i < 8; ++i)
     {
+        const bootloader::BootInputEvent ev = input.PollTrackball();
+        if (!ev.pressed)
+        {
+            break;
+        }
         if (const auto key = MapBootInputKey(ev.key); key != apps::desktop_shell::ShellKey::None)
         {
             shell.HandleInput({key, '\0', true}, nowMs);
             any = true;
         }
     }
-    bootloader::u8 raw = 0U;
-    if (input.PollRawAscii(raw))
+    for (int i = 0; i < 4; ++i)
     {
+        bootloader::u8 raw = 0U;
+        if (!input.PollRawAscii(raw))
+        {
+            break;
+        }
         RouteKeyboardByteThroughIme(raw, services, shell, nowMs);
         any = true;
     }
     bootloader::esp32s3::TouchRawSample sample{};
-    if (touch.Poll(input, static_cast<bootloader::u32>(nowMs), sample))
+    bool hadTouchActivity = false;
+    if (touch.PollWithActivity(input, static_cast<bootloader::u32>(nowMs), sample,
+                               hadTouchActivity))
     {
         if (const auto g = gesture.Update({sample.touched, sample.x, sample.y, nowMs});
             g.kind != api::input::TouchGestureKind::None)
@@ -185,6 +196,7 @@ inline bool PumpShellInputs(bootloader::esp32s3::InputTDeck& input,
         }
         any = true;
     }
+    any = any || hadTouchActivity;
     auto& kbdBl = services.KeyboardBacklight();
     kbdBl.OnScreenLocked(shell.IsLocked(), nowMs);
     kbdBl.Tick(nowMs);
@@ -201,20 +213,27 @@ inline void ApplyDisplaySleepState(bool sleep, std::uint8_t backlightPct,
                                    bootloader::esp32s3::PeripheralPowerEsp32S3& periph,
                                    bootloader::esp32s3::InputTDeck& input,
                                    api::input::TouchGestureRecognizer& gesture,
-                                   apps::desktop_shell::DesktopShell& shell) noexcept
+                                   apps::desktop_shell::DesktopShell& shell,
+                                   bool suspendInputBus = true) noexcept
 {
     if (sleep && !display.IsSleeping())
     {
         display.EnterSleep();
+    }
+    if (sleep && suspendInputBus && !input.IsI2cSuspended())
+    {
         periph.SetTouchSleep(true);
         input.SetI2cSuspended(true);
     }
-    else if (!sleep && display.IsSleeping())
+    else if (!sleep && (display.IsSleeping() || periph.IsTouchSleeping() || input.IsI2cSuspended()))
     {
         input.SetI2cSuspended(false);
         periph.SetTouchSleep(false);
         gesture.Reset();
-        display.ExitSleep(backlightPct);
+        if (display.IsSleeping())
+        {
+            display.ExitSleep(backlightPct);
+        }
         shell.MarkDirty();
     }
 }

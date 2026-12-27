@@ -165,14 +165,10 @@ struct alignas(4) EspWpaFuncsTable
     int (*staLeaveOrRetry)();
     std::array<void*, 2> gap68{};
 };
-static_assert(offsetof(EspWpaFuncsTable, staRxEapol) == 0x14U, "sta_rx_eapol +0x14");
-static_assert(offsetof(EspWpaFuncsTable, nodeJoinA) == 0x24U, "cnx_node_join +0x24");
-static_assert(offsetof(EspWpaFuncsTable, nodeRemove) == 0x28U, "cnx_node_remove +0x28");
-static_assert(offsetof(EspWpaFuncsTable, nodeJoinB) == 0x34U, "cnx_node_join +0x34");
-static_assert(offsetof(EspWpaFuncsTable, staRecvAssoc) == 0x60U, "sta_recv_assoc +0x60");
-static_assert(offsetof(EspWpaFuncsTable, staLeaveOrRetry) == 0x64U, "sta_leave +0x64");
-
 // clang-format off
+static_assert(offsetof(EspWpaFuncsTable, staRxEapol) == 0x14U && offsetof(EspWpaFuncsTable, nodeJoinA) == 0x24U, "wpa offsets A");
+static_assert(offsetof(EspWpaFuncsTable, nodeRemove) == 0x28U && offsetof(EspWpaFuncsTable, nodeJoinB) == 0x34U, "wpa offsets B");
+static_assert(offsetof(EspWpaFuncsTable, staRecvAssoc) == 0x60U && offsetof(EspWpaFuncsTable, staLeaveOrRetry) == 0x64U, "wpa offsets C");
 constexpr EspWpaFuncsTable kWpaFuncs{
     &WpaStaInit, &WpaStaDeinit, &WpaNoopInt, &WpaStaConnCb, &WpaStaDiscCb, &WpaStaRxEapol,
     {}, &WpaNoopInt, &WpaNoopInt, {}, &WpaNoopInt, {}, &WpaNoopInt, &WpaNoopInt, {},
@@ -198,17 +194,12 @@ extern "C"
     void* mesh_get_parent_candidate() { return nullptr; }
     void* mesh_get_parent_monitor_config() { return nullptr; }
     int ieee80211_init_mesh_assoc_ie(void*, void*) { return 0; }
-    int ieee80211_vnd_mesh_quick_get(void*, void*) { return 0; }
-    int ieee80211_vnd_mesh_quick_set(void*, void*) { return 0; }
-    int ieee80211_vnd_mesh_roots_get(void*, void*) { return 0; }
-    int ieee80211_vnd_mesh_roots_set(void*, void*) { return 0; }
-    int mesh_set_ie_crypto_config(void*) { return 0; }
-    int mesh_set_parent_candidate(void*) { return 0; }
-    int mesh_set_parent_monitor_config(void*) { return 0; }
-    int mesh_set_rssi_threshold(int) { return 0; }
+    int ieee80211_vnd_mesh_quick_get(void*, void*) { return 0; } int ieee80211_vnd_mesh_quick_set(void*, void*) { return 0; }
+    int ieee80211_vnd_mesh_roots_get(void*, void*) { return 0; } int ieee80211_vnd_mesh_roots_set(void*, void*) { return 0; }
+    int mesh_set_ie_crypto_config(void*) { return 0; } int mesh_set_parent_candidate(void*) { return 0; }
+    int mesh_set_parent_monitor_config(void*) { return 0; } int mesh_set_rssi_threshold(int) { return 0; }
 #define GBX_FTM(s) std::int32_t est_PHY_INIT_FTM_COMP_##s=0, est_PHY_INIT_FTM_COMP_##s##_DIS=0, est_PHY_RESP_FTM_COMP_##s=0, est_PHY_RESP_FTM_COMP_##s##_DIS=0
-    GBX_FTM(20_20D_MHZ); GBX_FTM(20_20U_MHZ); GBX_FTM(20_40D_MHZ);
-    GBX_FTM(20_40U_MHZ); GBX_FTM(40_40D_MHZ); GBX_FTM(40_40U_MHZ);
+    GBX_FTM(20_20D_MHZ); GBX_FTM(20_20U_MHZ); GBX_FTM(20_40D_MHZ); GBX_FTM(20_40U_MHZ); GBX_FTM(40_40D_MHZ); GBX_FTM(40_40U_MHZ);
 #undef GBX_FTM
 }
 // clang-format on
@@ -228,6 +219,21 @@ foundation::Status Esp32S3WifiBlobBridge::Initialize(const EspWifiInitConfig& co
     m_staState = WifiStaState::Idle;
     g_activeBridge = this;
 
+#if defined(GEARBOX_TARGET_ESP32S3) && defined(__XTENSA__)
+    // Zero ESP32-S3 ROM Wi-Fi/PP/Net80211 BSS (not covered by kernel ZeroBss()).
+    auto zeroRom = [](std::uintptr_t s, std::uintptr_t e) noexcept
+    {
+        for (auto* p = reinterpret_cast<volatile std::uint32_t*>(s);
+             reinterpret_cast<std::uintptr_t>(p) < e; ++p)
+        {
+            *p = 0U;
+        }
+    };
+    zeroRom(0x3FCEF838U, 0x3FCEF958U);
+    zeroRom(0x3FF1EE50U, 0x3FF1EE60U);
+    asm volatile("memw" ::: "memory");
+#endif
+
     const auto phySt = InitEsp32S3RadioPhy();
     if (!phySt.is_ok())
     {
@@ -246,7 +252,6 @@ foundation::Status Esp32S3WifiBlobBridge::Initialize(const EspWifiInitConfig& co
     m_initialized = true;
     return foundation::Status::ok();
 }
-
 foundation::Status Esp32S3WifiBlobBridge::StartSta(std::string_view ssid,
                                                    std::string_view passphrase) noexcept
 {
@@ -280,7 +285,6 @@ foundation::Status Esp32S3WifiBlobBridge::StartSta(std::string_view ssid,
 #endif
     return foundation::Status::ok();
 }
-
 foundation::Status Esp32S3WifiBlobBridge::DisconnectSta() noexcept
 {
     if (!m_initialized)
@@ -298,7 +302,6 @@ foundation::Status Esp32S3WifiBlobBridge::DisconnectSta() noexcept
     m_staState = WifiStaState::Disconnected;
     return foundation::Status::ok();
 }
-
 foundation::Status
 Esp32S3WifiBlobBridge::TransmitFrame(std::span<const std::uint8_t> ethFrame) noexcept
 {
@@ -323,7 +326,6 @@ Esp32S3WifiBlobBridge::TransmitFrame(std::span<const std::uint8_t> ethFrame) noe
     ++m_txFrames;
     return foundation::Status::ok();
 }
-
 int Esp32S3WifiBlobBridge::OnDriverStaRx(void* buffer, std::uint16_t len, void* eb) noexcept
 {
     if (g_activeBridge != nullptr && buffer != nullptr && len > 0U)
@@ -344,5 +346,4 @@ int Esp32S3WifiBlobBridge::OnDriverStaRx(void* buffer, std::uint16_t len, void* 
 #endif
     return 0;
 }
-
 } // namespace gbx::hardware::realizations

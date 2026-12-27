@@ -192,12 +192,13 @@ void HandleClockIn(DesktopShell& sh, const ShellInputEvent& ev, u64 nowMs) noexc
     auto* st = sh.ActiveStateAs<ClockState>();
     const K k = ev.key;
     const u8 t = sh.ActiveSubTab() % 4U;
-    if (!st || k == K::Back || k == K::Tab)
+    const bool isBack = (k == K::Back || k == K::Backspace);
+    if (!st || isBack || k == K::Tab)
     {
         return !st ? void()
-                   : (k == K::Back ? sh.ReturnHome()
-                                   : (st->now = nowMs, sh.SetActiveSubTab(u8((t + 1U) % 4U)),
-                                      sh.SetActiveCursor(0U)));
+                   : (isBack ? sh.ReturnHome()
+                             : (st->now = nowMs, sh.SetActiveSubTab(u8((t + 1U) % 4U)),
+                                sh.SetActiveCursor(0U)));
     }
     st->now = nowMs;
     if (t == 1U || t == 2U)
@@ -267,7 +268,9 @@ void BuildClock(const DesktopShell& sh, const ClockState& st, u8 t, UiBuilder& b
 {
     AddTabStrip(b, body, {"Clock", "Alarms", "World", "Timer"}, t, true);
     auto& tr = b.Tree();
-    const u64 sec = (st.now / 1000ULL) + kEpoch;
+    const auto& wc = sh.LiveClock();
+    const u64 sec = wc.synced ? (u64(wc.hour) * 3600ULL + u64(wc.minute) * 60ULL + u64(wc.second))
+                              : ((st.now / 1000ULL) + kEpoch);
     std::array<char, 20U> sb{}, pb{}, tb{};
     std::array<char, 36U> vb{};
     if (t == 0U)

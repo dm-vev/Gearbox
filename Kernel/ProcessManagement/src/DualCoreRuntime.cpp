@@ -166,6 +166,14 @@ foundation::Status DualCoreRuntime::ParkCore1ForFlashOp(std::uint32_t maxSpinIte
     return foundation::Status::ok();
 }
 
+void DualCoreRuntime::ServicePendingFlashPark() noexcept
+{
+    if (IsFlashParkRequested())
+    {
+        static_cast<void>(ServiceIpi(kIpiChannelFlashParkCore1));
+    }
+}
+
 void DualCoreRuntime::ResumeCore1AfterFlashOp() noexcept
 {
     __atomic_store_n(&m_core1ParkRequested, 0U, __ATOMIC_RELEASE);

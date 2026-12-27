@@ -270,7 +270,7 @@ void HandleTelegramInput(DesktopShell& sh, const ShellInputEvent& ev,
     const auto k = ev.key;
     if (st->optionsOpen)
     {
-        if (k == ShellKey::Back || k == ShellKey::Menu)
+        if (k == ShellKey::Back || k == ShellKey::Backspace || k == ShellKey::Menu)
         {
             st->optionsOpen = false;
         }
@@ -291,7 +291,7 @@ void HandleTelegramInput(DesktopShell& sh, const ShellInputEvent& ev,
         st->optionsCursor = 0U;
         return;
     }
-    if (k == ShellKey::Back)
+    if (k == ShellKey::Back || (k == ShellKey::Backspace && !st->inThread && !st->searchMode))
     {
         if (st->inThread)
         {

@@ -147,6 +147,12 @@ TouchGestureEvent TouchGestureRecognizer::ClassifyRelease(const TouchPointSample
         return TouchGestureEvent{
             TouchGestureKind::EdgeSwipeUp, sample.x, sample.y, m_startX, m_startY, dxi, dyi};
     }
+    if (m_startY >= 216 && absDx < kSwipeThresholdPx && absDy < kSwipeThresholdPx)
+    {
+        m_hasLastTap = false;
+        return TouchGestureEvent{
+            TouchGestureKind::Tap, m_startX, m_startY, m_startX, m_startY, 0, 0};
+    }
     if (absDx >= kSwipeThresholdPx || absDy >= kSwipeThresholdPx)
     {
         m_hasLastTap = false;
@@ -164,25 +170,26 @@ TouchGestureEvent TouchGestureRecognizer::ClassifyRelease(const TouchPointSample
     const std::int32_t finalDrift = std::max(m_maxDriftPx, std::max(absDx, absDy));
     if (!m_dragged && finalDrift < kTapSlopPx)
     {
+        const std::int16_t tapX = (m_startY >= 216 && sample.y < 216) ? m_startX : sample.x;
+        const std::int16_t tapY = (m_startY >= 216 && sample.y < 216) ? m_startY : sample.y;
         const bool isDouble =
             m_hasLastTap && sample.timestampMs >= m_lastTapMs &&
             (sample.timestampMs - m_lastTapMs) <= kDoubleTapWindowMs &&
-            AbsI32(static_cast<std::int32_t>(sample.x) - static_cast<std::int32_t>(m_lastTapX)) <=
+            AbsI32(static_cast<std::int32_t>(tapX) - static_cast<std::int32_t>(m_lastTapX)) <=
                 kDoubleTapRadiusPx &&
-            AbsI32(static_cast<std::int32_t>(sample.y) - static_cast<std::int32_t>(m_lastTapY)) <=
+            AbsI32(static_cast<std::int32_t>(tapY) - static_cast<std::int32_t>(m_lastTapY)) <=
                 kDoubleTapRadiusPx;
         if (isDouble)
         {
             m_hasLastTap = false;
             return TouchGestureEvent{
-                TouchGestureKind::DoubleTap, sample.x, sample.y, m_startX, m_startY, dxi, dyi};
+                TouchGestureKind::DoubleTap, tapX, tapY, m_startX, m_startY, dxi, dyi};
         }
         m_hasLastTap = true;
         m_lastTapMs = sample.timestampMs;
-        m_lastTapX = sample.x;
-        m_lastTapY = sample.y;
-        return TouchGestureEvent{
-            TouchGestureKind::Tap, sample.x, sample.y, m_startX, m_startY, dxi, dyi};
+        m_lastTapX = tapX;
+        m_lastTapY = tapY;
+        return TouchGestureEvent{TouchGestureKind::Tap, tapX, tapY, m_startX, m_startY, dxi, dyi};
     }
 
     m_hasLastTap = false;

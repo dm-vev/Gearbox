@@ -1,5 +1,4 @@
-/* Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
- * Layer: Layer 4 — World1 Applications | Module: GbxApplications (DesktopShell)
+/* Gearbox6 OS — Copyright (c) 2026 | L4 GbxApplications (DesktopShell)
  * File: DesktopShellEmulatorViews.cpp — Games, Breakout, Dungeon & emulators. */
 #include "DesktopShellAppSeeds.hpp"
 #include "DesktopShellDemoRoms.hpp"
@@ -217,12 +216,13 @@ void HandleEmulatorInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint6
     const int d = arr ? (static_cast<int>(k) - 1) : 0;
     auto rst = [&](int f)
     { std::copy_n(kDgTpl.data(), 325U, u.map.data()), u.px = 11, u.py = 8, u.fl = f; };
-    if (k == ShellKey::Back || (k == ShellKey::Char && (ev.ascii | 32) == 'p') ||
+    const bool isBack = (k == ShellKey::Back || k == ShellKey::Backspace);
+    if (isBack || (k == ShellKey::Char && (ev.ascii | 32) == 'p') ||
         (k == ShellKey::Menu && scr != 1U))
     {
-        return (k == ShellKey::Back) ? (scr != 1U ? sh.SetActiveSubTab(1U) : sh.ReturnHome())
-                                     : (k == ShellKey::Menu ? sh.SetActiveSubTab(1U)
-                                                            : (u.paused = !u.paused, void()));
+        return isBack ? (scr != 1U ? sh.SetActiveSubTab(1U) : sh.ReturnHome())
+                      : (k == ShellKey::Menu ? sh.SetActiveSubTab(1U)
+                                             : (u.paused = !u.paused, void()));
     }
     if (scr == 1U)
     {

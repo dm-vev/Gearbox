@@ -21,7 +21,8 @@ namespace
 
 Esp32S3WifiOsiExtended* g_blobOsi = nullptr;
 WifiBlobIrqCallbacks g_blobIrqCb{};
-std::uint32_t g_wifiThreadSemHandle = Esp32S3WifiOsiAdapter::kInvalidHandle;
+std::array<std::uint32_t, 2U> g_wifiThreadSemHandles{Esp32S3WifiOsiAdapter::kInvalidHandle,
+                                                     Esp32S3WifiOsiAdapter::kInvalidHandle};
 std::array<std::size_t, Esp32S3WifiOsiAdapter::kMaxQueues> g_queueItemSizes{};
 
 } // namespace
@@ -31,7 +32,7 @@ namespace blob_osi_detail
 
 void BlobResetThreadSemHandle() noexcept
 {
-    g_wifiThreadSemHandle = Esp32S3WifiOsiAdapter::kInvalidHandle;
+    g_wifiThreadSemHandles.fill(Esp32S3WifiOsiAdapter::kInvalidHandle);
 }
 
 bool BlobEnvIsChip()
@@ -85,7 +86,7 @@ void BlobIntsOff(std::uint32_t mask)
 
 bool BlobIsFromIsr()
 {
-    return false;
+    return (g_blobOsi != nullptr) && g_blobOsi->IsInIsr();
 }
 void* BlobSpinLockCreate()
 {
@@ -154,16 +155,17 @@ void* BlobWifiThreadSemphrGet()
     {
         return nullptr;
     }
-    if (g_wifiThreadSemHandle == Esp32S3WifiOsiAdapter::kInvalidHandle)
+    const std::size_t coreIdx = static_cast<std::size_t>(g_blobOsi->Base().CurrentCoreId() & 1U);
+    if (g_wifiThreadSemHandles[coreIdx] == Esp32S3WifiOsiAdapter::kInvalidHandle)
     {
         const auto res = g_blobOsi->Base().CreateSemaphore(1U, 0U);
         if (!res.has_value())
         {
             return nullptr;
         }
-        g_wifiThreadSemHandle = *res;
+        g_wifiThreadSemHandles[coreIdx] = *res;
     }
-    return EncodeHandle(g_wifiThreadSemHandle);
+    return EncodeHandle(g_wifiThreadSemHandles[coreIdx]);
 }
 
 void* BlobMutexCreate()

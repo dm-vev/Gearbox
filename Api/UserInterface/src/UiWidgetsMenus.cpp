@@ -157,7 +157,7 @@ void PaintTaskCarousel(const UiNode& node, Rgb565Canvas& canvas) noexcept
     R::DrawTextVertCentered(canvas, node.x + 10, node.y + 1, 24,
                             (node.flags & kFlagUseLightText) != 0U ? "Открытые приложения"
                                                                    : "Open applications",
-                            R::C565(0xFFFFU), F::Title16, node.w - 16);
+                            R::C565(th.ink), F::Title16, node.w - 16);
     if (tasks == nullptr)
     {
         return;
@@ -233,7 +233,7 @@ void PaintListRowTrailing(const UiNode& node, Rgb565Canvas& canvas, std::string_
     }
     else if (!badge.empty())
     {
-        R::DrawTextVertCentered(canvas, node.x + node.w - 10, node.y, node.h, badge, fg, F::Small13,
+        R::DrawTextVertCentered(canvas, node.x + node.w - 14, node.y, node.h, badge, fg, F::Small13,
                                 80, A::End);
     }
 }
@@ -301,7 +301,6 @@ void PaintListRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
     PaintListRowTrailing(node, canvas, badge, fg, subFg, tgAvatar, hasPill);
 }
 } // namespace
-
 void PaintMenuNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
 {
     const auto& th = PaletteFor(node.theme);
@@ -309,7 +308,9 @@ void PaintMenuNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas)
     {
     case UiNodeKind::StandbyShortcut:
         ((node.flags & kFlagSelected) != 0U)
-            ? DrawSelectionCard(canvas, node.x, node.y, node.w, node.h, th)
+            ? (((node.flags & kFlagAccent) == 0U)
+                   ? DrawSelectionCard(canvas, node.x, node.y, node.w, node.h, th)
+                   : void())
             : R::FillRoundRect(canvas, node.x + 1, node.y + 1, node.w - 2, node.h - 2, 2,
                                R::C565(th.slot), 215U);
         R::DrawIcon(canvas, node.icon, E72IconSize::S32, node.x + (node.w - 32) / 2,
@@ -317,7 +318,7 @@ void PaintMenuNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas)
         return;
     case UiNodeKind::StandbyRow:
         DrawDottedLine(canvas, node.x, node.x + node.w, node.y - 1, R::C565(th.dots));
-        if ((node.flags & kFlagSelected) != 0U)
+        if ((node.flags & kFlagSelected) != 0U && (node.flags & kFlagAccent) == 0U)
         {
             DrawSelectionCard(canvas, node.x, node.y, node.w, node.h, th);
         }
@@ -345,5 +346,4 @@ void PaintMenuNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas)
         return;
     }
 }
-
 } // namespace gbx::api::user_interface::tree::detail

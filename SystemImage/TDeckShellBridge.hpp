@@ -32,6 +32,7 @@
 #include "TDeckPsramWorkspace.hpp"
 #include "TDeckRadioAudioPump.hpp"
 #include "TDeckStorageClock.hpp"
+#include "TDeckWifiLinkPump.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellLiveContext.hpp"
 #include "gbx/Applications/SecurityVault/TotpVaultPersistence.hpp"
 #include "gbx/Foundation/Status.hpp"
@@ -123,6 +124,9 @@ public:
                            TDeckBridgeSyncPump& bridgeSync,
                            SystemPsramWorkspace& psramWorkspace) noexcept;
 
+    /// @brief Attaches the live Wi-Fi STA/DHCP link pump for `connectWifi` shell callbacks.
+    void SetWifiLink(TDeckWifiLinkPump* wifiLink) noexcept { m_wifiLink = wifiLink; }
+
     /// @brief Populates ALL 18 binding pointers and callbacks on `ctx`.
     void PopulateContext(apps::desktop_shell::DesktopShellLiveContext& ctx) noexcept;
 
@@ -147,8 +151,13 @@ private:
     static bool HookSetUsbMode(void* ctx, std::uint8_t usbMode) noexcept;
     static bool HookConfigureBridge(void* ctx, std::string_view hostPort,
                                     std::string_view token) noexcept;
+    static bool HookScanWifiNetworks(void* ctx, apps::desktop_shell::LiveWifiScanEntry* outEntries,
+                                     std::size_t maxEntries, std::size_t& outCount) noexcept;
+    static bool HookConnectWifi(void* ctx, std::string_view ssid,
+                                std::string_view password) noexcept;
 
     ShellBridgeDeps m_deps;
+    TDeckWifiLinkPump* m_wifiLink{nullptr};
     ShellBridgeCoreState* m_core{nullptr};
     ShellBridgeSystemState* m_system{nullptr};
     ShellBridgeCommsState* m_comms{nullptr};

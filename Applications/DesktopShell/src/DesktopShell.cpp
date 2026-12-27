@@ -30,8 +30,8 @@ DesktopShell::DesktopShell() noexcept
     : m_theme(ThemePalette::ObsidianNight())
 {
     static_cast<void>(m_launcher.SetUnreadCount("gbx.mesh", 0U));
-    static_cast<void>(m_launcher.SetUnreadCount("gbx.telegram", 3U));
-    static_cast<void>(m_launcher.SetUnreadCount("gbx.mail", 2U));
+    static_cast<void>(m_launcher.SetUnreadCount("gbx.telegram", 0U));
+    static_cast<void>(m_launcher.SetUnreadCount("gbx.mail", 0U));
     SyncStatusBar(0ULL);
 }
 
@@ -164,8 +164,9 @@ void DesktopShell::ReturnHome() noexcept
 bool DesktopShell::NeedsContinuousTick() const noexcept
 {
     return (m_viewMode == ShellViewMode::ActiveApp &&
-            (m_activeApp == ActiveAppId::Emulators || m_activeApp == ActiveAppId::MediaPlayer ||
-             m_activeApp == ActiveAppId::Clock || m_activeApp == ActiveAppId::SecurityVault)) ||
+            (m_activeApp == ActiveAppId::Emulators || m_activeApp == ActiveAppId::NativeGames ||
+             m_activeApp == ActiveAppId::MediaPlayer || m_activeApp == ActiveAppId::Clock ||
+             m_activeApp == ActiveAppId::SecurityVault)) ||
            (m_viewMode == ShellViewMode::LockScreen &&
             m_security.m_lock.m_lockoutUntilMs > m_lastNowMs) ||
            m_security.m_powerHeld;
@@ -208,11 +209,11 @@ void DesktopShell::SyncStatusBar(std::uint64_t nowMs) noexcept
                    : api::user_interface::StatusWifiMode::Sleeping)
             : (pol.wifiAutoSyncEnabled ? api::user_interface::StatusWifiMode::Connected
                                        : api::user_interface::StatusWifiMode::Sleeping);
-    m_statusBar.m_unreadCount = 5U;
+    m_statusBar.m_unreadCount = 0U;
     m_statusBar.m_outboxCount = (m_liveCtx != nullptr)
                                     ? static_cast<std::uint8_t>(std::min<std::uint16_t>(
                                           m_liveCtx->bridgeStatus.pendingOutbox, 255U))
-                                    : 2U;
+                                    : 0U;
     const std::uint64_t totalMin = (nowMs / 60000ULL) + (18ULL * 60ULL + 3ULL);
     m_statusBar.m_hour = m_liveClock.synced ? m_liveClock.hour
                                             : static_cast<std::uint8_t>((totalMin / 60ULL) % 24ULL);
@@ -252,11 +253,15 @@ void DesktopShell::HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) n
     }
     if (m_modalKind == MenuModalKind::PowerMenu)
     {
-        HandlePowerMenuInput(ev, nowMs);
+        const ShellInputEvent mEv{(ev.key == ShellKey::Backspace) ? ShellKey::Back : ev.key,
+                                  ev.ascii, ev.pressed};
+        HandlePowerMenuInput(mEv, nowMs);
     }
     else if (m_modalKind != MenuModalKind::None)
     {
-        HandleModalInput(ev, nowMs);
+        const ShellInputEvent mEv{(ev.key == ShellKey::Backspace) ? ShellKey::Back : ev.key,
+                                  ev.ascii, ev.pressed};
+        HandleModalInput(mEv, nowMs);
     }
     else if (m_viewMode == ShellViewMode::LockScreen)
     {
@@ -273,12 +278,17 @@ void DesktopShell::HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) n
     }
     else
     {
+        const ShellInputEvent nEv{
+            (ev.key == ShellKey::Backspace && m_viewMode != ShellViewMode::UniversalSearch)
+                ? ShellKey::Back
+                : ev.key,
+            ev.ascii, ev.pressed};
         (m_viewMode == ShellViewMode::HomeGrid)
-            ? HandleHomeInput(ev, nowMs)
+            ? HandleHomeInput(nEv, nowMs)
             : ((m_viewMode == ShellViewMode::MainMenu)
-                   ? HandleMenuInput(ev, nowMs)
-                   : ((m_viewMode == ShellViewMode::TaskSwitcher) ? HandleTaskInput(ev, nowMs)
-                                                                  : HandleSearchInput(ev, nowMs)));
+                   ? HandleMenuInput(nEv, nowMs)
+                   : ((m_viewMode == ShellViewMode::TaskSwitcher) ? HandleTaskInput(nEv, nowMs)
+                                                                  : HandleSearchInput(nEv, nowMs)));
     }
     m_dirty = true;
     SyncStatusBar(nowMs);

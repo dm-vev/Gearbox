@@ -74,7 +74,8 @@ void PaintSettingRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canva
     R::FillRoundRect(canvas, pillX, pillY, pillW, pillH, 3,
                      sel ? R::C565(0x734EU) : R::C565(th.slot));
     R::DrawTextVertCentered(canvas, pillX + pillW / 2, pillY, pillH, tree.TextOf(node.text1),
-                            R::C565(0xFFFFU), F::Grid14, pillW - 10, A::Center);
+                            (!sel && th.isLight) ? R::C565(th.ink) : R::C565(0xFFFFU), F::Grid14,
+                            pillW - 10, A::Center);
 }
 
 void PaintMailItemRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
@@ -84,12 +85,12 @@ void PaintMailItemRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canv
     const bool starred = (node.i0 == 2), hasAttach = (node.flags & kFlagActive) != 0U;
     if (sel)
     {
-        DrawSelectionCard(canvas, node.x + 1, node.y, node.w - 10, node.h, th);
+        DrawSelectionCard(canvas, node.x + 1, node.y, node.w - 2, node.h, th);
     }
     else
     {
         R::FillRect(canvas, node.x, node.y, node.w, node.h, R::C565(th.paper));
-        R::FillRect(canvas, node.x + 1, node.y + node.h - 1, node.w - 10, 1, R::C565(0xD67AU));
+        R::FillRect(canvas, node.x + 1, node.y + node.h - 1, node.w - 2, 1, R::C565(0xD67AU));
     }
     R::DrawIcon(canvas, unread ? E72IconId::Messaging : E72IconId::Email, E72IconSize::S24,
                 node.x + 6, node.y + 5);
@@ -106,13 +107,13 @@ void PaintMailItemRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canv
     const ColorRgb565 ink = R::C565(0x1083U), sub = unread ? ink : R::C565(0x526BU);
     R::DrawTextVertCentered(canvas, node.x + 35, node.y + 2, 16, tree.TextOf(node.text0), ink,
                             unread ? F::Bold14 : F::Title16, node.w - 108);
-    R::DrawTextVertCentered(canvas, node.x + node.w - 15, node.y + 2, 16, tree.TextOf(node.text1),
+    R::DrawTextVertCentered(canvas, node.x + node.w - 8, node.y + 2, 16, tree.TextOf(node.text1),
                             sub, F::Small13, 62, A::End);
     R::DrawTextVertCentered(canvas, node.x + 35, node.y + 18, 15, tree.TextOf(node.text2), sub,
-                            F::Small13, node.w - (hasAttach ? 68 : 48));
+                            F::Small13, node.w - (hasAttach ? 62 : 42));
     if (hasAttach)
     {
-        DrawPaperclip(canvas, node.x + node.w - 29, node.y + 18);
+        DrawPaperclip(canvas, node.x + node.w - 22, node.y + 18);
     }
 }
 
@@ -186,7 +187,7 @@ void PaintChatRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
         return PaintChatCard(tree, node, canvas);
     }
     R::DrawTextVertCentered(canvas, node.x + 8, node.y + 2, 16, tree.TextOf(node.text0),
-                            R::C565(0xFFFFU), F::Bold14, node.w - 92);
+                            R::C565(th.ink), F::Bold14, node.w - 92);
     R::DrawTextVertCentered(canvas, node.x + node.w - 8, node.y + 2, 16, tree.TextOf(node.text1),
                             R::C565(th.dots), F::Small13, 78, A::End);
     R::DrawTextVertCentered(canvas, node.x + 8, node.y + 18, 18, tree.TextOf(node.text2),

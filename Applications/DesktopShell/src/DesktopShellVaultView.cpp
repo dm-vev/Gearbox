@@ -263,7 +263,8 @@ void HandleVaultInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
     {
         return;
     }
-    if (ev.key == ShellKey::Back)
+    if (ev.key == ShellKey::Back ||
+        (ev.key == ShellKey::Backspace && v->State() == VaultState::Unlocked))
     {
         return shell.ReturnHome();
     }

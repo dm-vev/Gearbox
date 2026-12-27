@@ -74,23 +74,25 @@ void E72Animator::Tick(std::uint64_t nowMs) noexcept
     const std::uint32_t phase =
         static_cast<std::uint32_t>(((nowMs % kSwirlPeriodMs) * 36U) / kSwirlPeriodMs);
     m_swirlDeg = static_cast<std::uint16_t>(phase * 10U);
-    if (m_menuActive && (nowMs - m_menuStartMs) >= kMenuDurationMs)
+    const auto done = [nowMs](bool active, std::uint64_t start, std::uint32_t dur) noexcept
+    { return active && nowMs >= start && (nowMs - start) >= dur; };
+    if (done(m_menuActive, m_menuStartMs, kMenuDurationMs))
     {
         m_menuActive = false;
     }
-    if (m_focusActive && (nowMs - m_focusStartMs) >= kFocusDurationMs)
+    if (done(m_focusActive, m_focusStartMs, kFocusDurationMs))
     {
         m_focusActive = false;
     }
-    if (m_popupActive && (nowMs - m_popupStartMs) >= kPopupDurationMs)
+    if (done(m_popupActive, m_popupStartMs, kPopupDurationMs))
     {
         m_popupActive = false;
     }
-    if (m_modeActive && (nowMs - m_modeStartMs) >= kModeDurationMs)
+    if (done(m_modeActive, m_modeStartMs, kModeDurationMs))
     {
         m_modeActive = false;
     }
-    if (m_folderActive && (nowMs - m_folderStartMs) >= kFolderDurationMs)
+    if (done(m_folderActive, m_folderStartMs, kFolderDurationMs))
     {
         m_folderActive = false;
     }

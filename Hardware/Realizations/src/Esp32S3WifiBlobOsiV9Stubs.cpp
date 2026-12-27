@@ -234,7 +234,14 @@ std::uint32_t BlobLogTimestamp()
 }
 void* BlobWifiCreateQueue(int len, int size)
 {
-    return BlobQueueCreate(static_cast<std::uint32_t>(len), static_cast<std::uint32_t>(size));
+    if (len <= 0 || size <= 0)
+    {
+        return nullptr;
+    }
+    const auto cap = (static_cast<std::size_t>(len) > Esp32S3WifiOsiAdapter::kQueueMaxItems)
+                         ? static_cast<std::uint32_t>(Esp32S3WifiOsiAdapter::kQueueMaxItems)
+                         : static_cast<std::uint32_t>(len);
+    return BlobQueueCreate(cap, static_cast<std::uint32_t>(size));
 }
 void BlobCoexConditionSet(std::uint32_t, bool) {}
 int BlobCoexWifiRequest(std::uint32_t, std::uint32_t, std::uint32_t)

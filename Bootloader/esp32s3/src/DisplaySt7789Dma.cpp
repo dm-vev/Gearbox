@@ -33,7 +33,7 @@ constexpr u32 kSpi2Clock20MhzFromPll80 = (3u << regs::kSpiClkCntNShift) |
            (static_cast<u32>(p1 >> 8u) << 16u) | (static_cast<u32>(p1 & 0xFFu) << 24u);
 }
 #if defined(__XTENSA__)
-constexpr u16 kDmaStripRows = 4u, kMaxDescsPerStrip = 1u;
+constexpr u16 kDmaStripRows = 6u, kMaxDescsPerStrip = 1u;
 constexpr usize kDmaStripMaxWords =
     (static_cast<usize>(kDmaStripRows) * kRecoveryDisplayWidth * 2u) / sizeof(u32);
 constexpr u32 kMaxDmaDescBytes = 4092u, kGdmaDescLenMask = 0xFFFu, kGdmaDescLenShift = 12u;

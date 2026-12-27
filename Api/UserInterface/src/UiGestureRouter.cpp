@@ -73,18 +73,25 @@ bool UiGestureRouter::IsInteractiveKind(UiNodeKind kind) noexcept
 std::int8_t UiGestureRouter::ResolveSubIndex(const UiNode& node, std::int16_t localX,
                                              std::int16_t localY) noexcept
 {
+    if (node.kind == UiNodeKind::ActionStrip && node.userData != nullptr && node.w > 8)
+    {
+        const auto* d = static_cast<const ActionStripData*>(node.userData);
+        const auto n = std::min<std::size_t>(d->count, d->chips.size());
+        return (n > 0U) ? static_cast<std::int8_t>(std::clamp<std::int32_t>(
+                              (localX - 4) / std::max<std::int32_t>((node.w - 8) / n, 1), 0, n - 1))
+                        : -1;
+    }
     if (node.kind == UiNodeKind::SoftKeyBar && node.w > 0)
     {
         return (localX < node.w / 3) ? 0 : ((localX >= (node.w * 2) / 3) ? 2 : 1);
     }
     if (node.kind == UiNodeKind::TabStrip && node.userData != nullptr && node.w > 0)
     {
-        const auto* data = static_cast<const TabStripData*>(node.userData);
-        if (data->count > 0U)
+        const auto n = static_cast<const TabStripData*>(node.userData);
+        if (n->count > 0U)
         {
-            const std::int32_t tabW = std::max<std::int32_t>(node.w / data->count, 1);
-            return static_cast<std::int8_t>(
-                std::clamp<std::int32_t>(localX / tabW, 0, data->count - 1U));
+            return static_cast<std::int8_t>(std::clamp<std::int32_t>(
+                localX / std::max<std::int32_t>(node.w / n->count, 1), 0, n->count - 1U));
         }
     }
     if (node.kind == UiNodeKind::PopupMenu && node.i0 > 0)
@@ -99,15 +106,11 @@ std::int8_t UiGestureRouter::ResolveSubIndex(const UiNode& node, std::int16_t lo
     }
     if (node.kind == UiNodeKind::KeypadGrid && localY >= 74)
     {
-        if (localX >= 256)
-        {
-            return (localY < 130) ? 16 : 17;
-        }
-        const std::int32_t col = (localX - 4) / 63;
-        const std::int32_t row = (localY - 74) / 29;
-        return (col >= 0 && col < 4 && row >= 0 && row < 4)
-                   ? static_cast<std::int8_t>(row * 4 + col)
-                   : -1;
+        return (localX >= 256)
+                   ? ((localY < 130) ? 16 : 17)
+                   : ((localX >= 4 && localX < 256 && localY < 190)
+                          ? static_cast<std::int8_t>(((localY - 74) / 29) * 4 + ((localX - 4) / 63))
+                          : -1);
     }
     return -1;
 }

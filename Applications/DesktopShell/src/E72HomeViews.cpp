@@ -60,18 +60,19 @@ constexpr std::array<ActiveAppId, 6U> kPersShortcutApps{
 
 constexpr std::array<StandbyRowSpec, 5U> kBizRows{{
     {E72IconId::Email, "Set up e-mail", "Настроить почту", ActiveAppId::MailClient},
-    {E72IconId::Messaging, "Google Mail (2)", "Почта (2 новых)", ActiveAppId::MailClient},
+    {E72IconId::Messaging, "Mail: not configured", "Почта: не настроена", ActiveAppId::MailClient},
     {E72IconId::Calendar, "No more entries today", "Нет событий сегодня", ActiveAppId::PocketPim},
     {E72IconId::ChatIcon, "LoRa Mesh / Chat", "LoRa Mesh / Чат", ActiveAppId::MeshCommunicator},
-    {E72IconId::WifiOff, "WLAN scanning off", "Поиск WLAN выкл.", ActiveAppId::Profiles},
+    {E72IconId::WifiOff, "Wi-Fi: offline", "Wi-Fi: офлайн", ActiveAppId::Profiles},
 }};
 
 constexpr std::array<StandbyRowSpec, 5U> kPersRows{{
     {E72IconId::Music, "Music library", "Фонотека", ActiveAppId::MediaPlayer},
-    {E72IconId::Telegram, "Telegram (2)", "Telegram (2 новых)", ActiveAppId::TelegramCommunicator},
+    {E72IconId::Telegram, "Telegram: offline", "Telegram: офлайн",
+     ActiveAppId::TelegramCommunicator},
     {E72IconId::Calendar, "No more entries today", "Нет событий сегодня", ActiveAppId::PocketPim},
     {E72IconId::ChatIcon, "LoRa Mesh", "Сеть LoRa Mesh", ActiveAppId::MeshCommunicator},
-    {E72IconId::WifiOff, "WLAN scanning off", "Поиск WLAN выкл.", ActiveAppId::Profiles},
+    {E72IconId::WifiOff, "Wi-Fi: offline", "Wi-Fi: офлайн", ActiveAppId::Profiles},
 }};
 
 std::array<TaskEntry, 4U> g_taskEntries{};
@@ -240,24 +241,28 @@ void DesktopShell::BuildStandbyNodes(UiBuilder& b, NodeId body, E72HomeMode mode
     b.Tree().Node(clk).i1 = m_statusBar.m_minute;
 
     const auto& shortcuts = (mode == E72HomeMode::Business) ? kBizShortcuts : kPersShortcuts;
+    const bool gliding = (offsetX == 0 && m_animator.FocusActive());
+    if (gliding)
+    {
+        const auto fr = m_animator.CurrentFocusRect(StandbyFocusRect(m_standbyFocus));
+        static_cast<void>(b.AddAbsolute(body, UiNodeKind::SelectionCard, fr.x, fr.y, fr.w, fr.h));
+    }
+    const auto glideFlag = static_cast<std::uint8_t>(
+        gliding ? static_cast<std::uint8_t>(api::user_interface::tree::kFlagAccent) : 0U);
     for (std::size_t i = 0U; i < 6U; ++i)
     {
-        const NodeId sc = b.AddAbsolute(
+        auto& sn = b.Tree().Node(b.AddAbsolute(
             body, UiNodeKind::StandbyShortcut,
             static_cast<std::int16_t>(76 + static_cast<std::int32_t>(i) * 39 + offsetX), 25, 39,
-            36);
-        auto& sn = b.Tree().Node(sc);
+            36));
         sn.icon = shortcuts[i];
-        if (m_standbyFocus == i)
-        {
-            sn.flags |= kFlagSelected;
-        }
+        sn.flags |=
+            (m_standbyFocus == i) ? static_cast<std::uint8_t>(kFlagSelected | glideFlag) : 0U;
     }
-
-    const NodeId tray = b.AddAbsolute(body, UiNodeKind::Panel,
-                                      static_cast<std::int16_t>(65 + offsetX), 65, 254, 114);
-    b.Tree().Node(tray).alpha = 51U;
-
+    b.Tree()
+        .Node(b.AddAbsolute(body, UiNodeKind::Panel, static_cast<std::int16_t>(65 + offsetX), 65,
+                            254, 114))
+        .alpha = 51U;
     const auto& rows = (mode == E72HomeMode::Business) ? kBizRows : kPersRows;
     for (std::size_t i = 0U; i < rows.size(); ++i)
     {
@@ -266,10 +271,9 @@ void DesktopShell::BuildStandbyNodes(UiBuilder& b, NodeId body, E72HomeMode mode
             static_cast<std::int16_t>(64 + static_cast<std::int32_t>(i) * 23), 254, 23);
         auto& rn = b.Tree().Node(r);
         rn.icon = rows[i].icon;
-        if (m_standbyFocus == (6U + i))
-        {
-            rn.flags |= kFlagSelected;
-        }
+        rn.flags |= (m_standbyFocus == (6U + i))
+                        ? static_cast<std::uint8_t>(kFlagSelected | glideFlag)
+                        : 0U;
         std::string_view rowText = Tr(rows[i].en, rows[i].ru);
         if (i == 4U && m_liveCtx != nullptr)
         {
@@ -291,11 +295,9 @@ void DesktopShell::BuildStandbyNodes(UiBuilder& b, NodeId body, E72HomeMode mode
         }
         b.SetTexts(r, rowText);
     }
-
     static_cast<void>(b.AddAbsolute(body, UiNodeKind::VoicemailPill,
                                     static_cast<std::int16_t>(234 + offsetX), 190, 76, 22));
 }
-
 void DesktopShell::BuildHomeNodes(UiBuilder& b, NodeId body) const noexcept
 {
     const std::int32_t slideX = m_animator.ModeSlideOffsetX();
@@ -309,7 +311,6 @@ void DesktopShell::BuildHomeNodes(UiBuilder& b, NodeId body) const noexcept
     BuildStandbyNodes(b, body, other, (slideX > 0) ? (slideX - 320) : (slideX + 320));
     BuildStandbyNodes(b, body, m_homeMode, slideX);
 }
-
 void DesktopShell::BuildTaskSwitcherNodes(UiBuilder& b, NodeId screen) const noexcept
 {
     for (std::size_t i = 0U; i < 4U; ++i)
@@ -327,7 +328,6 @@ void DesktopShell::BuildTaskSwitcherNodes(UiBuilder& b, NodeId screen) const noe
         tn.flags |= kFlagUseLightText;
     }
 }
-
 void DesktopShell::HandleTaskInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
     switch (ev.key)

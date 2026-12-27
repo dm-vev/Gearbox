@@ -160,11 +160,24 @@ struct LiveSettingsSnapshot
     bool oobeCompleted{false};
 };
 
+/// @brief Single real nearby Wi-Fi AP returned by the ESP32-S3 radio scanner.
+struct LiveWifiScanEntry
+{
+    foundation::StaticString<32U> ssid{};
+    std::int8_t rssiDbm{-100};
+    std::uint8_t channel{0U};
+    std::uint8_t authMode{0U};
+};
+
 using PersistSettingsFn = void (*)(void* ctx, const LiveSettingsSnapshot& snapshot) noexcept;
 using LaunchGbxPackageFn = bool (*)(void* ctx, std::string_view appId) noexcept;
 using SetUsbModeFn = bool (*)(void* ctx, std::uint8_t usbMode) noexcept;
 using ConfigureBridgeFn = bool (*)(void* ctx, std::string_view hostPort,
                                    std::string_view token) noexcept;
+using ScanWifiNetworksFn = bool (*)(void* ctx, LiveWifiScanEntry* outEntries,
+                                    std::size_t maxEntries, std::size_t& outCount) noexcept;
+using ConnectWifiFn = bool (*)(void* ctx, std::string_view ssid,
+                               std::string_view password) noexcept;
 
 /// @brief Non-owning live binding table injected into `DesktopShell` by the system image.
 ///
@@ -200,6 +213,8 @@ struct DesktopShellLiveContext
     LaunchGbxPackageFn launchGbxPackage{nullptr};
     SetUsbModeFn setUsbMode{nullptr};
     ConfigureBridgeFn configureBridge{nullptr};
+    ScanWifiNetworksFn scanWifiNetworks{nullptr};
+    ConnectWifiFn connectWifi{nullptr};
 
     LiveBridgeStatus bridgeStatus{};
 };

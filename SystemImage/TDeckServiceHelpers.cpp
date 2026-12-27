@@ -86,6 +86,10 @@ void TDeckLiveServices::ScanPackages() noexcept
 
 void TDeckLiveServices::PumpGnssClock(std::uint64_t nowMs) noexcept
 {
+    if (m_gpsInBackup)
+    {
+        return;
+    }
     const auto pumped = m_gnss.pump_serial_stream();
     if (!pumped.has_value() || pumped.value() == 0U)
     {

@@ -129,6 +129,15 @@ enum class WifiStaState : std::uint8_t
     Error = 5U,
 };
 
+struct WifiScanApRecord
+{
+    std::array<char, 33U> ssid{};
+    std::uint8_t ssidLength{0U};
+    std::int8_t rssiDbm{-100};
+    std::uint8_t channel{0U};
+    std::uint8_t authMode{0U};
+};
+
 // High-level radio blob lifecycle & Ethernet II SPSC netif bridge.
 class Esp32S3WifiBlobBridge
 {
@@ -146,6 +155,8 @@ public:
     [[nodiscard]] foundation::Status StartSta(std::string_view ssid,
                                               std::string_view passphrase) noexcept;
     [[nodiscard]] foundation::Status DisconnectSta() noexcept;
+    [[nodiscard]] foundation::Status ScanNearbyNetworks(std::span<WifiScanApRecord> out,
+                                                        std::size_t& outCount) noexcept;
     [[nodiscard]] foundation::Status TransmitFrame(std::span<const std::uint8_t> ethFrame) noexcept;
     [[nodiscard]] std::size_t PopRxFrame(std::span<std::uint8_t> outFrame) noexcept
     {

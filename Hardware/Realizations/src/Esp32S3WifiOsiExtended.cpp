@@ -226,7 +226,13 @@ Esp32S3WifiOsiExtended::CreateCore0Task(WifiOsiTaskEntry entry, void* arg,
         {
             m_tasks[i] = RadioTaskSlot{entry, arg, true};
             ++m_activeTasks;
+            const auto hook = m_schedHooks.onTaskCreated;
+            void* hookCtx = m_schedHooks.context;
             m_base.ExitCritical(saved);
+            if (hook != nullptr)
+            {
+                hook(hookCtx, i, entry, arg);
+            }
             return i;
         }
     }

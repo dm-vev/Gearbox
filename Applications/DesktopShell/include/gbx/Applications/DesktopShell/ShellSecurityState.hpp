@@ -146,7 +146,7 @@ struct OobeConfig
 {
     bool m_completed{true};
     bool m_russianLocale{false};
-    foundation::StaticString<31U> m_wifiSsid{"FieldNet-2.4G"};
+    foundation::StaticString<31U> m_wifiSsid{};
     foundation::StaticString<31U> m_wifiPassword{};
     foundation::StaticString<47U> m_bridgeHost{kDefaultBridgeHost};
     foundation::StaticString<47U> m_bridgeSpkiPin{kDefaultBridgeSpkiPin};

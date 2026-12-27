@@ -74,37 +74,77 @@ bool TouchGt911::ParsePointSample(u8 status, const u8 rx[4], u32 nowMs,
 
 bool TouchGt911::Init(InputTDeck& i2c) noexcept
 {
-    HardwareBringup::Instance().ConfigureGpioInputPullup(regs::kPinTouchIrq);
+    HardwareBringup& hw = HardwareBringup::Instance();
+    hw.ConfigureGpioOutput(regs::kPinTouchIrq, true);
+    hw.DelayUs(5000u);
+    hw.ConfigureGpioInputPullup(regs::kPinTouchIrq);
+    hw.DelayUs(10000u);
     m_detected = false;
+    m_idleIrqLevel = true;
     m_addr7 = 0u;
     m_wasTouched = false;
     m_lastContactMs = 0u;
+    m_lastPollMs = 0u;
     m_lastX = 0;
     m_lastY = 0;
 
-    for (const u8 addr : kProbeAddresses)
+    for (u32 attempt = 0u; attempt < 3u; ++attempt)
     {
-        std::array<u8, 4> id{};
-        if (i2c.I2cWriteRead(addr, kRegProductId.data(), kRegProductId.size(), id.data(),
-                             id.size()) &&
-            IsValidProductId(id.data()))
+        for (const u8 addr : kProbeAddresses)
         {
-            m_addr7 = addr;
-            m_detected = true;
-            static_cast<void>(
-                i2c.I2cWriteBytes(m_addr7, kClearStatusCmd.data(), kClearStatusCmd.size()));
-            return true;
+            std::array<u8, 4> id{};
+            if (i2c.I2cWriteRead(addr, kRegProductId.data(), kRegProductId.size(), id.data(),
+                                 id.size()) &&
+                IsValidProductId(id.data()))
+            {
+                m_addr7 = addr;
+                m_detected = true;
+                static_cast<void>(
+                    i2c.I2cWriteBytes(m_addr7, kClearStatusCmd.data(), kClearStatusCmd.size()));
+                hw.DelayUs(2000u);
+                m_idleIrqLevel = hw.ReadGpio(regs::kPinTouchIrq);
+                return true;
+            }
+        }
+        if (attempt + 1u < 3u)
+        {
+            hw.DelayUs(10000u);
         }
     }
     return false;
 }
 
+bool TouchGt911::HasIrqActivity() const noexcept
+{
+#if defined(__XTENSA__)
+    return m_detected &&
+           (HardwareBringup::Instance().ReadGpio(regs::kPinTouchIrq) != m_idleIrqLevel);
+#else
+    return false;
+#endif
+}
+
 bool TouchGt911::Poll(InputTDeck& i2c, u32 nowMs, TouchRawSample& out) noexcept
 {
+    bool hadActivity = false;
+    return PollWithActivity(i2c, nowMs, out, hadActivity);
+}
+
+bool TouchGt911::PollWithActivity(InputTDeck& i2c, u32 nowMs, TouchRawSample& out,
+                                  bool& outHadActivity) noexcept
+{
+    const bool irqActive = HasIrqActivity();
+    outHadActivity = irqActive;
     if (!m_detected || i2c.IsI2cSuspended())
     {
         return false;
     }
+    if (!irqActive && !m_wasTouched && m_lastPollMs != 0u && (nowMs - m_lastPollMs) < 12u)
+    {
+        outHadActivity = false;
+        return false;
+    }
+    m_lastPollMs = nowMs;
 
     u8 status = 0u;
     if (!i2c.I2cWriteRead(m_addr7, kRegStatus.data(), kRegStatus.size(), &status, 1u))
@@ -123,6 +163,7 @@ bool TouchGt911::Poll(InputTDeck& i2c, u32 nowMs, TouchRawSample& out) noexcept
         }
         return false;
     }
+    outHadActivity = true;
 
     const u8 count = static_cast<u8>(status & 0x0Fu);
     std::array<u8, 4> rx{};

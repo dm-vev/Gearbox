@@ -276,7 +276,7 @@ void HandleMapsInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
         }
         return;
     }
-    if (ev.key == ShellKey::Back)
+    if (ev.key == ShellKey::Back || ev.key == ShellKey::Backspace)
     {
         shell.ReturnHome();
         return;

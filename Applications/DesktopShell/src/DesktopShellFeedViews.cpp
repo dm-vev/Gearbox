@@ -141,20 +141,19 @@ void HandleAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t no
     auto* st = sh.ActiveStateAs<AiViewState>();
     const bool isOpt = (ev.key == ShellKey::Menu) ||
                        (ev.key == ShellKey::Char && (ev.ascii == 'o' || ev.ascii == 'O'));
-    if (st == nullptr || (!st->optionsOpen && ev.key == ShellKey::Back))
+    const bool isBack = (ev.key == ShellKey::Back) || (ev.key == ShellKey::Backspace && st &&
+                                                       (st->optionsOpen || st->inputLen == 0U));
+    if (st == nullptr || (!st->optionsOpen && isBack))
     {
-        (ev.key == ShellKey::Back) ? sh.ReturnHome() : static_cast<void>(0);
-        return;
+        return isBack ? sh.ReturnHome() : static_cast<void>(0);
     }
     if (st->optionsOpen)
     {
-        (ev.key == ShellKey::Back || isOpt)
-            ? static_cast<void>(st->optionsOpen = false)
-            : ((ev.key == ShellKey::Up || ev.key == ShellKey::Down)
-                   ? static_cast<void>(st->optCursor =
-                                           (st->optCursor + ((ev.key == ShellKey::Up) ? 6U : 1U)) %
-                                           7U)
-                   : ((ev.key == ShellKey::Enter) ? ExecAiOption(sh, *st) : static_cast<void>(0)));
+        (isBack || isOpt) ? static_cast<void>(st->optionsOpen = false)
+        : (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
+            ? static_cast<void>(st->optCursor =
+                                    (st->optCursor + ((ev.key == ShellKey::Up) ? 6U : 1U)) % 7U)
+            : ((ev.key == ShellKey::Enter) ? ExecAiOption(sh, *st) : static_cast<void>(0));
         return;
     }
     if (isOpt && (ev.key == ShellKey::Menu || st->tabIdx != 0U || st->inputLen == 0U))

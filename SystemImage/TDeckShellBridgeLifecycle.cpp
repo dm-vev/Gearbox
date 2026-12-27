@@ -14,6 +14,9 @@
 #include "TDeckShellBridge.hpp"
 #include "TDeckShellPersistence.hpp"
 #include "gbx/Api/System/DescriptorHandle.hpp"
+#if defined(__XTENSA__)
+#include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"
+#endif
 
 #include <new>
 
@@ -34,8 +37,11 @@ constexpr std::size_t AlignUp16(std::size_t n) noexcept
                                                       std::span<std::uint8_t> out) noexcept
 {
     std::size_t n = 0U;
-    const auto st = detail::ReadVfsFileHelper(sc, path, out, n);
-    return st.is_ok() ? fnd::Expected<std::size_t>{n} : fnd::unexpected(st);
+    if (const auto s = detail::ReadVfsFileHelper(sc, path, out, n); s.is_ok())
+    {
+        return n;
+    }
+    return fnd::unexpected(fnd::Status{fnd::StatusCode::NotFound});
 }
 
 } // namespace
@@ -222,6 +228,8 @@ void TDeckShellBridge::PopulateContext(ds::DesktopShellLiveContext& ctx) noexcep
     ctx.launchGbxPackage = &TDeckShellBridge::HookLaunchGbxPackage;
     ctx.setUsbMode = &TDeckShellBridge::HookSetUsbMode;
     ctx.configureBridge = &TDeckShellBridge::HookConfigureBridge;
+    ctx.scanWifiNetworks = &TDeckShellBridge::HookScanWifiNetworks;
+    ctx.connectWifi = &TDeckShellBridge::HookConnectWifi;
     ctx.bridgeStatus = m_deps.bridgeSync.StatusSnapshot();
 }
 
@@ -249,26 +257,82 @@ void TDeckShellBridge::HookPersistSettings(void* ctx, const ds::LiveSettingsSnap
 {
     detail::PersistShellSettings(static_cast<TDeckShellBridge*>(ctx)->m_deps, s);
 }
-
 bool TDeckShellBridge::HookLaunchGbxPackage(void* ctx, std::string_view appId) noexcept
 {
     auto* self = static_cast<TDeckShellBridge*>(ctx);
     return detail::LaunchShellGbxPackage(self->m_deps, appId, self->m_lastNowMs);
 }
-
 bool TDeckShellBridge::HookSetUsbMode(void* ctx, std::uint8_t mode) noexcept
 {
     return detail::ApplyShellUsbMode(static_cast<TDeckShellBridge*>(ctx)->m_deps, mode);
 }
-
 bool TDeckShellBridge::HookConfigureBridge(void* ctx, std::string_view h,
                                            std::string_view t) noexcept
 {
     return detail::ConfigureShellBridgeEndpoint(static_cast<TDeckShellBridge*>(ctx)->m_deps, h, t);
 }
-
+bool TDeckShellBridge::HookScanWifiNetworks(void* ctx, ds::LiveWifiScanEntry* outEntries,
+                                            std::size_t maxEntries, std::size_t& outCount) noexcept
+{
+    outCount = 0U;
+    auto* self = static_cast<TDeckShellBridge*>(ctx);
+    auto* radio = (self != nullptr) ? self->m_deps.services.WifiBlobBridge() : nullptr;
+    if (radio == nullptr || outEntries == nullptr || maxEntries == 0U)
+    {
+        return false;
+    }
+    std::array<hardware::realizations::WifiScanApRecord, 16U> recs{};
+    const std::size_t cap = (maxEntries < recs.size()) ? maxEntries : recs.size();
+    std::size_t found = 0U;
+    const auto st = radio->ScanNearbyNetworks(std::span{recs.data(), cap}, found);
+#if defined(__XTENSA__)
+    bootloader::TextBuffer<48> msg{st.is_ok() ? "[OS] WiFi scan ok n=" : "[OS] WiFi scan fail rc="};
+    msg.AppendUint(st.is_ok() ? static_cast<bootloader::u32>(found)
+                              : static_cast<bootloader::u32>(st.code()));
+    bootloader::esp32s3::HardwareBringup::Instance().LogLine(msg.View());
+#endif
+    if (!st.is_ok())
+    {
+        return false;
+    }
+    for (std::size_t i = 0U; i < found; ++i)
+    {
+        auto& dst = outEntries[i];
+        dst.ssid.clear();
+        (void)dst.ssid.assign(std::string_view{recs[i].ssid.data(), recs[i].ssidLength});
+        dst.rssiDbm = recs[i].rssiDbm;
+        dst.channel = recs[i].channel;
+        dst.authMode = recs[i].authMode;
+    }
+    outCount = found;
+    return true;
+}
+bool TDeckShellBridge::HookConnectWifi(void* ctx, std::string_view ssid,
+                                       std::string_view password) noexcept
+{
+    auto* self = static_cast<TDeckShellBridge*>(ctx);
+    if (self == nullptr || ssid.empty())
+    {
+        return false;
+    }
+    if (self->m_wifiLink != nullptr)
+    {
+        const auto cfgSt = self->m_wifiLink->ConfigureWifi(ssid, password);
+        return cfgSt.is_ok() && self->m_wifiLink->Start(self->m_lastNowMs).is_ok();
+    }
+    auto* radio = self->m_deps.services.WifiBlobBridge();
+    if (radio == nullptr)
+    {
+        return false;
+    }
+    if (!radio->IsInitialized() &&
+        !radio->Initialize(hardware::realizations::BuildDefaultWifiInitConfig()).is_ok())
+    {
+        return false;
+    }
+    return radio->StartSta(ssid, password).is_ok();
+}
 } // namespace gbx::system_image
-
 #if defined(__XTENSA__)
 namespace gbx::api::system
 {

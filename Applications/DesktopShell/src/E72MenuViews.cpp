@@ -238,15 +238,22 @@ void DesktopShell::BuildMainMenuNodes(UiBuilder& b, NodeId body) const noexcept
         return;
     }
 
-    const std::uint16_t rawQ8 = m_animator.MenuIsOpenAnim() ? m_animator.MenuProgressQ8() : 256U;
-    const std::uint16_t progQ8 = std::max<std::uint16_t>(rawQ8, 200U);
-    const std::uint16_t scaleQ8 =
-        static_cast<std::uint16_t>(180U + ((76U * static_cast<std::uint32_t>(progQ8)) >> 8));
-    const std::uint8_t alpha = static_cast<std::uint8_t>(std::min<std::uint32_t>(progQ8, 255U));
-    const std::uint16_t spreadQ8 =
-        static_cast<std::uint16_t>(180U + ((76U * static_cast<std::uint32_t>(progQ8)) >> 8));
+    const bool menuAnim = m_animator.MenuIsOpenAnim();
+    const bool folderAnim = m_animator.FolderActive();
+    const std::uint16_t rawQ8 = menuAnim ? m_animator.MenuProgressQ8() : 256U;
+    const std::uint16_t progQ8 = std::max<std::uint16_t>(rawQ8, 40U);
+    const std::uint16_t baseScale = folderAnim
+                                        ? m_animator.FolderScaleQ8()
+                                        : static_cast<std::uint16_t>(154U + ((102U * progQ8) >> 8));
+    const std::uint16_t scaleQ8 = std::clamp<std::uint16_t>(baseScale, 61U, 256U);
+    const std::uint8_t alpha =
+        folderAnim ? m_animator.FolderAlpha()
+                   : static_cast<std::uint8_t>(std::min<std::uint32_t>(progQ8, 255U));
+    const std::int32_t ox = folderAnim ? m_animator.FolderOriginX() : 160;
+    const std::int32_t oy = folderAnim ? m_animator.FolderOriginY() : 117;
+    const std::uint16_t spreadQ8 = scaleQ8;
 
-    if (progQ8 >= 200U)
+    if (progQ8 >= 128U && !folderAnim)
     {
         const auto cardRect = m_animator.CurrentFocusRect(GridCardRect(m_homeCursor));
         const NodeId card = b.AddAbsolute(body, UiNodeKind::SelectionCard, cardRect.x, cardRect.y,
@@ -262,8 +269,8 @@ void DesktopShell::BuildMainMenuNodes(UiBuilder& b, NodeId body) const noexcept
         const auto target = GridCardRect(i);
         const std::int32_t tx = target.x + target.w / 2;
         const std::int32_t ty = target.y + target.h / 2;
-        const std::int32_t cx = 160 + (((tx - 160) * spreadQ8) >> 8);
-        const std::int32_t cy = 117 + (((ty - 117) * spreadQ8) >> 8);
+        const std::int32_t cx = ox + (((tx - ox) * spreadQ8) >> 8);
+        const std::int32_t cy = oy + (((ty - oy) * spreadQ8) >> 8);
         const auto rect =
             e72_ui::AnimRect{static_cast<std::int16_t>(cx - target.w / 2),
                              static_cast<std::int16_t>(cy - target.h / 2), target.w, target.h};
@@ -276,9 +283,10 @@ void DesktopShell::BuildMainMenuNodes(UiBuilder& b, NodeId body) const noexcept
         mn.angleDeg = m_animator.SwirlAngleDeg();
         mn.i0 = slots[i].dx;
         mn.i1 = slots[i].dy;
-        mn.flags |= static_cast<std::uint8_t>(
-            ((i == m_homeCursor && progQ8 >= 200U) ? (kFlagSelected | kFlagAccent) : kFlagNone) |
-            (slots[i].running ? kFlagActive : kFlagNone));
+        mn.flags |= static_cast<std::uint8_t>(((i == m_homeCursor && progQ8 >= 128U && !folderAnim)
+                                                   ? (kFlagSelected | kFlagAccent)
+                                                   : kFlagNone) |
+                                              (slots[i].running ? kFlagActive : kFlagNone));
         b.SetTexts(item, Tr(slots[i].en, slots[i].ru));
     }
 }

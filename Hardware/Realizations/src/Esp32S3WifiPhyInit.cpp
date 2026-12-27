@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "Esp32S3WifiBlobOsiV9Internal.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3WifiBlobOsiV9.hpp"
 
 namespace gbx::hardware::realizations
@@ -40,6 +41,12 @@ alignas(4) constexpr std::array<std::uint8_t, 128> kDefaultEsp32S3PhyInitData{{
 extern "C"
 {
     int register_chipv7_phy(const void* initData, void* calData, int calMode, int version);
+    int esp_wifi_set_mode(int mode);
+    int esp_wifi_start();
+    int esp_wifi_scan_start(const void* config, bool block);
+    int esp_wifi_scan_stop();
+    int esp_wifi_scan_get_ap_num(std::uint16_t* number);
+    int esp_wifi_scan_get_ap_record(void* apRecord);
 }
 #endif
 
@@ -119,19 +126,15 @@ extern "C"
     {
         return 0;
     }
-
     int pp_printf(const char* /*fmt*/, ...)
     {
         return 0;
     }
-
     int phy_printf(const char* /*fmt*/, ...)
     {
         return 0;
     }
-
     void coex_pti_print() {}
-
     int puts(const char* /*str*/)
     {
         return 0;
@@ -239,12 +242,108 @@ extern "C"
 foundation::Status InitEsp32S3RadioPhy() noexcept
 {
 #if defined(GEARBOX_TARGET_ESP32S3)
+    blob_osi_detail::BlobPhyEnable();
+    blob_osi_detail::BlobWifiClockEnable();
     const int rc =
         register_chipv7_phy(kDefaultEsp32S3PhyInitData.data(), g_phyCalData.data(), 0, 1);
     return (rc == 0) ? foundation::Status::ok() : foundation::StatusCode::HardwareFault;
 #else
     return (kDefaultEsp32S3PhyInitData[111] == 0x74U) ? foundation::Status::ok()
                                                       : foundation::StatusCode::HardwareFault;
+#endif
+}
+
+#if defined(GEARBOX_TARGET_ESP32S3) && defined(__XTENSA__)
+namespace
+{
+
+void UpsertWifiScanApRecord(const std::array<std::uint8_t, 256U>& rawRec,
+                            std::span<WifiScanApRecord> out, std::size_t& outCount) noexcept
+{
+    std::size_t ssidLen = 0U;
+    while (ssidLen < 32U && rawRec[6U + ssidLen] != 0U)
+    {
+        ++ssidLen;
+    }
+    if (ssidLen == 0U)
+    {
+        return;
+    }
+    const std::string_view ssidView{reinterpret_cast<const char*>(rawRec.data() + 6U), ssidLen};
+    const auto rssi = static_cast<std::int8_t>(rawRec[41U]);
+    for (std::size_t j = 0U; j < outCount; ++j)
+    {
+        if (std::string_view{out[j].ssid.data(), out[j].ssidLength} == ssidView)
+        {
+            if (rssi > out[j].rssiDbm)
+            {
+                out[j].rssiDbm = rssi;
+                out[j].channel = rawRec[39U];
+                out[j].authMode = rawRec[44U];
+            }
+            return;
+        }
+    }
+    if (outCount < out.size())
+    {
+        WifiScanApRecord& dst = out[outCount++];
+        dst.ssid.fill('\0');
+        std::memcpy(dst.ssid.data(), rawRec.data() + 6U, ssidLen);
+        dst.ssidLength = static_cast<std::uint8_t>(ssidLen);
+        dst.channel = rawRec[39U];
+        dst.rssiDbm = rssi;
+        dst.authMode = rawRec[44U];
+    }
+}
+
+} // namespace
+#endif
+
+foundation::Status Esp32S3WifiBlobBridge::ScanNearbyNetworks(std::span<WifiScanApRecord> out,
+                                                             std::size_t& outCount) noexcept
+{
+    outCount = 0U;
+    if (out.empty())
+    {
+        return foundation::Status::ok();
+    }
+#if defined(GEARBOX_TARGET_ESP32S3) && defined(__XTENSA__)
+    if (!m_initialized)
+    {
+        const auto initSt = Initialize(BuildDefaultWifiInitConfig());
+        if (!initSt.is_ok())
+        {
+            return initSt;
+        }
+    }
+    if (m_staState == WifiStaState::Idle || m_staState == WifiStaState::Disconnected)
+    {
+        if (esp_wifi_set_mode(1) != 0 || esp_wifi_start() != 0)
+        {
+            return foundation::StatusCode::HardwareFault;
+        }
+    }
+    if (esp_wifi_scan_start(nullptr, true) != 0)
+    {
+        static_cast<void>(esp_wifi_scan_stop());
+        return foundation::StatusCode::HardwareFault;
+    }
+    std::uint16_t rawCount = 0U;
+    static_cast<void>(esp_wifi_scan_get_ap_num(&rawCount));
+    const std::uint16_t limit = (rawCount < 32U) ? rawCount : 32U;
+    alignas(4) std::array<std::uint8_t, 256U> rawRec{};
+    for (std::uint16_t i = 0U; i < limit; ++i)
+    {
+        rawRec.fill(0U);
+        if (esp_wifi_scan_get_ap_record(rawRec.data()) != 0)
+        {
+            break;
+        }
+        UpsertWifiScanApRecord(rawRec, out, outCount);
+    }
+    return foundation::Status::ok();
+#else
+    return foundation::Status::ok();
 #endif
 }
 

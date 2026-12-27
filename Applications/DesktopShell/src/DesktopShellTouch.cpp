@@ -87,11 +87,12 @@ struct TouchDispatch
 {
     static void SoftKey(DesktopShell& sh, i32 x, u64 nowMs) noexcept
     {
-        if (x < 106 || x > 214)
+        if (x < 116 || x > 204)
         {
             const bool sel = (sh.m_modalKind != MenuModalKind::None) ||
-                             (sh.m_viewMode == ShellViewMode::TaskSwitcher);
-            return SendKey(sh, (x > 214) ? SK::Back : (sel ? SK::Enter : SK::Menu), '\0', nowMs);
+                             (sh.m_viewMode == ShellViewMode::TaskSwitcher) ||
+                             (sh.m_viewMode == ShellViewMode::OobeWizard);
+            return SendKey(sh, (x > 204) ? SK::Back : (sel ? SK::Enter : SK::Menu), '\0', nowMs);
         }
         const bool closeSw = (sh.m_modalKind == MenuModalKind::None) &&
                              (sh.m_viewMode == ShellViewMode::TaskSwitcher);
@@ -333,7 +334,8 @@ void DesktopShell::HandleTouchGesture(const Ev& g, u64 nowMs) noexcept
     if (!HandleTreeTouchOverlay(g, nowMs))
     {
         const auto vm = m_viewMode;
-        (IsTap(g.kind) && g.y >= 216)          ? TouchDispatch::SoftKey(*this, g.x, nowMs)
+        (IsTap(g.kind) && (g.y >= 212 || g.startY >= 214))
+            ? TouchDispatch::SoftKey(*this, g.x, nowMs)
         : (m_modalKind != MenuModalKind::None) ? TouchDispatch::Modal(*this, g, nowMs)
         : (vm == ShellViewMode::HomeGrid)      ? TouchDispatch::Home(*this, g, nowMs)
         : (vm == ShellViewMode::MainMenu)      ? TouchDispatch::Menu(*this, g, nowMs)

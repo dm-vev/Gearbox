@@ -263,7 +263,7 @@ void HandleMailInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     const auto k = ev.key;
     if (st->optionsOpen)
     {
-        return (k == ShellKey::Back || k == ShellKey::Menu)
+        return (k == ShellKey::Back || k == ShellKey::Backspace || k == ShellKey::Menu)
                    ? static_cast<void>(st->optionsOpen = false)
                    : (k == ShellKey::Enter ? ExecOpt(shell, *st, cur, id, nowMs)
                       : (k == ShellKey::Up || k == ShellKey::Down)
@@ -272,7 +272,7 @@ void HandleMailInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
                                     (st->optionsCursor + (k == ShellKey::Up ? 6U : 1U)) % 7U)
                           : static_cast<void>(0));
     }
-    if (k == ShellKey::Back)
+    if (k == ShellKey::Back || (k == ShellKey::Backspace && !st->composeOpen))
     {
         return st->composeOpen ? static_cast<void>(st->composeOpen = false)
                                : (shell.ActiveDetailOpen() ? shell.SetActiveDetailOpen(false)

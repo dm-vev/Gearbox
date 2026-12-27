@@ -32,11 +32,11 @@ struct AnimRect
 class E72Animator final
 {
 public:
-    static constexpr std::uint32_t kMenuDurationMs = 180U;
-    static constexpr std::uint32_t kFocusDurationMs = 110U;
-    static constexpr std::uint32_t kPopupDurationMs = 140U;
-    static constexpr std::uint32_t kModeDurationMs = 180U;
-    static constexpr std::uint32_t kFolderDurationMs = 160U;
+    static constexpr std::uint32_t kMenuDurationMs = 240U;
+    static constexpr std::uint32_t kFocusDurationMs = 170U;
+    static constexpr std::uint32_t kPopupDurationMs = 200U;
+    static constexpr std::uint32_t kModeDurationMs = 240U;
+    static constexpr std::uint32_t kFolderDurationMs = 220U;
     static constexpr std::uint32_t kSwirlPeriodMs = 1200U;
 
     /// @brief Enables or disables transition animations (jumps straight to target when disabled).
@@ -57,6 +57,7 @@ public:
     [[nodiscard]] bool IsAnimating() const noexcept;
     [[nodiscard]] std::uint16_t MenuProgressQ8() const noexcept;
     [[nodiscard]] bool MenuIsOpenAnim() const noexcept { return m_menuActive; }
+    [[nodiscard]] bool FocusActive() const noexcept { return m_focusActive; }
     [[nodiscard]] AnimRect CurrentFocusRect(const AnimRect& fallback) const noexcept;
     [[nodiscard]] std::int32_t PopupOffsetY() const noexcept;
     [[nodiscard]] std::uint8_t PopupAlpha() const noexcept;

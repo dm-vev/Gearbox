@@ -52,12 +52,12 @@ public:
     static constexpr std::uint32_t kInvalidHandle = 0xFFFFFFFFU;
     static constexpr std::size_t kPoolSlotCount = 16U;
     static constexpr std::size_t kPoolSlotBytes = 256U;
-    static constexpr std::size_t kMaxSemaphores = 8U;
-    static constexpr std::size_t kMaxMutexes = 8U;
-    static constexpr std::size_t kMaxQueues = 4U;
-    static constexpr std::size_t kQueueMaxItems = 8U;
+    static constexpr std::size_t kMaxSemaphores = 16U;
+    static constexpr std::size_t kMaxMutexes = 12U;
+    static constexpr std::size_t kMaxQueues = 8U;
+    static constexpr std::size_t kQueueMaxItems = 32U;
     static constexpr std::size_t kQueueItemMaxBytes = 32U;
-    static constexpr std::size_t kMaxTimers = 8U;
+    static constexpr std::size_t kMaxTimers = 16U;
     static constexpr std::size_t kMaxEventGroups = 4U;
 
     explicit Esp32S3WifiOsiAdapter(const WifiOsiHooks& hooks = {}) noexcept

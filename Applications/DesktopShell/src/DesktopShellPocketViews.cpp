@@ -7,6 +7,7 @@
  * Shared PIM, Calc tape, Clock main, Arcade, Roguelike, and pocket dispatch.
  */
 #include "DesktopShellAppSeeds.hpp"
+#include "DesktopShellArcadeGfx.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
 #include <algorithm>
@@ -35,88 +36,77 @@ using K = ShellKey;
 using sv = std::string_view;
 using sz = std::size_t;
 using i32 = std::int32_t;
-using api::graphics::Rgb565Canvas;
 using native_games::ArcadeGameEngine;
 using native_games::ArcadeMode;
 using native_games::Direction;
 using roguelike::DungeonEngine;
 using roguelike::MoveAction;
 
-void DrawArcadeViewport(const void* ctx, Rgb565Canvas& canvas, i32 x, i32 y, i32 w, i32 h) noexcept
-{
-    const auto* g = static_cast<const ArcadeGameEngine*>(ctx);
-    const i32 dstH = (g && y >= 0 && y < canvas.Height() && w > 0 && h > 0)
-                         ? std::min(h, canvas.Height() - y)
-                         : 0;
-    if (dstH < ArcadeGameEngine::kGridHeight || x != 0 || w != canvas.Width() ||
-        canvas.Stride() != canvas.Width() || canvas.Width() < ArcadeGameEngine::kGridWidth)
-    {
-        return;
-    }
-    const i32 gH = (dstH / ArcadeGameEngine::kGridHeight) * ArcadeGameEngine::kGridHeight;
-    E72Renderer::FillRect(canvas, x, y, w, dstH, E72Renderer::C565(0x0841U));
-    std::span<std::uint16_t> dst{canvas.MutableRowPixels(std::uint16_t(y + (dstH - gH) / 2)).data(),
-                                 sz(canvas.Width()) * sz(gH)};
-    (void)g->DrawToBuffer(dst, canvas.Width(), std::uint16_t(gH));
-}
-
-PixelViewportCallback g_arcadeCb{DrawArcadeViewport, nullptr};
+PixelViewportCallback g_arcadeCb{arcade_gfx::DrawArcadeViewport, nullptr};
+PixelViewportCallback g_dungeonCb{arcade_gfx::DrawRoguelikeViewport, nullptr};
 LiveWallClockSnapshot g_clockSnap{};
+
+void AddGameViewport(UiBuilder& b, NodeId body, PixelViewportCallback& cb, const void* ctx) noexcept
+{
+    auto& node = b.Tree().Node(b.AddNode(body, UiNodeKind::PixelViewport, 0, UiSizeMode::Fill));
+    cb.ctx = ctx;
+    node.flags |= kFlagAccent;
+    node.userData = &cb;
+}
 
 void BuildGamesNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const auto* g = shell.ActiveStateAs<ArcadeGameEngine>();
     const bool brk = g && g->Mode() == ArcadeMode::Breakout;
     AddTabStrip(b, body, {"Snake", "Breakout"}, brk ? 1U : 0U);
-    const NodeId hdr = b.AddNode(body, UiNodeKind::ChatHeader, 24, UiSizeMode::Fixed);
-    b.Tree().Node(hdr).icon = E72IconId::Games;
-    std::array<char, 40U> buf{};
-    BW w{buf};
-    if (g)
+    const NodeId hdr = b.AddNode(body, UiNodeKind::InfoRow, 22, UiSizeMode::Fixed);
+    auto& header = b.Tree().Node(hdr);
+    header.flags |= kFlagSelected;
+    header.customColor = brk ? 0xC146U : 0x0349U;
+    if (!g)
     {
-        w.write("S:").write_u64(g->Score()).write(" B:").write_u64(g->HighScore());
-        w.write(" T:")
-            .write_u64(g->Ticks())
-            .write(" ")
-            .write(app_seeds::kPlayStates[std::min<sz>(sz(g->State()), 4U)]);
+        return b.SetTexts(hdr, "Arcade", "READY");
     }
-    b.SetTexts(hdr, g ? (brk ? "Breakout" : "Snake") : "Arcade", g ? w.view() : "READY");
-    auto& vn = b.Tree().Node(b.AddNode(body, UiNodeKind::PixelViewport, 0, UiSizeMode::Fill));
-    g ? (g_arcadeCb.ctx = g, vn.flags |= kFlagAccent, vn.userData = &g_arcadeCb, void()) : void();
+    std::array<char, 32U> lb{}, rb{};
+    BW lw{lb}, rw{rb};
+    lw.write("Score ").write_u64(g->Score());
+    rw.write("Best ").write_u64(g->HighScore()).write(brk ? "  ·  Lives " : "  ·  Len ");
+    rw.write_u64(brk ? g->Lives() : g->SnakeLength());
+    b.SetTexts(hdr, lw.view(), rw.view());
+    AddGameViewport(b, body, g_arcadeCb, g);
 }
 
 void BuildRoguelikeNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const auto* d = shell.ActiveStateAs<DungeonEngine>();
-    auto& sc = SharedScratch();
-    const NodeId hdr = b.AddNode(body, UiNodeKind::ChatHeader, 24, UiSizeMode::Fixed);
-    b.Tree().Node(hdr).icon = E72IconId::Games;
+    const NodeId hdr = b.AddNode(body, UiNodeKind::InfoRow, 22, UiSizeMode::Fixed);
+    auto& header = b.Tree().Node(hdr);
+    header.flags |= kFlagSelected;
+    header.customColor = 0x10A4U;
     if (!d)
     {
         return b.SetTexts(hdr, "Roguelike", "");
     }
+    const i32 hp = std::max<i32>(d->PlayerHp(), 0), maxHp = std::max<i32>(d->PlayerMaxHp(), 1);
     std::array<char, 40U> lb{}, rb{};
     BW lw{lb}, rw{rb};
-    lw.write("LVL:").write_u64(d->PlayerLevel()).write(" D:").write_u64(d->Depth());
-    rw.write("XP:").write_u64(d->PlayerXp()).write(" G:").write_u64(d->Gold());
-    rw.write(" E:").write_u64(d->LivingEnemyCount());
+    lw.write("LVL ").write_u64(d->PlayerLevel()).write("  Depth ").write_u64(d->Depth());
+    rw.write("HP ").write_u64(hp).write("/").write_u64(maxHp);
+    rw.write("  Gold ").write_u64(d->Gold()).write("  Enemies ").write_u64(d->LivingEnemyCount());
     b.SetTexts(hdr, lw.view(), rw.view());
-    auto& hn = b.Tree().Node(b.AddNode(body, UiNodeKind::ProgressBar, 6, UiSizeMode::Fixed));
-    hn.i0 = std::max<i32>(d->PlayerHp(), 0), hn.i1 = std::max<i32>(d->PlayerMaxHp(), 1);
-    const NodeId pane = b.AddNode(body, UiNodeKind::TerminalPane, 0, UiSizeMode::Fill);
-    constexpr sz kW = DungeonEngine::kMapWidth, kH = DungeonEngine::kMapHeight, kR = 9U;
-    std::array<char, kW * kH> ascii{};
-    const bool ok = d->RenderAscii(ascii, std::uint16_t(kW)).is_ok();
-    const sz sy = std::min<sz>(d->PlayerY() > kR / 2U ? d->PlayerY() - kR / 2U : 0U, kH - kR);
-    for (sz i = 0U; i < kR; ++i)
+    auto& bar = b.Tree().Node(b.AddNode(body, UiNodeKind::ProgressBar, 12, UiSizeMode::Fixed));
+    bar.i0 = hp;
+    bar.i1 = maxHp;
+    if (hp * 4 <= maxHp)
     {
-        ok ? (void)sc.lines[i].assign({ascii.data() + (sy + i) * kW, kW}) : sc.lines[i].clear();
-        sc.lineViews[i] = sc.lines[i].view();
+        bar.flags |= kFlagAccent;
     }
-    (void)sc.lines[kR].assign(d->LogCount() ? d->LogEntry(d->LogCount() - 1U) : "Arrows:Move");
-    sc.lineViews[kR] = sc.lines[kR].view();
-    auto& pn = b.Tree().Node(pane);
-    pn.userData = sc.lineViews.data(), pn.i0 = i32(kR + 1U), pn.i1 = 1;
+    AddGameViewport(b, body, g_dungeonCb, d);
+    const NodeId log = b.AddNode(body, UiNodeKind::Label, 18, UiSizeMode::Fixed);
+    b.Tree().Node(log).font = E72FontFace::Small13;
+    b.Tree().Node(log).align = E72TextAlign::Center;
+    b.SetTexts(log, d->LogCount() ? d->LogEntry(d->LogCount() - 1U)
+                                  : "Arrows: Move · Enter: Stairs/New");
 }
 
 void HandleGameInput(DesktopShell& shell, const ShellInputEvent& ev) noexcept
@@ -246,8 +236,8 @@ void BuildClockMainNodes(UiBuilder& b, NodeId body, i32 hour, i32 min, sv timeSt
     std::array<char, 28U> db{}, tb{};
     const sv ls[4]{"Current time", timeStr, FormatLongClockDate(g_clockSnap, db),
                    FormatClockTzLabel(g_clockSnap.tzOffsetMinutes, tb)};
-    constexpr std::int16_t ly[4]{54, 74, 106, 126}, lh[4]{18, 28, 18, 18};
-    constexpr F lf[4]{F::Title16, F::Bold14, F::Title16, F::Small13};
+    constexpr std::int16_t ly[4]{63, 86, 111, 130}, lh[4]{18, 28, 20, 18};
+    constexpr F lf[4]{F::Small13, F::Row17, F::Title16, F::Small13};
     constexpr std::uint16_t lc[4]{0xDEDBU, 0xFFFFU, 0xFFFFU, 0xCE79U};
     for (sz i = 0U; i < 4U; ++i)
     {
@@ -282,7 +272,9 @@ void InitPocketView(DesktopShell& sh, A app, std::uint64_t nowMs) noexcept
 void HandlePocketInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
     const A app = sh.CurrentApp();
-    if (ev.key == K::Back && (app == A::NativeGames || app == A::Roguelike || app == A::Terminal))
+    if ((ev.key == K::Back &&
+         (app == A::NativeGames || app == A::Roguelike || app == A::Terminal)) ||
+        (ev.key == K::Backspace && (app == A::NativeGames || app == A::Roguelike)))
     {
         return sh.ReturnHome();
     }

@@ -153,6 +153,7 @@ public:
     {
         return __atomic_load_n(&m_core1ParkRequested, __ATOMIC_ACQUIRE) != 0U;
     }
+    void ServicePendingFlashPark() noexcept;
     [[nodiscard]] const DualCoreStackLayout& StackLayout() const noexcept { return m_stackLayout; }
     [[nodiscard]] DualCoreRuntimeStats Stats() const noexcept;
 

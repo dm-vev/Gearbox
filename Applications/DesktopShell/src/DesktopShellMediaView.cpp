@@ -229,13 +229,14 @@ void HandleMediaInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
             shell.SetActiveDetailOpen(false);
             shell.SetActiveCursor(0U);
         }
-        else if (ev.key == ShellKey::Menu || ev.key == ShellKey::Back)
+        else if (ev.key == ShellKey::Menu || ev.key == ShellKey::Back ||
+                 ev.key == ShellKey::Backspace)
         {
             shell.SetActiveDetailOpen(false);
         }
         return;
     }
-    if (ev.key == ShellKey::Back)
+    if (ev.key == ShellKey::Back || ev.key == ShellKey::Backspace)
     {
         shell.ReturnHome();
         return;

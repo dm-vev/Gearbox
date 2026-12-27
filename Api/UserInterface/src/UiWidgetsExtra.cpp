@@ -96,7 +96,8 @@ void PaintTabStrip(const UiNode& node, Rgb565Canvas& canvas) noexcept
             R::FillRect(canvas, tx, node.y + 5, 1, node.h - 10, R::C565(0x6B6DU));
         }
         R::DrawTextVertCentered(canvas, tx + tw / 2, node.y, node.h, data->labels[i],
-                                active ? R::C565(0x1082U) : R::C565(0xE71CU),
+                                active ? R::C565(0x1082U)
+                                       : (th.isLight ? R::C565(0x2125U) : R::C565(0xE71CU)),
                                 active ? F::Bold14 : F::Small13, tw - 6, A::Center);
     }
 }
@@ -140,11 +141,9 @@ void PaintInfoRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
         R::DrawTextVertCentered(canvas, node.x + 8, node.y, node.h, tree.TextOf(node.text0),
                                 darkText ? R::C565(0x52AAU) : R::C565(th.dots), F::Small13, lw + 4);
         const std::int32_t fx = node.x + lw + 4, fw = node.w - lw - 12;
-        if (sel)
-        {
-            R::FillRoundRect(canvas, fx, node.y + 3, fw, node.h - 6, 3, R::C565(0xFFFFU));
-            R::StrokeRoundRect(canvas, fx, node.y + 3, fw, node.h - 6, 3, R::C565(th.accent));
-        }
+        R::FillRoundRect(canvas, fx, node.y + 3, fw, node.h - 6, 3, R::C565(0xFFFFU));
+        R::StrokeRoundRect(canvas, fx, node.y + 3, fw, node.h - 6, 3,
+                           sel ? R::C565(th.accent) : R::C565(0x8C51U));
         const std::string_view val = tree.TextOf(node.text1), hint = tree.TextOf(node.text2);
         const bool showHint = val.empty() && !hint.empty();
         R::DrawTextVertCentered(canvas, fx + 6, node.y + 3, node.h - 6, showHint ? hint : val,
