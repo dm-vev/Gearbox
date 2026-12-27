@@ -28,15 +28,18 @@ namespace
 
 Esp32S3WifiBlobBridge* g_activeBridge = nullptr;
 
+// clang-format off
 #if defined(GEARBOX_TARGET_ESP32S3) && defined(__XTENSA__)
 constexpr int kEspWifiModeSta = 1;
 constexpr int kEspWifiPsNone = 0;
-constexpr std::uint32_t kKeyFlagModify = 0x01U;
-constexpr std::uint32_t kKeyFlagRx = 0x04U;
-constexpr std::uint32_t kKeyFlagTx = 0x08U;
-constexpr std::uint32_t kKeyFlagGroup = 0x10U;
-constexpr std::uint32_t kKeyFlagPairwise = 0x20U;
+constexpr std::uint32_t kKeyFlagModify = 0x01U, kKeyFlagRx = 0x04U, kKeyFlagTx = 0x08U;
+constexpr std::uint32_t kKeyFlagGroup = 0x10U, kKeyFlagPairwise = 0x20U;
 constexpr std::uint32_t kWpaPbkdf2Iters = 4096U;
+constexpr std::array<std::uint8_t, 22> kWpa2RsnIe{
+    0x30U, 0x14U, 0x01U, 0x00U, 0x00U, 0x0FU, 0xACU, 0x04U, 0x01U, 0x00U, 0x00U,
+    0x0FU, 0xACU, 0x04U, 0x01U, 0x00U, 0x00U, 0x0FU, 0xACU, 0x02U, 0x00U, 0x00U,
+};
+// clang-format on
 
 struct WifiConfigStaWire
 {
@@ -69,6 +72,7 @@ extern "C"
     int esp_wifi_auth_done_internal();
 }
 
+// clang-format off
 Esp32S3Wpa2PskSupplicant g_wpaSupplicant{};
 std::array<std::uint8_t, 176> g_eapolTxScratch{};
 
@@ -76,51 +80,23 @@ int WpaInstallStaKey(void*, std::uint8_t alg, const std::uint8_t* addr, int keyI
                      const std::uint8_t* seq, std::size_t seqLen, const std::uint8_t* key,
                      std::size_t keyLen) noexcept
 {
-    const std::uint32_t flag =
-        kKeyFlagModify |
+    const std::uint32_t flag = kKeyFlagModify |
         (setTx != 0 ? (kKeyFlagPairwise | kKeyFlagTx | kKeyFlagRx) : (kKeyFlagGroup | kKeyFlagRx));
-    return esp_wifi_set_sta_key_internal(static_cast<int>(alg), addr, keyIdx, setTx, seq, seqLen,
-                                         key, keyLen, flag);
+    return esp_wifi_set_sta_key_internal(static_cast<int>(alg), addr, keyIdx, setTx, seq, seqLen, key, keyLen, flag);
 }
-
-int WpaAuthDone(void*) noexcept
-{
+int WpaAuthDone(void*) noexcept {
     const int rc = esp_wifi_auth_done_internal();
-    if (g_activeBridge != nullptr)
-    {
-        g_activeBridge->MarkStaConnected(true, -55);
-    }
+    if (g_activeBridge != nullptr) { g_activeBridge->MarkStaConnected(true, -55); }
     return rc;
 }
-
-bool WpaStaInit() noexcept
-{
-    g_wpaSupplicant.SetCallbacks(Wpa2KeyInstallCallbacks{nullptr, &WpaInstallStaKey, &WpaAuthDone});
-    return true;
+bool WpaStaInit() noexcept { g_wpaSupplicant.SetCallbacks({nullptr, &WpaInstallStaKey, &WpaAuthDone}); return true; }
+bool WpaStaDeinit() noexcept { g_wpaSupplicant.Reset(); return true; }
+int WpaNoopInt() noexcept { return 0; }
+void WpaStaConnCb(std::uint8_t*) noexcept {
+    if (g_activeBridge != nullptr && g_activeBridge->ConfiguredPassphrase().empty()) { g_activeBridge->MarkStaConnected(true, -55); }
 }
-
-bool WpaStaDeinit() noexcept
-{
-    g_wpaSupplicant.Reset();
-    return true;
-}
-
-void WpaStaConnCb(std::uint8_t*) noexcept
-{
-    if (g_activeBridge != nullptr)
-    {
-        g_activeBridge->MarkStaConnected(true, -55);
-    }
-}
-
-void WpaStaDiscCb(std::uint8_t) noexcept
-{
-    g_wpaSupplicant.Reset();
-    if (g_activeBridge != nullptr)
-    {
-        g_activeBridge->MarkStaConnected(false, 0);
-    }
-}
+void WpaStaDiscCb(std::uint8_t) noexcept { g_wpaSupplicant.Reset(); if (g_activeBridge != nullptr) { g_activeBridge->MarkStaConnected(false, 0); } }
+// clang-format on
 
 int WpaStaRxEapol(std::uint8_t* srcAddr, std::uint8_t* buf, std::uint32_t len) noexcept
 {
@@ -132,7 +108,14 @@ int WpaStaRxEapol(std::uint8_t* srcAddr, std::uint8_t* buf, std::uint32_t len) n
     {
         Wpa2PskConfig cfg{};
         cfg.staMac = g_activeBridge->StaMac();
+        cfg.rsnIe = kWpa2RsnIe;
         std::memcpy(cfg.bssid.data(), srcAddr, cfg.bssid.size());
+        const auto* osi = GetWifiOsiFuncsV9();
+        if (osi == nullptr || osi->getRandom == nullptr ||
+            osi->getRandom(cfg.snonce.data(), cfg.snonce.size()) != 0)
+        {
+            return -1;
+        }
         const auto pw = g_activeBridge->ConfiguredPassphrase();
         const auto ssid = g_activeBridge->ConfiguredSsid();
         const std::span<const std::uint8_t> pwS{reinterpret_cast<const std::uint8_t*>(pw.data()),
@@ -163,21 +146,38 @@ int WpaStaRxEapol(std::uint8_t* srcAddr, std::uint8_t* buf, std::uint32_t len) n
                                 static_cast<std::uint16_t>(14U + replyLen));
 }
 
-// Verified offsets inside libnet80211.a (`g_ic + 0x1b4`): +0x14 is sta_rx_eapol.
+// Verified offsets inside libnet80211.a (`g_ic + 0x1b4`); +72/+76 stay null (WPA3 off).
 struct alignas(4) EspWpaFuncsTable
 {
     bool (*staInit)();
     bool (*staDeinit)();
-    void* staConnect;
+    int (*staConnect)();
     void (*staConnectedCb)(std::uint8_t* bssid);
     void (*staDisconnectedCb)(std::uint8_t reason);
     int (*staRxEapol)(std::uint8_t* srcAddr, std::uint8_t* buf, std::uint32_t len);
-    std::array<void*, 22> reserved{};
+    std::array<void*, 3> gap18{};
+    int (*nodeJoinA)();
+    int (*nodeRemove)();
+    std::array<void*, 2> gap2c{};
+    int (*nodeJoinB)();
+    std::array<void*, 10> gap38{};
+    int (*staRecvAssoc)();
+    int (*staLeaveOrRetry)();
+    std::array<void*, 2> gap68{};
 };
-static_assert(offsetof(EspWpaFuncsTable, staRxEapol) == 0x14U, "sta_rx_eapol offset mismatch");
+static_assert(offsetof(EspWpaFuncsTable, staRxEapol) == 0x14U, "sta_rx_eapol +0x14");
+static_assert(offsetof(EspWpaFuncsTable, nodeJoinA) == 0x24U, "cnx_node_join +0x24");
+static_assert(offsetof(EspWpaFuncsTable, nodeRemove) == 0x28U, "cnx_node_remove +0x28");
+static_assert(offsetof(EspWpaFuncsTable, nodeJoinB) == 0x34U, "cnx_node_join +0x34");
+static_assert(offsetof(EspWpaFuncsTable, staRecvAssoc) == 0x60U, "sta_recv_assoc +0x60");
+static_assert(offsetof(EspWpaFuncsTable, staLeaveOrRetry) == 0x64U, "sta_leave +0x64");
 
-constexpr EspWpaFuncsTable kWpaFuncs{&WpaStaInit,   &WpaStaDeinit,  nullptr, &WpaStaConnCb,
-                                     &WpaStaDiscCb, &WpaStaRxEapol, {}};
+// clang-format off
+constexpr EspWpaFuncsTable kWpaFuncs{
+    &WpaStaInit, &WpaStaDeinit, &WpaNoopInt, &WpaStaConnCb, &WpaStaDiscCb, &WpaStaRxEapol,
+    {}, &WpaNoopInt, &WpaNoopInt, {}, &WpaNoopInt, {}, &WpaNoopInt, &WpaNoopInt, {},
+};
+// clang-format on
 #endif
 
 } // namespace

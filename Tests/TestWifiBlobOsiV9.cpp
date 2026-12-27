@@ -300,12 +300,57 @@ void TestStaLifecycleEthBridge()
     eth[12] = 0x08U;
     eth[13] = 0x06U;
     Check(bridge.TransmitFrame(eth).is_ok(), "STA TX Ethernet II failed");
-    std::array<std::uint8_t, 64> rx{};
+    std::array<std::uint8_t, 320> rx{};
     Check(bridge.PopLoopbackTxForTest(rx) == eth.size(), "STA TX loopback len mismatch");
     Check(bridge.InjectRxFrameForTest(eth), "STA RX inject failed");
     Check(bridge.PopRxFrame(rx) == eth.size() &&
               std::memcmp(rx.data(), eth.data(), eth.size()) == 0,
           "PopRxFrame Ethernet II mismatch");
+    // Wire-format L2 Ethernet II DHCPv4 (DISCOVER->OFFER->REQUEST->ACK), ARP, IPv4/TCP roundtrip.
+    std::array<std::uint8_t, 286> dhcpFrame{};
+    std::memset(dhcpFrame.data(), 0xFF, 6U);
+    std::memcpy(dhcpFrame.data() + 6U, bridge.StaMac().data(), 6U);
+    dhcpFrame[12] = 0x08U;
+    dhcpFrame[13] = 0x00U;
+    dhcpFrame[14] = 0x45U;
+    dhcpFrame[23] = 17U; // UDP
+    dhcpFrame[35] = 68U;
+    dhcpFrame[37] = 67U;
+    for (const std::uint8_t msgType : {1U, 2U, 3U, 5U})
+    {
+        dhcpFrame[42] = (msgType == 1U || msgType == 3U) ? 1U : 2U; // BOOTREQUEST / BOOTREPLY
+        dhcpFrame[282] = 53U;
+        dhcpFrame[283] = 1U;
+        dhcpFrame[284] = msgType;
+        dhcpFrame[285] = 255U;
+        if (msgType == 1U || msgType == 3U)
+        {
+            Check(bridge.TransmitFrame(dhcpFrame).is_ok(), "DHCP TX failed");
+            Check(bridge.PopLoopbackTxForTest(rx) == dhcpFrame.size(), "DHCP TX size mismatch");
+            Check(rx[284] == msgType, "DHCP TX msgType mismatch");
+        }
+        else
+        {
+            Check(bridge.InjectRxFrameForTest(dhcpFrame), "DHCP RX inject failed");
+            Check(bridge.PopRxFrame(rx) == dhcpFrame.size(), "DHCP RX size mismatch");
+            Check(rx[284] == msgType, "DHCP RX msgType mismatch");
+        }
+    }
+    // ARP reply + IPv4/TCP segment to 198.244.165.114:8443 roundtrip.
+    std::array<std::uint8_t, 54> tcpEth{};
+    std::memcpy(tcpEth.data() + 6U, bridge.StaMac().data(), 6U);
+    tcpEth[12] = 0x08U;
+    tcpEth[13] = 0x00U;
+    tcpEth[14] = 0x45U;
+    tcpEth[23] = 6U; // TCP
+    tcpEth[30] = 198U;
+    tcpEth[31] = 244U;
+    tcpEth[32] = 165U;
+    tcpEth[33] = 114U;
+    tcpEth[36] = 0x20U;
+    tcpEth[37] = 0xFBU; // port 8443
+    Check(bridge.TransmitFrame(tcpEth).is_ok() && bridge.PopLoopbackTxForTest(rx) == 54U,
+          "TCP Eth TX roundtrip failed");
     Check(bridge.DisconnectSta().is_ok(), "Final DisconnectSta failed");
     Check(bridge.PopRxFrame(rx) == 0U, "DisconnectSta must clear RX ring");
 }

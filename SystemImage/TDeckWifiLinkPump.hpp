@@ -106,6 +106,12 @@ public:
         m_phase = WifiLinkPhase::Idle;
     }
 
+    /// @brief Attaches `TDeckBridgeSyncPump`'s TCP FSM so SYN-ACK advances to Established.
+    void AttachTcpConnection(api::networking::BareMetalTcpConnection* tcp) noexcept
+    {
+        m_attachedTcp = tcp;
+    }
+
     /// @brief Advances STA state, DHCPv4 lease negotiation, ARP resolution, and L2 RX/TX pump.
     void Tick(std::uint64_t nowMs, std::uint64_t utcEpochSeconds, bool clockSynced) noexcept;
 
@@ -140,7 +146,16 @@ private:
     [[nodiscard]] foundation::Status SendTcpAck(api::networking::Ipv4Address dstIp,
                                                 std::uint16_t srcPort, std::uint16_t dstPort,
                                                 std::uint32_t seqNum, std::uint32_t ackNum,
-                                                std::uint64_t nowMs) noexcept;
+                                                std::uint64_t nowMs) noexcept
+    {
+        const auto& cfg = m_bridgeSync.Netif().Config();
+        api::networking::TcpSegment ack{srcPort, dstPort, seqNum, ackNum,
+                                        api::networking::TcpFlags::kAck};
+        std::array<std::uint8_t, api::networking::TcpSegment::kMinHeaderBytes> seg{};
+        const auto n =
+            api::networking::BareMetalTcpConnection::EncodeSegment(cfg.localIp, dstIp, ack, seg);
+        return n.has_value() ? HandleOutboundTcp({seg.data(), n.value()}, nowMs) : n.error();
+    }
     [[nodiscard]] foundation::Status
     WrapTransmitIp(api::networking::Ipv4Address srcIp, api::networking::Ipv4Address dstIp,
                    api::networking::IpProtocol proto, std::span<const std::uint8_t> l4Bytes,
@@ -190,6 +205,7 @@ private:
 
     hardware::realizations::Esp32S3WifiBlobBridge& m_radio;
     TDeckBridgeSyncPump& m_bridgeSync;
+    api::networking::BareMetalTcpConnection* m_attachedTcp{nullptr};
     api::networking::BareMetalDhcpClient m_dhcp{};
     foundation::StaticString<32U> m_ssid{};
     foundation::StaticString<64U> m_passphrase{};
@@ -198,6 +214,8 @@ private:
     std::array<std::uint8_t, kMaxFrameBytes> m_txFrame{};
     std::array<std::uint8_t, kMaxFrameBytes> m_ipScratch{};
     std::array<std::uint8_t, 512U> m_dhcpScratch{};
+    std::array<std::uint8_t, 4096U> m_tlsFlightBuf{};
+    std::size_t m_tlsFlightLen{0U};
     std::uint64_t m_lastRetryMs{0ULL};
     std::uint64_t m_lastNowMs{0ULL};
     std::uint16_t m_ipId{1U};

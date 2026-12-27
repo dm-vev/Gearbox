@@ -164,26 +164,6 @@ fnd::Status TDeckWifiLinkPump::SendArpRequest(net::Ipv4Address targetIp,
     return st;
 }
 
-fnd::Status TDeckWifiLinkPump::SendTcpAck(net::Ipv4Address dstIp, std::uint16_t srcPort,
-                                          std::uint16_t dstPort, std::uint32_t seqNum,
-                                          std::uint32_t ackNum, std::uint64_t nowMs) noexcept
-{
-    const net::NetifConfig& cfg = m_bridgeSync.Netif().Config();
-    net::TcpSegment ack{};
-    ack.srcPort = srcPort;
-    ack.dstPort = dstPort;
-    ack.seqNum = seqNum;
-    ack.ackNum = ackNum;
-    ack.flags = net::TcpFlags::kAck;
-    std::array<std::uint8_t, net::TcpSegment::kMinHeaderBytes> seg{};
-    const auto segLen = net::BareMetalTcpConnection::EncodeSegment(cfg.localIp, dstIp, ack, seg);
-    if (!segLen.has_value())
-    {
-        return segLen.error();
-    }
-    return HandleOutboundTcp(std::span<const std::uint8_t>{seg.data(), segLen.value()}, nowMs);
-}
-
 fnd::Status TDeckWifiLinkPump::WrapTransmitIp(net::Ipv4Address srcIp, net::Ipv4Address dstIp,
                                               net::IpProtocol proto,
                                               std::span<const std::uint8_t> l4Bytes,
@@ -204,14 +184,12 @@ fnd::Status TDeckWifiLinkPump::WrapTransmitIp(net::Ipv4Address srcIp, net::Ipv4A
         return ipLen.error();
     }
     const net::MacAddress srcMac = m_bridgeSync.Netif().Config().localMac;
-    const auto ethLen = net::BareMetalNetif::EncodeEthernetFrame(
-        dstMac, srcMac, net::EtherType::Ipv4,
-        std::span<const std::uint8_t>{m_txFrame.data() + kEthOff, ipLen.value()}, m_txFrame);
-    if (!ethLen.has_value())
-    {
-        return ethLen.error();
-    }
-    const auto st = m_radio.TransmitFrame(std::span<const std::uint8_t>{m_txFrame.data(), *ethLen});
+    std::memcpy(m_txFrame.data(), dstMac.octets.data(), 6U);
+    std::memcpy(m_txFrame.data() + 6U, srcMac.octets.data(), 6U);
+    m_txFrame[12] = 0x08U;
+    m_txFrame[13] = 0x00U;
+    const auto st = m_radio.TransmitFrame(
+        std::span<const std::uint8_t>{m_txFrame.data(), kEthOff + ipLen.value()});
     if (st.is_ok())
     {
         ++m_txFrames;
@@ -317,11 +295,20 @@ void TDeckWifiLinkPump::HandleInboundTcp(const net::Ipv4Header& ipHdr,
         return;
     }
     ++m_tcpForwarded;
-    const bool isSyn = (seg->flags & net::TcpFlags::kSyn) != 0U;
-    if (isSyn || !seg->payload.empty())
+    if (m_attachedTcp != nullptr)
     {
-        const std::uint32_t inc =
-            (isSyn ? 1U : 0U) + static_cast<std::uint32_t>(seg->payload.size());
+        std::array<std::uint8_t, net::TcpSegment::kMinHeaderBytes + 64U> reply{};
+        const auto rLen =
+            m_attachedTcp->HandleSegment(ipHdr.srcIp, ipHdr.dstIp, tcpBytes, nowMs, reply);
+        if (rLen.has_value() && rLen.value() > 0U)
+        {
+            static_cast<void>(HandleOutboundTcp({reply.data(), rLen.value()}, nowMs));
+        }
+    }
+    else if ((seg->flags & net::TcpFlags::kSyn) != 0U || !seg->payload.empty())
+    {
+        const std::uint32_t inc = ((seg->flags & net::TcpFlags::kSyn) != 0U ? 1U : 0U) +
+                                  static_cast<std::uint32_t>(seg->payload.size());
         static_cast<void>(SendTcpAck(ipHdr.srcIp, seg->dstPort, seg->srcPort, seg->ackNum,
                                      seg->seqNum + inc, nowMs));
     }
@@ -331,8 +318,19 @@ void TDeckWifiLinkPump::HandleInboundTcp(const net::Ipv4Header& ipHdr,
     }
     if (!m_bridgeSync.IsBridgeConnected())
     {
-        static_cast<void>(m_bridgeSync.ProcessTlsServerFlight(seg->payload, {}, {}, utcEpochSeconds,
-                                                              clockSynced, nowMs));
+        if (m_tlsFlightLen + seg->payload.size() <= m_tlsFlightBuf.size())
+        {
+            std::memcpy(m_tlsFlightBuf.data() + m_tlsFlightLen, seg->payload.data(),
+                        seg->payload.size());
+            m_tlsFlightLen += seg->payload.size();
+        }
+        if (m_bridgeSync
+                .ProcessTlsServerFlight({m_tlsFlightBuf.data(), m_tlsFlightLen}, {}, {},
+                                        utcEpochSeconds, clockSynced, nowMs)
+                .is_ok())
+        {
+            m_tlsFlightLen = 0U;
+        }
     }
     else
     {
