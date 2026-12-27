@@ -2,18 +2,17 @@
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
  * Copyright (c) 2026 Gearbox6 Project
  *
- * Layer:  Layer 2 — API Kit (World1)
+ * Layer:  Layer 2 — Platform API (World1)
  * Module: GbxApiNetworking
  * File:   Tls13KeySchedule.cpp
  *
- * TLS 1.3 HKDF-Expand-Label transcript traffic key derivation and Finished MAC.
+ * RFC 8446 TLS_AES_128_GCM_SHA256 FIPS 197 AES-128-GCM AEAD (zero heap).
  */
 
-#include "gbx/Api/Networking/Tls13Handshake.hpp"
+#include "gbx/Api/Networking/Tls13KeySchedule.hpp"
 
 #include <cstring>
 
-#include "gbx/Api/Security/HmacEngine.hpp"
 #include "gbx/Api/Security/SecureBuffer.hpp"
 #include "gbx/Foundation/ByteOrder.hpp"
 
@@ -24,120 +23,268 @@ namespace fnd = foundation;
 namespace
 {
 
-constexpr std::string_view kTls13LabelPrefix = "tls13 ";
+using Block = std::array<std::uint8_t, Tls13Aes128Gcm::kBlockBytes>;
 
-[[nodiscard]] fnd::Status HkdfExpandLabelSha256(std::span<const std::uint8_t> secret,
-                                                std::string_view label,
-                                                std::span<const std::uint8_t> context,
-                                                std::span<std::uint8_t> out) noexcept
+// clang-format off
+constexpr std::array<std::uint8_t, 256U> kSbox = {
+    0x63,0x7C,0x77,0x7B,0xF2,0x6B,0x6F,0xC5,0x30,0x01,0x67,0x2B,0xFE,0xD7,0xAB,0x76,
+    0xCA,0x82,0xC9,0x7D,0xFA,0x59,0x47,0xF0,0xAD,0xD4,0xA2,0xAF,0x9C,0xA4,0x72,0xC0,
+    0xB7,0xFD,0x93,0x26,0x36,0x3F,0xF7,0xCC,0x34,0xA5,0xE5,0xF1,0x71,0xD8,0x31,0x15,
+    0x04,0xC7,0x23,0xC3,0x18,0x96,0x05,0x9A,0x07,0x12,0x80,0xE2,0xEB,0x27,0xB2,0x75,
+    0x09,0x83,0x2C,0x1A,0x1B,0x6E,0x5A,0xA0,0x52,0x3B,0xD6,0xB3,0x29,0xE3,0x2F,0x84,
+    0x53,0xD1,0x00,0xED,0x20,0xFC,0xB1,0x5B,0x6A,0xCB,0xBE,0x39,0x4A,0x4C,0x58,0xCF,
+    0xD0,0xEF,0xAA,0xFB,0x43,0x4D,0x33,0x85,0x45,0xF9,0x02,0x7F,0x50,0x3C,0x9F,0xA8,
+    0x51,0xA3,0x40,0x8F,0x92,0x9D,0x38,0xF5,0xBC,0xB6,0xDA,0x21,0x10,0xFF,0xF3,0xD2,
+    0xCD,0x0C,0x13,0xEC,0x5F,0x97,0x44,0x17,0xC4,0xA7,0x7E,0x3D,0x64,0x5D,0x19,0x73,
+    0x60,0x81,0x4F,0xDC,0x22,0x2A,0x90,0x88,0x46,0xEE,0xB8,0x14,0xDE,0x5E,0x0B,0xDB,
+    0xE0,0x32,0x3A,0x0A,0x49,0x06,0x24,0x5C,0xC2,0xD3,0xAC,0x62,0x91,0x95,0xE4,0x79,
+    0xE7,0xC8,0x37,0x6D,0x8D,0xD5,0x4E,0xA9,0x6C,0x56,0xF4,0xEA,0x65,0x7A,0xAE,0x08,
+    0xBA,0x78,0x25,0x2E,0x1C,0xA6,0xB4,0xC6,0xE8,0xDD,0x74,0x1F,0x4B,0xBD,0x8B,0x8A,
+    0x70,0x3E,0xB5,0x66,0x48,0x03,0xF6,0x0E,0x61,0x35,0x57,0xB9,0x86,0xC1,0x1D,0x9E,
+    0xE1,0xF8,0x98,0x11,0x69,0xD9,0x8E,0x94,0x9B,0x1E,0x87,0xE9,0xCE,0x55,0x28,0xDF,
+    0x8C,0xA1,0x89,0x0D,0xBF,0xE6,0x42,0x68,0x41,0x99,0x2D,0x0F,0xB0,0x54,0xBB,0x16,
+};
+constexpr std::array<std::uint8_t, 11U> kRcon = {0x00,0x01,0x02,0x04,0x08,0x10,0x20,0x40,0x80,0x1B,0x36};
+constexpr std::array<std::uint8_t, 16U> kShift = {0,5,10,15,4,9,14,3,8,13,2,7,12,1,6,11};
+// clang-format on
+
+[[nodiscard]] constexpr std::uint32_t SubWord(std::uint32_t w) noexcept
 {
-    const std::size_t fullLabelLen = kTls13LabelPrefix.size() + label.size();
-    const std::size_t infoLen = 2U + 1U + fullLabelLen + 1U + context.size();
-    if (infoLen > 96U || out.size() > 64U)
+    return (static_cast<std::uint32_t>(kSbox[(w >> 24U) & 0xFFU]) << 24U) |
+           (static_cast<std::uint32_t>(kSbox[(w >> 16U) & 0xFFU]) << 16U) |
+           (static_cast<std::uint32_t>(kSbox[(w >> 8U) & 0xFFU]) << 8U) |
+           static_cast<std::uint32_t>(kSbox[w & 0xFFU]);
+}
+
+[[nodiscard]] constexpr std::uint8_t Xtime(std::uint8_t v) noexcept
+{
+    return static_cast<std::uint8_t>((v << 1U) ^
+                                     (0x1BU & static_cast<std::uint8_t>(0U - (v >> 7U))));
+}
+
+void AddRoundKey(Block& s, const std::uint32_t* rk) noexcept
+{
+    for (std::size_t i = 0U; i < 16U; ++i)
     {
-        return fnd::StatusCode::InvalidArgument;
+        s[i] ^= static_cast<std::uint8_t>(rk[i >> 2U] >> (24U - (i & 3U) * 8U));
     }
-    std::array<std::uint8_t, 96U> info{};
-    fnd::write_big_endian_u16(info.data(), static_cast<std::uint16_t>(out.size()));
-    info[2U] = static_cast<std::uint8_t>(fullLabelLen);
-    std::memcpy(info.data() + 3U, kTls13LabelPrefix.data(), kTls13LabelPrefix.size());
-    std::memcpy(info.data() + 3U + kTls13LabelPrefix.size(), label.data(), label.size());
-    info[3U + fullLabelLen] = static_cast<std::uint8_t>(context.size());
-    if (!context.empty())
+}
+
+void ShiftSubMix(Block& s, bool mix) noexcept
+{
+    Block n{};
+    for (std::size_t i = 0U; i < 16U; ++i)
     {
-        std::memcpy(info.data() + 4U + fullLabelLen, context.data(), context.size());
+        n[i] = kSbox[s[kShift[i]]];
     }
-    return security::HmacEngine::HkdfExpand(secret, {info.data(), infoLen}, out);
+    if (mix)
+    {
+        for (std::size_t i = 0U; i < 16U; i += 4U)
+        {
+            const std::uint8_t a = n[i], b = n[i + 1U], c = n[i + 2U], d = n[i + 3U];
+            const auto t = static_cast<std::uint8_t>(a ^ b ^ c ^ d);
+            n[i] ^= static_cast<std::uint8_t>(t ^ Xtime(static_cast<std::uint8_t>(a ^ b)));
+            n[i + 1U] ^= static_cast<std::uint8_t>(t ^ Xtime(static_cast<std::uint8_t>(b ^ c)));
+            n[i + 2U] ^= static_cast<std::uint8_t>(t ^ Xtime(static_cast<std::uint8_t>(c ^ d)));
+            n[i + 3U] ^= static_cast<std::uint8_t>(t ^ Xtime(static_cast<std::uint8_t>(d ^ a)));
+        }
+    }
+    s = n;
+}
+
+void GcmMultiply(Block& x, const Block& h) noexcept
+{
+    Block z{}, v = h;
+    for (std::size_t bi = 0U; bi < 16U; ++bi)
+    {
+        for (int bit = 7; bit >= 0; --bit)
+        {
+            const auto xm = static_cast<std::uint8_t>(0U - ((x[bi] >> bit) & 1U));
+            for (std::size_t i = 0U; i < 16U; ++i)
+            {
+                z[i] ^= static_cast<std::uint8_t>(v[i] & xm);
+            }
+            const auto lsb = static_cast<std::uint8_t>(0U - (v[15U] & 1U));
+            for (std::size_t i = 15U; i > 0U; --i)
+            {
+                v[i] = static_cast<std::uint8_t>((v[i] >> 1U) | (v[i - 1U] << 7U));
+            }
+            v[0U] = static_cast<std::uint8_t>((v[0U] >> 1U) ^ (0xE1U & lsb));
+        }
+    }
+    x = z;
+}
+
+void GhashUpdate(Block& acc, const Block& h, std::span<const std::uint8_t> data) noexcept
+{
+    for (std::size_t off = 0U; off < data.size(); off += 16U)
+    {
+        const std::size_t n = (data.size() - off) < 16U ? (data.size() - off) : 16U;
+        for (std::size_t i = 0U; i < n; ++i)
+        {
+            acc[i] ^= data[off + i];
+        }
+        GcmMultiply(acc, h);
+    }
+}
+
+void BuildJ0Inc(std::span<const std::uint8_t> nonce, Block& ctr, bool inc) noexcept
+{
+    std::memcpy(ctr.data(), nonce.data(), Tls13Aes128Gcm::kNonceBytes);
+    ctr[12U] = ctr[13U] = ctr[14U] = 0U;
+    ctr[15U] = inc ? 2U : 1U;
 }
 
 } // namespace
 
-Tls13Handshake::~Tls13Handshake() noexcept
+Tls13Aes128Gcm::~Tls13Aes128Gcm() noexcept
 {
     Wipe();
 }
 
-void Tls13Handshake::Wipe() noexcept
+fnd::Status Tls13Aes128Gcm::SetKey(std::span<const std::uint8_t> key) noexcept
 {
-    m_transcript.Wipe();
-    m_clientHelloBuf.fill(0U);
-    m_clientHelloLen = 0U;
-    security::secure_zero_bytes(m_localPrivate);
-    security::secure_zero_bytes(m_clientHsSecret);
-    security::secure_zero_bytes(m_serverHsSecret);
-    security::secure_zero_bytes(m_masterSecret);
-    security::secure_zero_bytes(m_clientAppSecret);
-    security::secure_zero_bytes(m_serverAppSecret);
-    m_state = Tls13HandshakeState::Initial;
-}
-
-fnd::Status Tls13Handshake::DeriveSecret(std::span<const std::uint8_t, kSecretBytes> secret,
-                                         std::string_view label,
-                                         std::span<const std::uint8_t> transcriptHash,
-                                         std::span<std::uint8_t, kSecretBytes> outSecret) noexcept
-{
-    return HkdfExpandLabelSha256(secret, label, transcriptHash, outSecret);
-}
-
-fnd::Status Tls13Handshake::ComputeFinishedVerifyData(
-    std::span<const std::uint8_t, kSecretBytes> baseSecret,
-    std::span<const std::uint8_t, kSecretBytes> transcriptHash,
-    std::span<std::uint8_t, kSecretBytes> outVerifyData) noexcept
-{
-    std::array<std::uint8_t, kSecretBytes> finishedKey{};
-    security::ScopedMemoryZeroizer keyGuard{finishedKey};
-    if (const auto st = HkdfExpandLabelSha256(baseSecret, "finished", {}, finishedKey); !st.is_ok())
+    if (key.size() != kKeyBytes)
     {
-        return st;
+        return fnd::StatusCode::InvalidArgument;
     }
-    const auto mac = security::HmacEngine::Compute(finishedKey, transcriptHash);
-    if (!mac.has_value())
+    for (std::size_t i = 0U; i < 4U; ++i)
     {
-        return mac.error();
+        m_roundKeys[i] = fnd::read_big_endian_u32(key.data() + (i * 4U));
     }
-    std::memcpy(outVerifyData.data(), mac->data(), kSecretBytes);
+    for (std::size_t i = 4U; i < kRoundKeyWords; ++i)
+    {
+        std::uint32_t t = m_roundKeys[i - 1U];
+        if ((i % 4U) == 0U)
+        {
+            t = SubWord((t << 8U) | (t >> 24U)) ^
+                (static_cast<std::uint32_t>(kRcon[i / 4U]) << 24U);
+        }
+        m_roundKeys[i] = m_roundKeys[i - 4U] ^ t;
+    }
+    m_keyLoaded = true;
     return fnd::StatusCode::Ok;
 }
 
-fnd::Status Tls13Handshake::DeriveKeySchedule(
-    std::span<const std::uint8_t, X25519Agreement::kKeyBytes> sharedSecret,
-    std::span<const std::uint8_t, kSecretBytes> helloTranscriptHash) noexcept
+void Tls13Aes128Gcm::Wipe() noexcept
 {
-    const std::array<std::uint8_t, kSecretBytes> zeros{};
-    const auto emptyHash = security::Sha256Engine::Compute({});
-    std::array<std::uint8_t, kSecretBytes> earlySecret{}, derivedHs{}, hsSecret{}, derivedMaster{};
-    security::ScopedMemoryZeroizer g1{earlySecret}, g2{derivedHs}, g3{hsSecret}, g4{derivedMaster};
+    security::secure_zero_memory(m_roundKeys.data(), m_roundKeys.size() * sizeof(std::uint32_t));
+    m_keyLoaded = false;
+}
 
-    if (const auto s = security::HmacEngine::HkdfExtract(zeros, zeros, earlySecret); !s.is_ok())
+fnd::Status Tls13Aes128Gcm::EncryptBlock(std::span<const std::uint8_t, kBlockBytes> input,
+                                         std::span<std::uint8_t, kBlockBytes> output) const noexcept
+{
+    if (!m_keyLoaded)
     {
-        return s;
+        return fnd::StatusCode::InvalidState;
     }
-    if (const auto s = DeriveSecret(earlySecret, "derived", emptyHash, derivedHs); !s.is_ok())
+    Block st{};
+    std::memcpy(st.data(), input.data(), kBlockBytes);
+    AddRoundKey(st, m_roundKeys.data());
+    for (std::size_t r = 1U; r < kRounds; ++r)
     {
-        return s;
+        ShiftSubMix(st, true);
+        AddRoundKey(st, m_roundKeys.data() + (r * 4U));
     }
-    if (const auto s = security::HmacEngine::HkdfExtract(derivedHs, sharedSecret, hsSecret);
-        !s.is_ok())
+    ShiftSubMix(st, false);
+    AddRoundKey(st, m_roundKeys.data() + (kRounds * 4U));
+    std::memcpy(output.data(), st.data(), kBlockBytes);
+    security::secure_zero_bytes(st);
+    return fnd::StatusCode::Ok;
+}
+
+void Tls13Aes128Gcm::ApplyCtr(std::span<const std::uint8_t> counterBlock,
+                              std::span<const std::uint8_t> input,
+                              std::span<std::uint8_t> output) const noexcept
+{
+    Block ctr{}, ks{};
+    security::ScopedMemoryZeroizer g1{ctr}, g2{ks};
+    std::memcpy(ctr.data(), counterBlock.data(), kBlockBytes);
+    for (std::size_t off = 0U; off < input.size(); off += kBlockBytes)
     {
-        return s;
+        static_cast<void>(EncryptBlock(ctr, ks));
+        const std::size_t n =
+            (input.size() - off) < kBlockBytes ? (input.size() - off) : kBlockBytes;
+        for (std::size_t i = 0U; i < n; ++i)
+        {
+            output[off + i] = static_cast<std::uint8_t>(input[off + i] ^ ks[i]);
+        }
+        for (std::size_t i = ctr.size(); i > kNonceBytes && ++ctr[i - 1U] == 0U; --i)
+        {
+        }
     }
-    if (const auto s =
-            DeriveSecret(hsSecret, "c hs traffic", helloTranscriptHash, m_clientHsSecret);
-        !s.is_ok())
+}
+
+void Tls13Aes128Gcm::ComputeTag(std::span<const std::uint8_t> nonce,
+                                std::span<const std::uint8_t> aad,
+                                std::span<const std::uint8_t> ciphertext,
+                                std::span<std::uint8_t, kTagBytes> outTag) const noexcept
+{
+    Block zero{}, h{}, j0{}, s{}, len{}, mask{};
+    security::ScopedMemoryZeroizer g1{h}, g2{mask}, g3{s}, g4{j0};
+    static_cast<void>(EncryptBlock(zero, h));
+    BuildJ0Inc(nonce, j0, false);
+    GhashUpdate(s, h, aad);
+    GhashUpdate(s, h, ciphertext);
+    fnd::write_big_endian_u64(len.data(), static_cast<std::uint64_t>(aad.size()) * 8ULL);
+    fnd::write_big_endian_u64(len.data() + 8U,
+                              static_cast<std::uint64_t>(ciphertext.size()) * 8ULL);
+    GhashUpdate(s, h, len);
+    static_cast<void>(EncryptBlock(j0, mask));
+    for (std::size_t i = 0U; i < kTagBytes; ++i)
     {
-        return s;
+        outTag[i] = static_cast<std::uint8_t>(s[i] ^ mask[i]);
     }
-    if (const auto s =
-            DeriveSecret(hsSecret, "s hs traffic", helloTranscriptHash, m_serverHsSecret);
-        !s.is_ok())
+}
+
+fnd::Status Tls13Aes128Gcm::SealGcm(std::span<const std::uint8_t> nonce,
+                                    std::span<const std::uint8_t> aad,
+                                    std::span<const std::uint8_t> plaintext,
+                                    std::span<std::uint8_t> ciphertext,
+                                    std::span<std::uint8_t, kTagBytes> outTag) const noexcept
+{
+    if (!m_keyLoaded || nonce.size() != kNonceBytes || ciphertext.size() < plaintext.size())
     {
-        return s;
+        return !m_keyLoaded
+                   ? fnd::StatusCode::InvalidState
+                   : (ciphertext.size() < plaintext.size() ? fnd::StatusCode::BufferTooSmall
+                                                           : fnd::StatusCode::InvalidArgument);
     }
-    if (const auto s = DeriveSecret(hsSecret, "derived", emptyHash, derivedMaster); !s.is_ok())
+    Block ctr{};
+    BuildJ0Inc(nonce, ctr, true);
+    ApplyCtr(ctr, plaintext, ciphertext);
+    ComputeTag(nonce, aad, ciphertext.subspan(0U, plaintext.size()), outTag);
+    return fnd::StatusCode::Ok;
+}
+
+fnd::Status Tls13Aes128Gcm::OpenGcm(std::span<const std::uint8_t> nonce,
+                                    std::span<const std::uint8_t> aad,
+                                    std::span<const std::uint8_t> ciphertext,
+                                    std::span<const std::uint8_t> expectedTag,
+                                    std::span<std::uint8_t> plaintext) const noexcept
+{
+    if (!m_keyLoaded || nonce.size() != kNonceBytes || expectedTag.size() != kTagBytes ||
+        plaintext.size() < ciphertext.size())
     {
-        return s;
+        security::secure_zero_bytes(plaintext);
+        return !m_keyLoaded
+                   ? fnd::StatusCode::InvalidState
+                   : (plaintext.size() < ciphertext.size() ? fnd::StatusCode::BufferTooSmall
+                                                           : fnd::StatusCode::InvalidArgument);
     }
-    return security::HmacEngine::HkdfExtract(derivedMaster, zeros, m_masterSecret);
+    Block tag{};
+    security::ScopedMemoryZeroizer g{tag};
+    ComputeTag(nonce, aad, ciphertext, tag);
+    if (!security::constant_time_equals(tag, expectedTag))
+    {
+        security::secure_zero_bytes(plaintext.subspan(0U, ciphertext.size()));
+        return fnd::StatusCode::AuthenticationFailed;
+    }
+    Block ctr{};
+    BuildJ0Inc(nonce, ctr, true);
+    ApplyCtr(ctr, ciphertext, plaintext);
+    return fnd::StatusCode::Ok;
 }
 
 } // namespace gbx::api::networking
