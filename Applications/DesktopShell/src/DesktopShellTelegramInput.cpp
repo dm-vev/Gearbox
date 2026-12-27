@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 
+#include "DesktopShellCommsLive.hpp"
 #include "DesktopShellTelegramState.hpp"
 
 namespace gbx::apps::desktop_shell::views
@@ -24,6 +25,8 @@ namespace
 
 using namespace telegram_detail;
 using SV = std::string_view;
+
+using live_comms::DispatchTelegramOutgoing;
 
 void OpenThread(DesktopShell& sh, TelegramViewState& st, std::int64_t id) noexcept
 {
@@ -73,7 +76,8 @@ void ExecTelegramOption(DesktopShell& sh, TelegramViewState& st) noexcept
     }
     if ((p == 2U || p == 3U) && st.inThread)
     {
-        (void)st.ctrl.QueueOutgoing(tid, p == 2U ? "[Voice note 0:04]" : "[SD: relay_log.txt]");
+        DispatchTelegramOutgoing(sh, st, tid,
+                                 p == 2U ? "[Voice note 0:04]" : "[SD: relay_log.txt]");
         st.threadScroll = 0U;
     }
     else if ((p == 4U || p == 5U) && d != nullptr)
@@ -149,6 +153,11 @@ void HandleSearchOrList(DesktopShell& sh, TelegramViewState& st, const ShellInpu
     else
     {
         StepCursor(sh, k, n);
+        if (auto* ctx = sh.LiveContext(); ctx != nullptr && ctx->telegram != nullptr &&
+                                          (k == ShellKey::Up || k == ShellKey::Down))
+        {
+            ctx->telegram->ScrollDialogs(k == ShellKey::Up ? -1 : 1);
+        }
     }
 }
 
@@ -214,12 +223,16 @@ void HandleTelegramInput(DesktopShell& sh, const ShellInputEvent& ev,
             st->threadScroll = (k == ShellKey::Up)
                                    ? std::min(st->threadScroll + 1U, maxSc)
                                    : ((st->threadScroll > 0U) ? (st->threadScroll - 1U) : 0U);
+            if (auto* ctx = sh.LiveContext(); ctx != nullptr && ctx->telegram != nullptr)
+            {
+                ctx->telegram->ScrollMessages(k == ShellKey::Up ? -1 : 1);
+            }
         }
         else if (!EditLineInput(st->input.data(), st->input.size(), st->inputLen, ev) &&
                  k == ShellKey::Enter && st->inputLen > 0U)
         {
-            (void)st->ctrl.QueueOutgoing(st->ctrl.ActiveDialogId(),
-                                         {st->input.data(), st->inputLen});
+            DispatchTelegramOutgoing(sh, *st, st->ctrl.ActiveDialogId(),
+                                     {st->input.data(), st->inputLen});
             st->threadScroll = 0U;
             st->inputLen = 0U;
             st->input[0U] = '\0';
