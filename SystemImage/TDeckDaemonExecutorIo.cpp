@@ -217,13 +217,30 @@ TDeckDaemonExecutor::LoadIntoSlot(std::string_view id, GbxProcessId pid,
         return unexpected(Status{StatusCode::BufferTooSmall});
     }
     StorageReadContext mutableCtx = readCtx;
-    outTable = InitGate(gate, pid, ceiling);
+    // Fail-closed: bind GBX_CAP_NONE until LoadFromSd verifies manifest and package ceiling.
+    outTable = InitGate(gate, pid, GBX_CAP_NONE);
+    outExitCode = 0;
     const std::span<char> mfBuf{reinterpret_cast<char*>(m_loaderScratch.data()),
                                 kManifestScratchBytes};
-    return m_services.ImageLoader().LoadFromSd(
+    auto loaded = m_services.ImageLoader().LoadFromSd(
         id, pid, GBX_HANDLE_INVALID, {&mutableCtx, &HookReadImage},
-        m_loaderScratch.subspan(kManifestScratchBytes), mfBuf, outTable, ceiling, {},
-        m_appTrampoline, outExitCode, nowMs);
+        m_loaderScratch.subspan(kManifestScratchBytes), mfBuf, outTable, ceiling, {}, nullptr,
+        outExitCode, nowMs);
+    if (loaded.has_value())
+    {
+        gate.caller.capabilities = loaded.value().effectiveCapabilities;
+        if (m_appTrampoline != nullptr)
+        {
+            outExitCode = m_appTrampoline(loaded.value().entryVirtualAddress, &outTable, pid,
+                                          GBX_HANDLE_INVALID);
+            if (outExitCode != 0)
+            {
+                gate.caller.capabilities = GBX_CAP_NONE;
+                m_services.ImageLoader().TeardownProcess(pid);
+            }
+        }
+    }
+    return loaded;
 }
 
 GbxSystemCallTableV1 TDeckDaemonExecutor::InitGate(GateSlotState& gate, GbxProcessId pid,

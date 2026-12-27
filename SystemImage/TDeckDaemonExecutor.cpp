@@ -294,15 +294,15 @@ DaemonExecutorStats TDeckDaemonExecutor::Stats() const noexcept
 bool TDeckDaemonExecutor::IsDaemonAlive(const DaemonSlotSnapshot& snap,
                                         std::uint64_t nowMs) const noexcept
 {
-    if (m_inImageHooks.pollService != nullptr &&
-        !m_inImageHooks.pollService(m_inImageHooks.context, snap.id, nowMs))
-    {
-        return false;
-    }
     if (snap.mode == DaemonExecMode::ExternalGbx)
     {
         return m_services.ImageLoader().FindLoaded(snap.processId) != nullptr &&
                m_kernel.PsramPool().FindLease(snap.processId) != nullptr;
+    }
+    if (m_inImageHooks.pollService != nullptr &&
+        !m_inImageHooks.pollService(m_inImageHooks.context, snap.id, nowMs))
+    {
+        return false;
     }
     return (snap.id != DaemonId::StorageMount) || m_storageClock.IsFlashMounted();
 }

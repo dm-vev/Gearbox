@@ -160,8 +160,23 @@ TDeckDaemonExecutor::ResumeApplication(GbxProcessId processId, std::uint64_t now
     {
         return unexpected(Status{StatusCode::NotFound});
     }
-    const auto arena = m_kernel.PsramPool().ResumeProcessFromSd(processId, nowMs, SnapshotHooks(),
-                                                                m_loaderScratch);
+    if (m_loaderScratch.empty())
+    {
+        return unexpected(Status{StatusCode::DeviceOffline});
+    }
+    auto arena = m_kernel.PsramPool().ResumeProcessFromSd(processId, nowMs, SnapshotHooks(),
+                                                          m_loaderScratch);
+    for (std::size_t attempt = 0U; attempt < kMaxAppSlots && !arena.has_value(); ++attempt)
+    {
+        const StatusCode err = arena.error().code();
+        if ((err != StatusCode::OutOfMemory && err != StatusCode::QuotaExceeded) ||
+            !EvictLruApp(nowMs, false))
+        {
+            break;
+        }
+        arena = m_kernel.PsramPool().ResumeProcessFromSd(processId, nowMs, SnapshotHooks(),
+                                                         m_loaderScratch);
+    }
     if (!arena.has_value())
     {
         return unexpected(arena.error());
