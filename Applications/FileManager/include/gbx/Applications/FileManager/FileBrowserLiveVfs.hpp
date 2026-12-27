@@ -63,7 +63,8 @@ public:
         }
         m_currentPath = norm;
         m_entryCount = 0U;
-        for (std::size_t i = 0U; i < count.value() && m_entryCount < kMaxEntries; ++i)
+        const std::size_t rawCount = std::min(count.value(), raw.size());
+        for (std::size_t i = 0U; i < rawCount && m_entryCount < kMaxEntries; ++i)
         {
             foundation::StaticString<kMaxPathBytes> full{};
             if (!foundation::join_single_path_component(norm.view(), raw[i].name.view(), full)

@@ -124,7 +124,8 @@ public:
         {
             return n.error();
         }
-        return m_port.WriteCache(kCachePath, envScratch.subspan(0U, n.value()));
+        return m_port.WriteCache(kCachePath,
+                                 envScratch.subspan(0U, std::min(n.value(), envScratch.size())));
     }
 
     /// @brief Restores controller state from `/sd/cache/mesh.ckpt`.
@@ -135,7 +136,8 @@ public:
         {
             return n.error();
         }
-        return m_ctrl.RestoreCheckpoint(envScratch.subspan(0U, n.value()));
+        return m_ctrl.RestoreCheckpoint(
+            envScratch.subspan(0U, std::min(n.value(), envScratch.size())));
     }
 
     /// @brief Scrolls the active thread cursor safely and selects the highlighted thread.

@@ -21,6 +21,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -178,7 +179,9 @@ public:
         }
         if (rx.has_value() && rx.value() > 0U)
         {
-            m_core.WriteUtf8({rxScratch.data(), rx.value()});
+            const std::size_t rxLen = std::min(rx.value(), rxScratch.size());
+            m_core.WriteUtf8({rxScratch.data(), rxLen});
+            return rxLen;
         }
         return rx;
     }

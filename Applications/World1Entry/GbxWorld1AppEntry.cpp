@@ -51,7 +51,7 @@ namespace
 constexpr std::uint32_t kDescriptorMagic = 0x47425841U;
 constexpr std::uint32_t kSyscallClockRead = 0x0004U;
 constexpr std::uint32_t kSyscallSystemInfo = 0x0008U;
-constexpr std::uint32_t kSyscallHandleClose = 0x0101U;
+constexpr std::uint32_t kSyscallHandleClose = 0x0001U;
 constexpr std::uint32_t kSyscallProcessExit = 0x0304U;
 
 struct World1AbiVersion

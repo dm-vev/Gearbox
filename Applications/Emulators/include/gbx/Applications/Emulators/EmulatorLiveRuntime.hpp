@@ -122,7 +122,7 @@ public:
         {
             return n.error();
         }
-        m_romCount = n.value();
+        m_romCount = std::min(n.value(), m_roms.size());
         m_cursor = 0U;
         return foundation::Status::ok();
     }

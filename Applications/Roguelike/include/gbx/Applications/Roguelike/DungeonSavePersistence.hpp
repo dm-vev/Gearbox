@@ -20,6 +20,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -83,7 +84,7 @@ public:
         {
             return sealed.error();
         }
-        return port.WriteSave(kBestPath, {env.data(), sealed.value()});
+        return port.WriteSave(kBestPath, {env.data(), std::min(sealed.value(), env.size())});
     }
 
     [[nodiscard]] static foundation::Expected<DungeonBestRun>
@@ -95,8 +96,8 @@ public:
         {
             return foundation::unexpected(n.error());
         }
-        const auto pl = foundation::CheckpointEnvelope::Verify(kBestMagic, kBestVersion,
-                                                               {env.data(), n.value()});
+        const auto pl = foundation::CheckpointEnvelope::Verify(
+            kBestMagic, kBestVersion, {env.data(), std::min(n.value(), env.size())});
         if (!pl.has_value())
         {
             return foundation::unexpected(pl.error());
@@ -122,7 +123,7 @@ public:
         {
             return n.error();
         }
-        return port.WriteSave(kStatePath, scratch.subspan(0U, n.value()));
+        return port.WriteSave(kStatePath, scratch.subspan(0U, std::min(n.value(), scratch.size())));
     }
 
     [[nodiscard]] static foundation::Status LoadCheckpoint(DungeonEngine& engine,
@@ -134,7 +135,7 @@ public:
         {
             return n.error();
         }
-        return engine.RestoreCheckpoint(scratch.subspan(0U, n.value()));
+        return engine.RestoreCheckpoint(scratch.subspan(0U, std::min(n.value(), scratch.size())));
     }
 };
 

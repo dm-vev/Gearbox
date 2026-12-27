@@ -23,6 +23,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -138,7 +139,7 @@ private:
     [[nodiscard]] static bool IsVfsCmd(std::string_view cmd) noexcept
     {
         return cmd == "ls" || cmd == "cd" || cmd == "pwd" || cmd == "cat" || cmd == "mkdir" ||
-               cmd == "rm" || cmd == "mv" || cmd == "touch";
+               cmd == "rm" || cmd == "cp" || cmd == "mv" || cmd == "touch";
     }
 
     [[nodiscard]] static foundation::Expected<std::size_t> CopyOut(std::span<char> dst,
@@ -212,6 +213,31 @@ private:
     }
 
     [[nodiscard]] foundation::Expected<std::size_t>
+    DispatchTwoPathVfs(std::string_view cmd, std::string_view srcAbs, std::string_view rawDst,
+                       std::span<char> outBuf) noexcept
+    {
+        foundation::StaticString<ShellCommandRunner::kMaxPathBytes> p2{};
+        if (const auto st = ResolvePath(rawDst, p2); !st.is_ok())
+        {
+            return foundation::unexpected(st);
+        }
+        if (cmd == "mv")
+        {
+            const auto st = m_vfs->Move(srcAbs, p2.view());
+            return st.is_ok() ? CopyOut(outBuf, "") : foundation::unexpected(st);
+        }
+        std::array<char, 512U> scratch{};
+        const auto readLen = m_vfs->ReadFile(srcAbs, scratch);
+        if (!readLen.has_value())
+        {
+            return foundation::unexpected(readLen.error());
+        }
+        const std::size_t count = std::min(readLen.value(), scratch.size());
+        const auto st = m_vfs->WriteFile(p2.view(), {scratch.data(), count});
+        return st.is_ok() ? CopyOut(outBuf, "") : foundation::unexpected(st);
+    }
+
+    [[nodiscard]] foundation::Expected<std::size_t>
     DispatchVfs(std::span<const foundation::StaticString<ShellCommandRunner::kMaxArgBytes>> argv,
                 std::span<char> outBuf) noexcept
     {
@@ -268,15 +294,9 @@ private:
             const auto st = m_vfs->WriteFile(p1.view(), "");
             return st.is_ok() ? CopyOut(outBuf, "") : foundation::unexpected(st);
         }
-        if (cmd == "mv" && argv.size() >= 3U)
+        if ((cmd == "mv" || cmd == "cp") && argv.size() >= 3U)
         {
-            foundation::StaticString<ShellCommandRunner::kMaxPathBytes> p2{};
-            if (const auto st = ResolvePath(argv[2].view(), p2); !st.is_ok())
-            {
-                return foundation::unexpected(st);
-            }
-            const auto st = m_vfs->Move(p1.view(), p2.view());
-            return st.is_ok() ? CopyOut(outBuf, "") : foundation::unexpected(st);
+            return DispatchTwoPathVfs(cmd, p1.view(), argv[2].view(), outBuf);
         }
         return foundation::unexpected(foundation::Status{foundation::StatusCode::InvalidArgument});
     }

@@ -20,6 +20,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -79,7 +80,8 @@ public:
             return count;
         }
         std::size_t matched = 0U;
-        for (std::size_t i = 0U; i < count.value(); ++i)
+        const std::size_t appCount = std::min(count.value(), apps.size());
+        for (std::size_t i = 0U; i < appCount; ++i)
         {
             if (m_model.SetUnreadCount(apps[i].appId.view(), apps[i].unreadCount).is_ok())
             {
@@ -96,7 +98,8 @@ public:
         {
             return n.error();
         }
-        return m_port.WriteState(kStatePath, envScratch.subspan(0U, n.value()));
+        return m_port.WriteState(kStatePath,
+                                 envScratch.subspan(0U, std::min(n.value(), envScratch.size())));
     }
 
     [[nodiscard]] foundation::Status LoadState(std::span<std::uint8_t> envScratch) noexcept
@@ -106,7 +109,8 @@ public:
         {
             return n.error();
         }
-        return m_model.RestoreCheckpoint(envScratch.subspan(0U, n.value()));
+        return m_model.RestoreCheckpoint(
+            envScratch.subspan(0U, std::min(n.value(), envScratch.size())));
     }
 
 private:
