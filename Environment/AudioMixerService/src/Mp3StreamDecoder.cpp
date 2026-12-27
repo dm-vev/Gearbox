@@ -52,13 +52,18 @@ public:
     [[nodiscard]] std::uint32_t Read(std::uint32_t bits) noexcept
     {
         std::uint32_t v = 0U;
-        for (std::uint32_t i = 0U; i < bits && m_byte < m_data.size(); ++i)
+        for (std::uint32_t i = 0U; i < bits; ++i)
         {
-            v = (v << 1U) | ((m_data[m_byte] >> (7U - m_bit)) & 1U);
+            const std::size_t idx = m_byte;
+            if (idx >= m_data.size())
+            {
+                break;
+            }
+            v = (v << 1U) | ((m_data[idx] >> (7U - m_bit)) & 1U);
             if (++m_bit == 8U)
             {
                 m_bit = 0U;
-                m_byte += 1U;
+                m_byte = idx + 1U;
             }
         }
         return v;
@@ -117,8 +122,7 @@ foundation::Status Mp3StreamDecoder::BindWorkArena(std::span<std::uint8_t> workA
     {
         return foundation::StatusCode::InvalidArgument;
     }
-    auto* dec = static_cast<mp3dec_t*>(
-        std::memset(reinterpret_cast<void*>(alignedAddr), 0, sizeof(mp3dec_t)));
+    auto* dec = reinterpret_cast<mp3dec_t*>(alignedAddr);
     mp3dec_init(dec);
     m_workArena = workArena;
     m_decoderState = dec;

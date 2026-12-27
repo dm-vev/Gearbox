@@ -101,6 +101,7 @@ public:
 
     /// @brief Synchronizes, parses metadata, decodes one Layer III frame into signed 16-bit
     /// interleaved PCM (`outPcm`), updates `outConsumed`, and returns samples per channel.
+    /// @note Requires >= 20 KiB caller stack (`mp3dec_scratch_t` is ~15.5 KiB on stack).
     [[nodiscard]] foundation::Expected<std::size_t>
     DecodeFrame(std::span<const std::uint8_t> streamBytes, std::span<std::int16_t> outPcm,
                 std::size_t& outConsumed) noexcept;
