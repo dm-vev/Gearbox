@@ -108,18 +108,16 @@ public:
             st.is_ok() ? Tls13HandshakeState::ServerHelloProcessed : Tls13HandshakeState::Failed;
         return st;
     }
-    [[nodiscard]] foundation::Status ProcessServerRecord(std::span<const std::uint8_t> tlsRecord,
-                                                         const TlsPinValidator& pinValidator,
-                                                         std::uint64_t currentEpochSec,
-                                                         bool clockSynced, bool airplaneMode,
-                                                         std::span<std::uint8_t> plaintextScratch,
-                                                         std::span<std::uint8_t> hsReasmBuf,
-                                                         std::size_t& hsReasmLen) noexcept;
+    [[nodiscard]] foundation::Status
+    ProcessServerRecord(std::span<const std::uint8_t> rec, const TlsPinValidator& pinValidator,
+                        std::uint64_t currentEpochSec, bool clockSynced, bool airplaneMode,
+                        std::span<std::uint8_t> plaintextScratch,
+                        std::span<std::uint8_t> hsReasmBuf, std::size_t& hsReasmLen) noexcept;
     [[nodiscard]] foundation::Expected<std::size_t>
     BuildClientFinished(std::span<std::uint8_t> outClientFinishedRecord,
                         TlsRecordSession& outAppSession) noexcept;
     [[nodiscard]] foundation::Expected<std::size_t> ProcessServerFlight(
-        std::span<const std::uint8_t> serverFlightRecords, const TlsPinValidator& pinValidator,
+        std::span<const std::uint8_t> flight, const TlsPinValidator& pinValidator,
         std::uint64_t currentEpochSec, bool clockSynced, bool airplaneMode,
         std::span<std::uint8_t> plaintextScratch, std::span<std::uint8_t> hsReasmBuf,
         std::span<std::uint8_t> outClientFinishedRecord, TlsRecordSession& outAppSession) noexcept;
@@ -248,8 +246,8 @@ private:
                                                               const TlsPinValidator& pinValidator,
                                                               std::uint64_t currentEpochSec,
                                                               bool clockSynced, bool airplaneMode,
-                                                              std::span<std::uint8_t> hsReasmBuf,
-                                                              std::size_t& hsReasmLen) noexcept;
+                                                              std::span<std::uint8_t> reasm,
+                                                              std::size_t& reasmLen) noexcept;
     [[nodiscard]] foundation::Status
     EstablishHandshakeKeys(std::span<const std::uint8_t, 32U> peerPubKey, bool isClient) noexcept
     {

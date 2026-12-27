@@ -108,10 +108,11 @@ inline void SkipJsonWs(std::string_view s, std::size_t& p) noexcept
     const std::string_view s{reinterpret_cast<const char*>(payload.data()), payload.size()};
     std::size_t p = 0U;
     SkipJsonWs(s, p);
-    if (p >= s.size() || s[p++] != '{')
+    if (p >= s.size() || s[p] != '{')
     {
         return false;
     }
+    ++p;
     bool sawOk = false;
     while (p < s.size())
     {
@@ -122,10 +123,11 @@ inline void SkipJsonWs(std::string_view s, std::size_t& p) noexcept
             return false;
         }
         SkipJsonWs(s, p);
-        if (p >= s.size() || s[p++] != ':')
+        if (p >= s.size() || s[p] != ':')
         {
             return false;
         }
+        ++p;
         SkipJsonWs(s, p);
         if (key == "ok")
         {

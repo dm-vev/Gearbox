@@ -268,11 +268,17 @@ int PresentSdl2Shell(DesktopShell& shell, std::span<std::uint16_t> pixels,
         RunInteractiveLoop(shell, state, pixels, win, ren, tex);
     }
     if (tex)
+    {
         SDL_DestroyTexture(tex);
+    }
     if (ren)
+    {
         SDL_DestroyRenderer(ren);
+    }
     if (win)
+    {
         SDL_DestroyWindow(win);
+    }
     SDL_Quit();
     if (ok && state.hasAction)
     {

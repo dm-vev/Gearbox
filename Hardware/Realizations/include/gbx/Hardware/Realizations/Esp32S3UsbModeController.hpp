@@ -119,7 +119,7 @@ public:
     [[nodiscard]] abstract::UsbControllerStatistics statistics() const noexcept override;
 
     void NotifyVbusState(bool vbusPresent) noexcept;
-    [[nodiscard]] foundation::Status RequestFastbootHandoff(std::uint32_t reasonCode) noexcept;
+    [[nodiscard]] foundation::Status RequestFastbootHandoff(std::uint32_t rc) noexcept;
     void BuildDeviceDescriptor(std::span<std::uint8_t, 18U> out) const noexcept
     {
         usb_dwc2::WriteDeviceDescriptor(m_mode, kVendorId, kProductIdCdc, kProductIdMsc,
@@ -131,8 +131,8 @@ public:
         return usb_dwc2::WriteConfigurationDescriptor(m_mode, out);
     }
     [[nodiscard]] bool ProcessEp0Setup(std::span<const std::uint8_t, 8U> setup,
-                                       std::span<std::uint8_t> respOut, std::size_t& respLen,
-                                       bool& outStall) noexcept;
+                                       std::span<std::uint8_t> out, std::size_t& rLen,
+                                       bool& stall) noexcept;
     [[nodiscard]] foundation::Status FeedMscBulkOut(std::span<const std::uint8_t> p) noexcept
     {
         if (!p.empty() && ModeHasMsc())
