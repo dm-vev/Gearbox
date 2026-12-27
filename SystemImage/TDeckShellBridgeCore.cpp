@@ -43,6 +43,36 @@ constexpr std::size_t AlignUp16(std::size_t n) noexcept
     return st.is_ok() ? fnd::Expected<std::size_t>{n} : fnd::unexpected(st);
 }
 
+template <typename EntryT>
+[[nodiscard]] fnd::Expected<std::size_t>
+ListCatalogFiles(TDeckStorageClock& sc, std::string_view dir, std::span<EntryT> out) noexcept
+{
+    const auto caller = VfsStorageFileAdapter::SystemCaller();
+    std::size_t count = 0U;
+    std::uint64_t cookie = 0ULL;
+    while (count < out.size())
+    {
+        GbxDirectoryEntry e{};
+        const auto ok = sc.Vfs().ReadDir(dir, cookie, e, caller);
+        if (!ok.has_value() || !ok.value())
+        {
+            break;
+        }
+        if (e.type != GBX_NODE_DIRECTORY)
+        {
+            auto& item = out[count++];
+            const std::string_view name{e.name, e.name_length};
+            (void)item.filename.assign(name);
+            (void)item.path.assign(dir);
+            (void)item.path.append_char('/');
+            (void)item.path.append(name);
+            item.sizeBytes = static_cast<std::uint32_t>(e.size_bytes);
+        }
+        cookie = e.next_cookie;
+    }
+    return count;
+}
+
 class VfsFileSystemPort final : public apps::file_manager::IFileSystemPort
 {
 public:
@@ -132,30 +162,7 @@ public:
     ListBooks(std::string_view dir,
               std::span<apps::book_reader::BookCatalogEntry> out) noexcept override
     {
-        const auto caller = VfsStorageFileAdapter::SystemCaller();
-        std::size_t count = 0U;
-        std::uint64_t cookie = 0ULL;
-        while (count < out.size())
-        {
-            GbxDirectoryEntry e{};
-            const auto ok = m_sc.Vfs().ReadDir(dir, cookie, e, caller);
-            if (!ok.has_value() || !ok.value())
-            {
-                break;
-            }
-            if (e.type != GBX_NODE_DIRECTORY)
-            {
-                auto& b = out[count++];
-                const std::string_view name{e.name, e.name_length};
-                (void)b.filename.assign(name);
-                (void)b.path.assign(dir);
-                (void)b.path.append_char('/');
-                (void)b.path.append(name);
-                b.sizeBytes = static_cast<std::uint32_t>(e.size_bytes);
-            }
-            cookie = e.next_cookie;
-        }
-        return count;
+        return ListCatalogFiles(m_sc, dir, out);
     }
     fnd::Expected<std::size_t> ReadFile(std::string_view p,
                                         std::span<std::uint8_t> o) noexcept override
@@ -182,30 +189,7 @@ public:
     ListRoms(std::string_view dir,
              std::span<apps::emulators::RomCatalogEntry> out) noexcept override
     {
-        const auto caller = VfsStorageFileAdapter::SystemCaller();
-        std::size_t count = 0U;
-        std::uint64_t cookie = 0ULL;
-        while (count < out.size())
-        {
-            GbxDirectoryEntry e{};
-            const auto ok = m_sc.Vfs().ReadDir(dir, cookie, e, caller);
-            if (!ok.has_value() || !ok.value())
-            {
-                break;
-            }
-            if (e.type != GBX_NODE_DIRECTORY)
-            {
-                auto& r = out[count++];
-                const std::string_view name{e.name, e.name_length};
-                (void)r.filename.assign(name);
-                (void)r.path.assign(dir);
-                (void)r.path.append_char('/');
-                (void)r.path.append(name);
-                r.sizeBytes = static_cast<std::uint32_t>(e.size_bytes);
-            }
-            cookie = e.next_cookie;
-        }
-        return count;
+        return ListCatalogFiles(m_sc, dir, out);
     }
     fnd::Expected<std::size_t> ReadBinary(std::string_view p,
                                           std::span<std::uint8_t> o) noexcept override
@@ -215,6 +199,49 @@ public:
     fnd::Status WriteBinary(std::string_view p, std::span<const std::uint8_t> d) noexcept override
     {
         return detail::WriteVfsFileHelper(m_sc, p, d);
+    }
+
+private:
+    TDeckStorageClock& m_sc;
+};
+
+class VfsPimStoragePort final : public apps::pocket_pim::IPimStoragePort
+{
+public:
+    explicit VfsPimStoragePort(TDeckStorageClock& sc) noexcept
+        : m_sc(sc)
+    {
+    }
+    fnd::Expected<std::size_t> ReadFile(std::string_view p, std::span<char> out) noexcept override
+    {
+        return ReadByteFile(m_sc, p, {reinterpret_cast<std::uint8_t*>(out.data()), out.size()});
+    }
+    fnd::Status WriteFile(std::string_view p, std::string_view text) noexcept override
+    {
+        return detail::WriteVfsFileHelper(
+            m_sc, p, {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()});
+    }
+
+private:
+    TDeckStorageClock& m_sc;
+};
+
+class VfsGameSavePort final : public apps::native_games::IArcadeSavePort,
+                              public apps::roguelike::IDungeonSavePort
+{
+public:
+    explicit VfsGameSavePort(TDeckStorageClock& sc) noexcept
+        : m_sc(sc)
+    {
+    }
+    fnd::Status WriteSave(std::string_view p, std::span<const std::uint8_t> d) noexcept override
+    {
+        return detail::WriteVfsFileHelper(m_sc, p, d);
+    }
+    fnd::Expected<std::size_t> ReadSave(std::string_view p,
+                                        std::span<std::uint8_t> out) noexcept override
+    {
+        return ReadByteFile(m_sc, p, out);
     }
 
 private:
@@ -246,12 +273,15 @@ struct ShellBridgeCoreState
     VfsFileSystemPort filesPort;
     VfsBookStoragePort booksPort;
     VfsEmulatorStoragePort emuPort;
+    VfsPimStoragePort pimPort;
+    VfsGameSavePort gameSavesPort;
     MixerEmulatorAudioSink emuAudio;
 
     apps::file_manager::FileBrowserLiveVfs files;
     apps::book_reader::BookLibrarySession books;
     apps::pocket_pim::PimStorageSync pim{};
     apps::security_vault::TotpVaultPersistence vault{};
+    apps::security_vault::VaultFileHooks vaultHooks{};
     apps::emulators::EmulatorLiveLibrary emulators;
     apps::native_games::ArcadeSavePersistence arcadeSaves{};
     apps::roguelike::DungeonSavePersistence dungeonSaves{};
@@ -260,9 +290,12 @@ struct ShellBridgeCoreState
         : filesPort(d.storageClock)
         , booksPort(d.storageClock)
         , emuPort(d.storageClock)
+        , pimPort(d.storageClock)
+        , gameSavesPort(d.storageClock)
         , emuAudio(d.services)
         , files(filesPort)
         , books(booksPort)
+        , vaultHooks(detail::MakeVfsVaultHooks(d))
         , emulators(emuPort, &emuAudio)
     {
     }
@@ -290,10 +323,14 @@ void PopulateCoreBridgeContext(ShellBridgeCoreState& core,
     ctx.files = &core.files;
     ctx.books = &core.books;
     ctx.pim = &core.pim;
+    ctx.pimPort = &core.pimPort;
     ctx.vault = &core.vault;
+    ctx.vaultHooks = &core.vaultHooks;
     ctx.emulators = &core.emulators;
     ctx.arcadeSaves = &core.arcadeSaves;
+    ctx.arcadePort = &core.gameSavesPort;
     ctx.dungeonSaves = &core.dungeonSaves;
+    ctx.dungeonPort = &core.gameSavesPort;
 }
 
 void DestroyCoreBridge(ShellBridgeCoreState* core) noexcept

@@ -1,23 +1,12 @@
 /*
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
  * Copyright (c) 2026 Gearbox6 Project
- *
  * Layer:  Layer 4 — Applications (World1)
  * Module: MediaPlayer
  * File:   MediaLiveAudioBinding.hpp
- *
- * Live wiring adapter connecting `MediaDeckModel` to `/sd/music/` and
- * `/sd/recordings/` directory enumeration, real `AudioMixerService` playback,
- * 5-band equalizer, voice recorder state, and true integer-RMS VU metering
- * computed from real PCM samples (replacing fake modulo animations).
- *
- * Invariants:
- *   - Freestanding C++20 (-fno-exceptions -fno-rtti); zero dynamic allocation.
- *   - Zero static mutable `.bss`/`.data`.
- *   - EQ gains clamped to `[-12, +12]` dB across all 5 bands.
- *
- * Concurrency:
- *   - Single-threaded app-loop ownership per binding instance.
+ * Live wiring adapter connecting `MediaDeckModel` to `/sd/music/`, `/sd/recordings/`,
+ * `AudioMixerService` playback, 5-band EQ, voice recorder, and integer-RMS VU metering.
+ * Invariants: freestanding C++20 (-fno-exceptions -fno-rtti); zero heap/static mutable `.bss`.
  */
 
 #pragma once
@@ -206,11 +195,8 @@ public:
 
     [[nodiscard]] foundation::Status PauseCurrent() noexcept
     {
-        if (const auto st = m_audio.PausePlayback(); !st.is_ok())
-        {
-            return st;
-        }
-        return m_deck.Pause();
+        const auto st = m_audio.PausePlayback();
+        return st.is_ok() ? m_deck.Pause() : st;
     }
 
     [[nodiscard]] foundation::Status StopCurrent() noexcept
@@ -218,6 +204,12 @@ public:
         m_deck.Stop();
         return m_audio.StopPlayback();
     }
+
+    /// @brief Advances to the next playlist track and restarts playback if active.
+    [[nodiscard]] foundation::Status NextTrack() noexcept { return StepTrack(true); }
+
+    /// @brief Steps to the previous playlist track and restarts playback if active.
+    [[nodiscard]] foundation::Status PrevTrack() noexcept { return StepTrack(false); }
 
     /// @brief Applies volume and mute state to both model and live `AudioMixerService` port.
     [[nodiscard]] foundation::Status ApplyVolumeMute(std::uint8_t percent, bool muted) noexcept
@@ -307,6 +299,8 @@ public:
         m_playlistCursor = static_cast<std::size_t>(next);
     }
 
+    [[nodiscard]] MediaDeckModel& Deck() noexcept { return m_deck; }
+    [[nodiscard]] const MediaDeckModel& Deck() const noexcept { return m_deck; }
     [[nodiscard]] const RmsVuMeter& VuMeter() const noexcept { return m_vuMeter; }
     [[nodiscard]] std::int8_t EqBandDb(std::size_t band) const noexcept
     {
@@ -316,6 +310,17 @@ public:
     [[nodiscard]] std::size_t PlaylistCursor() const noexcept { return m_playlistCursor; }
 
 private:
+    [[nodiscard]] foundation::Status StepTrack(bool forward) noexcept
+    {
+        const bool wasPlaying = (m_deck.GetPlaybackState() == PlaybackState::Playing);
+        const auto st = forward ? m_deck.NextTrack() : m_deck.PreviousTrack();
+        if (!st.is_ok())
+        {
+            return st;
+        }
+        m_playlistCursor = m_deck.CurrentTrackIndex();
+        return wasPlaying ? PlayCurrent() : foundation::Status::ok();
+    }
     [[nodiscard]] static bool IsSupportedAudio(std::string_view path) noexcept
     {
         constexpr std::array<std::string_view, 4U> kExts{{".mp3", ".wav", ".flac", ".ogg"}};

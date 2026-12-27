@@ -97,8 +97,8 @@ bool InitLiveMediaDeck(DesktopShell& shell, MediaViewState& st) noexcept
     }
     (void)ctx->media->ScanMusicLibrary();
     (void)ctx->media->ScanRecordings();
-    st.deck.SetVolume(st.volumePct);
     (void)ctx->media->ApplyVolumeMute(st.volumePct, st.deck.IsMuted());
+    st.deck = ctx->media->Deck();
     for (std::size_t i = 0U; i < 5U; ++i)
     {
         st.dbValues[i] = ctx->media->EqBandDb(i);
@@ -116,7 +116,6 @@ void BuildLibraryTabNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) 
     const std::size_t cur = std::min(shell.ActiveCursor(), kLibraryRows.size() - 1U);
     const auto* ctx = shell.LiveContext();
     const bool isLive = (ctx != nullptr && ctx->media != nullptr);
-    const auto* st = shell.ActiveStateAs<MediaViewState>();
     for (std::size_t i = 0U; i < kLibraryRows.size(); ++i)
     {
         const NodeId row = b.AddNode(list, UiNodeKind::ListRow, 30, UiSizeMode::Fixed);
@@ -133,9 +132,9 @@ void BuildLibraryTabNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) 
         rn.flags |= (i == cur) ? kFlagSelected : kFlagNone;
         std::string_view cnt = kLibraryRows[i].count;
         std::array<char, 12U> cb{};
-        if (isLive && i == 3U && st != nullptr)
+        if (isLive && i == 3U)
         {
-            cnt = foundation::BufferWriter{cb}.write_u64(st->deck.TrackCount()).view();
+            cnt = foundation::BufferWriter{cb}.write_u64(ctx->media->Deck().TrackCount()).view();
         }
         else if (isLive && i == 5U)
         {
