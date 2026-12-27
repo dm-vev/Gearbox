@@ -20,6 +20,7 @@
 #include <span>
 #include <string_view>
 
+#include "gbx/Applications/Emulators/Chip8Vm.hpp"
 #include "gbx/Applications/Emulators/GameBoyVm.hpp"
 #include "gbx/Applications/Emulators/NesVm.hpp"
 #include "gbx/Applications/Emulators/ZMachineVm.hpp"
@@ -29,10 +30,15 @@
 
 namespace
 {
+using gbx::apps::emulators::Chip8Vm;
 using gbx::apps::emulators::GameBoyButton;
+using gbx::apps::emulators::GameBoyMbcCartridge;
 using gbx::apps::emulators::GameBoyVm;
+using gbx::apps::emulators::IEmulatorAudioSink;
+using gbx::apps::emulators::NesBankedCartridge;
 using gbx::apps::emulators::NesButton;
 using gbx::apps::emulators::NesVm;
+using gbx::apps::emulators::ZMachinePagedStory;
 using gbx::apps::emulators::ZMachineVm;
 using gbx::foundation::CheckpointHeader;
 using gbx::foundation::StatusCode;
@@ -46,6 +52,10 @@ static ZMachineVm g_zm2{};
 static std::array<std::uint8_t, 65536U> g_rom{};
 static std::array<std::uint8_t, 131072U> g_ckpt{};
 static std::array<std::uint16_t, 320U * 240U> g_fb{};
+static std::array<std::uint8_t, 131072U> g_bigGb{};
+static std::array<std::uint8_t, 8192U> g_gbSram{};
+static std::array<std::uint8_t, 16U + 65536U> g_bigNes{};
+static std::array<std::uint8_t, 24576U> g_bigZm{};
 
 bool Check(bool cond, const char* msg) noexcept
 {
@@ -340,16 +350,97 @@ bool TestZMachineCheckpoint() noexcept
     ok = ok && Check(g_zm2.ReadGlobal(0U) == 42U, "zm live untouched on bad fd");
     return ok;
 }
+
+struct TestAudioSink final : IEmulatorAudioSink
+{
+    std::size_t samples{0U};
+    std::size_t nonZero{0U};
+    gbx::foundation::Status SubmitPcmSamples(std::span<const std::int16_t> pcm,
+                                             std::uint32_t) noexcept override
+    {
+        samples += pcm.size();
+        for (const std::int16_t s : pcm)
+        {
+            nonZero += (s != 0) ? 1U : 0U;
+        }
+        return gbx::foundation::Status::ok();
+    }
+};
+
+bool TestCartridgeMappers() noexcept
+{
+    TestAudioSink sink{};
+    g_bigGb.fill(0U), g_gbSram.fill(0U);
+    g_bigGb[0x147U] = 0x01U, g_bigGb[5U * 16384U] = 0x5AU;
+    GameBoyMbcCartridge mbc{};
+    bool ok = Check(mbc.Mount(g_bigGb, g_gbSram).is_ok(), "mbc1 mount 128KB");
+    g_gb.AttachMbcCartridge(&mbc), g_gb.AttachAudioSink(&sink);
+    g_gb.WriteByte(0x2000U, 5U);
+    ok = ok && Check(g_gb.ActiveRomBank() == 5U && g_gb.ReadByte(0x4000U) == 0x5AU, "gb >64KB bk5");
+    g_gb.WriteByte(0x0000U, 0x0AU), g_gb.WriteByte(0xA000U, 0x3CU);
+    ok = ok && Check(g_gb.ReadByte(0xA000U) == 0x3CU, "gb eram rw");
+    g_gb.WriteByte(0xFF26U, 0x80U), g_gb.WriteByte(0xFF11U, 0x80U);
+    g_gb.WriteByte(0xFF12U, 0xF0U), g_gb.WriteByte(0xFF13U, 0x00U);
+    g_gb.WriteByte(0xFF14U, 0x86U);
+    ok = ok && Check(g_gb.SynthesizeAudioFrame(16000U).is_ok() && sink.nonZero > 0U, "gb apu pcm");
+    g_gb.AttachMbcCartridge(nullptr);
+
+    g_bigNes.fill(0U);
+    std::memcpy(g_bigNes.data(), "NES\x1A", 4U);
+    g_bigNes[4] = 4U, g_bigNes[5] = 0U, g_bigNes[6] = 0x10U, g_bigNes[16U + 2U * 16384U] = 0x77U;
+    NesBankedCartridge nesCart{};
+    ok = ok && Check(nesCart.MountInes(g_bigNes).is_ok() && nesCart.HasChrRam(), "nes mmc1 chrram");
+    g_nes.AttachBankedCartridge(&nesCart), g_nes.AttachAudioSink(&sink);
+    for (int i = 0; i < 5; ++i)
+    {
+        g_nes.WriteByte(0xE000U, static_cast<std::uint8_t>((2U >> i) & 1U));
+    }
+    ok = ok && Check(g_nes.ReadByte(0x8000U) == 0x77U, "nes mmc1 prg bk2");
+    g_nes.WriteByte(0x2006U, 0x00U), g_nes.WriteByte(0x2006U, 0x10U),
+        g_nes.WriteByte(0x2007U, 0xA5U);
+    ok = ok && Check(nesCart.ReadChr(0x0010U) == 0xA5U, "nes chrram write");
+    const std::size_t beforeNes = sink.samples;
+    g_nes.WriteByte(0x4015U, 0x01U), g_nes.WriteByte(0x4000U, 0xBFU);
+    g_nes.WriteByte(0x4002U, 0xFDU), g_nes.WriteByte(0x4003U, 0x00U);
+    ok = ok && Check(g_nes.SynthesizeAudioFrame(16000U).is_ok() && sink.samples > beforeNes,
+                     "nes apu pcm");
+    g_nes.AttachBankedCartridge(nullptr), g_nes.WriteNametable(0U, 0x42U);
+    g_nes.WriteByte(0x2006U, 0x20U), g_nes.WriteByte(0x2006U, 0x00U);
+    static_cast<void>(g_nes.ReadByte(0x2007U));
+    return ok && Check(g_nes.ReadByte(0x2007U) == 0x42U, "nes $2007 nt safe");
+}
+
+bool TestPagedZmChip8Audio() noexcept
+{
+    g_bigZm.fill(0U);
+    g_bigZm[0U] = 3U, g_bigZm[6U] = 0x48U, g_bigZm[13U] = 0xA0U, g_bigZm[14U] = 0x01U;
+    g_bigZm[0x4800U] = 0xBBU, g_bigZm[0x4801U] = 0xBAU, g_bigZm[0x5000U] = 0xC3U;
+    ZMachinePagedStory paged{};
+    bool ok = Check(paged.Mount(g_bigZm).is_ok(), "zm mount 24KB");
+    g_zm.AttachPagedStory(&paged);
+    ok = ok && Check(g_zm.ReadMemoryByte(0x5000U) == 0xC3U, "zm read >16KB");
+    ok = ok && Check(g_zm.RunSteps(8U).is_ok() && g_zm.HasQuit(), "zm exec >16KB");
+    g_zm.AttachPagedStory(nullptr);
+    ok = ok && Check(!g_zm.IsRunning() && g_zm.ReadMemoryByte(0x5000U) == 0U, "zm detach clears");
+    TestAudioSink sink{};
+    Chip8Vm c8{};
+    constexpr std::uint8_t kC8Beep[] = {0x60U, 0x02U, 0xF0U, 0x18U};
+    c8.AttachAudioSink(&sink);
+    ok = ok && Check(c8.LoadRom(kC8Beep).is_ok() && c8.RunCycles(2U).is_ok(), "c8 beep rom");
+    const std::size_t b0 = sink.samples;
+    c8.TickTimers(16000U), c8.TickTimers(16000U);
+    const std::size_t b1 = sink.samples;
+    c8.TickTimers(16000U);
+    return ok &&
+           Check(b1 > b0 && c8.SoundTimer() == 0U && sink.samples == b1, "c8 buzzer pcm and mute");
+}
 } // namespace
 
 int main()
 {
-    bool ok = true;
-    ok = TestGameBoyCpuBankingJoypad() && ok;
-    ok = TestGameBoyRenderState() && ok;
-    ok = TestNesCpuControllerRenderCheckpoint() && ok;
-    ok = TestZMachineExecTranscript() && ok;
-    ok = TestZMachineCheckpoint() && ok;
+    bool ok = TestGameBoyCpuBankingJoypad() && TestGameBoyRenderState() &&
+              TestNesCpuControllerRenderCheckpoint() && TestZMachineExecTranscript() &&
+              TestZMachineCheckpoint() && TestCartridgeMappers() && TestPagedZmChip8Audio();
     if (!ok)
     {
         return 1;

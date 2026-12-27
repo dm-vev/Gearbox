@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <span>
 
+#include "gbx/Applications/Emulators/ZMachinePagedStory.hpp"
 #include "gbx/Foundation/Expected.hpp"
 #include "gbx/Foundation/Status.hpp"
 
@@ -28,15 +29,11 @@ namespace gbx::apps::emulators
 class ZMachineVm
 {
 public:
-    static constexpr std::uint32_t kCheckpointMagic = 0x5A4D3356U; // "ZM3V"
-    static constexpr std::uint32_t kCheckpointSchemaVersion = 1U;
+    static constexpr std::uint32_t kCheckpointMagic = 0x5A4D3356U, kCheckpointSchemaVersion = 1U;
     static constexpr std::uint8_t kSupportedVersion = 3U;
-    static constexpr std::size_t kHeaderBytes = 64U;
-    static constexpr std::size_t kMaxStoryBytes = 16384U;
-    static constexpr std::size_t kMaxFrames = 16U;
-    static constexpr std::size_t kMaxLocals = 15U;
-    static constexpr std::size_t kEvalStackDepth = 64U;
-    static constexpr std::size_t kTranscriptBytes = 1024U;
+    static constexpr std::size_t kHeaderBytes = 64U, kMaxStoryBytes = 16384U;
+    static constexpr std::size_t kMaxFrames = 16U, kMaxLocals = 15U;
+    static constexpr std::size_t kEvalStackDepth = 64U, kTranscriptBytes = 1024U;
 
     /// Single routine invocation frame stored on the static call stack.
     struct CallFrame
@@ -56,8 +53,7 @@ public:
         m_frames = {};
         m_evalStack.fill(0U);
         ClearTranscript();
-        m_pc = m_steps = 0U;
-        m_frameDepth = m_evalSp = 0U;
+        m_pc = m_steps = m_frameDepth = m_evalSp = 0U;
         m_quit = false;
         m_version = (m_loaded && m_storySize >= kHeaderBytes) ? ReadU8(0U) : 0U;
         m_highMemBase = (m_version != 0U) ? ReadU16(0x04U) : 0U;
@@ -98,6 +94,32 @@ public:
         m_loaded = true;
         Reset();
         return foundation::Status::ok();
+    }
+
+    void AttachPagedStory(ZMachinePagedStory* story) noexcept
+    {
+        m_pagedStory = story;
+        if (story == nullptr)
+        {
+            m_storySize = 0U, m_loaded = false, Reset();
+            return;
+        }
+        const std::size_t dyn =
+            (story->SizeBytes() < kMaxStoryBytes) ? story->SizeBytes() : kMaxStoryBytes;
+        m_memory.fill(0U);
+        for (std::size_t i = 0U; i < dyn; ++i)
+        {
+            m_memory[i] = story->ReadU8(static_cast<std::uint32_t>(i));
+        }
+        m_storySize = static_cast<std::uint32_t>(story->SizeBytes());
+        m_loaded =
+            (m_storySize >= kHeaderBytes && (story->Version() == 3U || story->Version() == 5U));
+        Reset();
+    }
+
+    [[nodiscard]] std::uint8_t ReadMemoryByte(std::uint32_t addr) const noexcept
+    {
+        return ReadU8(addr);
     }
 
     /// Fetches and executes one Z-Machine v3 instruction.
@@ -158,7 +180,15 @@ public:
 private:
     [[nodiscard]] std::uint8_t ReadU8(std::uint32_t addr) const noexcept
     {
-        return (addr < m_storySize) ? m_memory[addr] : 0U;
+        const std::uint32_t dynLimit =
+            (m_staticMemBase >= kHeaderBytes && m_staticMemBase <= kMaxStoryBytes)
+                ? static_cast<std::uint32_t>(m_staticMemBase)
+                : static_cast<std::uint32_t>(kMaxStoryBytes);
+        if (m_pagedStory != nullptr && addr >= dynLimit)
+        {
+            return m_pagedStory->ReadU8(addr);
+        }
+        return (addr < m_storySize && addr < kMaxStoryBytes) ? m_memory[addr] : 0U;
     }
     [[nodiscard]] std::uint16_t ReadU16(std::uint32_t addr) const noexcept
     {
@@ -167,7 +197,7 @@ private:
     }
     void WriteU16(std::uint32_t addr, std::uint16_t val) noexcept
     {
-        if (addr + 1U < m_storySize)
+        if (addr < kMaxStoryBytes - 1U && addr + 1U < m_storySize)
         {
             m_memory[addr] = static_cast<std::uint8_t>(val >> 8U);
             m_memory[addr + 1U] = static_cast<std::uint8_t>(val & 0xFFU);
@@ -307,21 +337,12 @@ private:
     std::array<CallFrame, kMaxFrames> m_frames{};
     std::array<std::uint16_t, kEvalStackDepth> m_evalStack{};
     std::array<char, kTranscriptBytes> m_transcript{};
-    std::uint32_t m_storySize{0U};
-    std::uint32_t m_pc{0U};
-    std::uint32_t m_steps{0U};
-    std::uint32_t m_transcriptHead{0U};
-    std::uint32_t m_transcriptLen{0U};
-    std::uint32_t m_totalChars{0U};
-    std::uint16_t m_highMemBase{0U};
-    std::uint16_t m_staticMemBase{0U};
-    std::uint16_t m_dictBase{0U};
-    std::uint16_t m_globalsBase{0U};
-    std::uint8_t m_version{0U};
-    std::uint8_t m_frameDepth{0U};
-    std::uint8_t m_evalSp{0U};
-    bool m_loaded{false};
-    bool m_quit{false};
+    std::uint32_t m_storySize{0U}, m_pc{0U}, m_steps{0U};
+    std::uint32_t m_transcriptHead{0U}, m_transcriptLen{0U}, m_totalChars{0U};
+    std::uint16_t m_highMemBase{0U}, m_staticMemBase{0U}, m_dictBase{0U}, m_globalsBase{0U};
+    std::uint8_t m_version{0U}, m_frameDepth{0U}, m_evalSp{0U};
+    ZMachinePagedStory* m_pagedStory{nullptr};
+    bool m_loaded{false}, m_quit{false};
 };
 
 } // namespace gbx::apps::emulators

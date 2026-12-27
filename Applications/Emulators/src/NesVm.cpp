@@ -21,14 +21,7 @@ namespace gbx::apps::emulators
 {
 namespace
 {
-using foundation::BinaryReader;
-using foundation::BinaryWriter;
-using foundation::CheckpointEnvelope;
-using foundation::CheckpointHeader;
-using foundation::Expected;
-using foundation::Status;
-using foundation::StatusCode;
-using foundation::unexpected;
+using namespace gbx::foundation;
 using u8 = std::uint8_t;
 using u16 = std::uint16_t;
 using u32 = std::uint32_t;
@@ -55,8 +48,7 @@ void NesVm::ExecAdc(u8 rhs) noexcept
 {
     const auto sum = static_cast<u16>(m_a + rhs + ((m_p & kFlagC) != 0U ? 1U : 0U));
     const auto res = static_cast<u8>(sum);
-    SetFlag(kFlagC, sum > 0xFFU);
-    SetFlag(kFlagV, ((~(m_a ^ rhs)) & (m_a ^ res) & 0x80U) != 0U);
+    SetFlag(kFlagC, sum > 0xFFU), SetFlag(kFlagV, ((~(m_a ^ rhs)) & (m_a ^ res) & 0x80U) != 0U);
     UpdateZn(m_a = res);
 }
 
@@ -101,8 +93,7 @@ Status NesVm::ExecGroup1(u8 op) noexcept
 
 Status NesVm::ExecAluXy(u8 op) noexcept
 {
-    const auto lo = static_cast<u8>(op & 0x0CU);
-    const auto hi = static_cast<u8>(op >> 4U);
+    const auto lo = static_cast<u8>(op & 0x0CU), hi = static_cast<u8>(op >> 4U);
     if (op == 0xE6U || op == 0xEEU || op == 0xC6U || op == 0xCEU)
     {
         const u16 a = (op & 8U) != 0U ? FetchWord() : FetchByte();
@@ -145,10 +136,8 @@ Status NesVm::ExecFlow(u8 op) noexcept
     }
     if (op == 0x20U)
     {
-        const u16 d = FetchWord();
-        const auto r = static_cast<u16>(m_pc - 1U);
-        PushByte(static_cast<u8>(r >> 8U));
-        PushByte(static_cast<u8>(r));
+        const u16 d = FetchWord(), r = static_cast<u16>(m_pc - 1U);
+        PushByte(static_cast<u8>(r >> 8U)), PushByte(static_cast<u8>(r));
         m_pc = d;
         return Status::ok();
     }
@@ -174,8 +163,7 @@ Status NesVm::ExecMisc(u8 op) noexcept
     }
     if (op == 0x00U || op == 0xEAU)
     {
-        m_p |= (op == 0x00U) ? kFlagB : 0U;
-        m_halted = (op == 0x00U) ? true : m_halted;
+        m_p |= (op == 0x00U) ? kFlagB : 0U, m_halted = (op == 0x00U) ? true : m_halted;
         return Status::ok();
     }
     if (op == 0x18U || op == 0x38U || op == 0x58U || op == 0x78U || op == 0xB8U || op == 0xD8U ||
@@ -240,8 +228,10 @@ u16 NesVm::SamplePixel(u16 x, u16 y) const noexcept
     const std::size_t b = ((m_ppuCtrl & 0x10U) != 0U ? 0x1000U : 0U) +
                           static_cast<std::size_t>(m_nametable[r * 32U + c]) * 16U;
     const auto sh = static_cast<u8>(7U - (x & 7U));
-    const auto cid = static_cast<u8>(((m_chrRom[b + (y & 7U)] >> sh) & 1U) |
-                                     (((m_chrRom[b + (y & 7U) + 8U] >> sh) & 1U) << 1U));
+    const auto p0 = static_cast<u16>(b + (y & 7U)), p1 = static_cast<u16>(p0 + 8U);
+    const u8 lo = (m_bankedCart != nullptr) ? m_bankedCart->ReadChr(p0) : m_chrRom[p0];
+    const u8 hi = (m_bankedCart != nullptr) ? m_bankedCart->ReadChr(p1) : m_chrRom[p1];
+    const auto cid = static_cast<u8>(((lo >> sh) & 1U) | (((hi >> sh) & 1U) << 1U));
     if (cid == 0U)
     {
         return kNesPal[m_palette[0U] & 0x3FU];
@@ -318,13 +308,43 @@ Status NesVm::RestoreCheckpoint(std::span<const u8> envelope) noexcept
     {
         return StatusCode::CheckpointCorrupt;
     }
-    m_prgSize = h.prgSize, m_steps = h.steps, m_pc = h.pc, m_ppuAddr = h.ppuAddr;
-    m_a = h.a, m_x = h.x, m_y = h.y, m_sp = h.sp, m_p = h.p, m_ppuCtrl = h.ppuCtrl,
-    m_ppuReadBuf = h.ppuBuf;
-    m_joy1State = h.j1, m_joy1Shift = h.j1s;
-    m_joy1Strobe = (h.fl & 1U) != 0U, m_ppuAddrHi = (h.fl & 2U) != 0U, m_halted = (h.fl & 4U) != 0U,
-    m_romLoaded = (h.fl & 8U) != 0U;
+    m_prgSize = h.prgSize, m_steps = h.steps, m_pc = h.pc, m_ppuAddr = h.ppuAddr, m_a = h.a,
+    m_x = h.x, m_y = h.y, m_sp = h.sp, m_p = h.p, m_ppuCtrl = h.ppuCtrl, m_ppuReadBuf = h.ppuBuf,
+    m_joy1State = h.j1, m_joy1Shift = h.j1s, m_joy1Strobe = (h.fl & 1U) != 0U,
+    m_ppuAddrHi = (h.fl & 2U) != 0U, m_halted = (h.fl & 4U) != 0U, m_romLoaded = (h.fl & 8U) != 0U;
     return Status::ok();
+}
+
+Status NesVm::SynthesizeAudioFrame(u32 sampleRateHz) noexcept
+{
+    if (m_audioSink == nullptr || sampleRateHz == 0U || (m_apuStatus & 0x03U) == 0U)
+    {
+        return Status::ok();
+    }
+    static constexpr std::array<u8, 4U> kDuty{{1U, 2U, 4U, 6U}};
+    std::array<std::int16_t, 256U> pcm{};
+    bool active = false;
+    for (std::size_t ch = 0U; ch < 2U; ++ch)
+    {
+        const u8 vol = static_cast<u8>(m_apuPulse[ch * 4U] & 0x0FU);
+        if ((m_apuStatus & (1U << ch)) == 0U || vol == 0U)
+        {
+            continue;
+        }
+        active = true;
+        const u32 timer =
+            m_apuPulse[ch * 4U + 2U] | (static_cast<u32>(m_apuPulse[ch * 4U + 3U] & 0x07U) << 8U);
+        const u32 freq = 1789773U / (16U * (timer + 1U));
+        const u32 rawP = sampleRateHz / (freq > 0U ? freq : 1U), period = (rawP >= 2U) ? rawP : 2U;
+        const u32 duty = kDuty[(m_apuPulse[ch * 4U] >> 6U) & 3U];
+        const auto amp = static_cast<std::int16_t>(vol * 256);
+        for (auto& s : pcm)
+        {
+            const bool hi = ((m_apuPhase[ch]++ % period) * 8U) < (duty * period);
+            s = static_cast<std::int16_t>(s + (hi ? amp : static_cast<std::int16_t>(-amp)));
+        }
+    }
+    return active ? m_audioSink->SubmitPcmSamples(pcm, sampleRateHz) : Status::ok();
 }
 
 } // namespace gbx::apps::emulators

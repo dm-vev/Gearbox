@@ -17,6 +17,8 @@
 #include <cstdint>
 #include <span>
 
+#include "gbx/Applications/Emulators/EmulatorLiveRuntime.hpp"
+#include "gbx/Applications/Emulators/NesBankedCartridge.hpp"
 #include "gbx/Foundation/Expected.hpp"
 #include "gbx/Foundation/Status.hpp"
 
@@ -41,44 +43,40 @@ enum class NesButton : std::uint8_t
 class NesVm
 {
 public:
-    static constexpr std::uint32_t kCheckpointMagic = 0x4E455356U; // "NESV"
-    static constexpr std::uint32_t kCheckpointSchemaVersion = 1U;
-    static constexpr std::size_t kRamBytes = 2048U;
-    static constexpr std::size_t kPrgRomBytes = 32768U;
-    static constexpr std::size_t kChrRomBytes = 8192U;
-    static constexpr std::size_t kNametableBytes = 2048U;
-    static constexpr std::size_t kPaletteBytes = 32U;
-    static constexpr std::uint16_t kDisplayWidth = 256U;
-    static constexpr std::uint16_t kDisplayHeight = 240U;
-    static constexpr std::uint16_t kTargetWidth = 320U;
-    static constexpr std::uint16_t kTargetHeight = 240U;
+    static constexpr std::uint32_t kCheckpointMagic = 0x4E455356U, kCheckpointSchemaVersion = 1U;
+    static constexpr std::size_t kRamBytes = 2048U, kPrgRomBytes = 32768U, kChrRomBytes = 8192U;
+    static constexpr std::size_t kNametableBytes = 2048U, kPaletteBytes = 32U;
+    static constexpr std::uint16_t kDisplayWidth = 256U, kDisplayHeight = 240U;
+    static constexpr std::uint16_t kTargetWidth = 320U, kTargetHeight = 240U;
     static constexpr std::size_t kTargetPixels =
         static_cast<std::size_t>(kTargetWidth) * static_cast<std::size_t>(kTargetHeight);
-    static constexpr std::uint8_t kFlagC = 0x01U;
-    static constexpr std::uint8_t kFlagZ = 0x02U;
-    static constexpr std::uint8_t kFlagI = 0x04U;
-    static constexpr std::uint8_t kFlagD = 0x08U;
-    static constexpr std::uint8_t kFlagB = 0x10U;
-    static constexpr std::uint8_t kFlagU = 0x20U;
-    static constexpr std::uint8_t kFlagV = 0x40U;
-    static constexpr std::uint8_t kFlagN = 0x80U;
+    static constexpr std::uint8_t kFlagC = 0x01U, kFlagZ = 0x02U, kFlagI = 0x04U, kFlagD = 0x08U;
+    static constexpr std::uint8_t kFlagB = 0x10U, kFlagU = 0x20U, kFlagV = 0x40U, kFlagN = 0x80U;
 
     NesVm() noexcept { Reset(); }
 
     void Reset() noexcept
     {
-        m_ram.fill(0U);
-        m_ppuCtrl = m_ppuReadBuf = m_joy1Shift = m_a = m_x = m_y = 0U;
-        m_ppuAddr = 0U;
-        m_ppuAddrHi = true;
-        m_joy1Strobe = m_halted = false;
-        m_sp = 0xFDU;
-        m_p = kFlagI | kFlagU;
-        m_steps = 0U;
+        m_ram.fill(0U), m_ppuCtrl = m_ppuReadBuf = m_joy1Shift = m_a = m_x = m_y = 0U;
+        m_ppuAddr = 0U, m_ppuAddrHi = true, m_joy1Strobe = m_halted = false;
+        m_apuPulse.fill(0U), m_apuPhase.fill(0U), m_apuStatus = 0U;
+        m_sp = 0xFDU, m_p = kFlagI | kFlagU, m_steps = 0U;
         const auto vec = static_cast<std::uint16_t>(
             PeekByte(0xFFFCU) | (static_cast<std::uint16_t>(PeekByte(0xFFFDU)) << 8U));
         m_pc = (vec != 0U) ? vec : 0x8000U;
     }
+
+    void AttachBankedCartridge(NesBankedCartridge* cart) noexcept
+    {
+        m_bankedCart = cart;
+        m_romLoaded = (cart != nullptr) || (m_prgSize > 0U);
+    }
+
+    void AttachAudioSink(IEmulatorAudioSink* sink) noexcept { m_audioSink = sink; }
+
+    /// Synthesizes one video-frame chunk of NES APU Pulse 1/2 PCM into the attached audio sink.
+    [[nodiscard]] foundation::Status
+    SynthesizeAudioFrame(std::uint32_t sampleRateHz = 16000U) noexcept;
 
     [[nodiscard]] foundation::Status LoadPrgChr(std::span<const std::uint8_t> prgBytes,
                                                 std::span<const std::uint8_t> chrBytes) noexcept
@@ -87,10 +85,7 @@ public:
         {
             return foundation::StatusCode::OutOfRange;
         }
-        m_prgRom.fill(0U);
-        m_chrRom.fill(0U);
-        m_nametable.fill(0U);
-        m_palette.fill(0U);
+        m_prgRom.fill(0U), m_chrRom.fill(0U), m_nametable.fill(0U), m_palette.fill(0U);
         for (std::size_t i = 0U; i < prgBytes.size(); ++i)
         {
             m_prgRom[i] = prgBytes[i];
@@ -128,8 +123,7 @@ public:
     {
         const auto bit = static_cast<std::uint8_t>(1U << static_cast<std::uint8_t>(button));
         m_joy1State =
-            pressed ? static_cast<std::uint8_t>(m_joy1State | bit)
-                    : static_cast<std::uint8_t>(m_joy1State & static_cast<std::uint8_t>(~bit));
+            static_cast<std::uint8_t>(pressed ? (m_joy1State | bit) : (m_joy1State & ~bit));
     }
     void WriteNametable(std::uint16_t offset, std::uint8_t value) noexcept
     {
@@ -175,10 +169,14 @@ public:
         }
         if (address >= 0x8000U)
         {
+            if (m_bankedCart != nullptr)
+            {
+                return m_bankedCart->ReadPrg(address);
+            }
             const std::size_t off = static_cast<std::size_t>(address - 0x8000U);
             return m_prgRom[(m_prgSize <= 16384U) ? (off & 0x3FFFU) : off];
         }
-        return 0U;
+        return (address == 0x4015U) ? static_cast<std::uint8_t>(m_apuStatus & 0x03U) : 0U;
     }
 
     [[nodiscard]] std::uint8_t ReadByte(std::uint16_t address) noexcept
@@ -188,8 +186,7 @@ public:
             const auto reg = static_cast<std::uint8_t>(address & 7U);
             if (reg == 2U)
             {
-                m_ppuAddrHi = true;
-                return 0x80U;
+                return (m_ppuAddrHi = true), 0x80U;
             }
             if (reg != 7U)
             {
@@ -199,7 +196,7 @@ public:
             const std::uint8_t prev = m_ppuReadBuf;
             m_ppuReadBuf =
                 (pa < 0x2000U)
-                    ? m_chrRom[pa]
+                    ? ((m_bankedCart != nullptr) ? m_bankedCart->ReadChr(pa) : m_chrRom[pa])
                     : ((pa < 0x3F00U) ? m_nametable[(pa - 0x2000U) % kNametableBytes] : prev);
             m_ppuAddr = static_cast<std::uint16_t>(m_ppuAddr + ((m_ppuCtrl & 4U) != 0U ? 32U : 1U));
             return (pa >= 0x3F00U) ? m_palette[pa % kPaletteBytes] : prev;
@@ -225,10 +222,22 @@ public:
         {
             WritePpuReg(static_cast<std::uint8_t>(address & 7U), value);
         }
+        else if (address >= 0x4000U && address <= 0x4007U)
+        {
+            m_apuPulse[address - 0x4000U] = value;
+        }
+        else if (address == 0x4015U)
+        {
+            m_apuStatus = value;
+        }
         else if (address == 0x4016U)
         {
             m_joy1Strobe = (value & 1U) != 0U;
             m_joy1Shift = m_joy1Strobe ? m_joy1State : m_joy1Shift;
+        }
+        else if (address >= 0x8000U && m_bankedCart != nullptr)
+        {
+            m_bankedCart->WritePrgRegister(address, value);
         }
     }
 
@@ -243,14 +252,13 @@ public:
     [[nodiscard]] std::uint32_t StepCount() const noexcept { return m_steps; }
 
 private:
-    void SetFlag(std::uint8_t mask, bool on) noexcept
+    void SetFlag(std::uint8_t m, bool on) noexcept
     {
-        m_p = on ? static_cast<std::uint8_t>(m_p | mask) : static_cast<std::uint8_t>(m_p & ~mask);
+        m_p = static_cast<std::uint8_t>(on ? (m_p | m) : (m_p & ~m));
     }
-    void UpdateZn(std::uint8_t value) noexcept
+    void UpdateZn(std::uint8_t v) noexcept
     {
-        SetFlag(kFlagZ, value == 0U);
-        SetFlag(kFlagN, (value & 0x80U) != 0U);
+        SetFlag(kFlagZ, v == 0U), SetFlag(kFlagN, (v & 0x80U) != 0U);
     }
     void WritePpuReg(std::uint8_t reg, std::uint8_t val) noexcept
     {
@@ -270,11 +278,18 @@ private:
         else if (reg == 7U)
         {
             const auto pa = static_cast<std::uint16_t>(m_ppuAddr & 0x3FFFU);
-            std::uint8_t& t = (pa < 0x2000U)
-                                  ? m_chrRom[pa]
-                                  : ((pa < 0x3F00U) ? m_nametable[(pa - 0x2000U) % kNametableBytes]
-                                                    : m_palette[pa % kPaletteBytes]);
-            t = (pa >= 0x3F00U) ? static_cast<std::uint8_t>(val & 0x3FU) : val;
+            if (pa < 0x2000U && m_bankedCart != nullptr)
+            {
+                m_bankedCart->WriteChr(pa, val);
+            }
+            else
+            {
+                std::uint8_t& t =
+                    (pa < 0x2000U) ? m_chrRom[pa]
+                                   : ((pa < 0x3F00U) ? m_nametable[(pa - 0x2000U) % kNametableBytes]
+                                                     : m_palette[pa % kPaletteBytes]);
+                t = (pa >= 0x3F00U) ? static_cast<std::uint8_t>(val & 0x3FU) : val;
+            }
             m_ppuAddr = static_cast<std::uint16_t>(m_ppuAddr + ((m_ppuCtrl & 4U) != 0U ? 32U : 1U));
         }
     }
@@ -311,23 +326,15 @@ private:
     std::array<std::uint8_t, kChrRomBytes> m_chrRom{};
     std::array<std::uint8_t, kNametableBytes> m_nametable{};
     std::array<std::uint8_t, kPaletteBytes> m_palette{};
-    std::uint32_t m_prgSize{0U};
-    std::uint32_t m_steps{0U};
-    std::uint16_t m_pc{0x8000U};
-    std::uint16_t m_ppuAddr{0U};
-    std::uint8_t m_a{0U};
-    std::uint8_t m_x{0U};
-    std::uint8_t m_y{0U};
-    std::uint8_t m_sp{0xFDU};
-    std::uint8_t m_p{kFlagI | kFlagU};
-    std::uint8_t m_ppuCtrl{0U};
-    std::uint8_t m_ppuReadBuf{0U};
-    std::uint8_t m_joy1State{0U};
-    std::uint8_t m_joy1Shift{0U};
-    bool m_joy1Strobe{false};
-    bool m_ppuAddrHi{true};
-    bool m_halted{false};
-    bool m_romLoaded{false};
+    std::array<std::uint8_t, 8U> m_apuPulse{};
+    std::array<std::uint32_t, 2U> m_apuPhase{};
+    NesBankedCartridge* m_bankedCart{nullptr};
+    IEmulatorAudioSink* m_audioSink{nullptr};
+    std::uint32_t m_prgSize{0U}, m_steps{0U};
+    std::uint16_t m_pc{0x8000U}, m_ppuAddr{0U};
+    std::uint8_t m_a{0U}, m_x{0U}, m_y{0U}, m_sp{0xFDU}, m_p{kFlagI | kFlagU};
+    std::uint8_t m_ppuCtrl{0U}, m_ppuReadBuf{0U}, m_joy1State{0U}, m_joy1Shift{0U}, m_apuStatus{0U};
+    bool m_joy1Strobe{false}, m_ppuAddrHi{true}, m_halted{false}, m_romLoaded{false};
 };
 
 } // namespace gbx::apps::emulators

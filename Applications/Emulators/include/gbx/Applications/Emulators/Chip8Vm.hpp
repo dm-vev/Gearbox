@@ -19,6 +19,7 @@
 #include <span>
 #include <string_view>
 
+#include "gbx/Applications/Emulators/EmulatorLiveRuntime.hpp"
 #include "gbx/Foundation/Expected.hpp"
 #include "gbx/Foundation/Status.hpp"
 
@@ -94,6 +95,7 @@ public:
         m_waitingForKey = m_romLoaded = false;
         m_rngState = (seed == 0U) ? 0xC8C80001U : seed;
         m_cycleCount = 0U;
+        m_audioPhase = 0U;
         for (std::size_t i = 0U; i < kFontset.size(); ++i)
         {
             m_memory[kFontBaseAddress + i] = kFontset[i];
@@ -159,9 +161,24 @@ public:
         }
         return foundation::Status::ok();
     }
-    /// Decrements delay and sound timers by one 60 Hz tick (clamped at 0).
-    void TickTimers() noexcept
+    void AttachAudioSink(IEmulatorAudioSink* sink) noexcept { m_audioSink = sink; }
+
+    /// Decrements delay and sound timers by one 60 Hz tick, emitting 440 Hz PCM when active.
+    void TickTimers(std::uint32_t sampleRateHz = 16000U) noexcept
     {
+        if (m_soundTimer > 0U && m_audioSink != nullptr && sampleRateHz > 0U)
+        {
+            const std::uint32_t half = sampleRateHz / 880U;
+            const std::uint32_t safeHalf = (half > 0U) ? half : 1U;
+            std::array<std::int16_t, 256U> pcm{};
+            for (auto& s : pcm)
+            {
+                s = (((m_audioPhase / safeHalf) & 1U) == 0U) ? static_cast<std::int16_t>(6000)
+                                                             : static_cast<std::int16_t>(-6000);
+                ++m_audioPhase;
+            }
+            static_cast<void>(m_audioSink->SubmitPcmSamples(pcm, sampleRateHz));
+        }
         m_delayTimer = (m_delayTimer > 0U) ? static_cast<std::uint8_t>(m_delayTimer - 1U) : 0U;
         m_soundTimer = (m_soundTimer > 0U) ? static_cast<std::uint8_t>(m_soundTimer - 1U) : 0U;
     }
@@ -234,6 +251,8 @@ private:
     bool m_romLoaded{false};
     std::uint32_t m_rngState{0xC8C80001U};
     std::uint32_t m_cycleCount{0U};
+    std::uint32_t m_audioPhase{0U};
+    IEmulatorAudioSink* m_audioSink{nullptr};
 };
 
 } // namespace gbx::apps::emulators

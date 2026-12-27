@@ -27,14 +27,6 @@ struct ZmHdr
     u16 hi{0U}, st{0U}, di{0U}, gl{0U};
     u8 ver{0U}, fd{0U}, esp{0U}, fl{0U};
 };
-[[nodiscard]] const u8* AsU8(const void* p) noexcept
-{
-    return static_cast<const u8*>(p);
-}
-[[nodiscard]] u8* MutU8(void* p) noexcept
-{
-    return static_cast<u8*>(p);
-}
 } // namespace
 
 u32 ZMachineVm::PrintZString(u32 addr) noexcept
@@ -107,7 +99,8 @@ Status ZMachineVm::ExecCall(std::span<const u16> args) noexcept
     {
         return WriteVar(dst, 0U, false);
     }
-    const u32 addr = static_cast<u32>(args[0U]) * 2U;
+    const u32 addr = (m_pagedStory != nullptr) ? m_pagedStory->UnpackRoutineAddr(args[0U])
+                                               : (static_cast<u32>(args[0U]) * 2U);
     if (m_frameDepth >= kMaxFrames || addr >= m_storySize || ReadU8(addr) > kMaxLocals)
     {
         return (addr < m_storySize && m_frameDepth < kMaxFrames) ? StatusCode::MalformedPayload
@@ -143,7 +136,9 @@ Status ZMachineVm::Exec1Op(u8 op, u16 a) noexcept
         }
         else
         {
-            static_cast<void>(PrintZString(op == 0x0DU ? static_cast<u32>(a) * 2U : a));
+            const u32 paddr = (m_pagedStory != nullptr) ? m_pagedStory->UnpackRoutineAddr(a)
+                                                        : (static_cast<u32>(a) * 2U);
+            static_cast<void>(PrintZString(op == 0x0DU ? paddr : a));
         }
         return Status::ok();
     }
@@ -276,8 +271,10 @@ Status ZMachineVm::StepInstruction() noexcept
 
 Expected<std::size_t> ZMachineVm::SaveCheckpoint(std::span<u8> dst) const noexcept
 {
+    const u32 savedSize =
+        (m_storySize < kMaxStoryBytes) ? m_storySize : static_cast<u32>(kMaxStoryBytes);
     const std::size_t len =
-        sizeof(ZmHdr) + sizeof(m_frames) + sizeof(m_evalStack) + kTranscriptBytes + m_storySize;
+        sizeof(ZmHdr) + sizeof(m_frames) + sizeof(m_evalStack) + kTranscriptBytes + savedSize;
 #if SIZE_MAX > UINT32_MAX
     if (len > 0xFFFFFFFFULL)
     {
@@ -289,7 +286,7 @@ Expected<std::size_t> ZMachineVm::SaveCheckpoint(std::span<u8> dst) const noexce
     {
         return unexpected(Status{StatusCode::BufferTooSmall});
     }
-    const ZmHdr h{m_storySize,     m_pc,
+    const ZmHdr h{savedSize,       m_pc,
                   m_steps,         m_transcriptHead,
                   m_transcriptLen, m_totalChars,
                   m_highMemBase,   m_staticMemBase,
@@ -298,11 +295,11 @@ Expected<std::size_t> ZMachineVm::SaveCheckpoint(std::span<u8> dst) const noexce
                   m_evalSp,        static_cast<u8>((m_loaded ? 1U : 0U) | (m_quit ? 2U : 0U))};
     BinaryWriter w{dst.subspan(CheckpointHeader::kEncodedBytes)};
     const std::array<std::span<const u8>, 5U> parts{
-        {{AsU8(&h), sizeof(h)},
-         {AsU8(m_frames.data()), sizeof(m_frames)},
-         {AsU8(m_evalStack.data()), sizeof(m_evalStack)},
-         {AsU8(m_transcript.data()), kTranscriptBytes},
-         {m_memory.data(), m_storySize}}};
+        {{reinterpret_cast<const u8*>(&h), sizeof(h)},
+         {reinterpret_cast<const u8*>(m_frames.data()), sizeof(m_frames)},
+         {reinterpret_cast<const u8*>(m_evalStack.data()), sizeof(m_evalStack)},
+         {reinterpret_cast<const u8*>(m_transcript.data()), kTranscriptBytes},
+         {m_memory.data(), savedSize}}};
     bool ok = true;
     for (const auto& part : parts)
     {
@@ -325,25 +322,24 @@ Status ZMachineVm::RestoreCheckpoint(std::span<const u8> envelope) noexcept
     BinaryReader r{pl.has_value() ? pl.value() : std::span<const u8>{}};
     ZmHdr h{};
     constexpr std::size_t kTail = sizeof(m_frames) + sizeof(m_evalStack) + kTranscriptBytes;
-    if (!pl.has_value() || !r.ReadBytes({MutU8(&h), sizeof(h)}).is_ok() ||
+    if (!pl.has_value() || !r.ReadBytes({reinterpret_cast<u8*>(&h), sizeof(h)}).is_ok() ||
         h.storySize > kMaxStoryBytes || h.fd > kMaxFrames || h.esp > kEvalStackDepth ||
         h.tHead >= kTranscriptBytes || h.tLen > kTranscriptBytes ||
         (h.storySize > 0U && h.pc >= h.storySize) || r.RemainingBytes() != (kTail + h.storySize))
     {
         return pl.has_value() ? StatusCode::CheckpointCorrupt : pl.error();
     }
-    if (!r.ReadBytes({MutU8(m_frames.data()), sizeof(m_frames)}).is_ok() ||
-        !r.ReadBytes({MutU8(m_evalStack.data()), sizeof(m_evalStack)}).is_ok() ||
-        !r.ReadBytes({MutU8(m_transcript.data()), kTranscriptBytes}).is_ok() ||
+    if (!r.ReadBytes({reinterpret_cast<u8*>(m_frames.data()), sizeof(m_frames)}).is_ok() ||
+        !r.ReadBytes({reinterpret_cast<u8*>(m_evalStack.data()), sizeof(m_evalStack)}).is_ok() ||
+        !r.ReadBytes({reinterpret_cast<u8*>(m_transcript.data()), kTranscriptBytes}).is_ok() ||
         !r.ReadBytes({m_memory.data(), h.storySize}).is_ok())
     {
         return StatusCode::CheckpointCorrupt;
     }
-    m_storySize = h.storySize, m_pc = h.pc, m_steps = h.steps, m_transcriptHead = h.tHead;
-    m_transcriptLen = h.tLen, m_totalChars = h.tTotal, m_highMemBase = h.hi, m_staticMemBase = h.st;
+    m_storySize = h.storySize, m_pc = h.pc, m_steps = h.steps, m_transcriptHead = h.tHead,
+    m_transcriptLen = h.tLen, m_totalChars = h.tTotal, m_highMemBase = h.hi, m_staticMemBase = h.st,
     m_dictBase = h.di, m_globalsBase = h.gl, m_version = h.ver, m_frameDepth = h.fd,
-    m_evalSp = h.esp;
-    m_loaded = (h.fl & 1U) != 0U, m_quit = (h.fl & 2U) != 0U;
+    m_evalSp = h.esp, m_loaded = (h.fl & 1U) != 0U, m_quit = (h.fl & 2U) != 0U;
     return Status::ok();
 }
 
