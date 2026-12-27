@@ -69,6 +69,8 @@ public:
 
     void AttachGpioHooks(const Sx1262GpioHooks& hooks) noexcept { m_gpioHooks = hooks; }
     void SetRadioSlot(std::uint8_t radioSlot) noexcept { m_radioSlot = radioSlot; }
+    /// @brief Configures ESP32-S3 IO_MUX & GPIO Matrix for BUSY=13, RST=17, and DIO1=45.
+    void ConfigurePins() noexcept;
 
     [[nodiscard]] foundation::Status Transfer(std::span<const std::uint8_t> txData,
                                               std::span<std::uint8_t> rxData) noexcept override;
@@ -119,9 +121,16 @@ enum class ActiveAudioCodec : std::uint8_t
 class TDeckRadioAudioPump
 {
 public:
-    static constexpr std::size_t kPcmChunkSamples = 256U;
+    static constexpr std::size_t kPcmChunkSamples = 2304U; // Stereo MP3 max (1152 * 2).
     static constexpr std::size_t kCodecArenaBytes = 16U * 1024U;
+    static constexpr std::size_t kRawReadOffset = kCodecArenaBytes;
+    static constexpr std::size_t kRawReadBytes = 4U * 1024U;
+    static constexpr std::size_t kPcmScratchOffset = kRawReadOffset + kRawReadBytes;
+    static constexpr std::size_t kMixedScratchOffset = kPcmScratchOffset + (8U * 1024U);
     static constexpr std::uint32_t kDefaultRecordRateHz = 16000U;
+    static_assert(kMixedScratchOffset + (kPcmChunkSamples * sizeof(std::int16_t)) <=
+                      SystemPsramWorkspace::kAudioStreamBytes,
+                  "Audio codec/PCM/mixed scratch must fit inside audioStreamScratch");
 
     TDeckRadioAudioPump(TDeckStorageClock& storageClock, TDeckLiveServices& services,
                         SystemPsramWorkspace& psramWorkspace) noexcept;

@@ -32,6 +32,16 @@ constexpr std::uint32_t kGpioOutW1tcReg = kGpioBase + 0x000CU;
 constexpr std::uint32_t kGpioEnableW1tsReg = kGpioBase + 0x0024U;
 constexpr std::uint32_t kGpioInReg = kGpioBase + 0x003CU;
 constexpr std::uint32_t kGpioIn1Reg = kGpioBase + 0x0040U;
+constexpr std::uint32_t kGpioFuncOutSelBase = kGpioBase + 0x0554U;
+constexpr std::uint32_t kIoMuxBase = 0x60009000U;
+constexpr std::uint32_t kIoMuxFunIe = 1U << 9U;
+constexpr std::uint32_t kIoMuxFuncGpio = 1U << 12U;
+constexpr std::uint32_t kGpioOutSelSimple = 256U;
+
+[[nodiscard]] constexpr std::uint32_t IoMuxRegForGpio(std::uint8_t gpio) noexcept
+{
+    return kIoMuxBase + 0x04U + (static_cast<std::uint32_t>(gpio) * 4U);
+}
 
 [[nodiscard]] bool ReadGpioLevel(std::uint8_t gpio) noexcept
 {
@@ -55,6 +65,23 @@ TDeckSx1262Spi2Bus::TDeckSx1262Spi2Bus(hw::Esp32S3Spi2BusArbiter& arbiter,
     : m_arbiter(arbiter)
     , m_radioSlot(radioSlot)
 {
+}
+
+void TDeckSx1262Spi2Bus::ConfigurePins() noexcept
+{
+#if defined(__XTENSA__)
+    // Route BUSY (GPIO 13) and DIO1 (GPIO 45, strapping pin) as IO_MUX GPIO inputs.
+    *reinterpret_cast<volatile std::uint32_t*>(IoMuxRegForGpio(TDeckLoraPins::kBusyGpio)) =
+        kIoMuxFunIe | kIoMuxFuncGpio;
+    *reinterpret_cast<volatile std::uint32_t*>(IoMuxRegForGpio(TDeckLoraPins::kDio1Gpio)) =
+        kIoMuxFunIe | kIoMuxFuncGpio;
+    // Route RST (GPIO 17) as simple GPIO output, default deasserted (HIGH).
+    *reinterpret_cast<volatile std::uint32_t*>(IoMuxRegForGpio(TDeckLoraPins::kResetGpio)) =
+        kIoMuxFuncGpio;
+    *reinterpret_cast<volatile std::uint32_t*>(
+        kGpioFuncOutSelBase + (TDeckLoraPins::kResetGpio * 4U)) = kGpioOutSelSimple;
+    DriveGpioOutput(TDeckLoraPins::kResetGpio, true);
+#endif
 }
 
 fnd::Status TDeckSx1262Spi2Bus::Transfer(std::span<const std::uint8_t> txData,
@@ -160,6 +187,7 @@ void TDeckRadioAudioPump::AttachLoraGpioHooks(const Sx1262GpioHooks& hooks) noex
 fnd::Status TDeckRadioAudioPump::Initialize(const hw::Sx1262RfProfile& profile) noexcept
 {
     m_sx1262Bus.SetRadioSlot(m_storageClock.Spi2Slots().radioSlot);
+    m_sx1262Bus.ConfigurePins();
     if (m_services.Mesh().AttachPipe(m_loraPipe).is_ok())
     {
         const auto rfEp = m_loraPipe.RegisterEndpoint(m_services.Mesh().CurrentRfParams());

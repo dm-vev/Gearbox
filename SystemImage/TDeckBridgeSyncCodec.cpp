@@ -6,8 +6,9 @@
  * Module: gbx_tdeck_os
  * File:   TDeckBridgeSyncCodec.cpp
  *
- * Stateless IPv4, Base64 SPKI SHA-256 pin decoder, and tagged outbox payload
- * framing helpers for `TDeckBridgeSyncPump`.
+ * Stateless IPv4, Base64 SPKI SHA-256 pin decoder, tagged outbox framing,
+ * and inbound TLS 1.3 handshake/record (`OUTBOX_ACK`/`PONG`) processing for
+ * `TDeckBridgeSyncPump`.
  */
 
 #include "TDeckBridgeSyncPump.hpp"
@@ -23,6 +24,7 @@ namespace
 {
 
 namespace fnd = gbx::foundation;
+namespace cmp = gbx::api::companion;
 namespace net = gbx::api::networking;
 namespace sync_svc = gbx::environment::companion_sync_service;
 
@@ -109,6 +111,79 @@ bool TDeckBridgeSyncPump::DecodeSpkiPinBase64(std::string_view b64,
         }
     }
     return outPos == outDigest.size();
+}
+
+fnd::Status TDeckBridgeSyncPump::ProcessTlsServerFlight(
+    std::span<const std::uint8_t> serverHelloMsg, std::span<const std::uint8_t> serverFinishedMsg,
+    const net::Tls13PeerCertInfo& peerCert, std::uint64_t utcEpochSeconds, bool clockSynced,
+    std::uint64_t nowMs) noexcept
+{
+    if (m_psramScratch.size() < kMinPsramScratchBytes)
+    {
+        return fnd::StatusCode::BufferTooSmall;
+    }
+    auto finOut = m_psramScratch.subspan(kTcpRxRingBytes + 256U, 256U);
+    const auto finLen = m_tlsHandshake.ClientProcessServerFlight(
+        serverHelloMsg, serverFinishedMsg, m_pinValidator, peerCert, utcEpochSeconds, clockSynced,
+        false, finOut, m_tlsRecord);
+    if (!finLen.has_value())
+    {
+        m_bridgeConnected = false;
+        m_tlsRecord.Wipe();
+        return finLen.error();
+    }
+    auto tcpOut = m_psramScratch.subspan(kTcpRxRingBytes + 768U, 1024U);
+    const auto segLen = m_tcp.BuildDataSegment(finOut.subspan(0U, finLen.value()), nowMs, tcpOut);
+    if (!segLen.has_value())
+    {
+        return segLen.error();
+    }
+    if (m_linkTx != nullptr)
+    {
+        if (const auto st = m_linkTx(m_linkTxCtx, tcpOut.subspan(0U, segLen.value())); !st.is_ok())
+        {
+            return st;
+        }
+    }
+    m_bridgeConnected = m_tlsRecord.IsInitialized();
+    (void)m_syncFsm.OnConnected(nowMs);
+    return fnd::Status::ok();
+}
+
+fnd::Status TDeckBridgeSyncPump::ProcessInboundTcpPayload(std::span<const std::uint8_t> tcpPayload,
+                                                          std::uint64_t nowMs) noexcept
+{
+    if (!m_tlsRecord.IsInitialized() || m_psramScratch.size() < kMinPsramScratchBytes)
+    {
+        return fnd::StatusCode::InvalidState;
+    }
+    auto plainOut = m_psramScratch.subspan(kTcpRxRingBytes + 1792U, 1024U);
+    net::TlsContentType contentType = net::TlsContentType::Invalid;
+    const auto plainLen = m_tlsRecord.OpenRecord(tcpPayload, contentType, plainOut);
+    if (!plainLen.has_value())
+    {
+        return plainLen.error();
+    }
+    if (contentType != net::TlsContentType::ApplicationData)
+    {
+        return fnd::Status::ok();
+    }
+    const auto frame = cmp::BridgeFrameCodec::Decode(plainOut.subspan(0U, plainLen.value()));
+    if (!frame.has_value())
+    {
+        return frame.error();
+    }
+    if (frame->msgType == cmp::BridgeMessageType::Pong)
+    {
+        return m_syncFsm.OnDeltasSynced(nowMs);
+    }
+    if (frame->msgType == cmp::BridgeMessageType::OutboxAck && m_inFlightEntryId != 0ULL)
+    {
+        const std::uint64_t ackId = m_inFlightEntryId;
+        m_inFlightEntryId = 0ULL;
+        return m_syncFsm.OnItemAcked(ackId, nowMs);
+    }
+    return fnd::Status::ok();
 }
 
 fnd::Status TDeckBridgeSyncPump::EnqueueTaggedPayload(sync_svc::OutboxEntryKind kind,

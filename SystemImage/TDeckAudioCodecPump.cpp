@@ -70,11 +70,9 @@ fnd::Status TDeckRadioAudioPump::StartPlayback(std::string_view path,
     }
     const auto caller = VfsStorageFileAdapter::SystemCaller();
     const auto stat = m_storageClock.Vfs().Stat(path, caller);
-    if (!stat.has_value())
-    {
-        return stat.error();
-    }
-    const auto fd = m_storageClock.Vfs().Open(path, GBX_OPEN_READ, caller);
+    const auto fd = stat.has_value()
+                        ? m_storageClock.Vfs().Open(path, GBX_OPEN_READ, caller)
+                        : fnd::Expected<vfs_ns::VfsDescriptor>(fnd::unexpected(stat.error()));
     if (!fd.has_value())
     {
         return fd.error();
@@ -94,26 +92,24 @@ fnd::Status TDeckRadioAudioPump::StartPlayback(std::string_view path,
             return n.error();
         }
         const auto hdr = hdrBuf.subspan(0U, n.value());
+        fnd::Status parseSt = fnd::Status::ok();
         if (codec == ActiveAudioCodec::Wav)
         {
             const auto info = audio_svc::WavReader::ParseHeader(hdr);
-            if (!info.has_value())
-            {
-                ClosePlaybackFile();
-                return info.error();
-            }
-            m_wavInfo = info.value();
-            m_playOffset = m_wavInfo.dataOffsetBytes;
+            parseSt = info.has_value() ? fnd::Status::ok() : info.error();
+            m_wavInfo = info.has_value() ? info.value() : m_wavInfo;
+            m_playOffset = info.has_value() ? info->dataOffsetBytes : 0ULL;
         }
         else
         {
             const auto off = m_flacDecoder.ParseStreamHeader(hdr);
-            if (!off.has_value())
-            {
-                ClosePlaybackFile();
-                return off.error();
-            }
-            m_playOffset = off.value();
+            parseSt = off.has_value() ? fnd::Status::ok() : off.error();
+            m_playOffset = off.has_value() ? off.value() : 0ULL;
+        }
+        if (!parseSt.is_ok())
+        {
+            ClosePlaybackFile();
+            return parseSt;
         }
     }
     else
@@ -132,7 +128,6 @@ fnd::Status TDeckRadioAudioPump::PausePlayback() noexcept
     (void)m_services.AudioMixer().SetStreamActive(0U, false);
     return fnd::Status::ok();
 }
-
 fnd::Status TDeckRadioAudioPump::StopPlayback() noexcept
 {
     ClosePlaybackFile();
@@ -176,8 +171,9 @@ fnd::Status TDeckRadioAudioPump::StartRecording(std::string_view outputPath) noe
     }
     m_recFd = fd.value();
     (void)m_recPath.assign(outputPath);
-    const audio_svc::AudioWriteSink sink{this, &HookWavWriteAt, &HookWavSync};
-    if (const auto st = m_wavWriter.Begin(sink, kDefaultRecordRateHz, 1U); !st.is_ok())
+    if (const auto st =
+            m_wavWriter.Begin({this, &HookWavWriteAt, &HookWavSync}, kDefaultRecordRateHz, 1U);
+        !st.is_ok())
     {
         CloseRecordingFile();
         return st;
@@ -262,7 +258,6 @@ void TDeckRadioAudioPump::ClosePlaybackFile() noexcept
     m_playing = false;
     m_activeCodec = ActiveAudioCodec::None;
 }
-
 void TDeckRadioAudioPump::CloseRecordingFile() noexcept
 {
     CloseVfsFd(m_storageClock, m_recFd);
@@ -277,8 +272,8 @@ void TDeckRadioAudioPump::PumpAudioPlayback() noexcept
         return;
     }
     const auto caller = VfsStorageFileAdapter::SystemCaller();
-    auto rawSpan = std::span<std::uint8_t>(
-        m_psramWorkspace.audioStreamScratch.data() + kCodecArenaBytes, 4096U);
+    auto* ws = m_psramWorkspace.audioStreamScratch.data();
+    auto rawSpan = std::span<std::uint8_t>(ws + kRawReadOffset, kRawReadBytes);
     const auto readRes =
         m_storageClock.Vfs().Read(m_playFd, caller.processId, m_playOffset, rawSpan);
     if (!readRes.has_value() || readRes.value() == 0U)
@@ -287,50 +282,54 @@ void TDeckRadioAudioPump::PumpAudioPlayback() noexcept
         return;
     }
     const auto chunk = rawSpan.subspan(0U, readRes.value());
-    std::array<std::int16_t, kPcmChunkSamples> pcm{};
-    std::array<std::int16_t, kPcmChunkSamples> mixed{};
-    std::size_t decodedSamples = 0U;
+    auto pcm = std::span<std::int16_t>(reinterpret_cast<std::int16_t*>(ws + kPcmScratchOffset),
+                                       kPcmChunkSamples);
+    auto mixed = std::span<std::int16_t>(reinterpret_cast<std::int16_t*>(ws + kMixedScratchOffset),
+                                         kPcmChunkSamples);
+    std::size_t decoded = 0U;
     std::size_t consumed = chunk.size();
     if (m_activeCodec == ActiveAudioCodec::Wav)
     {
         const auto d = audio_svc::WavReader::DecodePcmFrames(m_wavInfo, chunk, pcm);
-        decodedSamples = d.has_value() ? d.value() : 0U;
-        consumed = (m_wavInfo.bitsPerSample / 8U) * decodedSamples;
+        decoded = d.has_value() ? d.value() : 0U;
+        consumed = (m_wavInfo.bitsPerSample / 8U) * decoded;
     }
-    else if (m_activeCodec == ActiveAudioCodec::Flac)
+    else
     {
-        const auto d = m_flacDecoder.DecodeFrame(chunk, pcm, consumed);
-        decodedSamples = d.has_value() ? d.value() : 0U;
-    }
-    else if (m_activeCodec == ActiveAudioCodec::Mp3)
-    {
-        const auto d = m_mp3Decoder.DecodeFrame(chunk, pcm, consumed);
-        decodedSamples = d.has_value() ? d.value() : 0U;
+        const auto d = (m_activeCodec == ActiveAudioCodec::Flac)
+                           ? m_flacDecoder.DecodeFrame(chunk, pcm, consumed)
+                           : m_mp3Decoder.DecodeFrame(chunk, pcm, consumed);
+        const std::size_t ch =
+            (m_activeCodec == ActiveAudioCodec::Mp3)
+                ? std::max<std::size_t>(1U, m_mp3Decoder.LastFrameInfo().channels)
+                : 1U;
+        decoded = d.has_value() ? std::min(pcm.size(), d.value() * ch) : 0U;
     }
     m_playOffset += (consumed > 0U) ? consumed : chunk.size();
-    if (decodedSamples == 0U)
+    if (decoded == 0U)
     {
         return;
     }
-    const auto pcmView = std::span<const std::int16_t>(pcm.data(), decodedSamples);
-    const std::array<std::span<const std::int16_t>, audio_svc::AudioMixerEngine::kStreamCount>
-        inputs{{pcmView, {}, {}, {}}};
-    const auto mixRes = m_services.AudioMixer().MixFrames(
-        inputs, std::span<std::int16_t>(mixed.data(), decodedSamples));
+    const std::array<std::span<const std::int16_t>, audio_svc::AudioMixerEngine::kStreamCount> in{
+        {std::span<const std::int16_t>(pcm.data(), decoded), {}, {}, {}}};
+    const auto mixRes = m_services.AudioMixer().MixFrames(in, mixed.subspan(0U, decoded));
     if (mixRes.has_value() && mixRes.value() > 0U)
     {
-        const auto outView = std::span<const std::int16_t>(mixed.data(), mixRes.value());
-        m_lastRmsLevel = ComputeRms(outView);
-        if (const auto written = m_services.AudioOut().write_samples(outView); written.has_value())
+        const auto out = std::span<const std::int16_t>(mixed.data(), mixRes.value());
+        m_lastRmsLevel = ComputeRms(out);
+        if (const auto w = m_services.AudioOut().write_samples(out); w.has_value())
         {
-            m_audioTxSamples += written.value();
+            m_audioTxSamples += w.value();
         }
     }
 }
 
 void TDeckRadioAudioPump::PumpAudioRecording(std::uint64_t nowMs) noexcept
 {
-    std::array<std::int16_t, kPcmChunkSamples> rxPcm{};
+    auto rxPcm =
+        std::span<std::int16_t>(reinterpret_cast<std::int16_t*>(
+                                    m_psramWorkspace.audioStreamScratch.data() + kPcmScratchOffset),
+                                256U);
     const auto got = m_audioIn.read_samples(rxPcm);
     if (!got.has_value() || got.value() == 0U)
     {

@@ -78,6 +78,19 @@ public:
     /// @brief Advances burst sync FSM, TCP connection state, and TLS 1.3 handshake/flushing.
     void Tick(std::uint64_t nowMs, std::uint64_t utcEpochSeconds, bool clockSynced) noexcept;
 
+    /// @brief Completes TLS 1.3 server flight validation (SPKI pin) and enables encrypted records.
+    [[nodiscard]] foundation::Status
+    ProcessTlsServerFlight(std::span<const std::uint8_t> serverHelloMsg,
+                           std::span<const std::uint8_t> serverFinishedMsg,
+                           const api::networking::Tls13PeerCertInfo& peerCert,
+                           std::uint64_t utcEpochSeconds, bool clockSynced,
+                           std::uint64_t nowMs) noexcept;
+
+    /// @brief Decrypts an inbound TLS 1.3 record and processes `GRBX` `OUTBOX_ACK`/`PONG`.
+    [[nodiscard]] foundation::Status
+    ProcessInboundTcpPayload(std::span<const std::uint8_t> tcpPayload,
+                             std::uint64_t nowMs) noexcept;
+
     /// @brief Queues a Telegram reply into the persistent CompanionBridge outbox.
     [[nodiscard]] foundation::Status QueueTelegramReply(std::int64_t dialogId,
                                                         std::int64_t messageId,
@@ -167,6 +180,7 @@ private:
     std::uint16_t m_rssRefreshCount{0U};
     std::uint32_t m_lastRssFeedId{0U};
     std::uint32_t m_nextSeqId{1U};
+    std::uint64_t m_inFlightEntryId{0ULL};
     bool m_wifiConnected{false};
     bool m_bridgeConnected{false};
     bool m_initialized{false};
