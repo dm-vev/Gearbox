@@ -30,6 +30,7 @@ from bridge_framing import (
     decode_telegram_digest,
     encode_ai_chunk,
     encode_backup_chunk,
+    encode_frame,
     read_frame,
     write_frame,
 )
@@ -351,6 +352,95 @@ class CompanionBridgeE2ETest(unittest.TestCase):
             self.assertEqual(svc.ingest_feed_xml(fid, rss_xml), 1)
             svc2 = RssFetcherService(Path(tmp) / "rss_state.json", seed_default_data=False)
             self.assertEqual(len(svc2.pull_items(fid)), 1)
+
+    def test_tls13_aes_128_gcm_sha256_interop(self) -> None:
+        asyncio.run(self._run_tls13_aes_128_gcm_sha256_interop())
+
+    async def _run_tls13_aes_128_gcm_sha256_interop(self) -> None:
+        """Regression test forcing OpenSSL TLS 1.3 TLS_AES_128_GCM_SHA256 (0x1301)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cert_path = tmp_path / "server.crt"
+            key_path = tmp_path / "server.key"
+            _generate_self_signed_cert(cert_path, key_path)
+
+            cfg = BridgeServerConfig(
+                host="127.0.0.1",
+                port=0,
+                cert_path=str(cert_path),
+                key_path=str(key_path),
+                auth_token="secret-gbx-128",
+                data_dir=str(tmp_path / "data"),
+            )
+            server = CompanionBridgeServer(cfg)
+            negotiated: list[tuple[str, str, int] | None] = []
+            orig_accept = server._accept_client
+
+            async def _recording_accept(
+                reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+            ) -> None:
+                ssl_obj = writer.get_extra_info("ssl_object")
+                negotiated.append(ssl_obj.cipher() if ssl_obj is not None else None)
+                await orig_accept(reader, writer)
+
+            server._accept_client = _recording_accept  # type: ignore[method-assign]
+            await server.start()
+            proc: asyncio.subprocess.Process | None = None
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    "openssl",
+                    "s_client",
+                    "-connect",
+                    f"127.0.0.1:{server.bound_port}",
+                    "-tls1_3",
+                    "-ciphersuites",
+                    "TLS_AES_128_GCM_SHA256",
+                    "-CAfile",
+                    str(cert_path),
+                    "-verify_return_error",
+                    "-quiet",
+                    "-no_ign_eof",
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                assert proc.stdin is not None and proc.stdout is not None
+
+                proc.stdin.write(encode_frame(MessageType.HELLO, 1, b"secret-gbx-128"))
+                await proc.stdin.drain()
+                hello_ack = await asyncio.wait_for(read_frame(proc.stdout), timeout=5.0)
+                self.assertEqual(hello_ack.msg_type, MessageType.HELLO_ACK)
+                self.assertEqual(hello_ack.payload, BRIDGE_HELLO_BANNER)
+
+                proc.stdin.write(encode_frame(MessageType.PING, 2, b"tls13-0x1301"))
+                await proc.stdin.drain()
+                pong = await asyncio.wait_for(read_frame(proc.stdout), timeout=5.0)
+                self.assertEqual(pong.msg_type, MessageType.PONG)
+                self.assertEqual(pong.payload, b"tls13-0x1301")
+
+                proc.stdin.write(
+                    encode_frame(MessageType.OUTBOX_PUSH, 3, cbor_dumps({"op": "bridge_health"}))
+                )
+                await proc.stdin.drain()
+                health_frame = await asyncio.wait_for(read_frame(proc.stdout), timeout=5.0)
+                self.assertEqual(health_frame.msg_type, MessageType.OUTBOX_ACK)
+                health = cbor_loads(health_frame.payload)
+                self.assertTrue(health["ok"])
+                self.assertEqual(health["status"], "healthy")
+                self.assertEqual(health["tls_version"], "TLSv1.3")
+
+                proc.stdin.close()
+                stderr_bytes = b""
+                if proc.stderr is not None:
+                    stderr_bytes = await asyncio.wait_for(proc.stderr.read(), timeout=5.0)
+                rc = await asyncio.wait_for(proc.wait(), timeout=5.0)
+                self.assertEqual(rc, 0, msg=stderr_bytes.decode("utf-8", errors="replace"))
+                self.assertEqual(negotiated, [("TLS_AES_128_GCM_SHA256", "TLSv1.3", 128)])
+            finally:
+                if proc is not None and proc.returncode is None:
+                    proc.kill()
+                    await proc.wait()
+                await server.stop()
 
     def test_tls13_server_end_to_end(self) -> None:
         asyncio.run(self._run_tls13_scenarios())
