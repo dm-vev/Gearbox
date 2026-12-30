@@ -169,6 +169,8 @@ public:
         m_nodeCursor = static_cast<std::size_t>(next);
     }
 
+    [[nodiscard]] MeshChatController& Controller() noexcept { return m_ctrl; }
+    [[nodiscard]] const MeshChatController& Controller() const noexcept { return m_ctrl; }
     [[nodiscard]] std::uint32_t TxSentCount() const noexcept { return m_txSentCount; }
     [[nodiscard]] std::uint32_t OutboxQueuedCount() const noexcept { return m_outboxQueued; }
     [[nodiscard]] std::size_t NodeCursor() const noexcept { return m_nodeCursor; }

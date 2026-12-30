@@ -115,6 +115,8 @@ public:
                                        static_cast<std::int64_t>(n - 1U)));
     }
 
+    [[nodiscard]] AiSessionModel& Model() noexcept { return m_model; }
+    [[nodiscard]] const AiSessionModel& Model() const noexcept { return m_model; }
     [[nodiscard]] std::size_t TurnCursor() const noexcept { return m_turnCursor; }
 
 private:

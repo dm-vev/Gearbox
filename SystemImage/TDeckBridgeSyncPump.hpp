@@ -71,6 +71,9 @@ public:
     [[nodiscard]] foundation::Status ConfigureEndpoint(std::string_view hostPort,
                                                        std::string_view authToken) noexcept;
 
+    /// @brief Replaces the pinned Base64 SPKI SHA-256 certificate pin at runtime.
+    [[nodiscard]] foundation::Status ConfigureSpkiPin(std::string_view base64Pin) noexcept;
+
     /// @brief Updates Wi-Fi link telemetry and local IPv4 configuration.
     void UpdateWifiLink(bool connected, std::int8_t rssiDbm, api::networking::Ipv4Address localIp,
                         api::networking::Ipv4Address gateway) noexcept;
@@ -108,8 +111,16 @@ public:
                                                    std::string_view promptText,
                                                    std::uint64_t nowMs) noexcept;
 
-    /// @brief Marks an RSS feed refresh request pending for the next sync burst.
+    /// @brief Marks an RSS feed refresh request pending and pulls immediately if connected.
     [[nodiscard]] foundation::Status RequestRssRefresh(std::uint32_t feedId) noexcept;
+
+    /// @brief Sends a single encrypted `GRBX` frame over the active TLS 1.3 session.
+    [[nodiscard]] foundation::Status SendBridgeFrame(api::companion::BridgeMessageType msgType,
+                                                     std::span<const std::uint8_t> payload,
+                                                     std::uint64_t nowMs) noexcept;
+
+    /// @brief Requests initial Telegram, Mail, and RSS digests after `HelloAck`.
+    void RequestInitialSyncPull(std::uint64_t nowMs) noexcept;
 
     /// @brief Records a raw frame transport callback (e.g. Wi-Fi station TX/RX shim).
     using LinkTxFn = foundation::Status (*)(void* ctx,
@@ -118,6 +129,16 @@ public:
     {
         m_linkTx = fn;
         m_linkTxCtx = ctx;
+    }
+
+    /// @brief Records an inbound decoded `GRBX` data-frame callback (TG/Mail/RSS/AI).
+    using InboundFrameFn = void (*)(void* ctx, api::companion::BridgeMessageType msgType,
+                                    std::span<const std::uint8_t> payload,
+                                    std::uint64_t nowMs) noexcept;
+    void AttachInboundCallback(InboundFrameFn fn, void* ctx) noexcept
+    {
+        m_inboundFn = fn;
+        m_inboundCtx = ctx;
     }
 
     /// @brief Returns live bridge connectivity snapshot for `DesktopShellLiveContext`.
@@ -134,6 +155,7 @@ public:
 
     [[nodiscard]] bool IsWifiConnected() const noexcept { return m_wifiConnected; }
     [[nodiscard]] bool IsBridgeConnected() const noexcept { return m_bridgeConnected; }
+    [[nodiscard]] bool IsHelloAcked() const noexcept { return m_helloAcked; }
     [[nodiscard]] bool HasAuthToken() const noexcept { return !m_authToken.empty(); }
     [[nodiscard]] std::string_view EndpointText() const noexcept { return m_endpointText.view(); }
     [[nodiscard]] api::networking::Ipv4Address ServerIp() const noexcept { return m_serverIp; }
@@ -161,6 +183,8 @@ private:
     [[nodiscard]] foundation::Status StartTcpConnect(std::uint64_t nowMs) noexcept;
     [[nodiscard]] foundation::Status StartTlsClientHello(std::uint64_t nowMs) noexcept;
     void FlushPendingOutbox(std::uint64_t nowMs) noexcept;
+    void DispatchDecodedFrame(const api::companion::BridgeFrame& frame,
+                              std::uint64_t nowMs) noexcept;
 
     TDeckLiveServices& m_services;
     api::networking::BareMetalNetif m_netif{};
@@ -182,12 +206,18 @@ private:
     std::uint32_t m_lastRssFeedId{0U};
     std::uint32_t m_nextSeqId{1U};
     std::uint64_t m_inFlightEntryId{0ULL};
+    std::uint64_t m_lastNowMs{0ULL};
     bool m_wifiConnected{false};
     bool m_bridgeConnected{false};
+    bool m_helloSent{false};
+    bool m_helloAcked{false};
+    bool m_syncPullRequested{false};
     bool m_initialized{false};
     bool m_tcpConnecting{false};
     LinkTxFn m_linkTx{nullptr};
     void* m_linkTxCtx{nullptr};
+    InboundFrameFn m_inboundFn{nullptr};
+    void* m_inboundCtx{nullptr};
 };
 
 } // namespace gbx::system_image

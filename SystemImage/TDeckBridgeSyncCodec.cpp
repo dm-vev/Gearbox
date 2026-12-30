@@ -7,8 +7,8 @@
  * File:   TDeckBridgeSyncCodec.cpp
  *
  * Stateless IPv4, Base64 SPKI SHA-256 pin decoder, tagged outbox framing,
- * and inbound TLS 1.3 handshake/record (`OUTBOX_ACK`/`PONG`) processing for
- * `TDeckBridgeSyncPump`.
+ * and inbound TLS 1.3 handshake/record (`HelloAck`/`Pong`/`OutboxAck`/digests)
+ * processing for `TDeckBridgeSyncPump`. TX helpers live in `TDeckBridgeSyncTx.cpp`.
  */
 
 #include "TDeckBridgeSyncPump.hpp"
@@ -16,6 +16,8 @@
 #include <algorithm>
 #include <array>
 
+#include "gbx/Api/Companion/BridgeMessageCodec.hpp"
+#include "gbx/Foundation/BinaryReader.hpp"
 #include "gbx/Foundation/BinaryWriter.hpp"
 
 namespace gbx::system_image
@@ -122,7 +124,6 @@ fnd::Status TDeckBridgeSyncPump::ProcessTlsServerFlight(
     {
         return fnd::StatusCode::BufferTooSmall;
     }
-    // Disjoint PSRAM slices inside the 16 KiB scratch buffer (after 8 KiB TCP RX ring).
     auto clientFinishedBuf = m_psramScratch.subspan(kTcpRxRingBytes + 256U, 512U);
     auto tcpOut = m_psramScratch.subspan(kTcpRxRingBytes + 768U, 1024U);
     auto plaintextScratch = m_psramScratch.subspan(kTcpRxRingBytes + 1792U, 2048U);
@@ -151,7 +152,58 @@ fnd::Status TDeckBridgeSyncPump::ProcessTlsServerFlight(
     }
     m_bridgeConnected = m_tlsRecord.IsInitialized();
     (void)m_syncFsm.OnConnected(nowMs);
+    if (m_bridgeConnected && !m_helloSent)
+    {
+        const std::string_view tok = m_authToken.view();
+        const auto st =
+            SendBridgeFrame(cmp::BridgeMessageType::Hello,
+                            std::span<const std::uint8_t>{
+                                reinterpret_cast<const std::uint8_t*>(tok.data()), tok.size()},
+                            nowMs);
+        m_helloSent = st.is_ok();
+    }
     return fnd::Status::ok();
+}
+
+void TDeckBridgeSyncPump::DispatchDecodedFrame(const cmp::BridgeFrame& frame,
+                                               std::uint64_t nowMs) noexcept
+{
+    if (frame.msgType == cmp::BridgeMessageType::HelloAck)
+    {
+        m_helloAcked = true;
+        m_syncPullRequested = false;
+        RequestInitialSyncPull(nowMs);
+    }
+    else if (frame.msgType == cmp::BridgeMessageType::Pong)
+    {
+        (void)m_syncFsm.OnDeltasSynced(nowMs);
+    }
+    else if (frame.msgType == cmp::BridgeMessageType::OutboxAck && m_inFlightEntryId != 0ULL)
+    {
+        const std::uint64_t ackId = m_inFlightEntryId;
+        m_inFlightEntryId = 0ULL;
+        (void)m_syncFsm.OnItemAcked(ackId, nowMs);
+    }
+    else if (frame.msgType == cmp::BridgeMessageType::TelegramDigest ||
+             frame.msgType == cmp::BridgeMessageType::MailDigest ||
+             frame.msgType == cmp::BridgeMessageType::RssItem ||
+             frame.msgType == cmp::BridgeMessageType::AiChunk)
+    {
+        if (m_inboundFn != nullptr)
+        {
+            m_inboundFn(m_inboundCtx, frame.msgType, frame.payload, nowMs);
+        }
+        if (frame.msgType == cmp::BridgeMessageType::AiChunk && m_inFlightEntryId != 0ULL)
+        {
+            const auto ch = cmp::BridgeMessageCodec::DecodeAiChunk(frame.payload);
+            if (ch.has_value() && ch->isFinal)
+            {
+                const std::uint64_t ackId = m_inFlightEntryId;
+                m_inFlightEntryId = 0ULL;
+                (void)m_syncFsm.OnItemAcked(ackId, nowMs);
+            }
+        }
+    }
 }
 
 fnd::Status TDeckBridgeSyncPump::ProcessInboundTcpPayload(std::span<const std::uint8_t> tcpPayload,
@@ -161,7 +213,7 @@ fnd::Status TDeckBridgeSyncPump::ProcessInboundTcpPayload(std::span<const std::u
     {
         return fnd::StatusCode::InvalidState;
     }
-    auto plainOut = m_psramScratch.subspan(kTcpRxRingBytes + 1792U, 1024U);
+    auto plainOut = m_psramScratch.subspan(kTcpRxRingBytes + 1792U, 2048U);
     net::TlsContentType contentType = net::TlsContentType::Invalid;
     const auto plainLen = m_tlsRecord.OpenRecord(tcpPayload, contentType, plainOut);
     if (!plainLen.has_value())
@@ -172,20 +224,33 @@ fnd::Status TDeckBridgeSyncPump::ProcessInboundTcpPayload(std::span<const std::u
     {
         return fnd::Status::ok();
     }
-    const auto frame = cmp::BridgeFrameCodec::Decode(plainOut.subspan(0U, plainLen.value()));
-    if (!frame.has_value())
+    std::size_t off = 0U;
+    while (off + cmp::BridgeFrameCodec::kMinFrameBytes <= plainLen.value())
     {
-        return frame.error();
-    }
-    if (frame->msgType == cmp::BridgeMessageType::Pong)
-    {
-        return m_syncFsm.OnDeltasSynced(nowMs);
-    }
-    if (frame->msgType == cmp::BridgeMessageType::OutboxAck && m_inFlightEntryId != 0ULL)
-    {
-        const std::uint64_t ackId = m_inFlightEntryId;
-        m_inFlightEntryId = 0ULL;
-        return m_syncFsm.OnItemAcked(ackId, nowMs);
+        const auto rem = plainOut.subspan(off, plainLen.value() - off);
+        fnd::BinaryReader r{rem};
+        const auto magic = r.ReadU32();
+        const auto ver = r.ReadU16();
+        const auto type = r.ReadU16();
+        const auto seq = r.ReadU32();
+        const auto payLen = r.ReadU32();
+        if (!magic.has_value() || !ver.has_value() || !type.has_value() || !seq.has_value() ||
+            !payLen.has_value())
+        {
+            return fnd::StatusCode::MalformedPayload;
+        }
+        const std::size_t frameBytes = cmp::BridgeFrameCodec::EncodedSize(payLen.value());
+        if (frameBytes > rem.size())
+        {
+            return fnd::StatusCode::MalformedPayload;
+        }
+        const auto frame = cmp::BridgeFrameCodec::Decode(rem.subspan(0U, frameBytes));
+        if (!frame.has_value())
+        {
+            return frame.error();
+        }
+        DispatchDecodedFrame(frame.value(), nowMs);
+        off += frameBytes;
     }
     return fnd::Status::ok();
 }

@@ -3,8 +3,11 @@
 # Options passed through to `gbx_sim`:
 #   --state-dir <path>      Persistent /flash & default /sd dir
 #   --sd-dir <path>         Override virtual FAT32 SD directory
+#   --sd-import <dir>       Import host directory files into /sd/
 #   --mode <normal|recovery|fastboot>
 #   --bridge <host:port>    CompanionBridge TCP endpoint override
+#   --bridge-token <tok>    CompanionBridge bearer auth token
+#   --bridge-spki <b64>     CompanionBridge SPKI SHA-256 pin override
 #   --gps <lat>,<lon>       Simulated GNSS coordinates (or --no-gps)
 #   --lora-udp-port <port>  UDP multicast LoRa port (default 4403, 0 disables)
 #   --fastboot-port <port>  Localhost Fastboot TCP port (default 5554, 0 disables)

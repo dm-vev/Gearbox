@@ -7,9 +7,9 @@
  * File:   SimulatorParityCheck.cpp
  *
  * Automated `--parity-check` suite exercising boot, 14 daemons, 18 app bindings,
- * `/flash` & `/sd`, Wi-Fi scan, OOBE persistence, Audio TX/RX PCM hooks, NMEA
- * GNSS fix, VirtualLoraPipe UDP datagram codec, loopback POSIX TCP bridge
- * handshake, and Recovery/Fastboot rendering & protocol command execution.
+ * `/flash`, `/sd` importer, `boot_meta.bin` persistence, Wi-Fi scan, OOBE,
+ * Audio TX/RX, NMEA GNSS fix, VirtualLoraPipe UDP datagrams, loopback POSIX
+ * TCP bridge handshake, and Recovery/Fastboot rendering & commands.
  */
 
 #include "gbx/Simulator/HostOsRuntime.hpp"
@@ -23,7 +23,14 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "gbx/Applications/AiAssistant/AiLiveBinding.hpp"
+#include "gbx/Applications/MailClient/MailLiveBinding.hpp"
+#include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
+#include "gbx/Applications/RssReader/RssLiveBinding.hpp"
+#include "gbx/Applications/TelegramCommunicator/TelegramLiveBinding.hpp"
+#include "gbx/Bootloader/BootControlBlock.hpp"
 #include "gbx/Environment/MeshRadioService/VirtualLoraPipe.hpp"
+#include "gbx/Simulator/HostSdImporter.hpp"
 
 namespace gbx::simulator
 {
@@ -39,10 +46,7 @@ std::size_t CountNonBlackPixels(std::span<const std::uint16_t> px) noexcept
     std::size_t count = 0U;
     for (const std::uint16_t p : px)
     {
-        if (p != 0U)
-        {
-            ++count;
-        }
+        count += (p != 0U) ? 1U : 0U;
     }
     return count;
 }
@@ -117,7 +121,6 @@ bool VerifyPosixBridgeLoopback(HostOsRuntime& os) noexcept
     };
     sin.sin_family = AF_INET;
     sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    sin.sin_port = 0U;
     socklen_t slen = sizeof(sin);
     if (::bind(srvFd, reinterpret_cast<const struct sockaddr*>(&sin), sizeof(sin)) != 0 ||
         ::listen(srvFd, 1) != 0 ||
@@ -126,13 +129,13 @@ bool VerifyPosixBridgeLoopback(HostOsRuntime& os) noexcept
         (void)::close(srvFd);
         return false;
     }
-    const std::uint16_t port = ntohs(sin.sin_port);
     std::array<char, 32U> ep{};
-    (void)std::snprintf(ep.data(), ep.size(), "127.0.0.1:%u", static_cast<unsigned>(port));
+    (void)std::snprintf(ep.data(), ep.size(), "127.0.0.1:%u",
+                        static_cast<unsigned>(ntohs(sin.sin_port)));
     (void)bridge->ConfigureEndpoint(ep.data(), {});
     bridge->UpdateWifiLink(true, -40, {127U, 0U, 0U, 1U}, {127U, 0U, 0U, 1U});
-    (void)bridge->QueueAiPrompt(1U, 0U, "ping", 4000ULL);
-    for (std::uint64_t t = 4000ULL; t <= 4200ULL; t += 20ULL)
+    (void)bridge->QueueAiPrompt(1U, 0U, "ping", 4700ULL);
+    for (std::uint64_t t = 4700ULL; t <= 4900ULL; t += 20ULL)
     {
         bridge->Tick(t, 1790000000ULL, true);
         os.BridgeTransport().Poll(t, 1790000000ULL, true);
@@ -150,15 +153,80 @@ bool VerifyPosixBridgeLoopback(HostOsRuntime& os) noexcept
     return connected;
 }
 
+bool VerifyBootMetaSdImport(HostOsRuntime& os, std::string_view stateDir) noexcept
+{
+    bootloader::BootMetadataStore store{os.BootFlash()};
+    bootloader::BootOtaMetadata ota = bootloader::BootMetadataStore::DefaultOta();
+    ota.active_slot = bootloader::BootSlotId::SlotB;
+    if (!store.CommitOta(ota).is_ok())
+    {
+        return false;
+    }
+    std::array<char, 288U> importDir{};
+    std::array<char, 320U> filePath{};
+    const int n1 = std::snprintf(importDir.data(), importDir.size(), "%.*s/sd_imp_test",
+                                 static_cast<int>(stateDir.size()), stateDir.data());
+    if (n1 <= 0 || !EnsureHostDirectory(importDir.data()).is_ok())
+    {
+        return false;
+    }
+    (void)std::snprintf(filePath.data(), filePath.size(), "%s/hello.txt", importDir.data());
+    FILE* f = std::fopen(filePath.data(), "wb");
+    if (f == nullptr)
+    {
+        return false;
+    }
+    (void)std::fwrite("GBX6", 1U, 4U, f);
+    (void)std::fclose(f);
+    const auto caller = system_image::VfsStorageFileAdapter::SystemCaller();
+    const bool rmBefore = os.StorageClock().Vfs().Unlink("/sd/hello.txt", caller).is_ok();
+    (void)rmBefore;
+    const std::size_t imported = ImportHostDirectoryToSd(importDir.data(), os.StorageClock());
+    const auto statRes = os.StorageClock().Vfs().Stat("/sd/hello.txt", caller);
+    (void)std::remove(filePath.data());
+    return imported == 1U && statRes.has_value() && statRes->sizeBytes == 4U;
+}
+
+bool VerifyMeshInbound(HostOsRuntime& os) noexcept
+{
+    auto* svc = os.Services();
+    auto* meshBind = os.LiveContext().mesh;
+    if (svc == nullptr || meshBind == nullptr)
+    {
+        return false;
+    }
+    const auto prevVer = os.LiveContext().bridgeStatus.commsVersion;
+    environment::mesh_radio_service::VirtualLoraPipe pipe{};
+    (void)svc->Mesh().AttachPipe(pipe);
+    const auto txEp = pipe.RegisterEndpoint(svc->Mesh().CurrentRfParams());
+    if (!txEp.has_value())
+    {
+        return false;
+    }
+    std::array<std::uint8_t, 64U> wire{};
+    const auto enc = api::mesh_radio::MeshCoreCodec::EncodeDirectWire(
+        0x22222222U, 0x10000001U, 99U, "hi-lora", false, false, wire);
+    if (!enc.has_value())
+    {
+        return false;
+    }
+    (void)pipe.Transmit(txEp.value(), svc->Mesh().CurrentRfParams(),
+                        std::span<const std::uint8_t>{wire.data(), enc.value()}, -65, 24);
+    (void)svc->Mesh().Pump(4500ULL);
+    os.Tick(4600ULL);
+    return os.LiveContext().bridgeStatus.commsVersion > prevVer &&
+           meshBind->Controller().ThreadCount() > 0U;
+}
+
 bool VerifyBootModes(HostOsRuntime& os) noexcept
 {
     os.EnterBootMode(HostBootMode::Recovery, 5000ULL);
     os.Render();
     const std::size_t recPx = CountNonBlackPixels(os.FramebufferPixels());
-    if (recPx == 0U)
-    {
-        return false;
-    }
+    bootloader::BootOtaMetadata loaded{};
+    bootloader::BootMetadataStore store{os.BootFlash()};
+    const bool metaPersisted =
+        store.LoadOta(loaded) && loaded.active_slot == bootloader::BootSlotId::SlotB;
     os.EnterBootMode(HostBootMode::Fastboot, 5100ULL);
     os.Render();
     const std::size_t fbPx = CountNonBlackPixels(os.FramebufferPixels());
@@ -166,7 +234,7 @@ bool VerifyBootModes(HostOsRuntime& os) noexcept
     std::size_t respLen = 0U;
     const bool fbOk = os.BootRunner().InjectFastbootCommand("getvar:product", resp, respLen);
     os.EnterBootMode(HostBootMode::NormalOs, 5200ULL);
-    return (fbPx > 0U) && fbOk && respLen >= 4U &&
+    return (recPx > 0U) && (fbPx > 0U) && metaPersisted && fbOk && respLen >= 4U &&
            std::string_view{resp.data(), respLen}.find("OKAY") != std::string_view::npos;
 }
 
@@ -199,6 +267,7 @@ int RunHostParityCheck(HostOsRuntime& os, const HostOsConfig& cfg) noexcept
         (void)std::fprintf(stderr, "gbx_sim: parity Wi-Fi scan FAILED\n");
         return 1;
     }
+    const bool sdMetaOk = VerifyBootMetaSdImport(os, testCfg.stateDir);
     auto snap = os.Shell().BuildSettingsSnapshot();
     snap.oobeCompleted = true;
     (void)snap.theme.assign("daylight");
@@ -212,27 +281,53 @@ int RunHostParityCheck(HostOsRuntime& os, const HostOsConfig& cfg) noexcept
     }
     os.Render();
     const std::size_t nonBlack = CountNonBlackPixels(os.FramebufferPixels());
-    if (nonBlack == 0U)
-    {
-        (void)std::fprintf(stderr, "gbx_sim: parity framebuffer blank\n");
-        return 1;
-    }
     const bool audioOk = VerifyAudioHooks(os);
     const bool gnssLoraOk = VerifyGnssLora(os);
+    const bool meshRxOk = VerifyMeshInbound(os);
     const bool tcpOk = VerifyPosixBridgeLoopback(os);
     const bool bootOk = VerifyBootModes(os);
-    if (!audioOk || !gnssLoraOk || !tcpOk || !bootOk)
+    if (nonBlack == 0U || !sdMetaOk || !audioOk || !gnssLoraOk || !meshRxOk || !tcpOk || !bootOk)
     {
         (void)std::fprintf(
-            stderr, "gbx_sim: parity subsystems FAILED (audio=%d gnssLora=%d tcp=%d boot=%d)\n",
-            audioOk ? 1 : 0, gnssLoraOk ? 1 : 0, tcpOk ? 1 : 0, bootOk ? 1 : 0);
+            stderr,
+            "gbx_sim: parity FAILED (px=%zu sdMeta=%d audio=%d gnss=%d meshRx=%d tcp=%d boot=%d)\n",
+            nonBlack, sdMetaOk ? 1 : 0, audioOk ? 1 : 0, gnssLoraOk ? 1 : 0, meshRxOk ? 1 : 0,
+            tcpOk ? 1 : 0, bootOk ? 1 : 0);
         return 1;
     }
     (void)std::printf(
-        "gbx_sim parity OK (daemons=%zu, b18=%d, wifi=%zu, oobe=1, audio=1, gnss=1, lora=1, tcp=1, "
-        "boot=1, px=%zu)\n",
-        h1.daemonsStarted, h1.all18Bound ? 1 : 0, apCount, nonBlack);
+        "gbx_sim parity OK (daemons=%zu, b18=1, wifi=%zu, oobe=1, sdMeta=1, audio=1, gnss=1, "
+        "meshRx=1, tcp=1, boot=1, px=%zu)\n",
+        h1.daemonsStarted, apCount, nonBlack);
     return 0;
+}
+
+int RunHeadlessBridgeSync(HostOsRuntime& os) noexcept
+{
+    auto* bridge = os.BridgeSync();
+    std::uint64_t ackTime = 0ULL;
+    for (std::uint64_t t = 1020ULL; t <= 4000ULL; t += 20ULL)
+    {
+        os.Tick(t);
+        if (bridge != nullptr && bridge->IsBridgeConnected() && bridge->IsHelloAcked())
+        {
+            if (ackTime == 0ULL)
+            {
+                ackTime = t;
+            }
+            if (t >= (ackTime + 300ULL))
+            {
+                break;
+            }
+        }
+        (void)::usleep(10000U);
+    }
+    const bool conn = (bridge != nullptr) && bridge->IsBridgeConnected();
+    const bool ack = (bridge != nullptr) && bridge->IsHelloAcked();
+    const auto ver = os.LiveContext().bridgeStatus.commsVersion;
+    (void)std::printf("gbx_sim: bridge sync (connected=%d helloAck=%d commsVer=%u)\n", conn ? 1 : 0,
+                      ack ? 1 : 0, static_cast<unsigned>(ver));
+    return (conn && ack) ? 0 : 1;
 }
 
 } // namespace gbx::simulator

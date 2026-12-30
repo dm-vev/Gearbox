@@ -40,6 +40,7 @@
 #include "gbx/Simulator/HostDirectoryBlockBackend.hpp"
 #include "gbx/Simulator/HostPosixBridgeTransport.hpp"
 #include "gbx/Simulator/HostRadioGnssBridge.hpp"
+#include "gbx/Simulator/HostSshTerminalPort.hpp"
 #include "gbx/Simulator/HostStorageBackends.hpp"
 
 namespace gbx::simulator
@@ -50,7 +51,10 @@ struct HostOsConfig
 {
     std::string_view stateDir{".gbx_host_state"};
     std::string_view sdDir{};
+    std::string_view sdImportDir{};
     std::string_view bridgeEndpoint{};
+    std::string_view bridgeToken{};
+    std::string_view bridgeSpkiPin{};
     bool skipOobe{false};
     bool resetOobe{false};
     bool gpsEnabled{true};
@@ -120,6 +124,11 @@ public:
     [[nodiscard]] HostPosixBridgeTransport& BridgeTransport() noexcept { return m_bridgeTransport; }
     [[nodiscard]] HostRadioGnssBridge& RadioGnssBridge() noexcept { return m_radioGnss; }
     [[nodiscard]] HostBootModeRunner& BootRunner() noexcept { return m_bootRunner; }
+    [[nodiscard]] HostBootFlash& BootFlash() noexcept { return m_bootFlash; }
+    [[nodiscard]] system_image::TDeckStorageClock& StorageClock() noexcept
+    {
+        return m_storageClock;
+    }
     [[nodiscard]] HostBootMode ActiveMode() const noexcept { return m_activeMode; }
     [[nodiscard]] bool IsGpsEnabled() const noexcept { return m_radioGnss.IsGpsEnabled(); }
 
@@ -151,7 +160,10 @@ private:
     HostOsConfig m_config{};
     std::array<char, 256U> m_stateDirBuf{};
     std::array<char, 256U> m_sdDirBuf{};
+    std::array<char, 256U> m_sdImportDirBuf{};
     std::array<char, 128U> m_bridgeEndpointBuf{};
+    std::array<char, 64U> m_bridgeTokenBuf{};
+    std::array<char, 64U> m_bridgeSpkiBuf{};
     std::array<std::uint8_t, kHostAppPsramBytes> m_appPsramPool{};
     std::array<std::uint8_t, kernel::core::kPanicSlotBytes> m_panicSlot{};
 
@@ -170,6 +182,7 @@ private:
     HostAudioBridge m_audioBridge{};
     HostPosixBridgeTransport m_bridgeTransport{};
     HostRadioGnssBridge m_radioGnss{};
+    HostSshTerminalPort m_sshPort{};
     HostBootModeRunner m_bootRunner;
 
     alignas(system_image::TDeckLiveServices)
@@ -201,5 +214,8 @@ private:
 
 /// @brief Automated host-parity verification suite (`--parity-check`).
 [[nodiscard]] int RunHostParityCheck(HostOsRuntime& os, const HostOsConfig& cfg) noexcept;
+
+/// @brief Runs headless TLS 1.3 bridge sync loop until `HelloAck` + initial pull settle.
+[[nodiscard]] int RunHeadlessBridgeSync(HostOsRuntime& os) noexcept;
 
 } // namespace gbx::simulator

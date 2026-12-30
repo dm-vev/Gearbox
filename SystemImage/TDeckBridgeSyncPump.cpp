@@ -145,11 +145,27 @@ fnd::Status TDeckBridgeSyncPump::ConfigureEndpoint(std::string_view hostPort,
         m_authToken.clear();
     }
     m_bridgeConnected = false;
+    m_helloSent = false;
+    m_helloAcked = false;
+    m_syncPullRequested = false;
     m_tcpConnecting = false;
     m_inFlightEntryId = 0ULL;
     m_tlsRecord.Wipe();
     m_tlsHandshake.Wipe();
     return fnd::Status::ok();
+}
+
+fnd::Status TDeckBridgeSyncPump::ConfigureSpkiPin(std::string_view base64Pin) noexcept
+{
+    net::SpkiSha256Digest pin{};
+    if (!DecodeSpkiPinBase64(base64Pin, pin))
+    {
+        return fnd::StatusCode::MalformedPayload;
+    }
+    m_pinValidator.Clear();
+    const auto st = m_pinValidator.AddPin(pin, false);
+    m_pinValidator.SetRequireClockSync(true);
+    return st;
 }
 
 void TDeckBridgeSyncPump::UpdateWifiLink(bool connected, std::int8_t rssiDbm,
@@ -161,6 +177,8 @@ void TDeckBridgeSyncPump::UpdateWifiLink(bool connected, std::int8_t rssiDbm,
     if (!connected)
     {
         m_bridgeConnected = false;
+        m_helloSent = false;
+        m_helloAcked = false;
         m_tcpConnecting = false;
         m_inFlightEntryId = 0ULL;
         m_tlsRecord.Wipe();
@@ -176,12 +194,14 @@ void TDeckBridgeSyncPump::UpdateWifiLink(bool connected, std::int8_t rssiDbm,
 void TDeckBridgeSyncPump::Tick(std::uint64_t nowMs, std::uint64_t /*utcEpochSeconds*/,
                                bool /*clockSynced*/) noexcept
 {
+    m_lastNowMs = nowMs;
     (void)m_syncFsm.Tick(nowMs);
     if (!m_initialized || !m_wifiConnected)
     {
         return;
     }
-    if (m_syncFsm.State() == sync_svc::BurstSyncState::Idle && !m_services.Outbox().IsEmpty())
+    if (m_syncFsm.State() == sync_svc::BurstSyncState::Idle &&
+        (!m_services.Outbox().IsEmpty() || m_syncPullRequested))
     {
         (void)m_syncFsm.RequestBurst(nowMs, true);
     }
@@ -196,7 +216,7 @@ void TDeckBridgeSyncPump::Tick(std::uint64_t nowMs, std::uint64_t /*utcEpochSeco
         (void)StartTlsClientHello(nowMs);
     }
     if (m_syncFsm.State() == sync_svc::BurstSyncState::Flushing && m_bridgeConnected &&
-        m_inFlightEntryId == 0ULL)
+        m_helloAcked && m_inFlightEntryId == 0ULL)
     {
         FlushPendingOutbox(nowMs);
     }
@@ -234,6 +254,16 @@ fnd::Status TDeckBridgeSyncPump::RequestRssRefresh(std::uint32_t feedId) noexcep
 {
     m_lastRssFeedId = feedId;
     ++m_rssRefreshCount;
+    if (m_bridgeConnected && m_helloAcked)
+    {
+        constexpr std::string_view kPull = "{\"since_article_id\":0,\"limit\":16}";
+        return SendBridgeFrame(
+            cmp::BridgeMessageType::RssItem,
+            std::span<const std::uint8_t>{reinterpret_cast<const std::uint8_t*>(kPull.data()),
+                                          kPull.size()},
+            m_lastNowMs);
+    }
+    m_syncPullRequested = true;
     return fnd::Status::ok();
 }
 
@@ -287,45 +317,6 @@ fnd::Status TDeckBridgeSyncPump::StartTlsClientHello(std::uint64_t nowMs) noexce
     }
     return (m_linkTx != nullptr) ? m_linkTx(m_linkTxCtx, tcpOut.subspan(0U, segLen.value()))
                                  : fnd::Status::ok();
-}
-
-void TDeckBridgeSyncPump::FlushPendingOutbox(std::uint64_t nowMs) noexcept
-{
-    if (!m_tlsRecord.IsInitialized() || m_psramScratch.size() < kMinPsramScratchBytes)
-    {
-        return;
-    }
-    const auto* item = m_syncFsm.NextPendingToFlush(nowMs);
-    if (item == nullptr)
-    {
-        (void)m_syncFsm.CompleteFlushIfEmpty(nowMs);
-        return;
-    }
-    auto grbxOut = m_psramScratch.subspan(kTcpRxRingBytes + 256U, 512U);
-    auto tlsOut = m_psramScratch.subspan(kTcpRxRingBytes + 1792U, 1024U);
-    auto tcpOut = m_psramScratch.subspan(kTcpRxRingBytes + 768U, 1024U);
-    const auto frameLen = cmp::BridgeFrameCodec::Encode(
-        cmp::BridgeMessageType::OutboxPush, m_nextSeqId++, item->PayloadSpan(), grbxOut);
-    if (!frameLen.has_value() || m_linkTx == nullptr)
-    {
-        (void)m_syncFsm.OnItemFailed(item->id, nowMs);
-        return;
-    }
-    const auto sealedLen = m_tlsRecord.SealRecord(net::TlsContentType::ApplicationData,
-                                                  grbxOut.subspan(0U, frameLen.value()), tlsOut);
-    const auto segLen =
-        sealedLen.has_value()
-            ? m_tcp.BuildDataSegment(tlsOut.subspan(0U, sealedLen.value()), nowMs, tcpOut)
-            : fnd::Expected<std::size_t>(fnd::unexpected(sealedLen.error()));
-    if (segLen.has_value() && m_linkTx(m_linkTxCtx, tcpOut.subspan(0U, segLen.value())).is_ok())
-    {
-        // Hold item queued until server replies with encrypted GRBX OUTBOX_ACK.
-        m_inFlightEntryId = item->id;
-    }
-    else
-    {
-        (void)m_syncFsm.OnItemFailed(item->id, nowMs);
-    }
 }
 
 } // namespace gbx::system_image

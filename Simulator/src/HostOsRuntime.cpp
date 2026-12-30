@@ -18,9 +18,11 @@
 #include <new>
 
 #include "TDeckShellPersistence.hpp"
+#include "gbx/Applications/Terminal/TerminalLiveSession.hpp"
 #include "gbx/Bootloader/Esp32S3/BoardConfig.hpp"
 #include "gbx/Bootloader/Esp32S3/SocBringup.hpp"
 #include "gbx/Kernel/VirtualFileSystem/Fat32FileSystem.hpp"
+#include "gbx/Simulator/HostSdImporter.hpp"
 
 namespace gbx::simulator
 {
@@ -74,7 +76,10 @@ bool HostOsRuntime::Boot(const HostOsConfig& config, std::uint64_t nowMs) noexce
         CopyPathBuf(config.stateDir.empty() ? ".gbx_host_state" : config.stateDir, m_stateDirBuf);
     const std::string_view effectiveSd = config.sdDir.empty() ? m_config.stateDir : config.sdDir;
     m_config.sdDir = CopyPathBuf(effectiveSd, m_sdDirBuf);
+    m_config.sdImportDir = CopyPathBuf(config.sdImportDir, m_sdImportDirBuf);
     m_config.bridgeEndpoint = CopyPathBuf(config.bridgeEndpoint, m_bridgeEndpointBuf);
+    m_config.bridgeToken = CopyPathBuf(config.bridgeToken, m_bridgeTokenBuf);
+    m_config.bridgeSpkiPin = CopyPathBuf(config.bridgeSpkiPin, m_bridgeSpkiBuf);
     host_os_detail::SetActiveHostOs(this);
     m_activeMode = HostBootMode::NormalOs;
     m_modeSwitchRequested = false;
@@ -131,6 +136,7 @@ bool HostOsRuntime::InitStorageSubsystem(std::uint64_t /*nowMs*/) noexcept
         (void)std::fprintf(stderr, "gbx_sim: failed to open flash.img\n");
         return false;
     }
+    (void)m_bootFlash.Open(m_config.stateDir);
     if (!EnsureHostDirectory(m_config.sdDir).is_ok() ||
         !m_sdBackend.Open(m_config.sdDir, kHostSdSectors, false).is_ok())
     {
@@ -167,6 +173,20 @@ bool HostOsRuntime::InitStorageSubsystem(std::uint64_t /*nowMs*/) noexcept
     if (m_sdMounted)
     {
         SeedDefaultSdDirs();
+        std::array<char, 288U> defaultImport{};
+        const int n =
+            std::snprintf(defaultImport.data(), defaultImport.size(), "%.*s/sd_import",
+                          static_cast<int>(m_config.stateDir.size()), m_config.stateDir.data());
+        if (n > 0 && static_cast<std::size_t>(n) < defaultImport.size())
+        {
+            (void)ImportHostDirectoryToSd(
+                std::string_view{defaultImport.data(), static_cast<std::size_t>(n)},
+                m_storageClock);
+        }
+        if (!m_config.sdImportDir.empty())
+        {
+            (void)ImportHostDirectoryToSd(m_config.sdImportDir, m_storageClock);
+        }
     }
     return true;
 }
@@ -210,19 +230,28 @@ bool HostOsRuntime::InitShellServices(std::uint64_t nowMs) noexcept
                          (radioAudio != nullptr) ? &radioAudio->AudioIn() : nullptr);
     if (auto* bridge = m_assembly.BridgeSync(); bridge != nullptr)
     {
+        if (!m_config.bridgeSpkiPin.empty())
+        {
+            (void)bridge->ConfigureSpkiPin(m_config.bridgeSpkiPin);
+        }
         if (!m_config.bridgeEndpoint.empty())
         {
-            (void)bridge->ConfigureEndpoint(m_config.bridgeEndpoint, {});
+            (void)bridge->ConfigureEndpoint(m_config.bridgeEndpoint, m_config.bridgeToken);
             (void)m_liveCtx.bridgeStatus.endpoint.assign(m_config.bridgeEndpoint);
         }
         m_bridgeTransport.Attach(*bridge);
         const auto savedSsid = m_storageClock.Settings().Store().Get(
             environment::settings_broker_service::SettingsScope::System, "wifi.ssid");
-        if (savedSsid.has_value() && !savedSsid.value().empty())
+        if (!m_config.bridgeEndpoint.empty() ||
+            (savedSsid.has_value() && !savedSsid.value().empty()))
         {
             m_liveCtx.bridgeStatus.wifiConnected = true;
             m_liveCtx.bridgeStatus.wifiRssiDbm = -48;
             bridge->UpdateWifiLink(true, -48, {127U, 0U, 0U, 1U}, {127U, 0U, 0U, 1U});
+            if (!m_config.bridgeEndpoint.empty())
+            {
+                (void)bridge->RequestRssRefresh(0U);
+            }
         }
     }
     m_radioGnss.Start(HostRadioGnssConfig{m_config.gpsEnabled, m_config.gpsLatDeg,
@@ -230,6 +259,10 @@ bool HostOsRuntime::InitShellServices(std::uint64_t nowMs) noexcept
                       *m_services, radioAudio);
     m_liveCtx.scanWifiNetworks = &HostOsRuntime::HookScanWifi;
     m_liveCtx.connectWifi = &HostOsRuntime::HookConnectWifi;
+    if (m_liveCtx.terminal != nullptr)
+    {
+        m_liveCtx.terminal->SetSshPort(&m_sshPort);
+    }
     m_daemonsStarted = lRep.daemonsStarted;
     m_packagesRegistered = lRep.packagesRegistered;
     m_all18Bound = aRep.all18Bound;
@@ -281,6 +314,7 @@ void HostOsRuntime::Shutdown() noexcept
     }
     m_sdBackend.Close();
     m_norFlash.Close();
+    m_bootFlash.Close();
     host_os_detail::SetActiveHostOs(nullptr);
     m_booted = false;
 }
@@ -289,13 +323,19 @@ bool HostOsRuntime::RebootInPlace(std::uint64_t nowMs) noexcept
 {
     std::array<char, 256U> stateCopy = m_stateDirBuf;
     std::array<char, 256U> sdCopy = m_sdDirBuf;
+    std::array<char, 256U> importCopy = m_sdImportDirBuf;
     std::array<char, 128U> bridgeCopy = m_bridgeEndpointBuf;
+    std::array<char, 64U> tokenCopy = m_bridgeTokenBuf;
+    std::array<char, 64U> spkiCopy = m_bridgeSpkiBuf;
     HostOsConfig saved = m_config;
     saved.resetOobe = false;
     saved.initialMode = HostBootMode::NormalOs;
     saved.stateDir = std::string_view{stateCopy.data()};
     saved.sdDir = std::string_view{sdCopy.data()};
+    saved.sdImportDir = std::string_view{importCopy.data()};
     saved.bridgeEndpoint = std::string_view{bridgeCopy.data()};
+    saved.bridgeToken = std::string_view{tokenCopy.data()};
+    saved.bridgeSpkiPin = std::string_view{spkiCopy.data()};
     this->~HostOsRuntime();
     new (this) HostOsRuntime();
     return Boot(saved, nowMs);

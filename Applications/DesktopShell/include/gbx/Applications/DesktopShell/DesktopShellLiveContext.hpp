@@ -141,6 +141,7 @@ struct LiveBridgeStatus
     bool bridgeConnected{false};
     std::int8_t wifiRssiDbm{0};
     std::uint16_t pendingOutbox{0U};
+    std::uint32_t commsVersion{0U};
     foundation::StaticString<47U> endpoint{kDefaultBridgeHost};
 };
 

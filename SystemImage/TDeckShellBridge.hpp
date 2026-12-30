@@ -83,6 +83,10 @@ void DestroyCommsBridge(ShellBridgeCommsState* comms) noexcept;
 void DestroyMapMediaBridge(ShellBridgeMapMediaState* mm) noexcept;
 void RefreshSystemBridgeState(ShellBridgeSystemState& sys, std::uint64_t nowMs) noexcept;
 void RefreshMapMediaBridgeState(ShellBridgeMapMediaState& mm, std::uint64_t nowMs) noexcept;
+void AttachCommsInbound(ShellBridgeCommsState& comms, TDeckBridgeSyncPump& bridge) noexcept;
+void RefreshCommsBridgeState(ShellBridgeCommsState& comms,
+                             apps::desktop_shell::DesktopShellLiveContext& ctx,
+                             std::uint64_t nowMs) noexcept;
 void PersistShellSettings(ShellBridgeDeps& deps,
                           const apps::desktop_shell::LiveSettingsSnapshot& snapshot) noexcept;
 [[nodiscard]] bool LaunchShellGbxPackage(ShellBridgeDeps& deps, std::string_view appId,

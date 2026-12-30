@@ -56,7 +56,10 @@ struct CliOptions
     std::string_view dumpShellPpmPath{};
     std::string_view stateDir{".gbx_host_state"};
     std::string_view sdDir{};
+    std::string_view sdImportDir{};
     std::string_view bridgeEndpoint{};
+    std::string_view bridgeToken{};
+    std::string_view bridgeSpkiPin{};
 };
 
 alignas(HostOsRuntime) std::array<std::uint8_t, sizeof(HostOsRuntime)> g_hostOsStorage{};
@@ -72,9 +75,12 @@ void PrintUsage() noexcept
         "Usage: gbx_sim [options]\n"
         "  --state-dir <path>      Persistent /flash & default /sd dir (default .gbx_host_state)\n"
         "  --sd-dir <path>         Override virtual FAT32 SD directory\n"
+        "  --sd-import <dir>       Import host directory files into /sd/\n"
         "  --scale <1..6>          SDL2 window integer scale (default 3 -> 960x720)\n"
         "  --mode <name>           Initial mode: normal | recovery | fastboot\n"
         "  --bridge <host:port>    CompanionBridge TCP endpoint override\n"
+        "  --bridge-token <tok>    CompanionBridge bearer auth token\n"
+        "  --bridge-spki <b64>     CompanionBridge SPKI SHA-256 pin override\n"
         "  --gps <lat>,<lon>       Override simulated GNSS coordinates (default 55.7558,37.6173)\n"
         "  --no-gps                Start with simulated GNSS disabled (toggle live via F6)\n"
         "  --lora-udp-port <port>  UDP multicast LoRa port (default 4403, 0 disables)\n"
@@ -139,20 +145,11 @@ bool ParseGpsPair(std::string_view text, double& outLat, double& outLon) noexcep
 bool ParseMode(std::string_view text, HostBootMode& outMode) noexcept
 {
     if (text == "normal")
-    {
-        outMode = HostBootMode::NormalOs;
-        return true;
-    }
+        return (outMode = HostBootMode::NormalOs), true;
     if (text == "recovery")
-    {
-        outMode = HostBootMode::Recovery;
-        return true;
-    }
+        return (outMode = HostBootMode::Recovery), true;
     if (text == "fastboot")
-    {
-        outMode = HostBootMode::Fastboot;
-        return true;
-    }
+        return (outMode = HostBootMode::Fastboot), true;
     return false;
 }
 
@@ -184,25 +181,21 @@ bool ParseValueOption(std::string_view arg, std::string_view val, CliOptions& ou
         return ParseU16(val, out.fastbootTcpPort);
     }
     if (arg == "--bridge")
-    {
         out.bridgeEndpoint = val;
-    }
+    else if (arg == "--bridge-token")
+        out.bridgeToken = val;
+    else if (arg == "--bridge-spki")
+        out.bridgeSpkiPin = val;
+    else if (arg == "--sd-import")
+        out.sdImportDir = val;
     else if (arg == "--dump-ppm")
-    {
         out.dumpPpmPath = val;
-    }
     else if (arg == "--dump-shell-ppm")
-    {
         out.dumpShellPpmPath = val;
-    }
     else if (arg == "--state-dir")
-    {
         out.stateDir = val;
-    }
     else
-    {
         out.sdDir = val;
-    }
     return true;
 }
 
@@ -242,8 +235,10 @@ bool ParseArgs(int argc, char** argv, CliOptions& out, bool& exitEarly) noexcept
             return exitEarly = true;
         }
         else if (arg == "--dump-ppm" || arg == "--dump-shell-ppm" || arg == "--sd-dir" ||
-                 arg == "--state-dir" || arg == "--scale" || arg == "--mode" || arg == "--gps" ||
-                 arg == "--bridge" || arg == "--lora-udp-port" || arg == "--fastboot-port")
+                 arg == "--sd-import" || arg == "--state-dir" || arg == "--scale" ||
+                 arg == "--mode" || arg == "--gps" || arg == "--bridge" ||
+                 arg == "--bridge-token" || arg == "--bridge-spki" || arg == "--lora-udp-port" ||
+                 arg == "--fastboot-port")
         {
             if ((i + 1) >= argc || !ParseValueOption(arg, argv[++i], out))
             {
@@ -302,9 +297,11 @@ int main(int argc, char** argv)
         return RunSmokeMode(opt);
     }
     HostOsRuntime* os = CreateStaticHostOs();
-    const HostOsConfig cfg{opt.stateDir,    opt.sdDir,           opt.bridgeEndpoint, opt.skipOobe,
-                           opt.resetOobe,   opt.gpsEnabled,      opt.gpsLatDeg,      opt.gpsLonDeg,
-                           opt.loraUdpPort, opt.fastbootTcpPort, opt.initialMode};
+    const HostOsConfig cfg{opt.stateDir,        opt.sdDir,       opt.sdImportDir,
+                           opt.bridgeEndpoint,  opt.bridgeToken, opt.bridgeSpkiPin,
+                           opt.skipOobe,        opt.resetOobe,   opt.gpsEnabled,
+                           opt.gpsLatDeg,       opt.gpsLonDeg,   opt.loraUdpPort,
+                           opt.fastbootTcpPort, opt.initialMode};
     int rc = 0;
     if (opt.parityCheck)
     {
@@ -335,7 +332,11 @@ int main(int argc, char** argv)
                 rc = 1;
             }
         }
-        if (rc == 0 && !opt.headless)
+        if (rc == 0 && opt.headless && !opt.bridgeEndpoint.empty())
+        {
+            rc = gbx::simulator::RunHeadlessBridgeSync(*os);
+        }
+        else if (rc == 0 && !opt.headless)
         {
             rc = gbx::simulator::RunSdl2HostFrontend(*os, opt.scale);
         }

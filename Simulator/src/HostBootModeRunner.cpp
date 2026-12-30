@@ -37,14 +37,18 @@ HostBootModeRunner::HostBootModeRunner(HostBootFlash& bootFlash,
 }
 
 void HostBootModeRunner::Enter(HostBootMode mode, std::span<std::uint16_t> framebuffer,
-                               std::uint16_t fastbootTcpPort, std::uint64_t nowMs) noexcept
+                               std::uint16_t fastbootTcpPort, std::uint64_t nowMs,
+                               system_image::TDeckStorageClock* storageClock) noexcept
 {
     m_fbPixels = framebuffer.size() >= bl::kFramebufferPixels ? framebuffer.data() : nullptr;
     m_fastbootPort = fastbootTcpPort;
+    m_storageClock = storageClock;
+    m_rescueMscActive = false;
     m_transition = HostBootTransition::None;
     m_actions.Reset();
     m_actions.SetNowMs(static_cast<bl::u32>(nowMs));
     LoadMetadata();
+    ProbeSdUpdate();
     SyncMenuContext();
     m_fastboot.Reset();
     if (mode == HostBootMode::Fastboot)
@@ -74,8 +78,25 @@ void HostBootModeRunner::HandleInput(const bl::BootInputEvent& ev, std::uint64_t
     {
         return;
     }
+    if (m_rescueMscActive)
+    {
+        if (ev.pressed && (ev.key == bl::BootInputKey::Back || ev.key == bl::BootInputKey::Enter))
+        {
+            m_rescueMscActive = false;
+            m_menu.MarkDirty();
+            Render();
+        }
+        return;
+    }
     m_actions.SetNowMs(static_cast<bl::u32>(nowMs));
+    const auto prevScreen = m_menu.CurrentScreen();
     const auto req = m_menu.HandleInput(ev);
+    if (m_menu.CurrentScreen() == bl::RecoveryScreenId::ApplyUpdateSd &&
+        prevScreen != bl::RecoveryScreenId::ApplyUpdateSd)
+    {
+        ProbeSdUpdate();
+        SyncMenuContext();
+    }
     if (req.kind != bl::RecoveryActionKind::None)
     {
         HandleAction(req);
@@ -96,22 +117,13 @@ void HostBootModeRunner::Tick(std::uint64_t nowMs) noexcept
     bl::FastbootPendingReboot pending = bl::FastbootPendingReboot::None;
     if (m_fastboot.ConsumePendingReboot(pending))
     {
-        if (pending == bl::FastbootPendingReboot::System)
-        {
-            m_transition = HostBootTransition::RebootNormal;
-        }
-        else if (pending == bl::FastbootPendingReboot::Recovery)
-        {
-            m_transition = HostBootTransition::RebootRecovery;
-        }
-        else if (pending == bl::FastbootPendingReboot::Bootloader)
-        {
-            m_transition = HostBootTransition::RebootFastboot;
-        }
-        else if (pending == bl::FastbootPendingReboot::PowerOff)
-        {
-            m_transition = HostBootTransition::PowerOff;
-        }
+        m_transition = (pending == bl::FastbootPendingReboot::System)
+                           ? HostBootTransition::RebootNormal
+                           : ((pending == bl::FastbootPendingReboot::Recovery)
+                                  ? HostBootTransition::RebootRecovery
+                                  : ((pending == bl::FastbootPendingReboot::Bootloader)
+                                         ? HostBootTransition::RebootFastboot
+                                         : HostBootTransition::PowerOff));
     }
     if (m_actions.Transition() != HostBootTransition::None)
     {
@@ -138,6 +150,14 @@ void HostBootModeRunner::Render() noexcept
     m_state.fastboot = m_fastboot.UiState();
     bl::RecoveryRenderer renderer{m_fbPixels};
     renderer.Render(m_state);
+    if (m_rescueMscActive)
+    {
+        bl::Canvas c{m_fbPixels};
+        c.FillRect(16, 76, 288, 88, bl::palette::kBar);
+        c.DrawText(160, 92, "Rescue USB Mass Storage", bl::palette::kInk, 2, 0.5F);
+        c.DrawText(160, 114, "SD image synced to sdcard.img", bl::palette::kMeta, 2, 0.5F);
+        c.DrawText(160, 138, "Press Back or Enter to return", bl::palette::kBlue, 2, 0.5F);
+    }
     (void)m_menu.ConsumeDirty();
     m_fastboot.ClearDirty();
 }
@@ -230,6 +250,12 @@ void HostBootModeRunner::HandleAction(const bl::RecoveryActionRequest& action) n
     case bl::RecoveryActionKind::CancelPhysicalUnlock:
     case bl::RecoveryActionKind::AttemptLockdown:
         HandleLockdownAction(action.kind);
+        break;
+    case bl::RecoveryActionKind::InstallSdUpdate:
+        ExecuteSdUpdate();
+        break;
+    case bl::RecoveryActionKind::RescueMassStorage:
+        ExecuteRescueMassStorage();
         break;
     default:
         break;

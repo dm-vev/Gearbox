@@ -87,7 +87,7 @@ void HostPosixBridgeTransport::FlushPendingTx() noexcept
 
 void HostPosixBridgeTransport::CompletePendingConnect(std::uint64_t nowMs) noexcept
 {
-    if ((nowMs - m_connectStartMs) > kConnectTimeoutMs)
+    if (nowMs >= m_connectStartMs && (nowMs - m_connectStartMs) > kConnectTimeoutMs)
     {
         CloseSocket();
         return;

@@ -15,6 +15,7 @@
 #include "TDeckInputPump.hpp"
 #include "TDeckPlusCrypto.hpp"
 #include "TDeckShellPersistence.hpp"
+#include "gbx/Applications/Terminal/TerminalLiveSession.hpp"
 #include "gbx/Simulator/HostNetworkCallbacks.hpp"
 
 namespace gbx::simulator
@@ -99,6 +100,11 @@ void HostOsRuntime::Tick(std::uint64_t nowMs) noexcept
     m_bridgeTransport.Poll(nowMs, epochSec, synced);
     const auto* ra = m_assembly.RadioAudio();
     m_audioBridge.PumpCapture(ra != nullptr && ra->IsRecording());
+    if (m_shell->CurrentApp() == ActiveAppId::Terminal && m_liveCtx.terminal != nullptr)
+    {
+        std::array<char, 256U> sshRx{};
+        (void)m_liveCtx.terminal->PollReceive(sshRx);
+    }
     if (m_lastBatteryMs == 0ULL || (nowMs - m_lastBatteryMs) >= 1000ULL)
     {
         m_lastBatteryMs = nowMs;
@@ -202,7 +208,8 @@ void HostOsRuntime::EnterBootMode(HostBootMode mode, std::uint64_t nowMs) noexce
     SyncStorage();
     m_sleeping = false;
     m_activeMode = mode;
-    m_bootRunner.Enter(mode, m_psram->FramebufferPixels(), m_config.fastbootTcpPort, nowMs);
+    m_bootRunner.Enter(mode, m_psram->FramebufferPixels(), m_config.fastbootTcpPort, nowMs,
+                       &m_storageClock);
 }
 
 void HostOsRuntime::HandleBootInput(const bootloader::BootInputEvent& ev,
@@ -218,6 +225,7 @@ void HostOsRuntime::SyncStorage() noexcept
 {
     (void)m_storageClock.SyncAllMounted();
     (void)m_norFlash.Flush();
+    (void)m_bootFlash.Flush();
     (void)m_sdBackend.Flush();
 }
 

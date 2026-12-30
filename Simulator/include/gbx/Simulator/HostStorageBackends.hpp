@@ -92,11 +92,18 @@ private:
     hardware::realizations::RtcSlowEpochRecord m_record{};
 };
 
-/// @brief In-memory 128 KiB NOR flash backing `BootMetadataStore` on host.
+/// @brief Persistent 128 KiB NOR flash (`<state-dir>/boot_meta.bin`) backing `BootMetadataStore`.
 class HostBootFlash final : public bootloader::IBootFlashStorage
 {
 public:
     HostBootFlash() noexcept { m_mem.fill(0xFFU); }
+    ~HostBootFlash() override { Close(); }
+    HostBootFlash(const HostBootFlash&) = delete;
+    HostBootFlash& operator=(const HostBootFlash&) = delete;
+
+    [[nodiscard]] foundation::Status Open(std::string_view stateDirPath) noexcept;
+    void Close() noexcept;
+    [[nodiscard]] foundation::Status Flush() noexcept;
 
     [[nodiscard]] bootloader::u32 TotalBytes() const noexcept override
     {
@@ -111,6 +118,7 @@ public:
 
 private:
     std::array<std::uint8_t, 0x20000U> m_mem{};
+    int m_fd{-1};
 };
 
 /// @brief Creates `dirPath` if missing (including simple single-level creation).

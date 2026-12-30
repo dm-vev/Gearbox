@@ -237,14 +237,12 @@ void TDeckShellBridge::RefreshLiveStatus(ds::DesktopShellLiveContext& ctx,
 {
     m_lastNowMs = nowMs;
     if (m_system != nullptr)
-    {
         detail::RefreshSystemBridgeState(*m_system, nowMs);
-    }
     if (m_mapMedia != nullptr)
-    {
         detail::RefreshMapMediaBridgeState(*m_mapMedia, nowMs);
-    }
     ctx.bridgeStatus = m_deps.bridgeSync.StatusSnapshot();
+    if (m_comms != nullptr)
+        detail::RefreshCommsBridgeState(*m_comms, ctx, nowMs);
 }
 
 apps::security_vault::VaultFileHooks TDeckShellBridge::MakeVaultHooks() noexcept

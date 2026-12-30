@@ -12,8 +12,12 @@
 
 #include "gbx/Simulator/HostStorageBackends.hpp"
 
+#include <array>
+#include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include "gbx/Bootloader/BootPartitionTable.hpp"
 #include "gbx/Bootloader/Esp32S3/FlashStorage.hpp"
@@ -111,6 +115,53 @@ std::int16_t HostRtcHardwarePort::ReadHostTzOffsetMinutes() noexcept
     return static_cast<std::int16_t>(localTm.tm_gmtoff / 60L);
 }
 
+foundation::Status HostBootFlash::Open(std::string_view stateDirPath) noexcept
+{
+    Close();
+    std::array<char, 320U> path{};
+    const int n = std::snprintf(path.data(), path.size(), "%.*s/boot_meta.bin",
+                                static_cast<int>(stateDirPath.size()), stateDirPath.data());
+    if (n <= 0 || static_cast<std::size_t>(n) >= path.size())
+    {
+        return foundation::StatusCode::InvalidArgument;
+    }
+    m_mem.fill(0xFFU);
+    const int fd = ::open(path.data(), O_RDWR | O_CREAT, 0644);
+    if (fd < 0)
+    {
+        return foundation::StatusCode::InputOutputError;
+    }
+    m_fd = fd;
+    const ssize_t got = ::pread(m_fd, m_mem.data(), m_mem.size(), 0);
+    if (got != static_cast<ssize_t>(m_mem.size()))
+    {
+        return Flush();
+    }
+    return foundation::Status::ok();
+}
+
+void HostBootFlash::Close() noexcept
+{
+    if (m_fd >= 0)
+    {
+        (void)Flush();
+        (void)::close(m_fd);
+        m_fd = -1;
+    }
+}
+
+foundation::Status HostBootFlash::Flush() noexcept
+{
+    if (m_fd < 0)
+    {
+        return foundation::Status::ok();
+    }
+    const ssize_t w = ::pwrite(m_fd, m_mem.data(), m_mem.size(), 0);
+    return (w == static_cast<ssize_t>(m_mem.size()))
+               ? foundation::Status::ok()
+               : foundation::Status{foundation::StatusCode::InputOutputError};
+}
+
 foundation::Status HostBootFlash::Read(bootloader::u32 off, bootloader::u8* dst,
                                        bootloader::usize len) noexcept
 {
@@ -129,6 +180,14 @@ foundation::Status HostBootFlash::EraseSector(bootloader::u32 off) noexcept
         return foundation::StatusCode::OutOfRange;
     }
     std::memset(m_mem.data() + off, 0xFF, 4096U);
+    if (m_fd >= 0)
+    {
+        const ssize_t w = ::pwrite(m_fd, m_mem.data() + off, 4096U, static_cast<off_t>(off));
+        if (w != 4096)
+        {
+            return foundation::StatusCode::InputOutputError;
+        }
+    }
     return foundation::Status::ok();
 }
 
@@ -142,6 +201,14 @@ foundation::Status HostBootFlash::Write(bootloader::u32 off, const bootloader::u
     for (bootloader::usize i = 0U; i < len; ++i)
     {
         m_mem[off + i] &= src[i];
+    }
+    if (m_fd >= 0)
+    {
+        const ssize_t w = ::pwrite(m_fd, m_mem.data() + off, len, static_cast<off_t>(off));
+        if (w != static_cast<ssize_t>(len))
+        {
+            return foundation::StatusCode::InputOutputError;
+        }
     }
     return foundation::Status::ok();
 }

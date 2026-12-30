@@ -27,6 +27,11 @@
 #include "gbx/Bootloader/RecoveryRenderer.hpp"
 #include "gbx/Simulator/HostStorageBackends.hpp"
 
+namespace gbx::system_image
+{
+class TDeckStorageClock;
+} // namespace gbx::system_image
+
 namespace gbx::simulator
 {
 
@@ -163,7 +168,8 @@ public:
     HostBootModeRunner& operator=(const HostBootModeRunner&) = delete;
 
     void Enter(HostBootMode mode, std::span<std::uint16_t> framebuffer,
-               std::uint16_t fastbootTcpPort, std::uint64_t nowMs) noexcept;
+               std::uint16_t fastbootTcpPort, std::uint64_t nowMs,
+               system_image::TDeckStorageClock* storageClock = nullptr) noexcept;
     void Leave() noexcept;
     void HandleInput(const bootloader::BootInputEvent& ev, std::uint64_t nowMs) noexcept;
     void Tick(std::uint64_t nowMs) noexcept;
@@ -184,10 +190,15 @@ private:
     void HandleAction(const bootloader::RecoveryActionRequest& action) noexcept;
     void HandleSlotAction(const bootloader::RecoveryActionRequest& action) noexcept;
     void HandleLockdownAction(bootloader::RecoveryActionKind kind) noexcept;
+    void ProbeSdUpdate() noexcept;
+    void ExecuteSdUpdate() noexcept;
+    void ExecuteRescueMassStorage() noexcept;
     void ExecuteWipeXip() noexcept;
     void ExecuteFactoryReset() noexcept;
 
     HostNorFlashPort& m_norFlash;
+    system_image::TDeckStorageClock* m_storageClock{nullptr};
+    bool m_rescueMscActive{false};
     HostCompositeBootFlash m_flash;
     HostBootSecurityHardware m_security{};
     HostFastbootTcpTransport m_transport{};

@@ -7,19 +7,16 @@
  * File:   TDeckShellBridgeComms.cpp
  *
  * Concrete zero-heap adapters for `telegram`, `mail`, `mesh`, `rss`, and `ai`
- * backed by `TDeckBridgeSyncPump` (`198.244.165.114:8443`), `TDeckRadioAudioPump`
- * (SX1262 LoRa), and `VfsRouter` caches.
+ * backed by `TDeckBridgeSyncPump`, `TDeckRadioAudioPump` (SX1262 LoRa), and
+ * `VfsRouter` caches. Inbound bridge/mesh sync lives in `TDeckShellBridgeCommsSync.cpp`.
  */
 
-#include "TDeckShellBridge.hpp"
+#include "TDeckShellBridgeCommsState.hpp"
 
 #include <new>
 
-#include "gbx/Applications/AiAssistant/AiLiveBinding.hpp"
-#include "gbx/Applications/MailClient/MailLiveBinding.hpp"
-#include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
-#include "gbx/Applications/RssReader/RssLiveBinding.hpp"
-#include "gbx/Applications/TelegramCommunicator/TelegramLiveBinding.hpp"
+#include "gbx/Api/MeshRadio/MeshCoreCodec.hpp"
+#include "gbx/Api/MeshRadio/MeshtasticCodec.hpp"
 
 namespace gbx::system_image
 {
@@ -28,6 +25,7 @@ namespace
 
 namespace fnd = gbx::foundation;
 namespace ds = gbx::apps::desktop_shell;
+namespace mr = gbx::api::mesh_radio;
 
 constexpr std::size_t AlignUp16(std::size_t n) noexcept
 {
@@ -115,17 +113,43 @@ public:
         , m_ra(ra)
     {
     }
-    fnd::Status TransmitWire(api::mesh_radio::MeshProtocolKind proto,
+    fnd::Status TransmitWire(mr::MeshProtocolKind proto,
                              std::span<const std::uint8_t> wireBytes) noexcept override
     {
         const std::uint64_t nowMs = m_sc.RtcAdapter().ReadMonotonicRtcUs() / 1000ULL;
-        const std::string_view text{reinterpret_cast<const char*>(wireBytes.data()),
-                                    wireBytes.size()};
+        std::uint32_t dstNode = 0xFFFFFFFFU;
+        std::string_view text{};
+        std::uint8_t hops = 0U;
+        if (proto == mr::MeshProtocolKind::MeshCore)
+        {
+            if (const auto env = mr::MeshCoreCodec::DecodeDirectWire(wireBytes, hops);
+                env.has_value())
+            {
+                dstNode = (env->recipientNode32 != 0U) ? env->recipientNode32 : 0xFFFFFFFFU;
+                text = env->TextView();
+            }
+        }
+        else
+        {
+            mr::MeshtasticPacket pkt{};
+            std::uint8_t port = 0U;
+            if (const auto body = mr::MeshtasticCodec::DecodePortWire(wireBytes, pkt, port, hops);
+                body.has_value() && port == mr::MeshtasticCodec::kPortTextMessage)
+            {
+                dstNode = (pkt.toNode != 0U) ? pkt.toNode : 0xFFFFFFFFU;
+                text = std::string_view{reinterpret_cast<const char*>(body->data()), body->size()};
+            }
+        }
+        if (text.empty())
+        {
+            text =
+                std::string_view{reinterpret_cast<const char*>(wireBytes.data()), wireBytes.size()};
+        }
         const auto q =
-            m_svc.Mesh().QueueDirectTextForProtocol(proto, 0xFFFFFFFFU, text, false, 3U, nowMs);
+            m_svc.Mesh().QueueDirectTextForProtocol(proto, dstNode, text, false, 3U, nowMs);
         return q.has_value() ? fnd::Status::ok() : q.error();
     }
-    fnd::Status NotifyProtocolSwitch(api::mesh_radio::MeshProtocolKind nextProto) noexcept override
+    fnd::Status NotifyProtocolSwitch(mr::MeshProtocolKind nextProto) noexcept override
     {
         return m_ra.SwitchMeshProtocol(nextProto, m_sc.RtcAdapter().ReadMonotonicRtcUs() / 1000ULL);
     }
@@ -138,7 +162,7 @@ public:
     {
         return ReadCacheFile(m_sc, p, o);
     }
-    fnd::Status QueueOutbox(api::mesh_radio::MeshProtocolKind /*proto*/,
+    fnd::Status QueueOutbox(mr::MeshProtocolKind /*proto*/,
                             std::span<const std::uint8_t> wireBytes) noexcept override
     {
         return detail::WriteVfsFileHelper(m_sc, "/sd/outbox/mesh_pending.bin", wireBytes);
@@ -211,57 +235,46 @@ private:
     TDeckBridgeSyncPump& m_bridge;
 };
 
-} // namespace
-
-struct ShellBridgeCommsState
+struct CommsPortBundle
 {
     BridgeTelegramPort telegramPort;
     BridgeMailPort mailPort;
     RadioMeshPort meshPort;
     BridgeRssPort rssPort;
     BridgeAiPort aiPort;
+    ShellBridgeCommsState state;
 
-    apps::telegram_communicator::TelegramChatController telegramCtrl{};
-    apps::mail_client::MailInboxModel mailModel{};
-    apps::mesh_communicator::MeshChatController meshCtrl{};
-    apps::rss_reader::RssFeedStore rssStore{};
-    apps::ai_assistant::AiSessionModel aiModel{};
-
-    apps::telegram_communicator::TelegramLiveBinding telegram;
-    apps::mail_client::MailLiveBinding mail;
-    apps::mesh_communicator::MeshLiveBinding mesh;
-    apps::rss_reader::RssLiveBinding rss;
-    apps::ai_assistant::AiLiveBinding ai;
-
-    explicit ShellBridgeCommsState(ShellBridgeDeps& d) noexcept
+    explicit CommsPortBundle(ShellBridgeDeps& d) noexcept
         : telegramPort(d.storageClock, d.bridgeSync)
         , mailPort(d.storageClock, d.bridgeSync)
         , meshPort(d.storageClock, d.services, d.radioAudio)
         , rssPort(d.storageClock, d.bridgeSync)
         , aiPort(d.storageClock, d.bridgeSync)
-        , telegram(telegramCtrl, telegramPort)
-        , mail(mailModel, mailPort)
-        , mesh(meshCtrl, meshPort)
-        , rss(rssStore, rssPort)
-        , ai(aiModel, aiPort)
+        , state(d, telegramPort, mailPort, meshPort, rssPort, aiPort)
     {
     }
 };
+
+} // namespace
 
 namespace detail
 {
 
 std::size_t CommsBridgeRequiredBytes() noexcept
 {
-    return AlignUp16(sizeof(ShellBridgeCommsState));
+    return AlignUp16(sizeof(CommsPortBundle));
 }
 
 ShellBridgeCommsState* PlacementInitCommsBridge(std::span<std::uint8_t> arena,
                                                 ShellBridgeDeps& deps) noexcept
 {
-    return (arena.size() >= sizeof(ShellBridgeCommsState)) ? new (arena.data())
-                                                                 ShellBridgeCommsState(deps)
-                                                           : nullptr;
+    if (arena.size() < sizeof(CommsPortBundle))
+    {
+        return nullptr;
+    }
+    auto* bundle = new (arena.data()) CommsPortBundle(deps);
+    AttachCommsInbound(bundle->state, deps.bridgeSync);
+    return &bundle->state;
 }
 
 void PopulateCommsBridgeContext(ShellBridgeCommsState& comms,
@@ -278,6 +291,7 @@ void DestroyCommsBridge(ShellBridgeCommsState* comms) noexcept
 {
     if (comms != nullptr)
     {
+        comms->bridgeSync.AttachInboundCallback(nullptr, nullptr);
         comms->~ShellBridgeCommsState();
     }
 }

@@ -102,6 +102,8 @@ public:
                                           static_cast<std::int64_t>(n - 1U)));
     }
 
+    [[nodiscard]] RssFeedStore& Store() noexcept { return m_store; }
+    [[nodiscard]] const RssFeedStore& Store() const noexcept { return m_store; }
     [[nodiscard]] std::size_t FeedCursor() const noexcept { return m_feedCursor; }
     [[nodiscard]] std::size_t ArticleCursor() const noexcept { return m_articleCursor; }
 

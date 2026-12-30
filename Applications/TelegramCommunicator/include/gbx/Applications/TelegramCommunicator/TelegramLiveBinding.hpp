@@ -139,6 +139,8 @@ public:
         return m_port.HasMediaCache(fileId);
     }
 
+    [[nodiscard]] TelegramChatController& Controller() noexcept { return m_ctrl; }
+    [[nodiscard]] const TelegramChatController& Controller() const noexcept { return m_ctrl; }
     [[nodiscard]] std::size_t DialogCursor() const noexcept { return m_dialogCursor; }
     [[nodiscard]] std::size_t MessageCursor() const noexcept { return m_messageCursor; }
 

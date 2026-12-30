@@ -201,6 +201,8 @@ public:
         m_core.ScrollBy(-static_cast<std::int32_t>(Vt100TerminalCore::kRows));
     }
 
+    void SetSshPort(ITerminalSshPort* ssh) noexcept { m_ssh = ssh; }
+
     [[nodiscard]] std::uint32_t BaudRate() const noexcept { return m_baudRate; }
 
 private:
