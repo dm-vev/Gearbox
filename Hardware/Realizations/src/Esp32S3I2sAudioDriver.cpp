@@ -196,20 +196,48 @@ Esp32S3I2sAudioOutput::write_samples(std::span<const std::int16_t> samples) noex
     }
     std::size_t written = 0U;
     const std::size_t cap = m_txArena.size();
+#if !defined(__XTENSA__)
+    std::array<std::int16_t, 256U> hostBatch{};
+    std::size_t hostBatchLen = 0U;
+    const std::uint32_t hostRate =
+        (m_format.sample_rate_hz != 0U) ? m_format.sample_rate_hz : 44100U;
+    const std::uint8_t hostCh = (m_format.channels != 0U) ? m_format.channels : 1U;
+#endif
     for (const std::int16_t raw : samples)
     {
         if (m_txRingCount + 2U > cap)
         {
             break;
         }
-        const auto u = static_cast<std::uint16_t>(ApplyOutputGain(raw));
+        const std::int16_t gained = ApplyOutputGain(raw);
+        const auto u = static_cast<std::uint16_t>(gained);
         m_txArena[m_txRingHead] = static_cast<std::uint8_t>(u & 0xFFU);
         m_txRingHead = (m_txRingHead + 1U) % cap;
         m_txArena[m_txRingHead] = static_cast<std::uint8_t>((u >> 8U) & 0xFFU);
         m_txRingHead = (m_txRingHead + 1U) % cap;
         m_txRingCount += 2U;
         written += 1U;
+#if !defined(__XTENSA__)
+        if (m_hostTxSink != nullptr)
+        {
+            hostBatch[hostBatchLen++] = gained;
+            if (hostBatchLen == hostBatch.size())
+            {
+                m_hostTxSink(m_hostTxSinkCtx,
+                             std::span<const std::int16_t>{hostBatch.data(), hostBatchLen},
+                             hostRate, hostCh);
+                hostBatchLen = 0U;
+            }
+        }
+#endif
     }
+#if !defined(__XTENSA__)
+    if (m_hostTxSink != nullptr && hostBatchLen > 0U)
+    {
+        m_hostTxSink(m_hostTxSinkCtx, std::span<const std::int16_t>{hostBatch.data(), hostBatchLen},
+                     hostRate, hostCh);
+    }
+#endif
     return written;
 }
 

@@ -87,10 +87,25 @@ void PresentFrame(HostOsRuntime& os, SDL_Window* win, SDL_Renderer* ren, SDL_Tex
     SDL_RenderPresent(ren);
 }
 
+const char* WindowTitleForMode(HostBootMode mode) noexcept
+{
+    if (mode == HostBootMode::Recovery)
+    {
+        return "Gearbox6 OS — Host Simulator [RECOVERY]";
+    }
+    if (mode == HostBootMode::Fastboot)
+    {
+        return "Gearbox6 OS — Host Simulator [FASTBOOT]";
+    }
+    return "Gearbox6 OS — Host Simulator (T-Deck Plus Parity)";
+}
+
 void RunEventLoop(HostOsRuntime& os, SDL_Window* win, SDL_Renderer* ren, SDL_Texture* tex) noexcept
 {
     SDL_StartTextInput();
     sdl_detail::FrontendState st{};
+    HostBootMode lastMode = os.ActiveMode();
+    SDL_SetWindowTitle(win, WindowTitleForMode(lastMode));
     while (!st.quit)
     {
         const std::uint64_t nowMs = SDL_GetTicks64();
@@ -100,7 +115,8 @@ void RunEventLoop(HostOsRuntime& os, SDL_Window* win, SDL_Renderer* ren, SDL_Tex
         {
             sdl_detail::HandleSdlEvent(os, st, win, ev, nowMs, sawMouse);
         }
-        if (st.touch.down && !sawMouse && !os.IsSleeping())
+        if (st.touch.down && !sawMouse && !os.IsSleeping() &&
+            os.ActiveMode() == HostBootMode::NormalOs)
         {
             os.Shell().HandleTouchGesture(st.touch.recognizer.Update(api::input::TouchPointSample{
                                               true, st.touch.lastX, st.touch.lastY, nowMs}),
@@ -110,6 +126,7 @@ void RunEventLoop(HostOsRuntime& os, SDL_Window* win, SDL_Renderer* ren, SDL_Tex
         {
             (void)std::printf("gbx_sim: rebooting OS in-place...\n");
             (void)os.RebootInPlace(nowMs);
+            (void)os.AudioBridge().OpenSdlAudio();
             st.touch = sdl_detail::TouchState{};
         }
         if (os.IsExitRequested())
@@ -119,6 +136,12 @@ void RunEventLoop(HostOsRuntime& os, SDL_Window* win, SDL_Renderer* ren, SDL_Tex
             break;
         }
         os.Tick(nowMs);
+        if (os.ActiveMode() != lastMode)
+        {
+            lastMode = os.ActiveMode();
+            SDL_SetWindowTitle(win, WindowTitleForMode(lastMode));
+            st.touch = sdl_detail::TouchState{};
+        }
         os.Render();
         PresentFrame(os, win, ren, tex);
         SDL_Delay(16U);
@@ -154,8 +177,10 @@ int RunSdl2HostFrontend(HostOsRuntime& os, std::uint8_t scale) noexcept
     const bool ok = (win != nullptr && ren != nullptr && tex != nullptr);
     if (ok)
     {
+        (void)os.AudioBridge().OpenSdlAudio();
         SDL_SetWindowMinimumSize(win, sdl_detail::kFbW, sdl_detail::kFbH);
         RunEventLoop(os, win, ren, tex);
+        os.AudioBridge().CloseSdlAudio();
     }
     if (tex != nullptr)
     {

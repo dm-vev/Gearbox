@@ -7,8 +7,8 @@
  * File:   SimulatorSdl2Input.cpp
  *
  * SDL2 mouse-to-touch coordinate mapping, wheel scrolling, UTF-8 text input,
- * clipboard paste (`Ctrl+V`), shortcuts (`F1`/`F2`/`F5`/`F9`/`F10`/`F11`/`F12`),
- * and PPM screenshot export for `SimulatorSdl2Frontend`.
+ * clipboard paste (`Ctrl+V`), shortcuts (`F1`..`F12`), and PPM screenshot
+ * export for `SimulatorSdl2Frontend`.
  */
 
 #include "gbx/Simulator/HostOsRuntime.hpp"
@@ -41,6 +41,8 @@ struct FrontendState
     std::uint32_t shotCounter{0U};
     TouchState touch{};
 };
+
+bool DispatchBootModeEvent(HostOsRuntime& os, const SDL_Event& ev, std::uint64_t nowMs) noexcept;
 
 namespace
 {
@@ -145,24 +147,49 @@ void SaveScreenshot(HostOsRuntime& os, std::uint32_t& counter) noexcept
     }
 }
 
+bool HandleGlobalHotkey(HostOsRuntime& os, FrontendState& st, SDL_Keycode sym,
+                        std::uint64_t nowMs) noexcept
+{
+    if (sym == SDLK_F12)
+    {
+        st.quit = true;
+    }
+    else if (sym == SDLK_F11)
+    {
+        SaveScreenshot(os, st.shotCounter);
+    }
+    else if (sym == SDLK_F5)
+    {
+        (void)std::printf("gbx_sim: in-place reboot requested (F5)\n");
+        (void)os.RebootInPlace(nowMs);
+        (void)os.AudioBridge().OpenSdlAudio();
+    }
+    else if (sym == SDLK_F6)
+    {
+        os.ToggleGps();
+        (void)std::printf("gbx_sim: simulated GPS %s\n", os.IsGpsEnabled() ? "ON" : "OFF");
+    }
+    else if (sym == SDLK_F7)
+    {
+        os.EnterBootMode(HostBootMode::Recovery, nowMs);
+    }
+    else if (sym == SDLK_F8)
+    {
+        os.EnterBootMode(HostBootMode::Fastboot, nowMs);
+    }
+    else
+    {
+        return false;
+    }
+    return true;
+}
+
 void HandleKeyDown(HostOsRuntime& os, FrontendState& st, const SDL_KeyboardEvent& kev,
                    std::uint64_t nowMs) noexcept
 {
     const SDL_Keycode sym = kev.keysym.sym;
-    if (sym == SDLK_F12)
+    if (HandleGlobalHotkey(os, st, sym, nowMs))
     {
-        st.quit = true;
-        return;
-    }
-    if (sym == SDLK_F11)
-    {
-        SaveScreenshot(os, st.shotCounter);
-        return;
-    }
-    if (sym == SDLK_F5)
-    {
-        (void)std::printf("gbx_sim: in-place reboot requested (F5)\n");
-        (void)os.RebootInPlace(nowMs);
         return;
     }
     if (os.IsSleeping())
@@ -173,30 +200,26 @@ void HandleKeyDown(HostOsRuntime& os, FrontendState& st, const SDL_KeyboardEvent
     if (sym == SDLK_F2)
     {
         os.ToggleImeLayout(nowMs);
-        return;
     }
-    if (sym == SDLK_F9)
+    else if (sym == SDLK_F9)
     {
         os.NotifyUserInput(nowMs);
         os.Shell().LockScreen(nowMs);
-        return;
     }
-    if (sym == SDLK_F10)
+    else if (sym == SDLK_F10)
     {
         os.NotifyUserInput(nowMs);
         os.Shell().OpenPowerMenu(nowMs);
-        return;
     }
-    if (sym == SDLK_v && (kev.keysym.mod & KMOD_CTRL) != 0)
+    else if (sym == SDLK_v && (kev.keysym.mod & KMOD_CTRL) != 0)
     {
         if (char* clip = SDL_GetClipboardText(); clip != nullptr)
         {
             DispatchUtf8Text(os, clip, nowMs);
             SDL_free(clip);
         }
-        return;
     }
-    if (const ShellKey k = MapSdlKey(sym); k != ShellKey::None)
+    else if (const ShellKey k = MapSdlKey(sym); k != ShellKey::None)
     {
         os.NotifyUserInput(nowMs);
         os.Shell().HandleInput(ShellInputEvent{k, '\0', true}, nowMs);
@@ -215,6 +238,33 @@ void FeedTouch(HostOsRuntime& os, TouchState& t, SDL_Window* win, bool down, int
         t.recognizer.Update(TouchPointSample{down, t.lastX, t.lastY, nowMs}), nowMs);
 }
 
+void HandleMouseButton(HostOsRuntime& os, TouchState& touch, SDL_Window* win,
+                       const SDL_MouseButtonEvent& btn, bool down, std::uint64_t nowMs,
+                       bool& sawMouse) noexcept
+{
+    if (down && os.IsSleeping())
+    {
+        os.NotifyUserInput(nowMs);
+        return;
+    }
+    if (btn.button == SDL_BUTTON_LEFT)
+    {
+        sawMouse = true;
+        os.NotifyUserInput(nowMs);
+        FeedTouch(os, touch, win, down, btn.x, btn.y, nowMs);
+    }
+    else if (down && btn.button == SDL_BUTTON_RIGHT)
+    {
+        os.NotifyUserInput(nowMs);
+        os.Shell().HandleInput(ShellInputEvent{ShellKey::Back, '\0', true}, nowMs);
+    }
+    else if (down && btn.button == SDL_BUTTON_MIDDLE)
+    {
+        os.NotifyUserInput(nowMs);
+        os.Shell().HandleInput(ShellInputEvent{ShellKey::Menu, '\0', true}, nowMs);
+    }
+}
+
 } // namespace
 
 void HandleSdlEvent(HostOsRuntime& os, FrontendState& st, SDL_Window* win, const SDL_Event& ev,
@@ -223,8 +273,17 @@ void HandleSdlEvent(HostOsRuntime& os, FrontendState& st, SDL_Window* win, const
     if (ev.type == SDL_QUIT)
     {
         st.quit = true;
+        return;
     }
-    else if (ev.type == SDL_KEYDOWN)
+    if (ev.type == SDL_KEYDOWN && HandleGlobalHotkey(os, st, ev.key.keysym.sym, nowMs))
+    {
+        return;
+    }
+    if (DispatchBootModeEvent(os, ev, nowMs))
+    {
+        return;
+    }
+    if (ev.type == SDL_KEYDOWN)
     {
         HandleKeyDown(os, st, ev.key, nowMs);
     }
@@ -234,28 +293,8 @@ void HandleSdlEvent(HostOsRuntime& os, FrontendState& st, SDL_Window* win, const
     }
     else if (ev.type == SDL_MOUSEBUTTONDOWN || ev.type == SDL_MOUSEBUTTONUP)
     {
-        const bool down = (ev.type == SDL_MOUSEBUTTONDOWN);
-        if (down && os.IsSleeping())
-        {
-            os.NotifyUserInput(nowMs);
-            return;
-        }
-        if (ev.button.button == SDL_BUTTON_LEFT)
-        {
-            sawMouse = true;
-            os.NotifyUserInput(nowMs);
-            FeedTouch(os, st.touch, win, down, ev.button.x, ev.button.y, nowMs);
-        }
-        else if (down && ev.button.button == SDL_BUTTON_RIGHT)
-        {
-            os.NotifyUserInput(nowMs);
-            os.Shell().HandleInput(ShellInputEvent{ShellKey::Back, '\0', true}, nowMs);
-        }
-        else if (down && ev.button.button == SDL_BUTTON_MIDDLE)
-        {
-            os.NotifyUserInput(nowMs);
-            os.Shell().HandleInput(ShellInputEvent{ShellKey::Menu, '\0', true}, nowMs);
-        }
+        HandleMouseButton(os, st.touch, win, ev.button, ev.type == SDL_MOUSEBUTTONDOWN, nowMs,
+                          sawMouse);
     }
     else if (ev.type == SDL_MOUSEMOTION && !os.IsSleeping() &&
              (st.touch.down || (ev.motion.state & SDL_BUTTON_LMASK)))

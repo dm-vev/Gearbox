@@ -37,7 +37,8 @@ namespace sys = gbx::system_image;
 namespace vfs = gbx::kernel::virtual_file_system;
 using gbx::apps::desktop_shell::DesktopShell;
 
-std::string_view CopyPathBuf(std::string_view src, std::array<char, 256U>& dst) noexcept
+template <std::size_t N>
+std::string_view CopyPathBuf(std::string_view src, std::array<char, N>& dst) noexcept
 {
     const std::size_t n = (src.size() < (dst.size() - 1U)) ? src.size() : (dst.size() - 1U);
     if (n > 0U)
@@ -56,6 +57,7 @@ HostOsRuntime::HostOsRuntime() noexcept
     , m_storageClock(m_rawFlash)
     , m_powerSup(esp::PowerControlEsp32S3::Instance(), esp::BatteryAdcEsp32S3::Instance(),
                  m_bootStore, m_storageClock)
+    , m_bootRunner(m_bootFlash, m_norFlash)
 {
 }
 
@@ -72,7 +74,10 @@ bool HostOsRuntime::Boot(const HostOsConfig& config, std::uint64_t nowMs) noexce
         CopyPathBuf(config.stateDir.empty() ? ".gbx_host_state" : config.stateDir, m_stateDirBuf);
     const std::string_view effectiveSd = config.sdDir.empty() ? m_config.stateDir : config.sdDir;
     m_config.sdDir = CopyPathBuf(effectiveSd, m_sdDirBuf);
+    m_config.bridgeEndpoint = CopyPathBuf(config.bridgeEndpoint, m_bridgeEndpointBuf);
     host_os_detail::SetActiveHostOs(this);
+    m_activeMode = HostBootMode::NormalOs;
+    m_modeSwitchRequested = false;
     m_sleeping = false;
     m_rebootRequested = false;
     m_exitRequested = false;
@@ -110,6 +115,11 @@ bool HostOsRuntime::Boot(const HostOsConfig& config, std::uint64_t nowMs) noexce
     }
     m_lastInputMs = nowMs;
     m_booted = true;
+    if (m_config.initialMode != HostBootMode::NormalOs)
+    {
+        EnterBootMode(m_config.initialMode, nowMs);
+        return true;
+    }
     Tick(nowMs);
     return true;
 }
@@ -194,6 +204,30 @@ bool HostOsRuntime::InitShellServices(std::uint64_t nowMs) noexcept
         m_assembly.Initialize(m_kernel, m_storageClock, *m_services, *m_psram, m_liveCtx);
     const auto lRep = m_services->StartAll(nowMs);
     (void)m_assembly.StartRadioCore1(m_kernel);
+    (void)m_services->AudioOut().configure_stream({44100U, 16U, 1U});
+    auto* radioAudio = m_assembly.RadioAudio();
+    m_audioBridge.Attach(m_services->AudioOut(),
+                         (radioAudio != nullptr) ? &radioAudio->AudioIn() : nullptr);
+    if (auto* bridge = m_assembly.BridgeSync(); bridge != nullptr)
+    {
+        if (!m_config.bridgeEndpoint.empty())
+        {
+            (void)bridge->ConfigureEndpoint(m_config.bridgeEndpoint, {});
+            (void)m_liveCtx.bridgeStatus.endpoint.assign(m_config.bridgeEndpoint);
+        }
+        m_bridgeTransport.Attach(*bridge);
+        const auto savedSsid = m_storageClock.Settings().Store().Get(
+            environment::settings_broker_service::SettingsScope::System, "wifi.ssid");
+        if (savedSsid.has_value() && !savedSsid.value().empty())
+        {
+            m_liveCtx.bridgeStatus.wifiConnected = true;
+            m_liveCtx.bridgeStatus.wifiRssiDbm = -48;
+            bridge->UpdateWifiLink(true, -48, {127U, 0U, 0U, 1U}, {127U, 0U, 0U, 1U});
+        }
+    }
+    m_radioGnss.Start(HostRadioGnssConfig{m_config.gpsEnabled, m_config.gpsLatDeg,
+                                          m_config.gpsLonDeg, 156000, m_config.loraUdpPort},
+                      *m_services, radioAudio);
     m_liveCtx.scanWifiNetworks = &HostOsRuntime::HookScanWifi;
     m_liveCtx.connectWifi = &HostOsRuntime::HookConnectWifi;
     m_daemonsStarted = lRep.daemonsStarted;
@@ -230,6 +264,10 @@ void HostOsRuntime::Shutdown() noexcept
     {
         SyncStorage();
     }
+    m_bootRunner.Leave();
+    m_radioGnss.Stop();
+    m_bridgeTransport.Detach();
+    m_audioBridge.Detach();
     m_assembly.Destroy();
     if (m_services != nullptr)
     {
@@ -251,10 +289,13 @@ bool HostOsRuntime::RebootInPlace(std::uint64_t nowMs) noexcept
 {
     std::array<char, 256U> stateCopy = m_stateDirBuf;
     std::array<char, 256U> sdCopy = m_sdDirBuf;
+    std::array<char, 128U> bridgeCopy = m_bridgeEndpointBuf;
     HostOsConfig saved = m_config;
     saved.resetOobe = false;
+    saved.initialMode = HostBootMode::NormalOs;
     saved.stateDir = std::string_view{stateCopy.data()};
     saved.sdDir = std::string_view{sdCopy.data()};
+    saved.bridgeEndpoint = std::string_view{bridgeCopy.data()};
     this->~HostOsRuntime();
     new (this) HostOsRuntime();
     return Boot(saved, nowMs);

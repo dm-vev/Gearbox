@@ -38,15 +38,52 @@ void SetActiveHostOs(HostOsRuntime* os) noexcept
 }
 } // namespace host_os_detail
 
+void HostOsRuntime::TickBootMode(std::uint64_t nowMs) noexcept
+{
+    m_bootRunner.Tick(nowMs);
+    const HostBootTransition tr = m_bootRunner.ConsumeTransition();
+    if (tr == HostBootTransition::RebootNormal)
+    {
+        m_bootRunner.Leave();
+        m_activeMode = HostBootMode::NormalOs;
+        m_config.initialMode = HostBootMode::NormalOs;
+        m_rebootRequested = true;
+    }
+    else if (tr == HostBootTransition::RebootRecovery)
+    {
+        EnterBootMode(HostBootMode::Recovery, nowMs);
+    }
+    else if (tr == HostBootTransition::RebootFastboot)
+    {
+        EnterBootMode(HostBootMode::Fastboot, nowMs);
+    }
+    else if (tr == HostBootTransition::PowerOff)
+    {
+        m_exitRequested = true;
+    }
+}
+
 void HostOsRuntime::Tick(std::uint64_t nowMs) noexcept
 {
     if (!m_booted || m_shell == nullptr || m_services == nullptr)
     {
         return;
     }
+    if (m_modeSwitchRequested)
+    {
+        m_modeSwitchRequested = false;
+        EnterBootMode(m_pendingMode, nowMs);
+        return;
+    }
+    if (m_activeMode != HostBootMode::NormalOs)
+    {
+        TickBootMode(nowMs);
+        return;
+    }
     (void)m_kernel.FeedCore0Watchdog(nowMs);
     m_kernel.RunCore1Step(nowMs);
     (void)m_kernel.CheckWatchdogs(nowMs);
+    m_radioGnss.Tick(nowMs, HostRtcHardwarePort::ReadHostUtcSeconds());
     if (m_services->IsAudioStreamActive() || m_lastServiceMs == 0ULL ||
         (nowMs - m_lastServiceMs) >= 20ULL)
     {
@@ -54,6 +91,14 @@ void HostOsRuntime::Tick(std::uint64_t nowMs) noexcept
         m_services->TickAll(nowMs);
         m_assembly.TickCore0(nowMs);
     }
+    const auto utcNow = m_storageClock.NowUtc();
+    const std::uint64_t epochSec =
+        static_cast<std::uint64_t>(utcNow.unix_seconds > 0LL ? utcNow.unix_seconds : 0LL);
+    const bool synced =
+        (m_storageClock.Clock().SyncSource() != api::system::TimeSyncSource::Unsynced);
+    m_bridgeTransport.Poll(nowMs, epochSec, synced);
+    const auto* ra = m_assembly.RadioAudio();
+    m_audioBridge.PumpCapture(ra != nullptr && ra->IsRecording());
     if (m_lastBatteryMs == 0ULL || (nowMs - m_lastBatteryMs) >= 1000ULL)
     {
         m_lastBatteryMs = nowMs;
@@ -96,7 +141,15 @@ void HostOsRuntime::RefreshPowerTelemetry(std::uint64_t nowMs) noexcept
 
 void HostOsRuntime::Render() noexcept
 {
-    if (m_booted && m_shell != nullptr && m_psram != nullptr)
+    if (!m_booted || m_psram == nullptr)
+    {
+        return;
+    }
+    if (m_activeMode != HostBootMode::NormalOs)
+    {
+        m_bootRunner.Render();
+    }
+    else if (m_shell != nullptr)
     {
         m_shell->Render(m_psram->FramebufferPixels());
     }
@@ -125,6 +178,42 @@ void HostOsRuntime::ToggleImeLayout(std::uint64_t nowMs) noexcept
     }
 }
 
+void HostOsRuntime::ToggleGps() noexcept
+{
+    m_radioGnss.SetGpsEnabled(!m_radioGnss.IsGpsEnabled());
+}
+
+void HostOsRuntime::EnterBootMode(HostBootMode mode, std::uint64_t nowMs) noexcept
+{
+    if (mode == HostBootMode::NormalOs)
+    {
+        m_bootRunner.Leave();
+        m_activeMode = HostBootMode::NormalOs;
+        if (m_shell != nullptr)
+        {
+            m_shell->MarkDirty();
+        }
+        return;
+    }
+    if (m_psram == nullptr)
+    {
+        return;
+    }
+    SyncStorage();
+    m_sleeping = false;
+    m_activeMode = mode;
+    m_bootRunner.Enter(mode, m_psram->FramebufferPixels(), m_config.fastbootTcpPort, nowMs);
+}
+
+void HostOsRuntime::HandleBootInput(const bootloader::BootInputEvent& ev,
+                                    std::uint64_t nowMs) noexcept
+{
+    if (m_activeMode != HostBootMode::NormalOs)
+    {
+        m_bootRunner.HandleInput(ev, nowMs);
+    }
+}
+
 void HostOsRuntime::SyncStorage() noexcept
 {
     (void)m_storageClock.SyncAllMounted();
@@ -139,11 +228,21 @@ std::span<std::uint16_t> HostOsRuntime::FramebufferPixels() noexcept
 
 HostOsHealth HostOsRuntime::QueryHealth() const noexcept
 {
+    bool gnssValid = false;
+    if (m_services != nullptr)
+    {
+        const auto fix = m_services->Navigation().LatestFix();
+        gnssValid = fix.has_value() && fix->valid;
+    }
     return {m_booted,
             m_flashMounted,
             m_sdMounted,
             m_all18Bound,
             (m_shell != nullptr) && m_shell->Security().m_oobe.m_completed,
+            gnssValid,
+            m_audioBridge.IsSinkAttached(),
+            m_bridgeTransport.IsAttached(),
+            m_radioGnss.IsLoraUdpOpen(),
             m_daemonsStarted,
             m_packagesRegistered};
 }
@@ -172,6 +271,16 @@ void HostOsRuntime::OnSystemAction(void* ctx, SystemAction action) noexcept
     if (action == SystemAction::RebootNormal)
     {
         self->m_rebootRequested = true;
+    }
+    else if (action == SystemAction::RebootRecovery)
+    {
+        self->m_pendingMode = HostBootMode::Recovery;
+        self->m_modeSwitchRequested = true;
+    }
+    else if (action == SystemAction::RebootFastboot)
+    {
+        self->m_pendingMode = HostBootMode::Fastboot;
+        self->m_modeSwitchRequested = true;
     }
     else
     {

@@ -883,10 +883,18 @@ if(GEARBOX_TARGET STREQUAL "host")
 
   add_executable(gbx_sim
     "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/SimulatorMain.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/SimulatorParityCheck.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/SimulatorSdl2Frontend.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/SimulatorSdl2Input.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/SimulatorBootInput.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostOsRuntime.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostOsRuntimeTick.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostAudioBridge.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostPosixBridgeTransport.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostPosixBridgeIo.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostBootModeRunner.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostBootAdapters.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostRadioGnssBridge.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostStorageBackends.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostRtcBootMocks.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostNetworkCallbacks.cpp"
