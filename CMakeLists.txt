@@ -839,8 +839,57 @@ if(GEARBOX_TARGET STREQUAL "host")
   )
   target_link_libraries(GbxHostSystemRuntime PUBLIC GbxApiSystem)
 
+  add_library(GbxSystemImageHost STATIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelRuntime.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelHooks.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckStorageClock.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckStorageAdapters.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckLiveServices.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckServiceHelpers.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckPowerSupervisor.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckRadioAudioPump.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckAudioCodecPump.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckBridgeSyncPump.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckBridgeSyncCodec.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWifiLinkPump.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeCore.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeLifecycle.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeSystem.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeComms.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeMapMedia.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutor.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutorApps.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutorIo.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringup.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringupExtMem.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PowerControlEsp32S3.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/BatteryAdcEsp32S3.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/BatteryCalibrationEsp32S3.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/HardwareBringup.cpp"
+  )
+  target_include_directories(GbxSystemImageHost PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/include"
+  )
+  target_link_libraries(GbxSystemImageHost PUBLIC
+    GbxKernelCore
+    GbxDeviceLilygoTDeckPlus
+    GbxApplications
+    GbxEnvironment
+    GbxHardwareRealizations
+    GbxBootloader
+    GbxHostSystemRuntime
+  )
+
   add_executable(gbx_sim
     "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/SimulatorMain.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/SimulatorSdl2Frontend.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/SimulatorSdl2Input.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostOsRuntime.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostOsRuntimeTick.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostStorageBackends.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostRtcBootMocks.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostNetworkCallbacks.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostDirectoryBlockBackend.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/PpmFrameExporter.cpp"
   )
@@ -850,12 +899,11 @@ if(GEARBOX_TARGET STREQUAL "host")
   target_link_libraries(gbx_sim PRIVATE
     GbxMemoryManagement
     GbxDeviceHostSimulator
-    GbxApplications
+    GbxSystemImageHost
     GbxApiGraphics
     GbxApiInput
     GbxApiUserInterface
     GbxApiMeshRadio
-    GbxHostSystemRuntime
   )
 
   set(GBX_SDL2_FOUND FALSE)
@@ -1188,6 +1236,7 @@ if(GEARBOX_TARGET STREQUAL "host")
   add_test(NAME TestWifiBlobOsiV9 COMMAND TestWifiBlobOsiV9)
 
   add_test(NAME SimulatorHeadlessSmoke COMMAND gbx_sim --headless --smoke-test)
+  add_test(NAME SimulatorHostParityCheck COMMAND gbx_sim --parity-check --state-dir /tmp/gbx_host_parity_test)
 
   add_executable(TestStage4AppsLiveWiring
     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestStage4AppsLiveWiring.cpp"
@@ -1197,46 +1246,8 @@ if(GEARBOX_TARGET STREQUAL "host")
 
   add_executable(TestWave3IntegrationSoak
     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestWave3IntegrationSoak.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelRuntime.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelHooks.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckStorageClock.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckStorageAdapters.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckLiveServices.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckServiceHelpers.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckPowerSupervisor.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckRadioAudioPump.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckAudioCodecPump.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckBridgeSyncPump.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckBridgeSyncCodec.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWifiLinkPump.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeCore.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeLifecycle.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeSystem.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeComms.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeMapMedia.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutor.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutorApps.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutorIo.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringup.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringupExtMem.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PowerControlEsp32S3.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/BatteryAdcEsp32S3.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/BatteryCalibrationEsp32S3.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/HardwareBringup.cpp"
   )
-  target_include_directories(TestWave3IntegrationSoak PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/include"
-  )
-  target_link_libraries(TestWave3IntegrationSoak PRIVATE
-    GbxKernelCore
-    GbxDeviceLilygoTDeckPlus
-    GbxApplications
-    GbxEnvironment
-    GbxHardwareRealizations
-    GbxBootloader
-    GbxHostSystemRuntime
-  )
+  target_link_libraries(TestWave3IntegrationSoak PRIVATE GbxSystemImageHost)
   add_test(NAME TestWave3IntegrationSoak COMMAND TestWave3IntegrationSoak)
 elseif(GEARBOX_TARGET STREQUAL "esp32s3")
   enable_language(ASM)

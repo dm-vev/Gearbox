@@ -14,6 +14,7 @@ out/
 
 # Agent worktrees & scratch
 .worktrees/
+.gbx_host_state/
 *.log.tmp
 .DS_Store
 
