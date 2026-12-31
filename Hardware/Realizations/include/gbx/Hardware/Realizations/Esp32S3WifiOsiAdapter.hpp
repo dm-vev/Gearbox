@@ -57,7 +57,7 @@ public:
     static constexpr std::size_t kMaxQueues = 8U;
     static constexpr std::size_t kQueueMaxItems = 32U;
     static constexpr std::size_t kQueueItemMaxBytes = 32U;
-    static constexpr std::size_t kMaxTimers = 16U;
+    static constexpr std::size_t kMaxTimers = 48U;
     static constexpr std::size_t kMaxEventGroups = 4U;
 
     explicit Esp32S3WifiOsiAdapter(const WifiOsiHooks& hooks = {}) noexcept
@@ -156,6 +156,25 @@ public:
 
     [[nodiscard]] foundation::Expected<std::uint32_t> CreateTimer(OsiTimerCallback callback,
                                                                   void* context) noexcept;
+    [[nodiscard]] foundation::Status RebindTimer(std::uint32_t handle, OsiTimerCallback callback,
+                                                 void* context) noexcept
+    {
+        if (callback == nullptr)
+        {
+            return foundation::StatusCode::InvalidArgument;
+        }
+        const std::uint32_t saved = EnterCritical();
+        if (handle >= kMaxTimers || !m_timers[handle].active)
+        {
+            ExitCritical(saved);
+            return foundation::StatusCode::InvalidHandle;
+        }
+        m_timers[handle].callback = callback;
+        m_timers[handle].context = context;
+        m_timers[handle].armed = false;
+        ExitCritical(saved);
+        return foundation::StatusCode::Ok;
+    }
     [[nodiscard]] foundation::Status DestroyTimer(std::uint32_t handle) noexcept
     {
         return FreeSlot(m_timers, handle);

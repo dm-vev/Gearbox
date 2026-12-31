@@ -82,14 +82,14 @@ constexpr std::array<MenuSlot, 3U> kGamesFolder{{
 }};
 
 constexpr std::array<MenuSlot, 6U> kControlFolder{{
+    {E72IconId::ControlPanel, "Settings", "Настройки", ActiveAppId::Profiles, E72FolderId::Root,
+     false, 0, 0},
+    {E72IconId::Internet, "Wi-Fi & Net", "Wi-Fi и Сеть", ActiveAppId::Profiles, E72FolderId::Root,
+     false, 0, 0},
     {E72IconId::Profiles, "Profiles", "Профили", ActiveAppId::Profiles, E72FolderId::Root, false, 0,
      0},
-    {E72IconId::ControlPanel, "Theme", "Тема", ActiveAppId::None, E72FolderId::ControlPanel, false,
+    {E72IconId::ControlPanel, "System", "Система", ActiveAppId::Profiles, E72FolderId::Root, false,
      0, 0},
-    {E72IconId::ControlPanel, "Effects", "Эффекты", ActiveAppId::None, E72FolderId::ControlPanel,
-     false, 0, 0},
-    {E72IconId::ControlPanel, "Language", "Язык", ActiveAppId::None, E72FolderId::ControlPanel,
-     false, 0, 0},
     {E72IconId::Security, "Security 2FA", "Защита 2FA", ActiveAppId::SecurityVault,
      E72FolderId::Root, false, 0, 0},
     {E72IconId::Terminal, "VT100", "VT100", ActiveAppId::Terminal, E72FolderId::Root, false, 0, 0},

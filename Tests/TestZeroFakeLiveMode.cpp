@@ -110,6 +110,34 @@ bool TreeContainsText(const UiTree& tree, std::string_view needle) noexcept
     return false;
 }
 
+void VerifySettingsTabs(DesktopShell& shell, std::array<std::uint16_t, 320U * 240U>& fb) noexcept
+{
+    shell.OpenApp(ActiveAppId::Profiles, 1000ULL);
+    shell.Render(fb);
+    Require(!TreeContainsText(DesktopShell::LastUiTree(), "18:00"),
+            "live Profiles has no fake 18:00");
+    shell.HandleInput({ShellKey::Right, '\0', true}, 1010ULL);
+    Require(shell.ActiveSubTab() == 1U, "Right switches Profiles -> Settings");
+    shell.Render(fb);
+    Require(TreeContainsText(DesktopShell::LastUiTree(), "LoRa Region"),
+            "Settings renders LoRa Region");
+    Require(TreeContainsText(DesktopShell::LastUiTree(), "Theme"), "Settings renders Theme");
+    shell.HandleInput({ShellKey::Right, '\0', true}, 1020ULL);
+    shell.Render(fb);
+    Require(TreeContainsText(DesktopShell::LastUiTree(), "182 / 256 KB"), "live SRAM telemetry");
+    shell.HandleInput({ShellKey::Right, '\0', true}, 1030ULL);
+    shell.Render(fb);
+    Require(TreeContainsText(DesktopShell::LastUiTree(), "7"), "live rollback index");
+    shell.HandleInput({ShellKey::Left, '\0', true}, 1035ULL);
+    Require(shell.ActiveSubTab() == 2U, "Left switches Boot -> System");
+    gbx::api::input::TouchGestureEvent tapWifi{};
+    tapWifi.kind = gbx::api::input::TouchGestureKind::Tap;
+    tapWifi.x = 290;
+    tapWifi.y = 34;
+    shell.HandleTouchGesture(tapWifi, 1040ULL);
+    Require(shell.ActiveSubTab() == 4U, "Tap tab 4 switches to Wi-Fi");
+}
+
 bool TreeHasKind(const UiTree& tree, UiNodeKind kind) noexcept
 {
     for (std::size_t i = 0U; i < tree.NodeCount(); ++i)
@@ -162,14 +190,9 @@ int main()
     shell.Render(fb);
     Require(!TreeContainsText(DesktopShell::LastUiTree(), "Lap 1"), "live Clock has no fake laps");
 
-    // 4. Profiles -> System displays real SRAM ("182 / 256 KB"), Boot shows rollback "7".
-    shell.OpenApp(ActiveAppId::Profiles, 1000ULL);
-    shell.SetActiveSubTab(2U);
-    shell.Render(fb);
-    Require(TreeContainsText(DesktopShell::LastUiTree(), "182 / 256 KB"), "live SRAM telemetry");
-    shell.SetActiveSubTab(3U);
-    shell.Render(fb);
-    Require(TreeContainsText(DesktopShell::LastUiTree(), "7"), "live rollback index");
+    // 4. Profiles tab 0 has NO fake "18:00"; Settings (tab 1) renders real controls;
+    //    Left/Right switch tabs; tapping tab 4 selects Wi-Fi directly.
+    VerifySettingsTabs(shell, fb);
 
     // 5. Telegram unauthenticated enters QR login flow & requests QR from bridge.
     g_qrActionCalls = 0U;

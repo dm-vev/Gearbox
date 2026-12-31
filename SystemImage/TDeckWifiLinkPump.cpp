@@ -45,23 +45,17 @@ TDeckWifiLinkPump::TDeckWifiLinkPump(hardware::realizations::Esp32S3WifiBlobBrid
 fnd::Status TDeckWifiLinkPump::Start(std::uint64_t nowMs) noexcept
 {
     if (m_ssid.empty())
-    {
         return fnd::StatusCode::InvalidState;
-    }
     if (!m_radio.IsInitialized())
     {
         const auto initSt =
             m_radio.Initialize(hardware::realizations::BuildDefaultWifiInitConfig());
         if (!initSt.is_ok())
-        {
             return initSt;
-        }
     }
     const auto st = m_radio.StartSta(m_ssid.view(), m_passphrase.view());
     if (!st.is_ok())
-    {
         return st;
-    }
     net::NetifConfig cfg = m_bridgeSync.Netif().Config();
     cfg.localMac = ToMac(m_radio.StaMac());
     m_bridgeSync.Netif().Configure(cfg);
@@ -81,9 +75,7 @@ void TDeckWifiLinkPump::Tick(std::uint64_t nowMs, std::uint64_t utcEpochSeconds,
 {
     m_lastNowMs = nowMs;
     if (m_phase == WifiLinkPhase::Idle)
-    {
         return;
-    }
     if (!m_radio.IsStaConnected())
     {
         if (m_phase != WifiLinkPhase::Associating)
@@ -99,6 +91,7 @@ void TDeckWifiLinkPump::Tick(std::uint64_t nowMs, std::uint64_t utcEpochSeconds,
         net::NetifConfig cfg = m_bridgeSync.Netif().Config();
         cfg.localMac = ToMac(m_radio.StaMac());
         m_bridgeSync.Netif().Configure(cfg);
+        m_dhcp = net::BareMetalDhcpClient{cfg.localMac, static_cast<std::uint32_t>(nowMs ^ 0x474258U)};
         m_phase = WifiLinkPhase::DhcpDiscover;
         m_lastRetryMs = 0ULL;
     }
@@ -126,9 +119,7 @@ fnd::Status TDeckWifiLinkPump::SendDhcpFrame(bool isRequest, std::uint64_t nowMs
     const auto dhcpLen =
         isRequest ? m_dhcp.BuildRequest(m_dhcpScratch) : m_dhcp.BuildDiscover(m_dhcpScratch);
     if (!dhcpLen.has_value())
-    {
         return dhcpLen.error();
-    }
     net::UdpDatagram udp{};
     udp.srcPort = net::BareMetalDhcpClient::kClientPort;
     udp.dstPort = net::BareMetalDhcpClient::kServerPort;
@@ -136,9 +127,7 @@ fnd::Status TDeckWifiLinkPump::SendDhcpFrame(bool isRequest, std::uint64_t nowMs
     const auto udpLen = net::BareMetalNetif::EncodeUdp(kZeroIp, kBroadcastIp, udp,
                                                        std::span<std::uint8_t>{m_ipScratch});
     if (!udpLen.has_value())
-    {
         return udpLen.error();
-    }
     return WrapTransmitIp(kZeroIp, kBroadcastIp, net::IpProtocol::Udp,
                           std::span<const std::uint8_t>{m_ipScratch.data(), udpLen.value()},
                           kBroadcastMac, nowMs);
@@ -156,16 +145,12 @@ fnd::Status TDeckWifiLinkPump::SendArpRequest(net::Ipv4Address targetIp,
     std::array<std::uint8_t, net::ArpPacket::kWireBytes> wire{};
     const auto arpLen = net::BareMetalNetif::EncodeArp(req, wire);
     if (!arpLen.has_value())
-    {
         return arpLen.error();
-    }
     const auto ethLen = net::BareMetalNetif::EncodeEthernetFrame(
         kBroadcastMac, cfg.localMac, net::EtherType::Arp,
         std::span<const std::uint8_t>{wire.data(), arpLen.value()}, m_txFrame);
     if (!ethLen.has_value())
-    {
         return ethLen.error();
-    }
     const auto st = m_radio.TransmitFrame(std::span<const std::uint8_t>{m_txFrame.data(), *ethLen});
     if (st.is_ok())
     {
@@ -279,11 +264,12 @@ void TDeckWifiLinkPump::HandleInboundDhcp(std::span<const std::uint8_t> udpPaylo
         cfg.gateway = lease.routerIp;
         cfg.dnsServer = lease.dnsServerIp;
         m_bridgeSync.Netif().Configure(cfg);
-        m_bridgeSync.UpdateWifiLink(true, m_radio.RssiDbm(), lease.offeredIp, lease.routerIp);
         m_phase = m_bridgeSync.Netif().LookupArpEntry(lease.routerIp, nowMs, m_gatewayMac)
                       ? WifiLinkPhase::Ready
                       : WifiLinkPhase::ResolvingGateway;
         m_hasGatewayMac = (m_phase == WifiLinkPhase::Ready);
+        if (m_hasGatewayMac)
+            m_bridgeSync.UpdateWifiLink(true, m_radio.RssiDbm(), lease.offeredIp, lease.routerIp);
         m_lastRetryMs = 0ULL;
     }
 }
@@ -294,10 +280,10 @@ void TDeckWifiLinkPump::HandleInboundTcp(const net::Ipv4Header& ipHdr,
 {
     const auto seg = net::BareMetalTcpConnection::DecodeSegment(ipHdr.srcIp, ipHdr.dstIp, tcpBytes);
     if (!seg.has_value() || seg->srcPort != m_bridgeSync.ServerPort())
-    {
         return;
-    }
     ++m_tcpForwarded;
+    if ((seg->flags & net::TcpFlags::kSyn) != 0U)
+        m_tlsFlightLen = 0U;
     if (m_attachedTcp != nullptr)
     {
         std::array<std::uint8_t, net::TcpSegment::kMinHeaderBytes + 64U> reply{};
@@ -319,14 +305,17 @@ void TDeckWifiLinkPump::HandleInboundTcp(const net::Ipv4Header& ipHdr,
     {
         return;
     }
+    if (m_attachedTcp != nullptr)
+        m_tlsFlightLen += m_attachedTcp->ReadAvailable(
+            {m_tlsFlightBuf.data() + m_tlsFlightLen, m_tlsFlightBuf.size() - m_tlsFlightLen});
+    else if (m_tlsFlightLen + seg->payload.size() <= m_tlsFlightBuf.size())
+    {
+        std::memcpy(m_tlsFlightBuf.data() + m_tlsFlightLen, seg->payload.data(),
+                    seg->payload.size());
+        m_tlsFlightLen += seg->payload.size();
+    }
     if (!m_bridgeSync.IsBridgeConnected())
     {
-        if (m_tlsFlightLen + seg->payload.size() <= m_tlsFlightBuf.size())
-        {
-            std::memcpy(m_tlsFlightBuf.data() + m_tlsFlightLen, seg->payload.data(),
-                        seg->payload.size());
-            m_tlsFlightLen += seg->payload.size();
-        }
         const std::span<const std::uint8_t> flight{m_tlsFlightBuf.data(), m_tlsFlightLen};
         if (HasCompleteTlsServerFlight(flight))
         {
@@ -334,10 +323,19 @@ void TDeckWifiLinkPump::HandleInboundTcp(const net::Ipv4Header& ipHdr,
             static_cast<void>(m_bridgeSync.ProcessTlsServerFlight(flight, {}, {}, utcEpochSeconds,
                                                                   clockSynced, nowMs));
         }
+        return;
     }
-    else
+    while (m_tlsFlightLen >= 5U)
     {
-        static_cast<void>(m_bridgeSync.ProcessInboundTcpPayload(seg->payload, nowMs));
+        const std::size_t rLen =
+            5U + ((static_cast<std::size_t>(m_tlsFlightBuf[3]) << 8U) | m_tlsFlightBuf[4]);
+        if (rLen > m_tlsFlightLen)
+            break;
+        static_cast<void>(
+            m_bridgeSync.ProcessInboundTcpPayload({m_tlsFlightBuf.data(), rLen}, nowMs));
+        m_tlsFlightLen -= rLen;
+        if (m_tlsFlightLen > 0U)
+            std::memmove(m_tlsFlightBuf.data(), m_tlsFlightBuf.data() + rLen, m_tlsFlightLen);
     }
 }
 } // namespace gbx::system_image

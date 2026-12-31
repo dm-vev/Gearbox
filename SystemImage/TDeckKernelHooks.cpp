@@ -201,7 +201,7 @@ void TDeckKernelRuntime::OnXtensaException(const GbxXtensaIsaRegisters& frame,
     (void)self->m_minidump.RecordWorld0Panic(dump, frame.exccause,
                                              static_cast<std::uint32_t>(reason), coreId);
 #if defined(__XTENSA__)
-    bootloader::TextBuffer<96> msg{"[OS] EXC core="};
+    bootloader::TextBuffer<128> msg{"[OS] EXC core="};
     msg.AppendUint(coreId);
     msg.Append(" pc=");
     msg.AppendHex(static_cast<bootloader::u32>(frame.pc), false, true, 8);
@@ -209,6 +209,10 @@ void TDeckKernelRuntime::OnXtensaException(const GbxXtensaIsaRegisters& frame,
     msg.AppendHex(frame.exccause, false, true, 2);
     msg.Append(" vaddr=");
     msg.AppendHex(static_cast<bootloader::u32>(frame.excvaddr), false, true, 8);
+    msg.Append(" a0=");
+    msg.AppendHex(static_cast<bootloader::u32>(frame.a[0]), false, true, 8);
+    msg.Append(" sp=");
+    msg.AppendHex(static_cast<bootloader::u32>(frame.a[1]), false, true, 8);
     bootloader::esp32s3::HardwareBringup::Instance().LogLine(msg.View());
     for (;;)
     {

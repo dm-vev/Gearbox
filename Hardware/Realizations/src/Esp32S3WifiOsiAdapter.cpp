@@ -306,7 +306,7 @@ foundation::Expected<std::uint32_t> Esp32S3WifiOsiAdapter::CreateTimer(OsiTimerC
 foundation::Status Esp32S3WifiOsiAdapter::ArmTimer(std::uint32_t handle, std::uint64_t periodUs,
                                                    bool periodic) noexcept
 {
-    if (periodUs == 0ULL)
+    if (periodUs == 0ULL && periodic)
     {
         return foundation::StatusCode::InvalidArgument;
     }

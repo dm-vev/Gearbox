@@ -127,11 +127,8 @@ public:
                            m_bridgeSync->Initialize().is_ok();
         m_wifiLinkSlot = tiles + Wave5PsramLayout::kWifiLinkOffset;
         EnsureWifiLinkAttached(0ULL);
-        if (rep.bridgeSyncOk && !liveCtx.bridgeStatus.endpoint.empty() &&
-            liveCtx.bridgeStatus.endpoint.view() != TDeckBridgeSyncPump::kDefaultHostPort)
-        {
-            (void)m_bridgeSync->ConfigureEndpoint(liveCtx.bridgeStatus.endpoint.view(), {});
-        }
+        if (rep.bridgeSyncOk)
+            LoadBridgeEndpointFromSettings(storageClock.Settings().Store(), liveCtx);
         rep.reservedMarginUsedBytes = Wave5PsramLayout::kBridgeSyncEnd;
         rep.mapTileCacheUsedBytes = Wave5PsramLayout::kMapTileUsedEnd;
         rep.shellBridgeBytes = TDeckShellBridge::RequiredPsramBytes();
@@ -199,40 +196,29 @@ public:
     [[nodiscard]] static bool
     AreAll18BindingsNonNull(const apps::desktop_shell::DesktopShellLiveContext& c) noexcept
     {
-        return (c.files != nullptr) && (c.books != nullptr) && (c.pim != nullptr) &&
-               (c.vault != nullptr) && (c.emulators != nullptr) && (c.arcadeSaves != nullptr) &&
-               (c.dungeonSaves != nullptr) && (c.shell != nullptr) && (c.terminal != nullptr) &&
-               (c.launcher != nullptr) && (c.profiles != nullptr) && (c.telegram != nullptr) &&
-               (c.mail != nullptr) && (c.mesh != nullptr) && (c.rss != nullptr) &&
-               (c.ai != nullptr) && (c.maps != nullptr) && (c.media != nullptr);
+        return c.files && c.books && c.pim && c.vault && c.emulators && c.arcadeSaves &&
+               c.dungeonSaves && c.shell && c.terminal && c.launcher && c.profiles && c.telegram &&
+               c.mail && c.mesh && c.rss && c.ai && c.maps && c.media;
     }
 
     void Destroy() noexcept
     {
         m_core1Ready.store(false, std::memory_order_release);
-        if (m_kernel != nullptr)
+        if (m_kernel)
             m_kernel->SetCore1WorkCallback(nullptr, nullptr), m_kernel = nullptr;
         while (m_radioBusy.test_and_set(std::memory_order_acquire))
             foundation::PlatformSyncHooks::cpu_pause();
         m_radioBusy.clear(std::memory_order_release);
-        DestroyPtr(m_shellBridge);
-        DestroyPtr(m_osServices);
-        if (m_psramPool != nullptr)
-        {
-            (void)m_psramPool->ReleaseProcessArena(kOsServicesOwnerPid, false);
-            (void)m_psramPool->ReleaseProcessArena(Wave5PsramLayout::kShellBridgeOwnerPid, false);
-            m_psramPool = nullptr;
-        }
-        DestroyPtr(m_wifiLink);
-        m_wifiLinkSlot = nullptr;
-        if (m_services != nullptr)
+        DestroyPtr(m_shellBridge), DestroyPtr(m_osServices);
+        if (m_psramPool)
+            (void)m_psramPool->ReleaseProcessArena(kOsServicesOwnerPid, false),
+                (void)m_psramPool->ReleaseProcessArena(Wave5PsramLayout::kShellBridgeOwnerPid, false),
+                m_psramPool = nullptr;
+        DestroyPtr(m_wifiLink), m_wifiLinkSlot = nullptr;
+        if (m_services)
             m_services->SetExternalWifiPump(false);
-        DestroyPtr(m_daemonExec);
-        DestroyPtr(m_bridgeSync);
-        DestroyPtr(m_radioAudio);
-        m_services = nullptr;
-        m_storageClock = nullptr;
-        m_liveCtx = nullptr;
+        DestroyPtr(m_daemonExec), DestroyPtr(m_bridgeSync), DestroyPtr(m_radioAudio);
+        m_services = nullptr, m_storageClock = nullptr, m_liveCtx = nullptr;
     }
 
     [[nodiscard]] TDeckRadioAudioPump* RadioAudio() noexcept { return m_radioAudio; }
@@ -256,6 +242,20 @@ private:
         }
     }
 
+    void LoadBridgeEndpointFromSettings(
+        const environment::settings_broker_service::SettingsStore& store,
+        const apps::desktop_shell::DesktopShellLiveContext& liveCtx) noexcept
+    {
+        using S = environment::settings_broker_service::SettingsScope;
+        const auto h = store.Get(S::System, "bridge.host"), t = store.Get(S::System, "bridge.token");
+        const auto host = (h && !h->empty()) ? *h
+                                             : (!liveCtx.bridgeStatus.endpoint.empty()
+                                                    ? liveCtx.bridgeStatus.endpoint.view()
+                                                    : TDeckBridgeSyncPump::kDefaultHostPort);
+        const auto tok = t.has_value() ? t.value() : std::string_view{};
+        if (!tok.empty() || host != TDeckBridgeSyncPump::kDefaultHostPort)
+            (void)m_bridgeSync->ConfigureEndpoint(host, tok);
+    }
     void EnsureWifiLinkAttached(std::uint64_t nowMs) noexcept
     {
         if (m_services == nullptr || m_bridgeSync == nullptr || m_storageClock == nullptr)

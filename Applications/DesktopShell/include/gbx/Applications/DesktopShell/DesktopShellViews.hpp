@@ -329,8 +329,7 @@ void InitPimView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
 void HandlePimInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
 void BuildPimNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
 void InitCalcClockView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) noexcept;
-void HandleCalcClockInput(DesktopShell& shell, const ShellInputEvent& ev,
-                          std::uint64_t nowMs) noexcept;
+void HandleCalcClockInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t now) noexcept;
 void TickCalcClockView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
 void BuildCalcClockNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
 void InitVaultView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
@@ -338,9 +337,13 @@ void HandleVaultInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
 void TickVaultView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
 void BuildVaultNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
 void InitEmulatorView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
-void HandleEmulatorInput(DesktopShell& shell, const ShellInputEvent& ev,
-                         std::uint64_t nowMs) noexcept;
+void HandleEmulatorInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t now) noexcept;
 void TickEmulatorView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
 void BuildEmulatorViewNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
-
+std::string_view SettingsTabTitle(const DesktopShell& shell) noexcept;
+void BuildSettingsTabNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
+void HandleSettingsTabInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t now) noexcept;
+bool HandleProfilesAppTouch(DesktopShell& sh, std::int32_t x, std::int32_t y,
+                            std::uint64_t nowMs) noexcept;
+bool HandleWifiSettingsTouch(DesktopShell& shell, std::int32_t y, std::uint64_t nowMs) noexcept;
 } // namespace gbx::apps::desktop_shell::views

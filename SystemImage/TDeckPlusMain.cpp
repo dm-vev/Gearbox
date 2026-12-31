@@ -159,7 +159,8 @@ private:
                 m_hw.LogLine("[OS] OTA slot confirmed healthy");
             }
             UpdateBatteryInputs(shell, services, nowMs);
-            detail::PollUsbDiagCommand(m_hw, m_touch, m_input, m_storageClock, m_liveCtx, shell);
+            detail::PollUsbDiagCommand(m_hw, m_touch, m_input, m_storageClock, m_assembly,
+                                       m_liveCtx, shell);
             if (services.IsAudioStreamActive() || services.IsUsbMscActive() ||
                 m_lastServiceMs == 0ULL || (nowMs - m_lastServiceMs) >= 20ULL)
             {

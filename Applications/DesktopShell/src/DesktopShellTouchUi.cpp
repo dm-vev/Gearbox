@@ -251,7 +251,8 @@ bool DesktopShell::HandleTreeTouchOverlay(const api::input::TouchGestureEvent& g
                 : static_cast<void>(0);
         return true;
     }
-    return (m_viewMode == ShellViewMode::ActiveApp && isTap)
+    return (m_viewMode == ShellViewMode::ActiveApp && isTap &&
+            m_activeApp != ActiveAppId::Profiles)
                ? HandleActiveAppTreeTap(*this, g, nowMs)
                : false;
 }

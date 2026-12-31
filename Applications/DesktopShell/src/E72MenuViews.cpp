@@ -78,26 +78,12 @@ void DesktopShell::ActivateMenuSlot(std::size_t index, std::uint64_t nowMs) noex
         return;
     }
     const MenuSlot& slot = slots[index];
-    if (m_activeFolder == E72FolderId::ControlPanel)
+    if (m_activeFolder == E72FolderId::ControlPanel && slot.app == ActiveAppId::Profiles)
     {
-        if (index == 1U)
-        {
-            CycleE72Theme();
-            NotifySettingsChanged();
-            return;
-        }
-        if (index == 2U)
-        {
-            SetThemeEffectsEnabled(!ThemeEffectsEnabled());
-            NotifySettingsChanged();
-            return;
-        }
-        if (index == 3U)
-        {
-            ToggleLocale();
-            NotifySettingsChanged();
-            return;
-        }
+        static constexpr std::array<std::uint8_t, 4U> kSubTabs{1U, 4U, 0U, 2U};
+        OpenApp(ActiveAppId::Profiles, nowMs);
+        m_activeSubTab = (index < kSubTabs.size()) ? kSubTabs[index] : 1U;
+        return;
     }
     if (m_activeFolder == E72FolderId::Media && index == 3U)
     {

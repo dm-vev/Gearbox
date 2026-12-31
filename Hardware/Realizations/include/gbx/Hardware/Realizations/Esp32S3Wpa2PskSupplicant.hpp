@@ -46,6 +46,21 @@ struct Wpa2KeyInstallCallbacks
     int (*authDone)(void* ctx) noexcept {nullptr};
 };
 
+struct EspWpaIeData
+{
+    int proto{0};              // +0:  0x01=WPA, 0x02=RSN
+    int pairwiseCipher{0};     // +4:  net80211 cipher enum
+    int groupCipher{0};        // +8:  net80211 cipher enum
+    int keyMgmt{0};            // +12: bitmask (0x01=1X, 0x02=PSK, 0x40=FT_PSK, 0x100=SHA256, 0x400=SAE)
+    int capabilities{0};       // +16: uint16 RSN caps (0x40=MFPR, 0x80=MFPC)
+    std::uint32_t numPmkid{0}; // +20
+    std::uint32_t pmkidPtr{0}; // +24
+    int mgmtGroupCipher{0};    // +28: 0 or 9 (CMAC128)
+    int reserved{0};           // +32
+};
+static_assert(sizeof(EspWpaIeData) == 36U && offsetof(EspWpaIeData, capabilities) == 16U,
+              "EspWpaIeData ABI must be 36 bytes");
+
 struct Wpa2PskConfig
 {
     std::array<std::uint8_t, 6> staMac{};
@@ -84,7 +99,10 @@ public:
     [[nodiscard]] foundation::Status BeginHandshake(const Wpa2PskConfig& config) noexcept;
     [[nodiscard]] foundation::Status ProcessEapolKey(std::span<const std::uint8_t> eapolFrame,
                                                      std::span<std::uint8_t> outReply,
-                                                     std::size_t& outReplyLen) noexcept;
+                                                     std::size_t& outReplyLen,
+                                                     bool deferKeyInstall = false) noexcept;
+    [[nodiscard]] bool HasPendingKeyInstall() const noexcept { return m_pendingKeyInstall; }
+    void CommitPendingKeys() noexcept;
 
     [[nodiscard]] Wpa2SupplicantState State() const noexcept { return m_state; }
     [[nodiscard]] const std::array<std::uint8_t, kPtkBytes>& DerivedPtk() const noexcept
@@ -95,6 +113,9 @@ public:
     {
         return m_gtk;
     }
+
+    [[nodiscard]] static int ParseWpaRsnIe(const std::uint8_t* ie, std::size_t ieLen,
+                                           void* outData) noexcept;
 
     // Freestanding cryptographic primitives exposed for deterministic KAT unit tests.
     static void Sha1Digest(std::span<const std::uint8_t> data,
@@ -122,7 +143,8 @@ private:
                                                     std::size_t& outReplyLen) noexcept;
     [[nodiscard]] foundation::Status HandleMessage3(std::span<const std::uint8_t> frame,
                                                     std::span<std::uint8_t> outReply,
-                                                    std::size_t& outReplyLen) noexcept;
+                                                    std::size_t& outReplyLen,
+                                                    bool deferKeyInstall) noexcept;
     void SignEapolMic(std::span<std::uint8_t> frame) const noexcept;
     [[nodiscard]] bool VerifyEapolMic(std::span<const std::uint8_t> frame) const noexcept;
 
@@ -132,6 +154,9 @@ private:
     std::array<std::uint8_t, kNonceBytes> m_anonce{};
     std::array<std::uint8_t, kPtkBytes> m_ptk{};
     std::array<std::uint8_t, kGtkBytes> m_gtk{};
+    std::array<std::uint8_t, 6> m_pendingRsc{};
+    std::uint8_t m_gtkKeyId{1U};
+    bool m_pendingKeyInstall{false};
 };
 
 } // namespace gbx::hardware::realizations

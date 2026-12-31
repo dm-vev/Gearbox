@@ -55,8 +55,76 @@ void WriteBe16(std::uint8_t* p, std::uint16_t v) noexcept
     p[1] = static_cast<std::uint8_t>(v & 0xFFU);
 }
 
+[[nodiscard]] std::uint16_t ReadLe16(const std::uint8_t* p) noexcept
+{
+    return static_cast<std::uint16_t>(p[0] | (static_cast<std::uint16_t>(p[1]) << 8U));
+}
+
+[[nodiscard]] int MapSuiteCipher(std::uint8_t type) noexcept
+{
+    switch (type)
+    {
+    case 1U: return 1;  // WIFI_CIPHER_TYPE_WEP40
+    case 2U: return 3;  // WIFI_CIPHER_TYPE_TKIP
+    case 4U: return 4;  // WIFI_CIPHER_TYPE_CCMP
+    case 5U: return 2;  // WIFI_CIPHER_TYPE_WEP104
+    case 8U: return 8;  // WIFI_CIPHER_TYPE_GCMP
+    case 9U: return 9;  // WIFI_CIPHER_TYPE_GCMP256
+    default: return 0;
+    }
+}
+
+[[nodiscard]] int MapAkmBit(std::uint8_t type) noexcept
+{
+    switch (type)
+    {
+    case 1U: return 0x0001; // 802.1X
+    case 2U: return 0x0002; // PSK
+    case 4U: return 0x0040; // FT_PSK
+    case 6U: return 0x0100; // PSK_SHA256
+    case 8U: return 0x0400; // SAE
+    default: return 0;
+    }
+}
+
+void ParseSuiteLists(const std::uint8_t* ie, std::size_t total, std::size_t pos, bool isRsn,
+                     EspWpaIeData& out) noexcept
+{
+    if ((pos + 4U) <= total)
+    {
+        out.groupCipher = MapSuiteCipher(ie[pos + 3U]);
+        pos += 4U;
+    }
+    if ((pos + 2U) <= total)
+    {
+        const std::uint16_t n = ReadLe16(&ie[pos]);
+        pos += 2U;
+        for (std::uint16_t i = 0U; i < n && (pos + 4U) <= total; ++i, pos += 4U)
+        {
+            const int c = MapSuiteCipher(ie[pos + 3U]);
+            if (c == 4 || (out.pairwiseCipher == 0 && c != 0))
+            {
+                out.pairwiseCipher = c;
+            }
+        }
+    }
+    if ((pos + 2U) <= total)
+    {
+        const std::uint16_t n = ReadLe16(&ie[pos]);
+        pos += 2U;
+        for (std::uint16_t i = 0U; i < n && (pos + 4U) <= total; ++i, pos += 4U)
+        {
+            out.keyMgmt |= MapAkmBit(ie[pos + 3U]);
+        }
+    }
+    if (isRsn && (pos + 2U) <= total)
+    {
+        out.capabilities = static_cast<int>(ReadLe16(&ie[pos]));
+    }
+}
+
 bool ExtractGtkKde(std::span<const std::uint8_t> keyData,
-                   std::array<std::uint8_t, 16>& outGtk) noexcept
+                   std::array<std::uint8_t, 16>& outGtk, std::uint8_t& outKeyId) noexcept
 {
     std::size_t off = 0U;
     while ((off + 2U) <= keyData.size())
@@ -68,6 +136,8 @@ bool ExtractGtkKde(std::span<const std::uint8_t> keyData,
             const std::uint8_t* p = &keyData[off + 2U];
             if (p[0] == 0x00U && p[1] == 0x0FU && p[2] == 0xACU && p[3] == 0x01U)
             {
+                const std::uint8_t kid = static_cast<std::uint8_t>(p[4] & 0x03U);
+                outKeyId = (kid == 0U) ? 1U : kid;
                 std::memcpy(outGtk.data(), p + 6U, outGtk.size());
                 return true;
             }
@@ -85,6 +155,9 @@ void Esp32S3Wpa2PskSupplicant::Reset() noexcept
     SecureZeroBytes(m_ptk.data(), m_ptk.size());
     SecureZeroBytes(m_gtk.data(), m_gtk.size());
     SecureZeroBytes(m_anonce.data(), m_anonce.size());
+    m_pendingRsc.fill(0U);
+    m_gtkKeyId = 1U;
+    m_pendingKeyInstall = false;
     m_state = Wpa2SupplicantState::Idle;
 }
 
@@ -98,27 +171,21 @@ foundation::Status Esp32S3Wpa2PskSupplicant::BeginHandshake(const Wpa2PskConfig&
 
 foundation::Status Esp32S3Wpa2PskSupplicant::ProcessEapolKey(std::span<const std::uint8_t> frame,
                                                              std::span<std::uint8_t> outReply,
-                                                             std::size_t& outReplyLen) noexcept
+                                                             std::size_t& outReplyLen,
+                                                             bool deferKeyInstall) noexcept
 {
     outReplyLen = 0U;
     if (frame.size() < kEapolKeyHeaderBytes || frame[1] != 0x03U || frame[4] != 0x02U)
-    {
         return foundation::StatusCode::MalformedPayload;
-    }
     const std::uint16_t keyInfo = ReadBe16(&frame[5]);
     if ((keyInfo & kKeyInfoPairwise) == 0U || (keyInfo & kKeyInfoAck) == 0U)
-    {
         return foundation::StatusCode::MalformedPayload;
-    }
-    if ((keyInfo & kKeyInfoMic) == 0U && m_state == Wpa2SupplicantState::WaitM1)
-    {
+    if ((keyInfo & kKeyInfoMic) == 0U &&
+        (m_state == Wpa2SupplicantState::WaitM1 || m_state == Wpa2SupplicantState::WaitM3))
         return HandleMessage1(frame, outReply, outReplyLen);
-    }
     if ((keyInfo & kKeyInfoMic) != 0U && (keyInfo & kKeyInfoInstall) != 0U &&
         m_state == Wpa2SupplicantState::WaitM3)
-    {
-        return HandleMessage3(frame, outReply, outReplyLen);
-    }
+        return HandleMessage3(frame, outReply, outReplyLen, deferKeyInstall);
     return foundation::StatusCode::InvalidState;
 }
 
@@ -155,36 +222,28 @@ foundation::Status Esp32S3Wpa2PskSupplicant::HandleMessage1(std::span<const std:
 
 foundation::Status Esp32S3Wpa2PskSupplicant::HandleMessage3(std::span<const std::uint8_t> frame,
                                                             std::span<std::uint8_t> outReply,
-                                                            std::size_t& outReplyLen) noexcept
+                                                            std::size_t& outReplyLen,
+                                                            bool deferKeyInstall) noexcept
 {
     if (!VerifyEapolMic(frame) ||
         std::memcmp(&frame[kNonceOffset], m_anonce.data(), kNonceBytes) != 0)
-    {
         return foundation::StatusCode::AuthenticationFailed;
-    }
     if (outReply.size() < kEapolKeyHeaderBytes)
-    {
         return foundation::StatusCode::BufferTooSmall;
-    }
     const std::uint16_t keyInfo = ReadBe16(&frame[5]);
     const std::uint16_t keyDataLen = ReadBe16(&frame[kKeyDataLenOffset]);
     if ((kKeyDataOffset + keyDataLen) > frame.size())
-    {
         return foundation::StatusCode::MalformedPayload;
-    }
-    if ((keyInfo & kKeyInfoEncData) != 0U && keyDataLen >= 24U && keyDataLen <= 80U)
+    if ((keyInfo & kKeyInfoEncData) != 0U && keyDataLen >= 24U && keyDataLen <= 168U)
     {
         std::array<std::uint8_t, kKekBytes> kek{};
         std::memcpy(kek.data(), &m_ptk[kKckBytes], kKekBytes);
-        std::array<std::uint8_t, 72> unwrapped{};
+        std::array<std::uint8_t, 168> unwrapped{};
         const std::span<std::uint8_t> plain{unwrapped.data(), keyDataLen - 8U};
         if (!Aes128KeyUnwrap(kek, frame.subspan(kKeyDataOffset, keyDataLen), plain).is_ok() ||
-            !ExtractGtkKde(plain, m_gtk))
-        {
+            !ExtractGtkKde(plain, m_gtk, m_gtkKeyId))
             return foundation::StatusCode::AuthenticationFailed;
-        }
     }
-
     std::memset(outReply.data(), 0, kEapolKeyHeaderBytes);
     outReply[0] = 0x02U;
     outReply[1] = 0x03U;
@@ -194,20 +253,29 @@ foundation::Status Esp32S3Wpa2PskSupplicant::HandleMessage3(std::span<const std:
     std::memcpy(&outReply[kReplayOffset], &frame[kReplayOffset], 8U);
     SignEapolMic(outReply.subspan(0U, kEapolKeyHeaderBytes));
     outReplyLen = kEapolKeyHeaderBytes;
+    std::memcpy(m_pendingRsc.data(), &frame[kRscOffset], m_pendingRsc.size());
+    m_pendingKeyInstall = true;
+    if (!deferKeyInstall) CommitPendingKeys();
+    return foundation::Status::ok();
+}
 
+void Esp32S3Wpa2PskSupplicant::CommitPendingKeys() noexcept
+{
+    if (!m_pendingKeyInstall) return;
+    m_pendingKeyInstall = false;
     if (m_callbacks.setStaKey != nullptr)
     {
+        static constexpr std::array<std::uint8_t, 6> kBroadcastMac{
+            0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU,
+        };
         m_callbacks.setStaKey(m_callbacks.ctx, kAlgCcmp, m_config.bssid.data(), 0, 1, nullptr, 0U,
                               &m_ptk[kKckBytes + kKekBytes], kTkBytes);
-        m_callbacks.setStaKey(m_callbacks.ctx, kAlgCcmp, nullptr, 1, 0, &frame[kRscOffset], 6U,
+        m_callbacks.setStaKey(m_callbacks.ctx, kAlgCcmp, kBroadcastMac.data(),
+                              static_cast<int>(m_gtkKeyId), 0, m_pendingRsc.data(), 6U,
                               m_gtk.data(), kGtkBytes);
     }
-    if (m_callbacks.authDone != nullptr)
-    {
-        m_callbacks.authDone(m_callbacks.ctx);
-    }
+    if (m_callbacks.authDone != nullptr) m_callbacks.authDone(m_callbacks.ctx);
     m_state = Wpa2SupplicantState::Installed;
-    return foundation::Status::ok();
 }
 
 void Esp32S3Wpa2PskSupplicant::SignEapolMic(std::span<std::uint8_t> frame) const noexcept
@@ -220,7 +288,7 @@ void Esp32S3Wpa2PskSupplicant::SignEapolMic(std::span<std::uint8_t> frame) const
 
 bool Esp32S3Wpa2PskSupplicant::VerifyEapolMic(std::span<const std::uint8_t> frame) const noexcept
 {
-    std::array<std::uint8_t, 256> copy{};
+    std::array<std::uint8_t, 320> copy{};
     if (frame.size() > copy.size())
     {
         return false;
@@ -236,6 +304,33 @@ bool Esp32S3Wpa2PskSupplicant::VerifyEapolMic(std::span<const std::uint8_t> fram
         diff |= static_cast<std::uint8_t>(mac[i] ^ frame[kMicOffset + i]);
     }
     return diff == 0U;
+}
+
+int Esp32S3Wpa2PskSupplicant::ParseWpaRsnIe(const std::uint8_t* ie, std::size_t ieLen,
+                                             void* outData) noexcept
+{
+    if (ie == nullptr || outData == nullptr || ieLen < 8U)
+    {
+        return -1;
+    }
+    auto* data = static_cast<EspWpaIeData*>(outData);
+    *data = EspWpaIeData{};
+    const std::size_t declared = static_cast<std::size_t>(ie[1]) + 2U;
+    const std::size_t total = (ieLen < declared) ? ieLen : declared;
+    if (ie[0] == 0x30U && total >= 8U && ie[2] == 1U && ie[3] == 0U)
+    {
+        data->proto = 2;
+        ParseSuiteLists(ie, total, 4U, true, *data);
+        return 0;
+    }
+    if (ie[0] == 0xDDU && total >= 12U && ie[2] == 0x00U && ie[3] == 0x50U && ie[4] == 0xF2U &&
+        ie[5] == 0x01U && ie[6] == 1U && ie[7] == 0U)
+    {
+        data->proto = 1;
+        ParseSuiteLists(ie, total, 8U, false, *data);
+        return 0;
+    }
+    return -1;
 }
 
 } // namespace gbx::hardware::realizations

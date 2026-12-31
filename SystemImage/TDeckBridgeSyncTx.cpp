@@ -72,7 +72,7 @@ fnd::Status TDeckBridgeSyncPump::SendBridgeFrame(cmp::BridgeMessageType msgType,
         return fnd::StatusCode::InvalidState;
     }
     auto grbxOut = m_psramScratch.subspan(kTcpRxRingBytes + 256U, 512U);
-    auto tlsOut = m_psramScratch.subspan(kTcpRxRingBytes + 1792U, 1024U);
+    auto tlsOut = m_psramScratch.subspan(kTcpRxRingBytes + 3840U, 1024U);
     auto tcpOut = m_psramScratch.subspan(kTcpRxRingBytes + 768U, 1024U);
     const auto frameLen = cmp::BridgeFrameCodec::Encode(msgType, m_nextSeqId++, payload, grbxOut);
     const auto sealedLen =

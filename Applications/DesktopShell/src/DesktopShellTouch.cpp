@@ -8,10 +8,9 @@
  */
 #include "DesktopShellAppSeeds.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
-
+#include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include <algorithm>
 #include <array>
-
 #include "DesktopShellMapsState.hpp"
 #include "DesktopShellMediaState.hpp"
 
@@ -28,14 +27,8 @@ using sz = std::size_t;
 using u8 = std::uint8_t;
 using u64 = std::uint64_t;
 
-[[nodiscard]] constexpr i32 AbsI32(i32 v) noexcept
-{
-    return (v < 0) ? -v : v;
-}
-[[nodiscard]] constexpr bool IsTap(K k) noexcept
-{
-    return k == K::Tap || k == K::DoubleTap;
-}
+[[nodiscard]] constexpr i32 AbsI32(i32 v) noexcept { return (v < 0) ? -v : v; }
+[[nodiscard]] constexpr bool IsTap(K k) noexcept { return k == K::Tap || k == K::DoubleTap; }
 [[nodiscard]] constexpr bool InRect(i32 x, i32 y, i32 x0, i32 y0, i32 x1, i32 y1) noexcept
 {
     return x >= x0 && x <= x1 && y >= y0 && y <= y1;
@@ -57,9 +50,11 @@ using u64 = std::uint64_t;
 }
 [[nodiscard]] constexpr u8 SubTabCount(ActiveAppId a) noexcept
 {
-    return (a == ActiveAppId::Clock || a == ActiveAppId::Profiles || a == ActiveAppId::PocketPim)
-               ? 4U
-               : (a == ActiveAppId::SecurityVault ? 3U : 0U);
+    return (a == ActiveAppId::Profiles)
+               ? 5U
+               : ((a == ActiveAppId::Clock || a == ActiveAppId::PocketPim)
+                      ? 4U
+                      : (a == ActiveAppId::SecurityVault ? 3U : 0U));
 }
 void SendKey(DesktopShell& sh, SK key, char ch, u64 nowMs) noexcept
 {
@@ -306,10 +301,10 @@ struct TouchDispatch
         }
         if ((sh.m_activeApp == ActiveAppId::Calculator && Calc(sh, g, nowMs)) ||
             (sh.m_activeApp == ActiveAppId::MediaPlayer && Media(sh, g, nowMs)) ||
-            (sh.m_activeApp == ActiveAppId::OfflineMaps && Maps(sh, g, nowMs)))
-        {
+            (sh.m_activeApp == ActiveAppId::OfflineMaps && Maps(sh, g, nowMs)) ||
+            (sh.m_activeApp == ActiveAppId::Profiles && IsTap(g.kind) &&
+             views::HandleProfilesAppTouch(sh, g.x, g.y, nowMs)))
             return;
-        }
         if (IsTap(g.kind) && InRect(g.x, g.y, 0, 22, 319, 215))
         {
             const u8 tabs = SubTabCount(sh.m_activeApp);

@@ -133,7 +133,14 @@ public:
         if (!m_bridgeSync.Netif().LookupArpEntry(nextHop, nowMs, dstMac))
         {
             static_cast<void>(SendArpRequest(nextHop, nowMs));
-            return foundation::StatusCode::WouldBlock;
+            if (m_hasGatewayMac && nextHop == m_dhcp.Lease().routerIp)
+            {
+                dstMac = m_gatewayMac;
+            }
+            else
+            {
+                return foundation::StatusCode::WouldBlock;
+            }
         }
         return WrapTransmitIp(m_bridgeSync.Netif().Config().localIp, dstIp, proto, l4Payload,
                               dstMac, nowMs);
@@ -156,6 +163,10 @@ public:
     [[nodiscard]] std::uint32_t TxFramesSent() const noexcept { return m_txFrames; }
     [[nodiscard]] std::uint32_t ArpRequestsSent() const noexcept { return m_arpRequests; }
     [[nodiscard]] std::uint32_t TcpSegmentsForwarded() const noexcept { return m_tcpForwarded; }
+    [[nodiscard]] hardware::realizations::Esp32S3WifiBlobBridge& Radio() noexcept
+    {
+        return m_radio;
+    }
 
 private:
     [[nodiscard]] static bool HasCompleteTlsServerFlight(std::span<const std::uint8_t> buf) noexcept
@@ -229,7 +240,14 @@ private:
         if (!m_bridgeSync.Netif().LookupArpEntry(nextHop, nowMs, dstMac))
         {
             static_cast<void>(SendArpRequest(nextHop, nowMs));
-            return foundation::StatusCode::WouldBlock;
+            if (m_hasGatewayMac && nextHop == m_dhcp.Lease().routerIp)
+            {
+                dstMac = m_gatewayMac;
+            }
+            else
+            {
+                return foundation::StatusCode::WouldBlock;
+            }
         }
         return WrapTransmitIp(m_bridgeSync.Netif().Config().localIp, m_bridgeSync.ServerIp(),
                               api::networking::IpProtocol::Tcp, tcpBytes, dstMac, nowMs);
@@ -251,6 +269,11 @@ private:
         {
             m_hasGatewayMac = true;
             m_phase = WifiLinkPhase::Ready;
+            if (!m_bridgeSync.IsWifiConnected())
+            {
+                m_bridgeSync.UpdateWifiLink(true, m_radio.RssiDbm(), m_dhcp.Lease().offeredIp,
+                                            m_dhcp.Lease().routerIp);
+            }
         }
     }
     void HandleInboundIpv4(std::span<const std::uint8_t> ipBytes, std::uint64_t nowMs,

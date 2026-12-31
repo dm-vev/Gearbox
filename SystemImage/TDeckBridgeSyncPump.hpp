@@ -189,6 +189,14 @@ private:
                          std::uint64_t nowMs) noexcept;
     [[nodiscard]] foundation::Status StartTcpConnect(std::uint64_t nowMs) noexcept;
     [[nodiscard]] foundation::Status StartTlsClientHello(std::uint64_t nowMs) noexcept;
+    void ResetSessionState() noexcept
+    {
+        m_bridgeConnected = m_helloSent = m_helloAcked = m_tcpConnecting = false;
+        m_inFlightEntryId = 0ULL;
+        m_tcp.Reset();
+        m_tlsRecord.Wipe();
+        m_tlsHandshake.Wipe();
+    }
     void FlushPendingOutbox(std::uint64_t nowMs) noexcept;
     void DispatchDecodedFrame(const api::companion::BridgeFrame& frame,
                               std::uint64_t nowMs) noexcept;

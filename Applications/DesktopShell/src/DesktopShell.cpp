@@ -61,12 +61,12 @@ std::string_view DesktopShell::ActiveTitle() const noexcept
         return (m_viewMode == ShellViewMode::TaskSwitcher) ? Tr("Menu", "Меню")
                                                            : Tr("Search", "Поиск");
     }
+    if (m_activeApp == ActiveAppId::Profiles)
+        return views::SettingsTabTitle(*this);
     if (m_activeApp == ActiveAppId::TelegramCommunicator ||
         m_activeApp == ActiveAppId::MeshCommunicator)
-    {
         return (m_activeApp == ActiveAppId::TelegramCommunicator) ? Tr("Telegram", "Телеграм")
                                                                   : Tr("LoRa Mesh", "LoRa Mesh");
-    }
     std::string_view fallback = Tr("App", "Прилож.");
     for (const auto& entry : views::kApps)
     {

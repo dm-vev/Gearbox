@@ -142,14 +142,9 @@ LiveServicesBootReport TDeckLiveServices::StartAll(std::uint64_t nowMs) noexcept
     LiveServicesBootReport report{};
     report.xipMmuReady = m_xipMmu.Initialize().is_ok();
     if (!m_hasDaemonCallbacks)
-    {
         m_supervisor.AttachIpcCallbacks(init_ns::DaemonIpcCallbacks{
-            this,
-            &TDeckLiveServices::HookStartDaemon,
-            &TDeckLiveServices::HookStopDaemon,
-            &TDeckLiveServices::HookPollHeartbeat,
-        });
-    }
+            this, &TDeckLiveServices::HookStartDaemon, &TDeckLiveServices::HookStopDaemon,
+            &TDeckLiveServices::HookPollHeartbeat});
     if (RegisterAllDaemons())
     {
         if (const auto booted = m_supervisor.BootAll(nowMs); booted.has_value())
@@ -211,7 +206,7 @@ void TDeckLiveServices::TickAll(std::uint64_t nowMs) noexcept
     }
     (void)m_wifiBurst.Tick(nowMs);
     (void)m_wifiController.TickScheduler(nowMs);
-    (void)m_wifiOsi.PollTimers(nowMs * 1000ULL);
+    (void)m_wifiOsi.PollTimers(m_wifiOsi.MonotonicTimeUs());
 #if defined(GEARBOX_TARGET_ESP32S3)
     if (!m_externalWifiPump && m_wifiBlobBridge != nullptr)
     {
@@ -343,7 +338,10 @@ void TDeckLiveServices::HookEvictXipOwner(void* ctx, GbxProcessId ownerId) noexc
 std::uint64_t TDeckLiveServices::HookOsiNowUs(void* ctx) noexcept
 {
     auto* self = static_cast<TDeckLiveServices*>(ctx);
-    return self->m_storageClock.RtcAdapter().ReadMonotonicRtcUs();
+    const std::uint32_t ps = wifi_hooks::IrqSave(nullptr);
+    const std::uint64_t us = self->m_storageClock.RtcAdapter().ReadMonotonicRtcUs();
+    wifi_hooks::IrqRestore(nullptr, ps);
+    return us;
 }
 
 } // namespace gbx::system_image

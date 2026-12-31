@@ -23,19 +23,16 @@ using profiles::ProfileId;
 struct ProfileRowSpec
 {
     ProfileId id;
-    std::string_view en, ru, shortName;
+    std::string_view en, ru, subEn, subRu;
 };
 
 constexpr std::array<ProfileRowSpec, 5U> kProfileRows{{
-    {ProfileId::Normal, "General", "Обычный", "General"},
-    {ProfileId::Silent, "Silent (until 18:00)", "Без звука (до 18:00)", "Silent"},
-    {ProfileId::Eco, "Meeting", "Совещание", "Meeting"},
-    {ProfileId::Outdoor, "Outdoor", "На улице", "Outdoor"},
-    {ProfileId::Airplane, "Offline", "Автономный", "Offline"},
+    {ProfileId::Normal, "General", "Обычный", "Normal · 240 MHz", "Обычн. · 240 МГц"},
+    {ProfileId::Silent, "Silent", "Без звука", "Muted · Quiet", "Без звука · Тихо"},
+    {ProfileId::Eco, "Meeting", "Совещание", "Eco · Low power", "Эко · Экономия"},
+    {ProfileId::Outdoor, "Outdoor", "На улице", "Bright · Outdoor", "Яркий · Улица"},
+    {ProfileId::Airplane, "Offline", "Автономный", "Radios off", "Радио выкл"},
 }};
-
-constexpr std::array<std::string_view, 3U> kE72ThemeNames{"Zodium Graphite", "Topaz Brown",
-                                                          "Silver White"};
 
 [[nodiscard]] std::size_t RowIndexForProfile(ProfileId id) noexcept
 {
@@ -50,7 +47,8 @@ constexpr std::array<std::string_view, 3U> kE72ThemeNames{"Zodium Graphite", "To
 }
 
 void AddIconListRow(UiBuilder& b, NodeId parent, std::int16_t h, E72IconId icon,
-                    std::string_view label, bool selected, bool checked = false) noexcept
+                    std::string_view label, bool selected, bool checked = false,
+                    std::string_view subtitle = {}) noexcept
 {
     if (const NodeId row = b.AddNode(parent, UiNodeKind::ListRow, h, UiSizeMode::Fixed);
         row != kInvalidNode)
@@ -63,7 +61,7 @@ void AddIconListRow(UiBuilder& b, NodeId parent, std::int16_t h, E72IconId icon,
         rn.i1 = 1;
         rn.flags |= (selected ? static_cast<std::uint8_t>(kFlagSelected) : 0U) |
                     (checked ? static_cast<std::uint8_t>(kFlagExpanded) : 0U);
-        b.SetTexts(row, label);
+        b.SetTexts(row, label, subtitle);
     }
 }
 
@@ -78,6 +76,7 @@ void BuildProfilesListTab(const DesktopShell& shell, UiBuilder& b, NodeId body) 
     {
         const auto& spec = kProfileRows[i];
         std::string_view label = shell.IsRussian() ? spec.ru : spec.en;
+        std::string_view sub = shell.IsRussian() ? spec.subRu : spec.subEn;
         if (spec.id == ProfileId::Silent && timed)
         {
             std::array<char, 32U> tb{};
@@ -87,28 +86,7 @@ void BuildProfilesListTab(const DesktopShell& shell, UiBuilder& b, NodeId body) 
             (void)sc.labels[i].assign(tw.view());
             label = sc.labels[i].view();
         }
-        AddIconListRow(b, body, 34, E72IconId::Profiles, label, i == cur, spec.id == active);
-    }
-}
-
-void BuildControlPanelTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
-{
-    const std::array<std::pair<std::string_view, std::string_view>, 4U> rows{{
-        {"Active profile",
-         kProfileRows[RowIndexForProfile(shell.Profiles().ActiveProfile())].shortName},
-        {"Theme", kE72ThemeNames[static_cast<std::size_t>(shell.E72Theme()) % 3U]},
-        {"Effects", shell.ThemeEffectsEnabled() ? "On" : "Off"},
-        {"Language", shell.IsRussian() ? "Russian" : "English"},
-    }};
-    const std::size_t cur = std::min(shell.ActiveCursor(), rows.size() - 1U);
-    for (std::size_t i = 0U; i < rows.size(); ++i)
-    {
-        if (const NodeId r = b.AddNode(body, UiNodeKind::SettingRow, 42, UiSizeMode::Fixed);
-            r != kInvalidNode)
-        {
-            b.Tree().Node(r).flags |= (i == cur) ? static_cast<std::uint8_t>(kFlagSelected) : 0U;
-            b.SetTexts(r, rows[i].first, rows[i].second);
-        }
+        AddIconListRow(b, body, 33, E72IconId::Profiles, label, i == cur, spec.id == active, sub);
     }
 }
 
@@ -163,28 +141,6 @@ void BuildBootControlTab(const DesktopShell& shell, UiBuilder& b, NodeId body) n
     AddIconListRow(b, body, 32, E72IconId::Terminal, "Enter Fastboot", cur == 1U);
 }
 
-void HandleControlPanelEnter(DesktopShell& shell) noexcept
-{
-    const std::size_t cur = shell.ActiveCursor() % 4U;
-    if (cur == 0U)
-    {
-        const std::size_t next = (RowIndexForProfile(shell.Profiles().ActiveProfile()) + 1U) % 5U;
-        shell.MutableProfiles().SetProfile(kProfileRows[next].id);
-    }
-    else if (cur == 1U)
-    {
-        shell.CycleE72Theme();
-    }
-    else if (cur == 2U)
-    {
-        shell.SetThemeEffectsEnabled(!shell.ThemeEffectsEnabled());
-    }
-    else
-    {
-        shell.ToggleLocale();
-    }
-    shell.NotifySettingsChanged();
-}
 } // namespace
 
 void HandleProfilesInput(DesktopShell& shell, const ShellInputEvent& ev,
@@ -195,9 +151,10 @@ void HandleProfilesInput(DesktopShell& shell, const ShellInputEvent& ev,
         if (shell.ActiveSubTab() != 4U || ev.key == ShellKey::Back)
             return shell.ReturnHome();
     }
-    if (ev.key == ShellKey::Tab)
+    if (ev.key == ShellKey::Tab || ev.key == ShellKey::Right || ev.key == ShellKey::Left)
     {
-        const auto next = static_cast<std::uint8_t>((shell.ActiveSubTab() + 1U) % 5U);
+        const std::uint8_t delta = (ev.key == ShellKey::Left) ? 4U : 1U;
+        const auto next = static_cast<std::uint8_t>((shell.ActiveSubTab() + delta) % 5U);
         shell.SetActiveSubTab(next);
         shell.SetActiveCursor((next == 0U) ? RowIndexForProfile(shell.Profiles().ActiveProfile())
                                            : 0U);
@@ -221,8 +178,7 @@ void HandleProfilesInput(DesktopShell& shell, const ShellInputEvent& ev,
     }
     else if (tab == 1U)
     {
-        (ev.key == ShellKey::Enter) ? HandleControlPanelEnter(shell)
-                                    : StepCursor(shell, ev.key, 4U);
+        HandleSettingsTabInput(shell, ev, nowMs);
     }
     else if (tab == 3U)
     {
@@ -239,8 +195,15 @@ void HandleProfilesInput(DesktopShell& shell, const ShellInputEvent& ev,
 void BuildProfilesNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const std::uint8_t tab = static_cast<std::uint8_t>(shell.ActiveSubTab() % 5U);
-    AddTabStrip(b, body, {"Profiles", "Control", "System", "Boot", "Wi-Fi"}, tab);
-    (tab == 1U)   ? BuildControlPanelTab(shell, b, body)
+    if (shell.IsRussian())
+    {
+        AddTabStrip(b, body, {"Проф.", "Настр.", "Сист.", "Загр.", "Wi-Fi"}, tab);
+    }
+    else
+    {
+        AddTabStrip(b, body, {"Profiles", "Settings", "System", "Boot", "Wi-Fi"}, tab);
+    }
+    (tab == 1U)   ? BuildSettingsTabNodes(shell, b, body)
     : (tab == 2U) ? BuildTelemetryTab(shell, b, body)
     : (tab == 3U) ? BuildBootControlTab(shell, b, body)
     : (tab == 4U) ? BuildWifiSettingsNodes(shell, b, body)

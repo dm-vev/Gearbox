@@ -144,14 +144,8 @@ fnd::Status TDeckBridgeSyncPump::ConfigureEndpoint(std::string_view hostPort,
     {
         m_authToken.clear();
     }
-    m_bridgeConnected = false;
-    m_helloSent = false;
-    m_helloAcked = false;
     m_syncPullRequested = false;
-    m_tcpConnecting = false;
-    m_inFlightEntryId = 0ULL;
-    m_tlsRecord.Wipe();
-    m_tlsHandshake.Wipe();
+    ResetSessionState();
     return fnd::Status::ok();
 }
 
@@ -176,19 +170,17 @@ void TDeckBridgeSyncPump::UpdateWifiLink(bool connected, std::int8_t rssiDbm,
     m_wifiRssiDbm = rssiDbm;
     if (!connected)
     {
-        m_bridgeConnected = false;
-        m_helloSent = false;
-        m_helloAcked = false;
-        m_tcpConnecting = false;
-        m_inFlightEntryId = 0ULL;
-        m_tlsRecord.Wipe();
-        m_tlsHandshake.Wipe();
+        ResetSessionState();
         return;
     }
     net::NetifConfig cfg = m_netif.Config();
     cfg.localIp = localIp;
     cfg.gateway = gateway;
     m_netif.Configure(cfg);
+    if (!m_authToken.empty() && !m_bridgeConnected)
+    {
+        m_syncPullRequested = true;
+    }
 }
 
 void TDeckBridgeSyncPump::Tick(std::uint64_t nowMs, std::uint64_t /*utcEpochSeconds*/,
@@ -200,6 +192,22 @@ void TDeckBridgeSyncPump::Tick(std::uint64_t nowMs, std::uint64_t /*utcEpochSeco
     {
         return;
     }
+    if (!m_bridgeConnected && m_tcpConnecting &&
+        m_syncFsm.State() != sync_svc::BurstSyncState::Connecting)
+    {
+        ResetSessionState();
+    }
+    if (m_bridgeConnected && !m_helloAcked &&
+        m_syncFsm.State() != sync_svc::BurstSyncState::Syncing &&
+        m_syncFsm.State() != sync_svc::BurstSyncState::Flushing)
+        ResetSessionState(), m_syncPullRequested = true;
+    if (m_bridgeConnected && (m_tcp.State() == net::TcpState::Closed ||
+                              m_tcp.State() == net::TcpState::CloseWait))
+    {
+        ResetSessionState();
+        m_syncFsm.Reset(nowMs);
+        m_syncPullRequested = true;
+    }
     if (m_syncFsm.State() == sync_svc::BurstSyncState::Idle &&
         (!m_services.Outbox().IsEmpty() || m_syncPullRequested))
     {
@@ -209,6 +217,13 @@ void TDeckBridgeSyncPump::Tick(std::uint64_t nowMs, std::uint64_t /*utcEpochSeco
         m_tcp.State() == net::TcpState::Closed)
     {
         (void)StartTcpConnect(nowMs);
+    }
+    if (m_tcp.State() == net::TcpState::SynSent && m_tcp.NeedsRetransmit(nowMs) &&
+        m_linkTx != nullptr && m_psramScratch.size() >= kMinPsramScratchBytes)
+    {
+        auto synOut = m_psramScratch.subspan(kTcpRxRingBytes, 256U);
+        if (const auto rLen = m_tcp.RetransmitSyn(nowMs, synOut); rLen.has_value())
+            (void)m_linkTx(m_linkTxCtx, synOut.subspan(0U, rLen.value()));
     }
     if (m_tcp.State() == net::TcpState::Established &&
         m_tlsHandshake.State() == net::Tls13HandshakeState::Initial)
@@ -284,10 +299,16 @@ fnd::Status TDeckBridgeSyncPump::StartTcpConnect(std::uint64_t nowMs) noexcept
     {
         return fnd::StatusCode::BufferTooSmall;
     }
+    std::array<std::uint8_t, 6U> rnd{};
+    FillTrngBytes(nowMs ^ 0x5A3C96C3ULL, rnd);
+    m_localPort = static_cast<std::uint16_t>(
+        49152U + (((static_cast<std::uint16_t>(rnd[0]) << 8U) | rnd[1]) & 0x3FFFU));
+    const std::uint32_t isn =
+        (static_cast<std::uint32_t>(rnd[2]) << 24U) | (static_cast<std::uint32_t>(rnd[3]) << 16U) |
+        (static_cast<std::uint32_t>(rnd[4]) << 8U) | static_cast<std::uint32_t>(rnd[5]);
     auto segOut = m_psramScratch.subspan(kTcpRxRingBytes, 256U);
-    const auto synLen =
-        m_tcp.InitiateConnect(m_netif.Config().localIp, m_localPort++, m_serverIp, m_serverPort,
-                              static_cast<std::uint32_t>(nowMs ^ 0xA5A55A5AU), nowMs, segOut);
+    const auto synLen = m_tcp.InitiateConnect(m_netif.Config().localIp, m_localPort, m_serverIp,
+                                              m_serverPort, isn, nowMs, segOut);
     if (!synLen.has_value())
     {
         return synLen.error();
