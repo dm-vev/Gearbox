@@ -162,7 +162,7 @@ private:
     std::array<char, 256U> m_sdDirBuf{};
     std::array<char, 256U> m_sdImportDirBuf{};
     std::array<char, 128U> m_bridgeEndpointBuf{};
-    std::array<char, 64U> m_bridgeTokenBuf{};
+    std::array<char, 80U> m_bridgeTokenBuf{};
     std::array<char, 64U> m_bridgeSpkiBuf{};
     std::array<std::uint8_t, kHostAppPsramBytes> m_appPsramPool{};
     std::array<std::uint8_t, kernel::core::kPanicSlotBytes> m_panicSlot{};

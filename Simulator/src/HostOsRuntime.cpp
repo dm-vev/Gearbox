@@ -327,7 +327,7 @@ bool HostOsRuntime::RebootInPlace(std::uint64_t nowMs) noexcept
     std::array<char, 256U> sdCopy = m_sdDirBuf;
     std::array<char, 256U> importCopy = m_sdImportDirBuf;
     std::array<char, 128U> bridgeCopy = m_bridgeEndpointBuf;
-    std::array<char, 64U> tokenCopy = m_bridgeTokenBuf;
+    std::array<char, 80U> tokenCopy = m_bridgeTokenBuf;
     std::array<char, 64U> spkiCopy = m_bridgeSpkiBuf;
     HostOsConfig saved = m_config;
     saved.resetOobe = false;

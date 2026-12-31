@@ -62,12 +62,37 @@ public:
 
 std::uint32_t g_qrActionCalls = 0U;
 std::uint8_t g_lastQrAction = 0xFFU;
+LiveSettingsSnapshot g_persistedSnap{};
+std::uint32_t g_persistCalls = 0U;
 
 bool MockQrAction(void*, std::uint8_t action, std::string_view) noexcept
 {
     ++g_qrActionCalls;
     g_lastQrAction = action;
     return true;
+}
+
+void MockPersistSettings(void*, const LiveSettingsSnapshot& snap) noexcept
+{
+    g_persistedSnap = snap;
+    ++g_persistCalls;
+}
+
+void VerifyBridgeTokenRoundTrip(DesktopShell& shell, DesktopShellLiveContext& ctx) noexcept
+{
+    constexpr std::string_view kDummyToken64{
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"};
+    static_assert(kDummyToken64.size() == 64U);
+    ctx.persistSettings = &MockPersistSettings;
+    g_persistCalls = 0U;
+    g_persistedSnap = {};
+    LiveSettingsSnapshot snap{};
+    Require(snap.bridgeToken.assign(kDummyToken64), "assign 64-byte bridge token");
+    shell.ApplyPersistedSettings(snap);
+    shell.NotifySettingsChanged();
+    Require(g_persistCalls == 1U, "persistSettings callback fired");
+    Require(g_persistedSnap.bridgeToken.size() == 64U, "64-byte bridge token size preserved");
+    Require(g_persistedSnap.bridgeToken.view() == kDummyToken64, "64-byte bridge token round-trips");
 }
 
 bool TreeContainsText(const UiTree& tree, std::string_view needle) noexcept
@@ -169,6 +194,9 @@ int main()
     shell.Render(fb);
     Require(!TreeHasKind(DesktopShell::LastUiTree(), UiNodeKind::PixelViewport),
             "TG exits QR on auth");
+
+    // 6. 64-byte bridge auth token round-trips intact through LiveSettingsSnapshot.
+    VerifyBridgeTokenRoundTrip(shell, ctx);
 
     std::printf("[PASS] TestZeroFakeLiveMode\n");
     return 0;

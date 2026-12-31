@@ -153,7 +153,7 @@ struct LiveSettingsSnapshot
     foundation::StaticString<15U> unlockPin{};
     foundation::StaticString<15U> panicPin{};
     foundation::StaticString<47U> bridgeHost{kDefaultBridgeHost};
-    foundation::StaticString<31U> bridgeToken{};
+    foundation::StaticString<79U> bridgeToken{};
     foundation::StaticString<31U> wifiSsid{};
     foundation::StaticString<63U> wifiPassword{};
     std::uint8_t loraRegion{0U};

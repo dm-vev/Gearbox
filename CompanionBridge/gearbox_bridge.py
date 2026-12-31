@@ -38,7 +38,7 @@ from media_transcoder import TranscodeError, transcode_to_rgb565
 from rss_fetcher import RssFetcherError, RssFetcherService
 from telegram_gateway import TelegramGateway, create_telegram_gateway
 
-BRIDGE_VERSION = "1.1.0"
+BRIDGE_VERSION = "1.2.0"
 CAPABILITY_MASK = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5)
 
 

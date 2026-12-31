@@ -204,7 +204,7 @@ private:
     std::span<std::uint8_t> m_psramScratch{};
     foundation::StaticString<63U> m_host{kDefaultHost};
     foundation::StaticString<63U> m_endpointText{kDefaultHostPort};
-    foundation::StaticString<63U> m_authToken{};
+    foundation::StaticString<79U> m_authToken{};
     api::networking::Ipv4Address m_serverIp{198U, 244U, 165U, 114U};
     std::uint16_t m_serverPort{kDefaultPort};
     std::uint16_t m_localPort{49152U};

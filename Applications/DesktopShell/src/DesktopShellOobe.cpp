@@ -110,7 +110,8 @@ void DrawWizard(const void* ctx, api::graphics::Rgb565Canvas& c, std::int32_t, s
                      {s.Tr("Pass", "Пароль"), kMask.substr(0, ob.m_wifiPassword.size()),
                       s.Tr("Optional", "Необязательно")}};
     const Row bridge[]{{s.Tr("Host", "Хост"), ob.m_bridgeHost.view(), kDefaultBridgeHost},
-                       {s.Tr("Token", "Код"), kMask.substr(0, ob.m_bridgeToken.size()),
+                       {s.Tr("Token", "Код"),
+                        kMask.substr(0, std::min(ob.m_bridgeToken.size(), kMask.size())),
                         s.Tr("Pairing token", "Код сопряжения")},
                        {s.Tr("Skip pairing", "Пропустить")}};
     const Row pin[]{{"PIN", kMask.substr(0, ob.m_pin.size()), s.Tr("New PIN", "Новый PIN")},
