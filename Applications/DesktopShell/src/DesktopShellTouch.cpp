@@ -226,10 +226,11 @@ struct TouchDispatch
         if (st->tab == md::kTabPlaying && InRect(g.x, g.y, 44, 135, 276, 165))
         {
             const u64 pct = static_cast<u64>(std::clamp<i32>(((g.x - 56) * 100) / 208, 0, 100));
+            const auto liveTr = st->deck.CurrentTrack();
+            if (st->liveMode && !liveTr.has_value()) return true;
             const sz i = std::min(st->deck.CurrentTrackIndex(), md::kSeedTracks.size() - 1U);
-            return static_cast<void>(st->deck.SeekMs(
-                       static_cast<std::uint32_t>((md::kSeedTracks[i].durationMs * pct) / 100ULL))),
-                   true;
+            const std::uint32_t dur = liveTr ? liveTr->durationMs : md::kSeedTracks[i].durationMs;
+            return (void)st->deck.SeekMs(static_cast<std::uint32_t>((dur * pct) / 100ULL)), true;
         }
         if (st->tab == md::kTabPlaying && tap && InRect(g.x, g.y, 84, 168, 236, 215))
         {

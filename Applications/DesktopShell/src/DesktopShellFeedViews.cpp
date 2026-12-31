@@ -217,11 +217,8 @@ void BuildAiChat(const DesktopShell& sh, const AiViewState& st, UiBuilder& b, No
             foundation::BufferWriter{sb}
                 .write(isLive ? ctx->bridgeStatus.endpoint.view() : kAiPresets[st.presetIdx].name)
                 .write((isLive ? ctx->bridgeStatus.bridgeConnected : st.model.IsOnline())
-                           ? " · Online"
-                           : " · Offline")
-                .write(st.notice.empty() ? "" : " · ")
-                .write(st.notice)
-                .view();
+                           ? " · Online" : " · Offline")
+                .write(st.notice.empty() ? "" : " · ").write(st.notice).view();
         const NodeId lbl = b.AddNode(strip, UiNodeKind::Label, 0, UiSizeMode::Fill);
         auto& ln = b.Tree().Node(lbl);
         ln.font = E72FontFace::Small13, ln.customColor = 0xEF5DU, b.SetTexts(lbl, txt);
@@ -232,19 +229,27 @@ void BuildAiChat(const DesktopShell& sh, const AiViewState& st, UiBuilder& b, No
     const std::size_t maxSc = (count > 2U) ? (count - 2U) : 0U;
     const std::size_t endIdx = count - std::min<std::size_t>(st.chatScroll, maxSc);
     const std::size_t startIdx = (endIdx > 2U) ? (endIdx - 2U) : 0U;
+    if (count == 0U && sh.LiveContext() && sh.LiveContext()->ai)
+    {
+        const NodeId emp = b.AddNode(feed, UiNodeKind::Label, 40, UiSizeMode::Fixed);
+        b.Tree().Node(emp).align = E72TextAlign::Center;
+        b.SetTexts(emp, sh.LiveContext()->bridgeStatus.bridgeConnected
+                            ? "Ask AI via CompanionBridge" : "Bridge offline · prompts queue");
+    }
     for (std::size_t i = startIdx; i < endIdx; ++i)
     {
         const auto* t = st.model.GetTurnAt(i);
         const bool isAi = (t != nullptr && t->role == AiRole::Assistant);
-        if (const NodeId c =
-                b.AddNode(feed, UiNodeKind::ChatMessage, isAi ? 68 : 48, UiSizeMode::Fixed);
+        if (const NodeId c = b.AddNode(feed, UiNodeKind::ChatMessage, isAi ? 68 : 48, UiSizeMode::Fixed);
             c != kInvalidNode && t != nullptr)
         {
-            b.Tree().Node(c).flags |=
-                static_cast<std::uint8_t>(kFlagActive | (isAi ? kFlagSelected : kFlagNone));
+            b.Tree().Node(c).flags |= static_cast<std::uint8_t>(kFlagActive | (isAi ? kFlagSelected : kFlagNone));
             std::array<char, 16U> ts{};
-            b.SetTexts(c, isAi ? "AI Assist" : "You",
-                       live_comms::FormatTime12h(610U + t->turnId, ts), t->text.view());
+            std::array<char, 12U> hm{};
+            const SV tm = (sh.LiveContext() && sh.LiveContext()->ai && sh.LiveClock().synced)
+                              ? live_comms::FormatClockHm(sh.LiveClock(), hm)
+                              : live_comms::FormatTime12h(610U + t->turnId, ts);
+            b.SetTexts(c, isAi ? "AI Assist" : "You", tm, t->text.view());
         }
     }
     if (count > 2U)
@@ -259,20 +264,12 @@ void BuildAiPresets(const DesktopShell& sh, const AiViewState& st, UiBuilder& b,
 {
     const std::size_t cur = std::min(sh.ActiveCursor(), kAiPresets.size() - 1U);
     for (std::size_t i = 0U; i < kAiPresets.size(); ++i)
-    {
-        const bool on = (i == st.presetIdx) ? st.model.IsOnline() : kAiPresets[i].online;
         AddAiRow(b, body, 31, kAiPresets[i].icon, i == cur, false, kAiPresets[i].name,
-                 on ? "Online" : "Offline");
-    }
+                 ((i == st.presetIdx) ? st.model.IsOnline() : kAiPresets[i].online) ? "Online" : "Offline");
     const std::uint32_t cap = st.model.GetTokenBudget(),
                         used = std::min(st.contextBaseTokens + st.model.UsedTokens(), cap);
     std::array<char, 32U> tb{};
-    const SV tok = foundation::BufferWriter{tb}
-                       .write("Tokens: ")
-                       .write_u64(used)
-                       .write(" / ")
-                       .write_u64(cap)
-                       .view();
+    const SV tok = foundation::BufferWriter{tb}.write("Tokens: ").write_u64(used).write(" / ").write_u64(cap).view();
     if (const NodeId pb = b.AddNode(body, UiNodeKind::ProgressBar, 46, UiSizeMode::Fixed);
         pb != kInvalidNode)
     {

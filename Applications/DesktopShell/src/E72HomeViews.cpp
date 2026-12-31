@@ -265,37 +265,33 @@ void DesktopShell::BuildStandbyNodes(UiBuilder& b, NodeId body, E72HomeMode mode
                         ? static_cast<std::uint8_t>(kFlagSelected | glideFlag)
                         : 0U;
         std::string_view rowText = Tr(rows[i].en, rows[i].ru);
-        if (m_liveCtx != nullptr && i == 1U)
-        {
-            const bool br = m_liveCtx->bridgeStatus.bridgeConnected;
+        if (m_liveCtx != nullptr && i == 0U && mode == E72HomeMode::Business)
+            rowText = m_liveCtx->bridgeStatus.bridgeConnected
+                          ? Tr("Mail: Bridge online", "Почта: Bridge онлайн")
+                          : Tr("Mail: Connect Bridge", "Почта: подключить Bridge");
+        else if (m_liveCtx != nullptr && i == 1U)
             rowText = (mode == E72HomeMode::Business)
-                          ? (br ? Tr("Mail: synced", "Почта: онлайн")
-                                : Tr("Mail: offline", "Почта: офлайн"))
-                          : (br ? Tr("Telegram: synced", "Telegram: онлайн")
-                                : Tr("Telegram: offline", "Telegram: офлайн"));
-        }
-        else if (i == 4U && m_liveCtx != nullptr)
+                          ? (m_liveCtx->bridgeStatus.bridgeConnected ? Tr("Mail: synced", "Почта: онлайн")
+                                                                     : Tr("Mail: offline", "Почта: офлайн"))
+                          : (m_liveCtx->bridgeStatus.bridgeConnected ? Tr("Telegram: synced", "Telegram: онлайн")
+                                                                     : Tr("Telegram: offline", "Telegram: офлайн"));
+        else if (m_liveCtx != nullptr && i == 4U &&
+                 (m_liveCtx->bridgeStatus.bridgeConnected || m_liveCtx->bridgeStatus.wifiConnected))
         {
             const auto& bs = m_liveCtx->bridgeStatus;
-            if (bs.bridgeConnected || bs.wifiConnected)
-            {
-                rn.icon = E72IconId::Internet;
-                std::array<char, 40U> bb{};
-                foundation::BufferWriter bw{bb};
-                bw.write(bs.bridgeConnected ? Tr("Bridge online", "Bridge онлайн")
-                                            : Tr("Wi-Fi connected", "Wi-Fi подключен"));
-                if (bs.pendingOutbox > 0U)
-                {
-                    bw.write(" (").write_u64(bs.pendingOutbox).write(")");
-                }
-                (void)g_bridgeRowBuf.assign(bw.view());
-                rowText = g_bridgeRowBuf.view();
-            }
+            rn.icon = E72IconId::Internet;
+            std::array<char, 40U> bb{};
+            foundation::BufferWriter bw{bb};
+            bw.write(bs.bridgeConnected ? Tr("Bridge online", "Bridge онлайн")
+                                        : Tr("Wi-Fi connected", "Wi-Fi подключен"));
+            if (bs.pendingOutbox > 0U) bw.write(" (").write_u64(bs.pendingOutbox).write(")");
+            (void)g_bridgeRowBuf.assign(bw.view()), rowText = g_bridgeRowBuf.view();
         }
         b.SetTexts(r, rowText);
     }
-    static_cast<void>(b.AddAbsolute(body, UiNodeKind::VoicemailPill,
-                                    static_cast<std::int16_t>(234 + offsetX), 190, 76, 22));
+    if (m_liveCtx == nullptr)
+        (void)b.AddAbsolute(body, UiNodeKind::VoicemailPill,
+                            static_cast<std::int16_t>(234 + offsetX), 190, 76, 22);
 }
 void DesktopShell::BuildHomeNodes(UiBuilder& b, NodeId body) const noexcept
 {

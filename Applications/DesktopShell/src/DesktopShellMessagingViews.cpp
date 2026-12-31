@@ -37,6 +37,12 @@ void BuildChatsTab(const MeshViewState& st, UiBuilder& b, NodeId body) noexcept
     const std::size_t vis = 3U, maxSc = (ui.feedCount > vis) ? (ui.feedCount - vis) : 0U;
     const std::size_t endIdx = ui.feedCount - std::min(ui.feedScroll, maxSc);
     const std::size_t startIdx = (endIdx > vis) ? (endIdx - vis) : 0U;
+    if (ui.feedCount == 0U)
+    {
+        const NodeId emp = b.AddNode(feed, UiNodeKind::Label, 40, UiSizeMode::Fixed);
+        b.Tree().Node(emp).align = E72TextAlign::Center;
+        b.SetTexts(emp, "No LoRa messages yet");
+    }
     for (std::size_t i = startIdx; i < endIdx; ++i)
     {
         const NodeId c = b.AddNode(feed, UiNodeKind::ChatMessage, 46, UiSizeMode::Fixed);
@@ -149,23 +155,26 @@ void BuildRadioTab(const DesktopShell& shell, const MeshViewState& st, UiBuilder
                    .view());
 }
 
-void ExecMeshOption(DesktopShell& shell, MeshViewState& st) noexcept
+void ExecMeshOption(DesktopShell& shell, MeshLiveBox& box, std::uint64_t nowMs) noexcept
 {
+    auto& st = box.state;
     auto& mesh = st.mesh;
     auto& ui = st.ui;
+    const bool isLive = (shell.LiveContext() != nullptr && shell.LiveContext()->mesh != nullptr);
     const std::size_t p = ui.optionsCursor;
     ui.optionsOpen = false;
     if (p == 0U || p == 1U || p == 4U)
     {
+        if (isLive && p != 4U)
+            return live_comms::DispatchMeshTx(shell, box, p == 0U ? "PING" : "TRACE", nowMs),
+                   shell.SetActiveSubTab(kTabChats);
         if (p == 1U)
-        {
             (void)mesh.RecordTracerouteSummary(
                 {true, true, mesh.ActiveProtocol(), 0xA1B2C3D4U, 142U, 26, 1U, 1U});
-        }
-        PushFeed(
-            ui, p == 0U ? "LOCAL · Ping" : (p == 1U ? "TRACE · K3PL" : "CHANNEL · QR"), "10:12",
-            p == 0U ? "Ping sent on EU868 (3 nodes ACK)"
-                    : (p == 1U ? "1 hop · RTT 142 ms · +6.5 dB" : "Public #0 PSK: AQ== EU868"));
+        PushFeed(ui, p == 0U ? "LOCAL · Ping" : (p == 1U ? "TRACE · K3PL" : "CHANNEL · QR"),
+                 "10:12",
+                 p == 0U ? "Ping sent on EU868 (3 nodes ACK)"
+                         : (p == 1U ? "1 hop · RTT 142 ms · +6.5 dB" : "Public #0 PSK: AQ== EU868"));
         shell.SetActiveSubTab(kTabChats);
     }
     else if (p == 2U)
@@ -175,10 +184,7 @@ void ExecMeshOption(DesktopShell& shell, MeshViewState& st) noexcept
         shell.SetActiveSubTab(kTabChats);
     }
     else
-    {
-        shell.SetActiveSubTab(p == 3U ? kTabNodes : kTabRadio);
-        shell.SetActiveCursor(0U);
-    }
+        shell.SetActiveSubTab(p == 3U ? kTabNodes : kTabRadio), shell.SetActiveCursor(0U);
 }
 
 void HandleChatsInput(DesktopShell& shell, MeshLiveBox& box, const ShellInputEvent& ev,
@@ -190,22 +196,16 @@ void HandleChatsInput(DesktopShell& shell, MeshLiveBox& box, const ShellInputEve
     if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
     {
         if (ev.key == ShellKey::Up)
-        {
-            const std::size_t maxSc = (ui.feedCount > 3U) ? (ui.feedCount - 3U) : 0U;
-            ui.feedScroll = std::min(ui.feedScroll + 1U, maxSc);
-        }
+            ui.feedScroll =
+                std::min(ui.feedScroll + 1U, (ui.feedCount > 3U) ? (ui.feedCount - 3U) : 0U);
         else if (ui.feedScroll > 0U)
-        {
             --ui.feedScroll;
-        }
         else if (sel + 1U < mesh.ThreadCount())
         {
             (void)mesh.SelectThread(sel + 1U);
             ui.channelTab = static_cast<std::uint8_t>(sel + 1U);
             if (auto* ctx = shell.LiveContext(); ctx != nullptr && ctx->mesh != nullptr)
-            {
                 ctx->mesh->ScrollThread(1);
-            }
         }
     }
     else if (ev.key == ShellKey::Enter)
@@ -289,7 +289,7 @@ void HandleMeshInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
         (k == ShellKey::Back || k == ShellKey::Backspace || k == ShellKey::Menu)
             ? static_cast<void>(ui.optionsOpen = false)
             : (k == ShellKey::Enter
-                   ? ExecMeshOption(shell, *st)
+                   ? ExecMeshOption(shell, *box, nowMs)
                    : (k == ShellKey::Up || k == ShellKey::Down
                           ? static_cast<void>(
                                 ui.optionsCursor =

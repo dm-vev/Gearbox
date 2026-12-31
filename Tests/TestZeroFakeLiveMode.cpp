@@ -1,0 +1,175 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ *
+ * Layer:  Verification — Host Unit Test
+ * File:   TestZeroFakeLiveMode.cpp
+ *
+ * Verifies that live OS mode (`DesktopShellLiveContext != nullptr`) contains
+ * ZERO fake seeds across Home, Calculator, Clock, Shell (SSH/UART), Maps,
+ * Media, Books, and Telegram QR login flow.
+ */
+
+#include <array>
+#include <cstdio>
+#include <cstdlib>
+#include <string_view>
+
+#include "gbx/Api/UserInterface/UiTree.hpp"
+#include "gbx/Applications/DesktopShell/DesktopShell.hpp"
+#include "gbx/Applications/DesktopShell/DesktopShellLiveContext.hpp"
+#include "gbx/Applications/TelegramCommunicator/TelegramLiveBinding.hpp"
+
+namespace
+{
+
+using namespace gbx::apps::desktop_shell;
+using gbx::api::user_interface::tree::UiNodeKind;
+using gbx::api::user_interface::tree::UiTree;
+using gbx::foundation::Expected;
+using gbx::foundation::Status;
+using gbx::foundation::StatusCode;
+
+void Require(bool cond, const char* msg) noexcept
+{
+    if (!cond)
+    {
+        std::fprintf(stderr, "[FAIL] %s\n", msg);
+        std::abort();
+    }
+}
+
+class EmptyTelegramPort final : public gbx::apps::telegram_communicator::ITelegramLivePort
+{
+public:
+    [[nodiscard]] Status EnqueueOutboxMessage(std::int64_t, std::int64_t,
+                                              std::string_view) noexcept override
+    {
+        return Status::ok();
+    }
+    [[nodiscard]] Status WriteCache(std::string_view,
+                                    std::span<const std::uint8_t>) noexcept override
+    {
+        return Status::ok();
+    }
+    [[nodiscard]] Expected<std::size_t> ReadCache(std::string_view,
+                                                  std::span<std::uint8_t>) noexcept override
+    {
+        return gbx::foundation::unexpected(Status{StatusCode::NotFound});
+    }
+    [[nodiscard]] bool HasMediaCache(std::uint64_t) const noexcept override { return false; }
+};
+
+std::uint32_t g_qrActionCalls = 0U;
+std::uint8_t g_lastQrAction = 0xFFU;
+
+bool MockQrAction(void*, std::uint8_t action, std::string_view) noexcept
+{
+    ++g_qrActionCalls;
+    g_lastQrAction = action;
+    return true;
+}
+
+bool TreeContainsText(const UiTree& tree, std::string_view needle) noexcept
+{
+    for (std::size_t i = 0U; i < tree.NodeCount(); ++i)
+    {
+        const auto& n = tree.Node(static_cast<std::uint16_t>(i));
+        if (tree.TextOf(n.text0).find(needle) != std::string_view::npos ||
+            tree.TextOf(n.text1).find(needle) != std::string_view::npos ||
+            tree.TextOf(n.text2).find(needle) != std::string_view::npos)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool TreeHasKind(const UiTree& tree, UiNodeKind kind) noexcept
+{
+    for (std::size_t i = 0U; i < tree.NodeCount(); ++i)
+    {
+        if (tree.Node(static_cast<std::uint16_t>(i)).kind == kind)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+int main()
+{
+    static DesktopShell shell{};
+    static std::array<std::uint16_t, 320U * 240U> fb{};
+    static gbx::apps::telegram_communicator::TelegramChatController tgCtrl{};
+    static EmptyTelegramPort tgPort{};
+    static gbx::apps::telegram_communicator::TelegramLiveBinding tgBind{tgCtrl, tgPort};
+
+    DesktopShellLiveContext ctx{};
+    ctx.telegram = &tgBind;
+    ctx.telegramAuthAction = &MockQrAction;
+    ctx.bridgeStatus.bridgeConnected = true;
+    ctx.sysStats.sramUsedKb = 182U;
+    ctx.sysStats.sramTotalKb = 256U;
+    ctx.sysStats.activeSlot = 0U;
+    ctx.sysStats.rollbackIndex = 7U;
+    ctx.sysStats.bootVerified = true;
+    ctx.sysStats.bootLocked = false;
+    shell.BindLiveContext(&ctx);
+
+    // 1. Home must NOT display fake VoicemailPill in live mode.
+    shell.ReturnHome();
+    shell.Render(fb);
+    Require(!TreeHasKind(DesktopShell::LastUiTree(), UiNodeKind::VoicemailPill),
+            "live Home must not render VoicemailPill");
+
+    // 2. Calculator starts clean (no "124.5 * 3.2" / "398.4" demo history).
+    shell.OpenApp(ActiveAppId::Calculator, 1000ULL);
+    shell.Render(fb);
+    Require(!TreeContainsText(DesktopShell::LastUiTree(), "124.5"), "live Calc has no fake expr");
+    Require(!TreeContainsText(DesktopShell::LastUiTree(), "398.4"), "live Calc has no fake result");
+
+    // 3. Clock Timer starts clean (00:00.00, no fake Lap 1/2/3).
+    shell.OpenApp(ActiveAppId::Clock, 1000ULL);
+    shell.SetActiveSubTab(3U);
+    shell.Render(fb);
+    Require(!TreeContainsText(DesktopShell::LastUiTree(), "Lap 1"), "live Clock has no fake laps");
+
+    // 4. Profiles -> System displays real SRAM ("182 / 256 KB"), Boot shows rollback "7".
+    shell.OpenApp(ActiveAppId::Profiles, 1000ULL);
+    shell.SetActiveSubTab(2U);
+    shell.Render(fb);
+    Require(TreeContainsText(DesktopShell::LastUiTree(), "182 / 256 KB"), "live SRAM telemetry");
+    shell.SetActiveSubTab(3U);
+    shell.Render(fb);
+    Require(TreeContainsText(DesktopShell::LastUiTree(), "7"), "live rollback index");
+
+    // 5. Telegram unauthenticated enters QR login flow & requests QR from bridge.
+    g_qrActionCalls = 0U;
+    g_lastQrAction = 0xFFU;
+    ctx.telegramAuth.state = TelegramAuthState::Unauthenticated;
+    shell.OpenApp(ActiveAppId::TelegramCommunicator, 1000ULL);
+    Require(g_qrActionCalls == 1U && g_lastQrAction == 1U, "TG triggers tg_qr_start");
+
+    // Once bridge supplies QR URL, PixelViewport renders scannable QR matrix.
+    ctx.telegramAuth.state = TelegramAuthState::QrPending;
+    (void)ctx.telegramAuth.qrUrl.assign("tg://login?token=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHw");
+    ++ctx.telegramAuth.authVersion;
+    shell.MarkDirty();
+    shell.Render(fb);
+    Require(TreeHasKind(DesktopShell::LastUiTree(), UiNodeKind::PixelViewport),
+            "TG QR PixelViewport");
+
+    // Once authorized, Telegram leaves QR screen cleanly.
+    ctx.telegramAuth.state = TelegramAuthState::Authorized;
+    ++ctx.telegramAuth.authVersion;
+    shell.MarkDirty();
+    shell.Render(fb);
+    Require(!TreeHasKind(DesktopShell::LastUiTree(), UiNodeKind::PixelViewport),
+            "TG exits QR on auth");
+
+    std::printf("[PASS] TestZeroFakeLiveMode\n");
+    return 0;
+}

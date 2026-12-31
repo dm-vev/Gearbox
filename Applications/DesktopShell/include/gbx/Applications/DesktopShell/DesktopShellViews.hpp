@@ -285,6 +285,8 @@ void FormatLiveDriveStats(const DesktopShellLiveContext* ctx, std::size_t driveI
 void BuildLiveFilePreviewNodes(const file_manager::FileBrowserLiveVfs& vfs, bool isDir,
                                UiBuilder& b, NodeId paper) noexcept;
 void BuildLivePsramBar(const DesktopShellLiveContext* ctx, UiBuilder& b, NodeId panel) noexcept;
+void BuildLiveSramBar(const DesktopShellLiveContext* ctx, UiBuilder& b, NodeId panel) noexcept;
+void BuildLiveBootFields(const DesktopShellLiveContext* ctx, UiBuilder& b, NodeId body) noexcept;
 void BuildTerminalNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
 void InitFeedView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) noexcept;
 void HandleFeedInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;

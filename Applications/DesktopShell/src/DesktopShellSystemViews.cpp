@@ -117,13 +117,14 @@ void BuildStorageRoots(const DesktopShell& shell, UiBuilder& b, NodeId body) noe
         std::string_view usage = d.usage;
         std::int32_t used = d.used, total = d.total;
         FormatLiveDriveStats(ctx, i, usage, used, total);
+        if (ctx != nullptr && i == 2U)
+            usage = ctx->bridgeStatus.bridgeConnected ? "Online" : "Offline",
+            used = ctx->bridgeStatus.bridgeConnected ? 1 : 0, total = 1;
         const NodeId bar = b.AddNode(panel, UiNodeKind::ProgressBar, 46, UiSizeMode::Fixed);
         auto& bn = b.Tree().Node(bar);
-        bn.flags |= static_cast<std::uint8_t>(kFlagExpanded) |
-                    (d.amber ? static_cast<std::uint8_t>(kFlagAccent) : 0U) |
-                    ((i == sel) ? static_cast<std::uint8_t>(kFlagActive) : 0U);
-        bn.i0 = used, bn.i1 = total;
-        b.SetTexts(bar, d.name, usage);
+        bn.flags |= static_cast<std::uint8_t>(kFlagExpanded | (d.amber ? kFlagAccent : kFlagNone) |
+                                              ((i == sel) ? kFlagActive : kFlagNone));
+        bn.i0 = used, bn.i1 = total, b.SetTexts(bar, d.name, usage);
     }
 }
 
@@ -132,40 +133,31 @@ void BuildDirectoryBrowser(const DesktopShell& shell, const FilesViewState& st, 
 {
     auto& sc = SharedScratch();
     AddTabStrip(b, body, {"Roots", "Browse", "Info"}, 1U);
-    const std::size_t total = st.itemCount;
-    const std::size_t sel = (total > 0U) ? std::min(shell.ActiveCursor(), total - 1U) : 0U;
+    const std::size_t total = st.itemCount, sel = total ? std::min(shell.ActiveCursor(), total - 1U) : 0U;
     std::array<char, 16U> cntBuf{};
-    foundation::BufferWriter cw{cntBuf};
-    cw.write_u64(total > 0U ? (sel + 1U) : 0U).write("/").write_u64(total);
-    (void)sc.labels[7U].assign(cw.view());
+    (void)sc.labels[7U].assign(
+        foundation::BufferWriter{cntBuf}.write_u64(total ? (sel + 1U) : 0U).write("/").write_u64(total).view());
     const NodeId hdr = b.AddNode(body, UiNodeKind::ChatHeader, 24, UiSizeMode::Fixed);
     b.Tree().Node(hdr).icon = E72IconId::Folder;
     const auto* vfs = (shell.LiveContext() != nullptr) ? shell.LiveContext()->files : nullptr;
-    const std::string_view curPath =
-        (vfs != nullptr) ? vfs->CurrentPath() : kDrives[st.driveIdx % kDrives.size()].path;
-    b.SetTexts(hdr, curPath, sc.labels[7U].view());
-
+    b.SetTexts(hdr, vfs ? vfs->CurrentPath() : kDrives[st.driveIdx % kDrives.size()].path,
+               sc.labels[7U].view());
     const NodeId list = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
     constexpr std::size_t kVisible = 5U;
     const std::size_t top = (sel >= kVisible) ? (sel - kVisible + 1U) : 0U;
     for (std::size_t row = 0U; row < kVisible && (top + row) < total; ++row)
     {
         const auto& item = st.items[top + row];
-        const NodeId r = b.AddNode(list, UiNodeKind::ListRow, 29, UiSizeMode::Fixed);
-        auto& rn = b.Tree().Node(r);
+        auto& rn = b.Tree().Node(b.AddNode(list, UiNodeKind::ListRow, 29, UiSizeMode::Fixed));
         rn.icon = item.isDir ? E72IconId::Folder : E72IconId::Files;
-        rn.iconSize = E72IconSize::S24;
-        rn.font = E72FontFace::Title16;
-        rn.i0 = 1;
-        rn.i1 = 1;
+        rn.iconSize = E72IconSize::S24, rn.font = E72FontFace::Title16, rn.i0 = rn.i1 = 1;
         rn.flags |= ((top + row) == sel) ? static_cast<std::uint8_t>(kFlagSelected) : 0U;
-        b.SetTexts(r, item.name.view(), item.sizeDate.view());
+        b.SetTexts(static_cast<NodeId>(&rn - &b.Tree().Node(0U)), item.name.view(), item.sizeDate.view());
     }
     if (total > kVisible)
     {
         auto& sn = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 72, 6, 140));
-        sn.i0 = static_cast<std::int32_t>(kVisible);
-        sn.i1 = static_cast<std::int32_t>(total);
+        sn.i0 = static_cast<std::int32_t>(kVisible), sn.i1 = static_cast<std::int32_t>(total),
         sn.i2 = static_cast<std::int32_t>(top);
     }
 }
@@ -225,9 +217,11 @@ void ApplyFilePopupAction(DesktopShell& shell, FilesViewState& st) noexcept
     }
     else if (act == 3U && st.itemCount && !st.items[idx].isDir)
     {
-        (vfs && vfs->RenameSelected("renamed.bak").is_ok())
-            ? SyncFromLiveVfs(*vfs, st)
-            : static_cast<void>(st.items[idx].name.assign("relay_log_old.txt"));
+        if (vfs)
+            (void)(vfs->RenameSelected("renamed.bak").is_ok() ? (SyncFromLiveVfs(*vfs, st), true)
+                                                              : false);
+        else
+            (void)st.items[idx].name.assign("relay_log_old.txt");
     }
     else if (act == 4U && st.itemCount && vfs && vfs->DeleteSelected().is_ok())
     {
@@ -309,6 +303,10 @@ void HandleFilesInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
     else if (ev.key == ShellKey::Enter && st->tab == 0U)
     {
         st->driveIdx = static_cast<std::uint8_t>(shell.ActiveCursor() % kDrives.size());
+        if (vfs && st->driveIdx == 2U)
+        {
+            return shell.OpenApp(ActiveAppId::Profiles, 0ULL), shell.SetActiveSubTab(4U);
+        }
         (vfs && st->driveIdx < 2U && vfs->NavigateTo(st->driveIdx ? "/sd" : "/flash").is_ok())
             ? (SyncFromLiveVfs(*vfs, *st), shell.SetActiveCursor(0U))
             : shell.SetActiveCursor((st->itemCount > 3U) ? 3U : 0U);

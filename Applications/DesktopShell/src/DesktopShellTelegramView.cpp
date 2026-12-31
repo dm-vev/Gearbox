@@ -262,6 +262,16 @@ void InitTelegramView(DesktopShell& sh, std::uint64_t /*nowMs*/) noexcept
     auto* box = sh.EmplaceActiveState<live_comms::TelegramLiveBox>();
     if (live_comms::SyncTelegramFromLive(sh, *box))
     {
+        auto* ctx = sh.LiveContext();
+        if (ctx != nullptr && ctx->telegramAuth.state != TelegramAuthState::Authorized &&
+            box->state.ctrl.DialogCount() == 0U)
+        {
+            box->state.qrMode = true;
+            if (ctx->bridgeStatus.bridgeConnected && ctx->telegramAuthAction != nullptr)
+            {
+                (void)ctx->telegramAuthAction(ctx->hostCtx, 1U, {});
+            }
+        }
         return;
     }
     auto* st = &box->state;
@@ -293,9 +303,19 @@ void BuildTelegramNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexc
     if (const auto* box = sh.ActiveStateAs<live_comms::TelegramLiveBox>(); box != nullptr)
     {
         const auto* st = &box->state;
-        st->inThread
-            ? BuildThread(sh, *st, b, body)
-            : (st->searchMode ? BuildSearch(sh, *st, b, body) : BuildDialogList(sh, *st, b, body));
+        const auto* ctx = sh.LiveContext();
+        const bool authorized =
+            (ctx != nullptr && ctx->telegramAuth.state == TelegramAuthState::Authorized);
+        if (st->qrMode && !authorized)
+        {
+            BuildTelegramQrNodes(sh, *st, b, body);
+        }
+        else
+        {
+            st->inThread ? BuildThread(sh, *st, b, body)
+                         : (st->searchMode ? BuildSearch(sh, *st, b, body)
+                                           : BuildDialogList(sh, *st, b, body));
+        }
         if (st->optionsOpen)
         {
             AddPopupOverlay(b, body, kTgOptions, st->optionsCursor, 4, 163);

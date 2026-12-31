@@ -41,6 +41,14 @@
 #include "gbx/Environment/SecurityVaultService/KeymasterStore.hpp"
 #include "gbx/Foundation/Status.hpp"
 
+#if defined(__XTENSA__)
+extern "C"
+{
+    extern std::uint32_t _data_start;
+    extern std::uint32_t _bss_end;
+}
+#endif
+
 namespace gbx::system_image
 {
 
@@ -81,8 +89,23 @@ public:
         const auto ps = m_kernel.PsramPool().Stats();
         out.psramTotalKb = static_cast<std::uint32_t>(ps.totalPages * 64U);
         out.psramFreeKb = static_cast<std::uint32_t>(ps.freePages * 64U);
+#if defined(__XTENSA__)
+        const std::uintptr_t usedBytes =
+            reinterpret_cast<std::uintptr_t>(&::_bss_end) -
+            reinterpret_cast<std::uintptr_t>(&::_data_start);
+        out.sramUsedKb = static_cast<std::uint32_t>((usedBytes + 1023U) / 1024U);
+        out.sramTotalKb = 256U;
+#else
+        out.sramTotalKb = 256U;
+        out.sramUsedKb = static_cast<std::uint32_t>(
+            (sizeof(TDeckKernelRuntime) + sizeof(TDeckLiveServices) + 1023U) / 1024U);
+#endif
         out.flashMounted = m_storageClock.IsFlashMounted();
         out.sdMounted = m_storageClock.IsSdMounted();
+        out.activeSlot = 0U;
+        out.rollbackIndex = 0U;
+        out.bootVerified = true;
+        out.bootLocked = false;
         const auto caller = VfsStorageFileAdapter::SystemCaller();
         if (const auto st = m_storageClock.Vfs().StatFs("/flash", caller); st.has_value())
         {

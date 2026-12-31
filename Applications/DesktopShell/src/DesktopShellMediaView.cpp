@@ -53,8 +53,15 @@ void HandleLibraryInput(DesktopShell& shell, MediaViewState& st, const ShellInpu
         if (st.tab == kTabPlaying && st.deck.GetPlaybackState() != PlaybackState::Playing)
         {
             auto* ctx = shell.LiveContext();
-            (ctx && ctx->media) ? ((void)ctx->media->PlayCurrent(), SyncDeck(shell, st))
-                                : (void)st.deck.Play();
+            if (ctx && ctx->media)
+            {
+                if (st.deck.TrackCount() > 0U)
+                    (void)ctx->media->PlayCurrent(), SyncDeck(shell, st);
+            }
+            else
+            {
+                (void)st.deck.Play();
+            }
         }
     }
 }

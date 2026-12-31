@@ -46,28 +46,18 @@ void BuildReadingBody(UiBuilder& b, NodeId box, const std::array<std::string_vie
                       std::uint16_t page, std::uint16_t hdrCol, std::uint16_t inkCol,
                       bool accentBar) noexcept
 {
-    if (const NodeId h = b.AddNode(box, UiNodeKind::Label, 16, UiSizeMode::Fixed);
-        h != kInvalidNode)
-    {
-        b.Tree().Node(h).font = E72FontFace::Bold14;
-        b.Tree().Node(h).customColor = hdrCol;
+    const NodeId h = b.AddNode(box, UiNodeKind::Label, 16, UiSizeMode::Fixed);
+    if (h != kInvalidNode)
+        b.Tree().Node(h).font = E72FontFace::Bold14, b.Tree().Node(h).customColor = hdrCol,
         b.SetTexts(h, "Chapter 4 · Signal");
-    }
     if (const NodeId d = b.AddNode(box, UiNodeKind::DottedDivider, 2, UiSizeMode::Fixed);
         d != kInvalidNode)
-    {
         b.Tree().Node(d).wMode = UiSizeMode::Fill;
-    }
     for (const auto line : lines)
-    {
         if (const NodeId ln = b.AddNode(box, UiNodeKind::Label, 18, UiSizeMode::Fixed);
             ln != kInvalidNode)
-        {
-            b.Tree().Node(ln).font = E72FontFace::Title16;
-            b.Tree().Node(ln).customColor = inkCol;
+            b.Tree().Node(ln).font = E72FontFace::Title16, b.Tree().Node(ln).customColor = inkCol,
             b.SetTexts(ln, line);
-        }
-    }
     const NodeId foot = b.AddNode(box, UiNodeKind::HStack, 20, UiSizeMode::Fixed);
     if (foot == kInvalidNode)
     {
@@ -120,7 +110,15 @@ void BuildLibraryNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noe
         b.SetTexts(hdr, "SD:/books   ");
     }
     const auto* lib = (shell.LiveContext() != nullptr) ? shell.LiveContext()->books : nullptr;
-    const bool liveLib = (lib != nullptr && lib->BookCount() > 0U);
+    const bool isLive = (lib != nullptr);
+    const bool liveLib = (isLive && lib->BookCount() > 0U);
+    if (isLive && !liveLib)
+    {
+        const NodeId emp = b.AddNode(body, UiNodeKind::Label, 40, UiSizeMode::Fixed);
+        b.Tree().Node(emp).align = E72TextAlign::Center;
+        b.SetTexts(emp, shell.Tr("No books in /sd/books", "Нет книг в /sd/books"));
+        return;
+    }
     const std::size_t count = liveLib ? lib->BookCount() : kBooks.size();
     const std::size_t cur = std::min(shell.ActiveCursor(), count - 1U);
     const std::size_t vis = std::min<std::size_t>(count, 4U);

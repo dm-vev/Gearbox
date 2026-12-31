@@ -450,6 +450,7 @@ add_library(GbxApiGraphics STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/src/GlyphAtlas.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/src/E72Renderer.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/src/E72TextRenderer.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/src/QrCodeEncoder.cpp"
 )
 target_include_directories(GbxApiGraphics PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/include"
@@ -779,6 +780,7 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellSystemViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTelegramView.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTelegramInput.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTelegramQr.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellLiveSync.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellUtilityViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellWifiView.cpp"
@@ -1098,6 +1100,14 @@ if(GEARBOX_TARGET STREQUAL "host")
   add_executable(TestDesktopShell "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestDesktopShell.cpp")
   target_link_libraries(TestDesktopShell PRIVATE GbxApplications GbxHostSystemRuntime)
   add_test(NAME TestDesktopShell COMMAND TestDesktopShell)
+
+  add_executable(TestQrCodeEncoder "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestQrCodeEncoder.cpp")
+  target_link_libraries(TestQrCodeEncoder PRIVATE GbxApiGraphics GbxFoundation)
+  add_test(NAME TestQrCodeEncoder COMMAND TestQrCodeEncoder)
+
+  add_executable(TestZeroFakeLiveMode "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestZeroFakeLiveMode.cpp")
+  target_link_libraries(TestZeroFakeLiveMode PRIVATE GbxApplications GbxHostSystemRuntime)
+  add_test(NAME TestZeroFakeLiveMode COMMAND TestZeroFakeLiveMode)
 
   add_executable(TestTouchGestures "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestTouchGestures.cpp")
   target_link_libraries(TestTouchGestures PRIVATE GbxApiInput GbxApplications GbxHostSystemRuntime)

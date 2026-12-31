@@ -95,6 +95,7 @@ struct MediaViewState
     std::array<foundation::StaticString<24U>, kMaxMemos> memoNames{};
     std::array<std::uint32_t, kMaxMemos> memoDurationsMs{};
     std::size_t memoCount{0U};
+    bool liveMode{false};
 };
 
 void BuildLibraryTabNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;

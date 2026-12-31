@@ -11,12 +11,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update && apt-get install -y --no-install-recommends openssl && \
     rm -rf /var/lib/apt/lists/* && \
     useradd --create-home --shell /usr/sbin/nologin bridge && \
-    pip install --no-cache-dir pillow && \
+    pip install --no-cache-dir pillow telethon && \
     mkdir -p /app /data /certs && chown -R bridge:bridge /app /data /certs
 
 WORKDIR /app
 
-COPY bridge_framing.py bridge_selftest.py cbor_codec.py telegram_gateway.py mail_relay.py rss_fetcher.py media_transcoder.py ai_proxy.py backup_store.py gearbox_bridge.py /app/
+COPY bridge_framing.py bridge_selftest.py cbor_codec.py telegram_gateway.py telegram_telethon.py mail_relay.py rss_fetcher.py media_transcoder.py ai_proxy.py backup_store.py gearbox_bridge.py /app/
 RUN chmod 0755 /app/gearbox_bridge.py && chown -R bridge:bridge /app
 
 USER bridge

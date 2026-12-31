@@ -99,6 +99,7 @@ The default public Gearbox6 CompanionBridge endpoint configured in firmware (`Ap
 | `GBX_DATA_DIR` | `./bridge_data` | Persistent storage for chunks, manifests, Mail/RSS/Telegram state (`/data` in Docker) |
 | `GBX_MAX_AI_TOKENS` | service default | Per-session AI token budget cap |
 | `GBX_HEALTH_HOST` / `GBX_HEALTH_PORT` | `127.0.0.1` / `0` (disabled) | Optional HTTP `/healthz` JSON probe endpoint (`0.0.0.0:8444` in `Dockerfile`) |
+| `GBX_TG_API_ID`, `GBX_TG_API_HASH` | (optional, enables QR login) | Live Telethon MTProto user-account adapter (`tg_auth_status`, `tg_qr_start`, `tg_qr_poll`, `tg_qr_2fa`, `tg_logout`) |
 | `GBX_TG_BOT_TOKEN`, `GBX_TG_API_BASE` | (optional, loopback if unset) | Live Telegram Bot API adapter |
 | `GBX_MAIL_IMAP_HOST`, `GBX_MAIL_IMAP_PORT`, `GBX_MAIL_SMTP_HOST`, `GBX_MAIL_SMTP_PORT`, `GBX_MAIL_USER`, `GBX_MAIL_PASSWORD`, `GBX_MAIL_FROM` | (optional, loopback if unset) | Live IMAP4_SSL (993) + SMTP (465/587) mail relay |
 | `GBX_AI_API_URL`, `GBX_AI_API_KEY`, `GBX_AI_MODEL` | (optional, offline mock if unset) | OpenAI-compatible SSE streaming LLM gateway |

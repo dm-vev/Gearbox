@@ -161,6 +161,8 @@ private:
                                      std::size_t maxEntries, std::size_t& outCount) noexcept;
     static bool HookConnectWifi(void* ctx, std::string_view ssid,
                                 std::string_view password) noexcept;
+    static bool HookTelegramAuthAction(void* ctx, std::uint8_t action,
+                                       std::string_view arg) noexcept;
 
     ShellBridgeDeps m_deps;
     TDeckWifiLinkPump* m_wifiLink{nullptr};

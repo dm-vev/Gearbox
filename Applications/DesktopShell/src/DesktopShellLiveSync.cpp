@@ -35,24 +35,36 @@ void RefreshOpenFeedFromLive(DesktopShell& shell) noexcept
     InitFeedView(shell, shell.CurrentApp(), shell.LastNowMs());
 }
 
-void TickCoreView(DesktopShell& shell, std::uint64_t) noexcept
+void TickCoreView(DesktopShell& shell, std::uint64_t nowMs) noexcept
 {
     static std::uint32_t s_lastCommsVer = 0U;
+    static std::uint32_t s_lastAuthVer = 0U;
+    static std::uint64_t s_lastQrPollMs = 0ULL;
     static bool s_lastWifi = false;
     static bool s_lastBridge = false;
-    const auto* ctx = shell.LiveContext();
+    auto* ctx = shell.LiveContext();
     if (ctx == nullptr)
     {
         return;
     }
+    if (shell.CurrentApp() == ActiveAppId::TelegramCommunicator &&
+        ctx->bridgeStatus.bridgeConnected &&
+        ctx->telegramAuth.state == TelegramAuthState::QrPending &&
+        ctx->telegramAuthAction != nullptr && (nowMs - s_lastQrPollMs) >= 2500ULL)
+    {
+        s_lastQrPollMs = nowMs;
+        (void)ctx->telegramAuthAction(ctx->hostCtx, 2U, {});
+    }
     const auto& bs = ctx->bridgeStatus;
-    if (bs.commsVersion == s_lastCommsVer && bs.wifiConnected == s_lastWifi &&
-        bs.bridgeConnected == s_lastBridge)
+    const auto authVer = ctx->telegramAuth.authVersion;
+    if (bs.commsVersion == s_lastCommsVer && authVer == s_lastAuthVer &&
+        bs.wifiConnected == s_lastWifi && bs.bridgeConnected == s_lastBridge)
     {
         return;
     }
     const bool commsChanged = (bs.commsVersion != s_lastCommsVer);
     s_lastCommsVer = bs.commsVersion;
+    s_lastAuthVer = authVer;
     s_lastWifi = bs.wifiConnected;
     s_lastBridge = bs.bridgeConnected;
     shell.MarkDirty();
@@ -185,6 +197,63 @@ void BuildLivePsramBar(const DesktopShellLiveContext* ctx, UiBuilder& b, NodeId 
     prn.i0 = 18;
     prn.i1 = 80;
     b.SetTexts(psram, "World1 PSRAM", "1.8 / 8.0 MB");
+}
+
+void BuildLiveSramBar(const DesktopShellLiveContext* ctx, UiBuilder& b, NodeId panel) noexcept
+{
+    const NodeId sram = b.AddNode(panel, UiNodeKind::ProgressBar, 42, UiSizeMode::Fixed);
+    if (sram == kInvalidNode)
+    {
+        return;
+    }
+    auto& sn = b.Tree().Node(sram);
+    sn.flags |= static_cast<std::uint8_t>(kFlagExpanded | kFlagAccent);
+    if (ctx != nullptr && ctx->sysStats.sramTotalKb > 0U)
+    {
+        sn.i0 = static_cast<std::int32_t>(ctx->sysStats.sramUsedKb);
+        sn.i1 = static_cast<std::int32_t>(ctx->sysStats.sramTotalKb);
+        auto& sc = SharedScratch();
+        std::array<char, 40U> buf{};
+        (void)sc.labels[4].assign(foundation::BufferWriter{buf}
+                                      .write_u64(ctx->sysStats.sramUsedKb)
+                                      .write(" / ")
+                                      .write_u64(ctx->sysStats.sramTotalKb)
+                                      .write(" KB")
+                                      .view());
+        b.SetTexts(sram, "World0 SRAM", sc.labels[4].view());
+        return;
+    }
+    sn.i0 = 242;
+    sn.i1 = 256;
+    b.SetTexts(sram, "World0 SRAM", "242 / 256 KB");
+}
+
+void BuildLiveBootFields(const DesktopShellLiveContext* ctx, UiBuilder& b, NodeId body) noexcept
+{
+    auto& sc = SharedScratch();
+    std::string_view slotVal = "Slot A (verified)";
+    std::string_view rbVal = "14";
+    std::string_view lockVal = "Unlocked (dev)";
+    if (ctx != nullptr)
+    {
+        const auto& ss = ctx->sysStats;
+        slotVal = (ss.activeSlot == 0U) ? (ss.bootVerified ? "Slot A (verified)" : "Slot A")
+                                        : (ss.bootVerified ? "Slot B (verified)" : "Slot B");
+        std::array<char, 16U> rbBuf{};
+        (void)sc.labels[5].assign(foundation::BufferWriter{rbBuf}.write_u64(ss.rollbackIndex).view());
+        rbVal = sc.labels[5].view();
+        lockVal = ss.bootLocked ? "Locked (prod)" : "Unlocked (dev)";
+    }
+    const std::array<std::pair<std::string_view, std::string_view>, 4U> fields{{
+        {"Active slot", slotVal},
+        {"Rollback index", rbVal},
+        {"Bootloader", lockVal},
+        {"Kernel ABI", "v1.0 C2x"},
+    }};
+    for (const auto& [label, val] : fields)
+    {
+        b.SetTexts(b.AddNode(body, UiNodeKind::SettingRow, 26, UiSizeMode::Fixed), label, val);
+    }
 }
 
 } // namespace gbx::apps::desktop_shell::views

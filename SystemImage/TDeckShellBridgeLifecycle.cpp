@@ -11,6 +11,7 @@
  * `configureBridge`), and VFS-backed Vault hooks.
  */
 
+#include "TDeckBridgeControlParse.hpp"
 #include "TDeckOsServices.hpp"
 #include "TDeckShellBridge.hpp"
 #include "TDeckShellPersistence.hpp"
@@ -137,7 +138,12 @@ bool ApplyShellUsbMode(ShellBridgeDeps& deps, std::uint8_t usbMode) noexcept
 bool ConfigureShellBridgeEndpoint(ShellBridgeDeps& deps, std::string_view hostPort,
                                   std::string_view token) noexcept
 {
-    return deps.bridgeSync.ConfigureEndpoint(hostPort, token).is_ok();
+    const bool ok = deps.bridgeSync.ConfigureEndpoint(hostPort, token).is_ok();
+    if (ok)
+    {
+        deps.bridgeSync.RequestSyncNow();
+    }
+    return ok;
 }
 
 apps::security_vault::VaultFileHooks MakeVfsVaultHooks(ShellBridgeDeps& deps) noexcept
@@ -214,14 +220,10 @@ TDeckShellBridge::PlacementCreateInPsram(std::span<std::uint8_t> arena, TDeckSto
 
 void TDeckShellBridge::PopulateContext(ds::DesktopShellLiveContext& ctx) noexcept
 {
-    if (m_core != nullptr)
-        detail::PopulateCoreBridgeContext(*m_core, ctx);
-    if (m_system != nullptr)
-        detail::PopulateSystemBridgeContext(*m_system, ctx);
-    if (m_comms != nullptr)
-        detail::PopulateCommsBridgeContext(*m_comms, ctx);
-    if (m_mapMedia != nullptr)
-        detail::PopulateMapMediaBridgeContext(*m_mapMedia, ctx);
+    if (m_core != nullptr) detail::PopulateCoreBridgeContext(*m_core, ctx);
+    if (m_system != nullptr) detail::PopulateSystemBridgeContext(*m_system, ctx);
+    if (m_comms != nullptr) detail::PopulateCommsBridgeContext(*m_comms, ctx);
+    if (m_mapMedia != nullptr) detail::PopulateMapMediaBridgeContext(*m_mapMedia, ctx);
     ctx.hostCtx = this;
     ctx.persistSettings = &TDeckShellBridge::HookPersistSettings;
     ctx.launchGbxPackage = &TDeckShellBridge::HookLaunchGbxPackage;
@@ -229,6 +231,7 @@ void TDeckShellBridge::PopulateContext(ds::DesktopShellLiveContext& ctx) noexcep
     ctx.configureBridge = &TDeckShellBridge::HookConfigureBridge;
     ctx.scanWifiNetworks = &TDeckShellBridge::HookScanWifiNetworks;
     ctx.connectWifi = &TDeckShellBridge::HookConnectWifi;
+    ctx.telegramAuthAction = &TDeckShellBridge::HookTelegramAuthAction;
     ctx.bridgeStatus = m_deps.bridgeSync.StatusSnapshot();
 }
 
@@ -236,15 +239,11 @@ void TDeckShellBridge::RefreshLiveStatus(ds::DesktopShellLiveContext& ctx,
                                          std::uint64_t nowMs) noexcept
 {
     m_lastNowMs = nowMs;
-    if (m_system != nullptr)
-        detail::RefreshSystemBridgeState(*m_system, nowMs);
-    if (m_mapMedia != nullptr)
-        detail::RefreshMapMediaBridgeState(*m_mapMedia, nowMs);
+    if (m_system != nullptr) detail::RefreshSystemBridgeState(*m_system, nowMs);
+    if (m_mapMedia != nullptr) detail::RefreshMapMediaBridgeState(*m_mapMedia, nowMs);
     ctx.bridgeStatus = m_deps.bridgeSync.StatusSnapshot();
-    if (m_comms != nullptr)
-        detail::RefreshCommsBridgeState(*m_comms, ctx, nowMs);
-    if (auto* os = TDeckOsServices::Active(); os != nullptr)
-        os->PopulateSystemStats(ctx.sysStats);
+    if (m_comms != nullptr) detail::RefreshCommsBridgeState(*m_comms, ctx, nowMs);
+    if (auto* os = TDeckOsServices::Active(); os != nullptr) os->PopulateSystemStats(ctx.sysStats);
 }
 
 apps::security_vault::VaultFileHooks TDeckShellBridge::MakeVaultHooks() noexcept
@@ -293,39 +292,35 @@ bool TDeckShellBridge::HookScanWifiNetworks(void* ctx, ds::LiveWifiScanEntry* ou
     for (std::size_t i = 0U; i < found; ++i)
     {
         auto& dst = outEntries[i];
-        dst.ssid.clear();
-        (void)dst.ssid.assign(std::string_view{recs[i].ssid.data(), recs[i].ssidLength});
-        dst.rssiDbm = recs[i].rssiDbm;
-        dst.channel = recs[i].channel;
-        dst.authMode = recs[i].authMode;
+        dst.ssid.clear(), (void)dst.ssid.assign({recs[i].ssid.data(), recs[i].ssidLength});
+        dst.rssiDbm = recs[i].rssiDbm, dst.channel = recs[i].channel, dst.authMode = recs[i].authMode;
     }
-    outCount = found;
-    return true;
+    return outCount = found, true;
 }
 bool TDeckShellBridge::HookConnectWifi(void* ctx, std::string_view ssid,
                                        std::string_view password) noexcept
 {
     auto* self = static_cast<TDeckShellBridge*>(ctx);
-    if (self == nullptr || ssid.empty())
-    {
-        return false;
-    }
+    if (self == nullptr || ssid.empty()) return false;
     if (self->m_wifiLink != nullptr)
-    {
-        const auto cfgSt = self->m_wifiLink->ConfigureWifi(ssid, password);
-        return cfgSt.is_ok() && self->m_wifiLink->Start(self->m_lastNowMs).is_ok();
-    }
+        return self->m_wifiLink->ConfigureWifi(ssid, password).is_ok() &&
+               self->m_wifiLink->Start(self->m_lastNowMs).is_ok();
     auto* radio = self->m_deps.services.WifiBlobBridge();
-    if (radio == nullptr)
-    {
-        return false;
-    }
+    if (radio == nullptr) return false;
     if (!radio->IsInitialized() &&
         !radio->Initialize(hardware::realizations::BuildDefaultWifiInitConfig()).is_ok())
-    {
         return false;
-    }
     return radio->StartSta(ssid, password).is_ok();
+}
+bool TDeckShellBridge::HookTelegramAuthAction(void* ctx, std::uint8_t action,
+                                              std::string_view arg) noexcept
+{
+    auto* self = static_cast<TDeckShellBridge*>(ctx);
+    if (self == nullptr)
+        return false;
+    std::array<char, 160U> buf{};
+    const std::string_view req = detail::BuildTelegramAuthRequest(action, arg, buf);
+    return !req.empty() && self->m_deps.bridgeSync.SendControlJson(req, self->m_lastNowMs).is_ok();
 }
 } // namespace gbx::system_image
 #if defined(__XTENSA__)

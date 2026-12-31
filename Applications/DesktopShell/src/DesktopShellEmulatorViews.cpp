@@ -321,7 +321,7 @@ void BuildEmulatorViewNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) n
             nd.flags |= i == cur ? kFlagSelected : kFlagNone;
             const auto* re = (n && i >= 2U) ? lib->RomAt(i - 2U) : nullptr;
             b.SetTexts(NodeId(&nd - &tr.Node(0U)), re ? re->filename.view() : kHub[i],
-                       i < 2U ? "Built-in" : (n ? "SD:/roms" : "SD"));
+                       i < 2U ? "Built-in" : (n ? "SD:/roms" : (sh.LiveContext() ? "Built-in demo" : "SD")));
         }
         auto& sb = tr.Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 311, 25, 6, 190));
         return (sb.i0 = sb.i1 = i32(rc), sb.i2 = 0, void());

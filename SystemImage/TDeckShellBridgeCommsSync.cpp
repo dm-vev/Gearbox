@@ -11,6 +11,7 @@
  * incoming data directly into the Layer 4 app models and `/sd/cache/` checkpoints.
  */
 
+#include "TDeckBridgeControlParse.hpp"
 #include "TDeckOsServices.hpp"
 #include "TDeckShellBridgeCommsState.hpp"
 
@@ -178,6 +179,19 @@ void OnInboundBridgeFrame(void* ctx, cmp::BridgeMessageType msgType,
     {
         IngestAiChunk(*c, payload, nowMs);
     }
+    else if (msgType == cmp::BridgeMessageType::OutboxAck)
+    {
+        bool matched = false;
+        const bool newlyAuth = detail::ParseTelegramAuthAck(payload, c->tgAuth, matched);
+        if (matched)
+        {
+            ++c->commsVersion;
+            if (newlyAuth)
+            {
+                c->bridgeSync.RequestInitialSyncPull(nowMs);
+            }
+        }
+    }
 }
 
 } // namespace
@@ -238,6 +252,7 @@ void RefreshCommsBridgeState(ShellBridgeCommsState& comms, ds::DesktopShellLiveC
         }
     }
     ctx.bridgeStatus.commsVersion = comms.commsVersion;
+    ctx.telegramAuth = comms.tgAuth;
 }
 
 } // namespace detail

@@ -193,19 +193,15 @@ void HandleClockIn(DesktopShell& sh, const ShellInputEvent& ev, u64 nowMs) noexc
     const K k = ev.key;
     const u8 t = sh.ActiveSubTab() % 4U;
     const bool isBack = (k == K::Back || k == K::Backspace);
-    if (!st || isBack || k == K::Tab)
-    {
-        return !st ? void()
-                   : (isBack ? sh.ReturnHome()
-                             : (st->now = nowMs, sh.SetActiveSubTab(u8((t + 1U) % 4U)),
-                                sh.SetActiveCursor(0U)));
-    }
+    if (!st || isBack)
+        return !st ? void() : sh.ReturnHome();
+    if (ev.key == K::Tab)
+        return st->now = nowMs, sh.SetActiveSubTab(u8((t + 1U) % 4U)), sh.SetActiveCursor(0U);
     st->now = nowMs;
     if (t == 1U || t == 2U)
     {
         const sz n = t == 1U ? 3U : 4U, i = std::min(sh.ActiveCursor(), n - 1U);
-        return (t == 1U && k == K::Enter) ? (st->aOn[i] = !st->aOn[i], void())
-                                          : StepCursor(sh, k, n);
+        return (t == 1U && k == K::Enter) ? (st->aOn[i] = !st->aOn[i], void()) : StepCursor(sh, k, n);
     }
     const char ch = k == K::Char ? ev.ascii : '\0';
     const bool ent = k == K::Enter, lr = k == K::Left || k == K::Right,
@@ -214,21 +210,13 @@ void HandleClockIn(DesktopShell& sh, const ShellInputEvent& ev, u64 nowMs) noexc
                rst = (ent && st->swFoc == 2U) || ch == 'r' || ch == 'R';
     const u64 el = st->swAcc + ((st->swRun && nowMs > st->swSt) ? (nowMs - st->swSt) : 0ULL);
     if (t == 3U && ud)
-    {
-        const u8 mx = st->lapN > 2U ? u8(st->lapN - 2U) : 0U;
-        st->lapSc = (k == K::Down) ? std::min<u8>(u8(st->lapSc + 1U), mx)
+        st->lapSc = (k == K::Down) ? std::min<u8>(u8(st->lapSc + 1U), st->lapN > 2U ? u8(st->lapN - 2U) : 0U)
                                    : (st->lapSc ? u8(st->lapSc - 1U) : 0U);
-    }
     else if (t == 3U)
-    {
         lr    ? (st->swFoc = u8((st->swFoc + (k == K::Left ? 2U : 1U)) % 3U), void())
-        : tog ? (st->swRun ? (st->swAcc = el, st->swRun = false)
-                           : (st->swSt = nowMs, st->swRun = true),
-                 void())
+        : tog ? (st->swRun ? (st->swAcc = el, st->swRun = false) : (st->swSt = nowMs, st->swRun = true), void())
         : lap ? (st->laps[st->lapN++] = el, st->lapSc = 0U, void())
-        : rst ? (st->swRun = false, st->swAcc = st->swSt = 0ULL, st->lapN = st->lapSc = 0U, void())
-              : void();
-    }
+        : rst ? (st->swRun = false, st->swAcc = st->swSt = 0ULL, st->lapN = st->lapSc = 0U, void()) : void();
 }
 void BuildCalc(const CalcState& st, u8 t, UiBuilder& b, NodeId body) noexcept
 {
@@ -323,8 +311,20 @@ void BuildClock(const DesktopShell& sh, const ClockState& st, u8 t, UiBuilder& b
 
 void InitCalcClockView(DesktopShell& sh, A app, u64 nowMs) noexcept
 {
-    app == A::Calculator ? (void)sh.EmplaceActiveState<CalcState>()
-                         : (sh.EmplaceActiveState<ClockState>()->now = nowMs, void());
+    const bool live = (sh.LiveContext() != nullptr);
+    if (app == A::Calculator)
+    {
+        auto* cs = sh.EmplaceActiveState<CalcState>();
+        if (live)
+            cs->ent = cs->sto = cs->res = cs->mem = cs->amt = 0, cs->op = '\0', cs->memA = false,
+            (void)cs->expr.assign("0"), cs->tE = {}, cs->tR = {};
+        return;
+    }
+    auto* ks = sh.EmplaceActiveState<ClockState>();
+    ks->now = nowMs;
+    if (live)
+        ks->aOn[0] = ks->aOn[1] = ks->aOn[2] = ks->swRun = false, ks->swAcc = ks->swSt = 0ULL,
+        ks->lapN = ks->lapSc = 0U, ks->laps[0] = ks->laps[1] = ks->laps[2] = ks->laps[3] = 0ULL;
 }
 void HandleCalcClockInput(DesktopShell& sh, const ShellInputEvent& ev, u64 nowMs) noexcept
 {
@@ -332,8 +332,8 @@ void HandleCalcClockInput(DesktopShell& sh, const ShellInputEvent& ev, u64 nowMs
 }
 void TickCalcClockView(DesktopShell& sh, u64 nowMs) noexcept
 {
-    auto* st = sh.CurrentApp() == A::Clock ? sh.ActiveStateAs<ClockState>() : nullptr;
-    st ? (st->now = nowMs, void()) : void();
+    if (auto* st = sh.CurrentApp() == A::Clock ? sh.ActiveStateAs<ClockState>() : nullptr)
+        st->now = nowMs;
 }
 void BuildCalcClockNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 {

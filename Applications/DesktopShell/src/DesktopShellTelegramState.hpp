@@ -18,6 +18,7 @@
 #include <span>
 #include <string_view>
 
+#include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include "gbx/Applications/TelegramCommunicator/TelegramChatController.hpp"
 
 namespace gbx::apps::desktop_shell::views::telegram_detail
@@ -28,7 +29,7 @@ namespace tg = telegram_communicator;
 inline constexpr std::size_t kPageRows = 4U;
 
 inline constexpr std::array<std::string_view, 7U> kTgOptions{
-    "Reply", "Forward", "Voice note", "Attach from SD", "Mute chat", "Contact info", "Delete chat",
+    "Reply", "QR Login", "Voice note", "Attach from SD", "Mute chat", "Contact info", "Delete chat",
 };
 
 struct TelegramViewState
@@ -39,13 +40,21 @@ struct TelegramViewState
     bool inThread{false};
     bool searchMode{false};
     bool optionsOpen{false};
+    bool qrMode{false};
     std::size_t optionsCursor{0U};
     std::size_t inputLen{0U};
     std::size_t searchLen{0U};
+    std::size_t twoFaLen{0U};
     std::size_t threadScroll{0U};
     std::array<char, 96U> input{};
     std::array<char, 40U> searchQuery{};
+    std::array<char, 40U> twoFaPass{};
 };
+
+void BuildTelegramQrNodes(const DesktopShell& sh, const TelegramViewState& st, UiBuilder& b,
+                          NodeId body) noexcept;
+bool HandleTelegramQrInput(DesktopShell& sh, TelegramViewState& st, const ShellInputEvent& ev,
+                           std::uint64_t nowMs) noexcept;
 
 [[nodiscard]] inline std::size_t CollectDialogs(const tg::TelegramChatController& c,
                                                 std::span<const tg::TelegramDialog*> out) noexcept

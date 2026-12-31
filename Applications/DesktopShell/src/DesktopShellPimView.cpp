@@ -191,11 +191,10 @@ void HandleCalendar(DesktopShell& sh, PimState& st, const ShellInputEvent& ev) n
     st.det ? (k == K::Enter ? (st.det = false, void()) : (st.evC = Step(st.evC, k, 7U), void()))
            : (lr ? (st.day = u8((st.day + (k == K::Left ? 6U : 1U)) % 7U), st.calC = 0U, void())
                  : (w ? (st.wk = !st.wk, void())
-                      : (k == K::Enter
-                             ? (st.wk ? (st.wk = false, void())
-                                      : (cnt ? (st.det = true, st.evC = 0U, void()) : void()))
-                             : (st.calC = Step(st.calC, k, cnt ? cnt : 1U),
-                                sh.SetActiveCursor(st.calC)))));
+                      : (k == K::Enter ? (st.wk ? (st.wk = false, void())
+                                                : (cnt ? (st.det = true, st.evC = 0U, void()) : void()))
+                                       : (st.calC = Step(st.calC, k, cnt ? cnt : 1U),
+                                          sh.SetActiveCursor(st.calC)))));
 }
 
 void BuildContacts(const PimState& st, UiBuilder& b, NodeId body) noexcept
@@ -221,12 +220,8 @@ void BuildContacts(const PimState& st, UiBuilder& b, NodeId body) noexcept
     auto& sc = SharedScratch();
     const sz n = std::min<sz>(cnt, sc.lines.size());
     for (sz i = 0U; i < n; ++i)
-    {
         if (const auto c = st.m.GetContactAt(hits[i]); c)
-        {
             (void)sc.lines[i].assign(c->name.view()), sc.lineViews[i] = sc.lines[i].view();
-        }
-    }
     BuildContactsListNodes(b, body, {sc.lineViews.data(), n}, cur, {st.q.data(), st.qL});
 }
 
@@ -236,27 +231,24 @@ void BuildNotesTasks(const PimState& st, UiBuilder& b, NodeId body, bool isT) no
              cur = cnt ? std::min(isT ? st.tC : st.nC, cnt - 1U) : 0U;
     if (!isT && st.det && cnt)
     {
-        const auto n = st.m.GetNoteAt(cur);
-        n ? AddDetailPaper(b, body, n->title.view(), kDue[(n->updatedDayKey - 1U) % 4U],
-                           n->body.view())
-          : void();
+        if (const auto n = st.m.GetNoteAt(cur); n)
+            AddDetailPaper(b, body, n->title.view(), kDue[(n->updatedDayKey - 1U) % 4U], n->body.view());
         return AddSymbianInput(b, body, {st.dr.data(), st.dL}, "Type to append...", true);
     }
     const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
     for (sz i = cur >= 5U ? cur - 4U : 0U, r = 0U; r < 5U && i < cnt; ++i, ++r)
     {
-        const NodeId row = b.AddNode(paper, UiNodeKind::ListRow, 34, UiSizeMode::Fixed);
-        auto& rn = b.Tree().Node(row);
+        auto& rn = b.Tree().Node(b.AddNode(paper, UiNodeKind::ListRow, 34, UiSizeMode::Fixed));
         rn.iconSize = E72IconSize::S24, rn.font = E72FontFace::Row17, rn.i0 = rn.i1 = 1;
         rn.flags |= (i == cur) ? kFlagSelected : kFlagDarkBg;
         rn.icon = (isT && (i & 1U)) ? E72IconId::Calendar : E72IconId::Notes;
         const auto tk = st.m.GetTaskAt(i);
         const auto nt = st.m.GetNoteAt(i);
-        (isT ? bool(tk) : bool(nt))
-            ? (rn.flags |= (isT && tk->completed) ? kFlagExpanded : kFlagNone,
-               b.SetTexts(row, isT ? tk->title.view() : nt->title.view(),
-                          kDue[((isT ? tk->dueDayKey : nt->updatedDayKey) - 1U) % 4U]))
-            : void();
+        if (isT ? bool(tk) : bool(nt))
+            rn.flags |= (isT && tk->completed) ? kFlagExpanded : kFlagNone,
+                b.SetTexts(NodeId(&rn - &b.Tree().Node(0U)),
+                           isT ? tk->title.view() : nt->title.view(),
+                           kDue[((isT ? tk->dueDayKey : nt->updatedDayKey) - 1U) % 4U]);
     }
 }
 
@@ -272,13 +264,11 @@ void BuildCalendar(const DesktopShell& sh, const PimState& st, UiBuilder& b, Nod
         const auto ev = st.m.GetEventAt(hits[cur]);
         std::array<char, 36U> pfx{}, sb{}, eb{};
         const sv p = BW{pfx}.write(dayText).write(", ").view();
-        const sv vs[7]{ev ? ev->title.view() : "",
-                       FmtHm(sb, p, ev ? ev->startMinute : 0U),
+        const sv vs[7]{ev ? ev->title.view() : "", FmtHm(sb, p, ev ? ev->startMinute : 0U),
                        FmtHm(eb, p, ev ? ev->startMinute + ev->durationMinutes : 0U),
-                       "Studio 2",
-                       "15 minutes before",
-                       "Weekly on Friday",
-                       "Bring the T-Deck prototype"};
+                       st.liveMode ? "--" : "Studio 2", st.liveMode ? "--" : "15 minutes before",
+                       st.liveMode ? "--" : "Weekly on Friday",
+                       st.liveMode ? "--" : "Bring the T-Deck prototype"};
         return BuildEventDetailNodes(b, body, vs, st.evC);
     }
     auto& sc = SharedScratch();
@@ -286,17 +276,28 @@ void BuildCalendar(const DesktopShell& sh, const PimState& st, UiBuilder& b, Nod
     (void)sc.labels[7U].assign(dayText);
     ov = {.dayLabel = sc.labels[7U].view(), .weekMode = u8(st.wk ? 1U : 0U), .activeDay = st.day};
     std::array<char, 52U> tb{};
-    for (sz i = 0U; i < (st.wk ? 12U : std::min<sz>(cnt, 4U)); ++i)
+    if (st.wk && st.liveMode)
     {
-        auto& o = ov.events[ov.eventCount];
-        if (st.wk)
+        for (u8 d = 0U; d < 7U && ov.eventCount < ov.events.size(); ++d)
         {
-            o = {kWk[i * 3U], 1U, kCol[kWk[i * 3U + 1U]], {}, kWk[i * 3U + 2U]}, ++ov.eventCount;
+            std::array<sz, 8U> dHits{};
+            for (sz j = 0U, dn = st.m.QueryEventsForDay(d + 1U, dHits);
+                 j < dn && ov.eventCount < ov.events.size(); ++j)
+                ov.events[ov.eventCount] = {u8(ov.eventCount), 1U, kCol[j % 4U], {}, d},
+                ++ov.eventCount;
         }
-        else if (const auto ev = st.m.GetEventAt(hits[i]); ev.has_value())
+    }
+    else
+    {
+        for (sz i = 0U; i < (st.wk ? 12U : std::min<sz>(cnt, 4U)); ++i)
         {
-            (void)sc.lines[i].assign(FmtHm(tb, {}, ev->startMinute, ev->title.view()));
-            o = {u8(i), 1U, kCol[i % 4U], sc.lines[i].view(), st.day}, ++ov.eventCount;
+            auto& o = ov.events[ov.eventCount];
+            if (st.wk)
+                o = {kWk[i * 3U], 1U, kCol[kWk[i * 3U + 1U]], {}, kWk[i * 3U + 2U]},
+                ++ov.eventCount;
+            else if (const auto ev = st.m.GetEventAt(hits[i]); ev.has_value())
+                (void)sc.lines[i].assign(FmtHm(tb, {}, ev->startMinute, ev->title.view())),
+                    o = {u8(i), 1U, kCol[i % 4U], sc.lines[i].view(), st.day}, ++ov.eventCount;
         }
     }
     auto& gn = b.Tree().Node(b.AddNode(body, UiNodeKind::CalendarGrid, 0, UiSizeMode::Fill));

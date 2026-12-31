@@ -105,6 +105,7 @@ bool InitLiveMediaDeck(DesktopShell& shell, MediaViewState& st) noexcept
     }
     st.vuLevel = ctx->media->VuMeter().LevelSegments(19U);
     st.recElapsedMs = 0U;
+    st.liveMode = true;
     return true;
 }
 
@@ -164,7 +165,17 @@ void BuildPlayingTabNodes(const MediaViewState& st, UiBuilder& b, NodeId body) n
         return;
     }
     const auto liveTr = st.deck.CurrentTrack();
-    const bool useSeed = liveTr.has_value() && liveTr->path.view() == "/sd/music/track.flac" &&
+    if (st.liveMode && !liveTr.has_value())
+    {
+        auto& cn = b.Tree().Node(card);
+        cn.i0 = 0;
+        cn.i1 = 0;
+        cn.i2 = static_cast<std::int32_t>(std::min<std::uint32_t>(st.volumePct, 100U));
+        b.SetTexts(card, "No tracks on /sd/music", "Insert microSD", "No audio|SD:/music");
+        return;
+    }
+    const bool useSeed = !st.liveMode && liveTr.has_value() &&
+                         liveTr->path.view() == "/sd/music/track.flac" &&
                          st.deck.CurrentTrackIndex() < kSeedTracks.size();
     const auto& tr = kSeedTracks[std::min(st.deck.CurrentTrackIndex(), kSeedTracks.size() - 1U)];
     const std::string_view title = liveTr.has_value() ? liveTr->title.view() : tr.title;

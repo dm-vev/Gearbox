@@ -173,16 +173,24 @@ void TDeckBridgeSyncPump::DispatchDecodedFrame(const cmp::BridgeFrame& frame,
         m_helloAcked = true;
         m_syncPullRequested = false;
         RequestInitialSyncPull(nowMs);
+        (void)SendControlJson("{\"op\":\"tg_auth_status\"}", nowMs);
     }
     else if (frame.msgType == cmp::BridgeMessageType::Pong)
     {
         (void)m_syncFsm.OnDeltasSynced(nowMs);
     }
-    else if (frame.msgType == cmp::BridgeMessageType::OutboxAck && m_inFlightEntryId != 0ULL)
+    else if (frame.msgType == cmp::BridgeMessageType::OutboxAck)
     {
-        const std::uint64_t ackId = m_inFlightEntryId;
-        m_inFlightEntryId = 0ULL;
-        (void)m_syncFsm.OnItemAcked(ackId, nowMs);
+        if (m_inFlightEntryId != 0ULL)
+        {
+            const std::uint64_t ackId = m_inFlightEntryId;
+            m_inFlightEntryId = 0ULL;
+            (void)m_syncFsm.OnItemAcked(ackId, nowMs);
+        }
+        if (m_inboundFn != nullptr)
+        {
+            m_inboundFn(m_inboundCtx, frame.msgType, frame.payload, nowMs);
+        }
     }
     else if (frame.msgType == cmp::BridgeMessageType::TelegramDigest ||
              frame.msgType == cmp::BridgeMessageType::MailDigest ||

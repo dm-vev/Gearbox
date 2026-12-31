@@ -80,6 +80,7 @@ struct MapsViewState
     bool routeActive{true};
     bool topoLayer{false};
     bool popupOpen{false};
+    bool liveMode{false};
     std::size_t popupCursor{0U};
     std::size_t customPinCount{0U};
     std::array<CustomPin, 4U> customPins{};

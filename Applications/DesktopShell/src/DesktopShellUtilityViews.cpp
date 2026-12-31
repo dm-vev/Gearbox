@@ -119,18 +119,10 @@ void BuildTelemetryTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noe
     pn.padX = 4;
     pn.padY = 2;
     pn.gap = 1;
-    if (const NodeId sram = b.AddNode(panel, UiNodeKind::ProgressBar, 42, UiSizeMode::Fixed);
-        sram != kInvalidNode)
-    {
-        auto& sn = b.Tree().Node(sram);
-        sn.flags |= static_cast<std::uint8_t>(kFlagExpanded | kFlagAccent);
-        sn.i0 = 242;
-        sn.i1 = 256;
-        b.SetTexts(sram, "World0 SRAM", "242 / 256 KB");
-    }
-    BuildLivePsramBar(shell.LiveContext(), b, panel);
     auto& sc = SharedScratch();
     std::array<char, 40U> buf{};
+    BuildLiveSramBar(shell.LiveContext(), b, panel);
+    BuildLivePsramBar(shell.LiveContext(), b, panel);
     const auto& t = shell.PowerTelemetry();
     static constexpr std::array<std::string_view, 5U> kTiers{"Act", "Idle", "Dim", "Slp", "Deep"};
     foundation::BufferWriter w0{buf};
@@ -165,16 +157,7 @@ void BuildTelemetryTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noe
 
 void BuildBootControlTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
-    static constexpr std::array<std::pair<std::string_view, std::string_view>, 4U> kFields{{
-        {"Active slot", "Slot A (verified)"},
-        {"Rollback index", "14"},
-        {"Bootloader", "Unlocked (dev)"},
-        {"Kernel ABI", "v1.0 C2x"},
-    }};
-    for (const auto& [label, val] : kFields)
-    {
-        b.SetTexts(b.AddNode(body, UiNodeKind::SettingRow, 26, UiSizeMode::Fixed), label, val);
-    }
+    BuildLiveBootFields(shell.LiveContext(), b, body);
     const std::size_t cur = shell.ActiveCursor() % 2U;
     AddIconListRow(b, body, 32, E72IconId::ControlPanel, "Reboot to Recovery", cur == 0U);
     AddIconListRow(b, body, 32, E72IconId::Terminal, "Enter Fastboot", cur == 1U);

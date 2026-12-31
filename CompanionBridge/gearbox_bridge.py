@@ -465,6 +465,21 @@ class CompanionBridgeServer:
         try:
             if op == "bridge_health" or op == "bridge_capabilities":
                 out: dict[str, Any] = self.health_snapshot()
+            elif op == "tg_auth_status":
+                st = await asyncio.to_thread(self.telegram.auth_status)
+                out = {"ok": True, "op": "tg_auth_status", **asdict(st)}
+            elif op == "tg_qr_start":
+                st = await asyncio.to_thread(self.telegram.start_qr_login)
+                out = {"ok": True, "op": "tg_qr_start", **asdict(st)}
+            elif op == "tg_qr_poll":
+                st = await asyncio.to_thread(self.telegram.poll_qr_login)
+                out = {"ok": True, "op": "tg_qr_poll", **asdict(st)}
+            elif op == "tg_qr_2fa":
+                st = await asyncio.to_thread(self.telegram.submit_2fa_password, str(req.get("password", "")))
+                out = {"ok": True, "op": "tg_qr_2fa", **asdict(st)}
+            elif op == "tg_logout":
+                st = await asyncio.to_thread(self.telegram.logout)
+                out = {"ok": True, "op": "tg_logout", **asdict(st)}
             elif op == "tg_list_folders":
                 folders = await asyncio.to_thread(self.telegram.list_folders)
                 out = {"ok": True, "folders": [asdict(f) for f in folders]}

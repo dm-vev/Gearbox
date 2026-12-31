@@ -103,11 +103,10 @@ void ExecRssOpt(DesktopShell& sh, RssViewState& st, std::span<std::uint32_t> ids
     }
     else if (op == 4U && st.feedCount < RssFeedStore::kMaxFeeds)
     {
-        if (const auto f = st.store.SubscribeFeed("LoRa RF Weekly", "https://lora.local/rss"); f)
-        {
-            st.feedIds[st.feedCount] = *f, st.extra[st.feedCount++] = 2U, st.tabIdx = 1U;
-            sh.SetActiveCursor(st.feedCount - 1U);
-        }
+        if (!(sh.LiveContext() && sh.LiveContext()->rss))
+            if (const auto f = st.store.SubscribeFeed("LoRa RF Weekly", "https://lora.local/rss"); f)
+                st.feedIds[st.feedCount] = *f, st.extra[st.feedCount++] = 2U, st.tabIdx = 1U,
+                sh.SetActiveCursor(st.feedCount - 1U);
     }
     else if (op == 5U)
     {
@@ -133,7 +132,7 @@ void ExecRssOpt(DesktopShell& sh, RssViewState& st, std::span<std::uint32_t> ids
 void BuildRssReader(const RssViewState& st, UiBuilder& b, NodeId body,
                     const RssArticle& art) noexcept
 {
-    const std::size_t si = SeedOf(st, art.articleId);
+    const std::size_t si = (art.articleId != 0U) ? SeedOf(st, art.articleId) : kArts.size();
     const NodeId col = b.AddNode(b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill),
                                  UiNodeKind::VStack, 0, UiSizeMode::Fill);
     auto& cn = b.Tree().Node(col);

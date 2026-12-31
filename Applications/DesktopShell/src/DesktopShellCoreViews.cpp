@@ -229,21 +229,24 @@ void BuildShellNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexc
     }
     auto& sc = SharedScratch();
     std::size_t outCount = 0U;
+    const bool isLive = (shell.LiveContext() != nullptr && shell.LiveContext()->shell != nullptr);
     if (tab == 2U)
     {
-        for (const auto line : kUartSeedLines)
-        {
-            sc.lineViews[outCount++] = line;
-        }
+        if (isLive)
+            sc.lineViews[outCount++] = "USB-CDC / UART0 live",
+            sc.lineViews[outCount++] = "Open VT100 Terminal app for serial I/O.";
+        else
+            for (const auto line : kUartSeedLines) sc.lineViews[outCount++] = line;
     }
     else
     {
         if (tab == 1U)
         {
-            for (const auto line : kSshSeedLines)
-            {
-                sc.lineViews[outCount++] = line;
-            }
+            if (isLive)
+                sc.lineViews[outCount++] = "SSH client runs in VT100 Terminal app.",
+                sc.lineViews[outCount++] = "Open Ctrl. panel -> Terminal -> SSH.";
+            else
+                for (const auto line : kSshSeedLines) sc.lineViews[outCount++] = line;
         }
         else
         {
@@ -252,9 +255,7 @@ void BuildShellNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexc
             const std::size_t off = std::min<std::size_t>(st->scrollOffset, maxSc);
             const std::size_t start = st->logCount - count - off;
             for (std::size_t i = 0U; i < count; ++i)
-            {
                 sc.lineViews[outCount++] = st->log[start + i].view();
-            }
         }
         const std::size_t shown = std::min<std::size_t>(st->inputLen, 30U);
         std::array<char, 54U> pbuf{};

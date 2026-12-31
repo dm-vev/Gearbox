@@ -101,13 +101,32 @@ void ActivateWifiRow(DesktopShell& shell) noexcept
         shell.NotifySettingsChanged();
         g_wifiUi.notice = ok ? shell.Tr("Connecting...", "Подключение...")
                              : shell.Tr("Connect failed", "Ошибка подключения");
+        return;
+    }
+    if (cur == g_wifiUi.apCount + 6U)
+    {
+        if (ob.m_bridgeHost.empty())
+        {
+            (void)ob.m_bridgeHost.assign(kDefaultBridgeHost);
+        }
+        auto* ctx = shell.LiveContext();
+        const bool ok =
+            (ctx != nullptr && ctx->configureBridge != nullptr) &&
+            ctx->configureBridge(ctx->hostCtx, ob.m_bridgeHost.view(), ob.m_bridgeToken.view());
+        if (ctx != nullptr)
+        {
+            (void)ctx->bridgeStatus.endpoint.assign(ob.m_bridgeHost.view());
+        }
+        shell.NotifySettingsChanged();
+        g_wifiUi.notice = ok ? shell.Tr("Bridge syncing...", "Синхр. Bridge...")
+                             : shell.Tr("Bridge config err", "Ошибка Bridge");
     }
 }
 
 void AddWifiSettingRow(UiBuilder& b, NodeId parent, std::string_view key, std::string_view val,
                        bool selected) noexcept
 {
-    if (const NodeId r = b.AddNode(parent, UiNodeKind::SettingRow, 24, UiSizeMode::Fixed);
+    if (const NodeId r = b.AddNode(parent, UiNodeKind::SettingRow, 22, UiSizeMode::Fixed);
         r != kInvalidNode)
     {
         b.Tree().Node(r).flags |= selected ? static_cast<std::uint8_t>(kFlagSelected) : 0U;
@@ -120,7 +139,7 @@ void AddWifiSettingRow(UiBuilder& b, NodeId parent, std::string_view key, std::s
 void HandleWifiSettingsInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t) noexcept
 {
     auto& ob = shell.MutableSecurity().m_oobe;
-    const std::size_t rowCount = 4U + g_wifiUi.apCount; // Scan + APs + SSID + Pass + Connect.
+    const std::size_t rowCount = 7U + g_wifiUi.apCount; // Scan + APs + SSID/Pass/Conn + Bridge/Tok/Sync.
     if (g_wifiUi.cursor >= rowCount)
     {
         g_wifiUi.cursor = 0U;
@@ -132,13 +151,13 @@ void HandleWifiSettingsInput(DesktopShell& shell, const ShellInputEvent& ev, std
         return;
     }
     if (g_wifiUi.cursor == g_wifiUi.apCount + 1U && EditWifiField(ob.m_wifiSsid, ev))
-    {
         return;
-    }
     if (g_wifiUi.cursor == g_wifiUi.apCount + 2U && EditWifiField(ob.m_wifiPassword, ev))
-    {
         return;
-    }
+    if (g_wifiUi.cursor == g_wifiUi.apCount + 4U && EditWifiField(ob.m_bridgeHost, ev))
+        return;
+    if (g_wifiUi.cursor == g_wifiUi.apCount + 5U && EditWifiField(ob.m_bridgeToken, ev))
+        return;
     if (ev.key == ShellKey::Enter)
     {
         ActivateWifiRow(shell);
@@ -164,12 +183,11 @@ void BuildWifiSettingsNodes(const DesktopShell& shell, UiBuilder& b, NodeId body
     sw.write(brUp ? " · Bridge OK" : "");
     AddWifiSettingRow(b, body, "WLAN", sw.view(), false);
 
-    const std::size_t rowCount = 4U + g_wifiUi.apCount;
+    const std::size_t rowCount = 7U + g_wifiUi.apCount;
     const std::size_t cur = (g_wifiUi.cursor < rowCount) ? g_wifiUi.cursor : 0U;
-    AddWifiSettingRow(b, body, shell.Tr("Scan WLAN networks", "Поиск сетей WLAN"),
+    AddWifiSettingRow(b, body, shell.Tr("Scan WLAN", "Поиск WLAN"),
                       g_wifiUi.notice.empty() ? shell.Tr("Enter", "Поиск") : g_wifiUi.notice,
                       cur == 0U);
-
     for (std::size_t i = 0U; i < g_wifiUi.apCount; ++i)
     {
         std::array<char, 20U> rb{};
@@ -180,16 +198,25 @@ void BuildWifiSettingsNodes(const DesktopShell& shell, UiBuilder& b, NodeId body
             .write(" dBm");
         AddWifiSettingRow(b, body, g_wifiUi.aps[i].ssid.view(), rw.view(), cur == (1U + i));
     }
-
+    const std::size_t base = 1U + g_wifiUi.apCount;
     AddWifiSettingRow(b, body, "SSID",
                       ob.m_wifiSsid.empty() ? shell.Tr("<empty>", "<пусто>") : ob.m_wifiSsid.view(),
-                      cur == (1U + g_wifiUi.apCount));
+                      cur == base);
     const std::size_t maskLen = std::min(ob.m_wifiPassword.size(), kPassMask.size());
     AddWifiSettingRow(b, body, shell.Tr("Pass", "Пароль"),
                       maskLen > 0U ? kPassMask.substr(0U, maskLen) : shell.Tr("<none>", "<нет>"),
-                      cur == (2U + g_wifiUi.apCount));
-    AddWifiSettingRow(b, body, shell.Tr("Connect & Save", "Подключить и сохр."),
-                      wifiUp ? "OK" : "Enter", cur == (3U + g_wifiUi.apCount));
+                      cur == base + 1U);
+    AddWifiSettingRow(b, body, shell.Tr("Connect Wi-Fi", "Подключить Wi-Fi"),
+                      wifiUp ? "OK" : "Enter", cur == base + 2U);
+    AddWifiSettingRow(b, body, "Bridge",
+                      ob.m_bridgeHost.empty() ? kDefaultBridgeHost : ob.m_bridgeHost.view(),
+                      cur == base + 3U);
+    const std::size_t tokMask = std::min(ob.m_bridgeToken.size(), kPassMask.size());
+    AddWifiSettingRow(b, body, "Token",
+                      tokMask > 0U ? kPassMask.substr(0U, tokMask) : shell.Tr("<unset>", "<нет>"),
+                      cur == base + 4U);
+    AddWifiSettingRow(b, body, shell.Tr("Sync Bridge", "Синхр. Bridge"),
+                      brUp ? "Online" : "Enter", cur == base + 5U);
 }
 
 } // namespace gbx::apps::desktop_shell::views

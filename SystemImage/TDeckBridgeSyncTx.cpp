@@ -87,6 +87,31 @@ fnd::Status TDeckBridgeSyncPump::SendBridgeFrame(cmp::BridgeMessageType msgType,
                               : segLen.error();
 }
 
+fnd::Status TDeckBridgeSyncPump::SendControlJson(std::string_view json,
+                                                 std::uint64_t nowMs) noexcept
+{
+    if (!m_bridgeConnected || !m_helloAcked)
+    {
+        m_syncPullRequested = true;
+        return fnd::StatusCode::DeviceOffline;
+    }
+    return SendBridgeFrame(
+        cmp::BridgeMessageType::OutboxPush,
+        std::span<const std::uint8_t>{reinterpret_cast<const std::uint8_t*>(json.data()),
+                                      json.size()},
+        nowMs);
+}
+
+void TDeckBridgeSyncPump::RequestSyncNow() noexcept
+{
+    m_syncPullRequested = true;
+    if (m_bridgeConnected && m_helloAcked)
+    {
+        RequestInitialSyncPull(m_lastNowMs);
+        (void)SendControlJson("{\"op\":\"tg_auth_status\"}", m_lastNowMs);
+    }
+}
+
 void TDeckBridgeSyncPump::RequestInitialSyncPull(std::uint64_t nowMs) noexcept
 {
     constexpr std::string_view kTgPull = "{\"since_message_id\":0,\"limit\":16}";

@@ -14,6 +14,7 @@
 #include "gbx/Simulator/HostOsRuntime.hpp"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <new>
 
@@ -234,24 +235,25 @@ bool HostOsRuntime::InitShellServices(std::uint64_t nowMs) noexcept
         {
             (void)bridge->ConfigureSpkiPin(m_config.bridgeSpkiPin);
         }
-        if (!m_config.bridgeEndpoint.empty())
-        {
-            (void)bridge->ConfigureEndpoint(m_config.bridgeEndpoint, m_config.bridgeToken);
-            (void)m_liveCtx.bridgeStatus.endpoint.assign(m_config.bridgeEndpoint);
-        }
+        std::string_view effEndpoint = m_config.bridgeEndpoint;
+        std::string_view effToken = m_config.bridgeToken;
+        if (const char* h = std::getenv("GBX_BRIDGE_HOST"); effEndpoint.empty() && h && h[0])
+            effEndpoint = h;
+        if (const char* t = std::getenv("GBX_BRIDGE_TOKEN"); effToken.empty() && t && t[0])
+            effToken = t;
+        if (effEndpoint.empty() && !effToken.empty())
+            effEndpoint = apps::desktop_shell::kDefaultBridgeHost;
+        if (!effEndpoint.empty())
+            (void)bridge->ConfigureEndpoint(effEndpoint, effToken),
+                (void)m_liveCtx.bridgeStatus.endpoint.assign(effEndpoint);
         m_bridgeTransport.Attach(*bridge);
         const auto savedSsid = m_storageClock.Settings().Store().Get(
             environment::settings_broker_service::SettingsScope::System, "wifi.ssid");
-        if (!m_config.bridgeEndpoint.empty() ||
-            (savedSsid.has_value() && !savedSsid.value().empty()))
+        if (!effEndpoint.empty() || (savedSsid.has_value() && !savedSsid.value().empty()))
         {
-            m_liveCtx.bridgeStatus.wifiConnected = true;
-            m_liveCtx.bridgeStatus.wifiRssiDbm = -48;
+            m_liveCtx.bridgeStatus.wifiConnected = true, m_liveCtx.bridgeStatus.wifiRssiDbm = -48;
             bridge->UpdateWifiLink(true, -48, {127U, 0U, 0U, 1U}, {127U, 0U, 0U, 1U});
-            if (!m_config.bridgeEndpoint.empty())
-            {
-                (void)bridge->RequestRssRefresh(0U);
-            }
+            if (!effEndpoint.empty()) bridge->RequestSyncNow();
         }
     }
     m_radioGnss.Start(HostRadioGnssConfig{m_config.gpsEnabled, m_config.gpsLatDeg,

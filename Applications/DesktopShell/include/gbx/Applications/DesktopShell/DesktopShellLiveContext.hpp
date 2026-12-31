@@ -179,8 +179,31 @@ using ScanWifiNetworksFn = bool (*)(void* ctx, LiveWifiScanEntry* outEntries,
                                     std::size_t maxEntries, std::size_t& outCount) noexcept;
 using ConnectWifiFn = bool (*)(void* ctx, std::string_view ssid,
                                std::string_view password) noexcept;
+using TelegramQrActionFn = bool (*)(void* ctx, std::uint8_t action, std::string_view arg) noexcept;
 
-/// @brief Live hardware memory, storage mount, and notification counters pushed to UI.
+/// @brief Live Telegram QR authentication state relayed by CompanionBridge.
+enum class TelegramAuthState : std::uint8_t
+{
+    Unknown = 0U,
+    Unauthenticated = 1U,
+    QrPending = 2U,
+    TwoFaRequired = 3U,
+    Authorized = 4U,
+    Error = 5U,
+};
+
+/// @brief Snapshot of Telegram QR/2FA login state rendered by `DesktopShell`.
+struct LiveTelegramAuthStatus
+{
+    TelegramAuthState state{TelegramAuthState::Unknown};
+    std::uint32_t authVersion{0U};
+    std::uint64_t expiresAtSec{0ULL};
+    foundation::StaticString<95U> qrUrl{};
+    foundation::StaticString<31U> accountLabel{};
+    foundation::StaticString<39U> errorText{};
+};
+
+/// @brief Live hardware memory, storage mount, boot metadata, and notification counters.
 struct LiveSystemStats
 {
     std::uint32_t psramFreeKb{0U};
@@ -191,7 +214,11 @@ struct LiveSystemStats
     std::uint32_t flashTotalKb{0U};
     std::uint32_t sdFreeKb{0U};
     std::uint32_t sdTotalKb{0U};
+    std::uint32_t rollbackIndex{0U};
     std::uint16_t unreadNotifications{0U};
+    std::uint8_t activeSlot{0U}; // 0 = Slot A, 1 = Slot B.
+    bool bootVerified{false};
+    bool bootLocked{false};
     bool flashMounted{false};
     bool sdMounted{false};
 };
@@ -232,9 +259,11 @@ struct DesktopShellLiveContext
     ConfigureBridgeFn configureBridge{nullptr};
     ScanWifiNetworksFn scanWifiNetworks{nullptr};
     ConnectWifiFn connectWifi{nullptr};
+    TelegramQrActionFn telegramAuthAction{nullptr};
 
     LiveBridgeStatus bridgeStatus{};
     LiveSystemStats sysStats{};
+    LiveTelegramAuthStatus telegramAuth{};
 };
 
 } // namespace gbx::apps::desktop_shell

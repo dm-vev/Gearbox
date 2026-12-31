@@ -93,23 +93,32 @@ void BuildMapOrRouteNodes(const MapsViewState& st, UiBuilder& b, NodeId body) no
     sc.mapOverlay = {};
     sc.mapOverlay.mode = routeMode ? 1U : 0U;
     sc.mapOverlay.gpsLocked = st.viewer.GetGpsFix().valid;
-    sc.mapOverlay.sats = 9U;
+    sc.mapOverlay.sats = st.liveMode ? (st.viewer.GetGpsFix().valid ? 4U : 0U) : 9U;
     sc.mapOverlay.sdBadge = FormatSdBadge(st, sc);
-    sc.mapOverlay.cacheSize = "148 MB";
+    sc.mapOverlay.cacheSize = st.liveMode ? "" : "148 MB";
     if (routeMode)
     {
-        static constexpr std::array<std::array<std::int16_t, 2U>, 5U> kPts{
-            {{74, 124}, {132, 92}, {184, 78}, {228, 114}, {244, 54}}};
-        sc.mapOverlay.routeCount = st.routeActive ? 5U : 0U;
-        for (std::size_t i = 0U; i < sc.mapOverlay.routeCount; ++i)
+        if (st.liveMode)
         {
-            sc.mapOverlay.route[i] = {static_cast<std::int16_t>(kPts[i][0U] - st.panX),
-                                      static_cast<std::int16_t>(kPts[i][1U] - st.panY)};
+            sc.mapOverlay.routeCount = 0U;
+            sc.mapOverlay.routeBanner = "No active route";
+            sc.mapOverlay.routeEta = "Press T for GPX track";
         }
-        sc.mapOverlay.routeBanner =
-            st.routeActive ? "240 m · Turn right · Danilovsky" : "No active route";
-        sc.mapOverlay.routeEta =
-            st.routeActive ? "1.8 km · 6 min · 10:19" : "Options -> Toggle route";
+        else
+        {
+            static constexpr std::array<std::array<std::int16_t, 2U>, 5U> kPts{
+                {{74, 124}, {132, 92}, {184, 78}, {228, 114}, {244, 54}}};
+            sc.mapOverlay.routeCount = st.routeActive ? 5U : 0U;
+            for (std::size_t i = 0U; i < sc.mapOverlay.routeCount; ++i)
+            {
+                sc.mapOverlay.route[i] = {static_cast<std::int16_t>(kPts[i][0U] - st.panX),
+                                          static_cast<std::int16_t>(kPts[i][1U] - st.panY)};
+            }
+            sc.mapOverlay.routeBanner =
+                st.routeActive ? "240 m · Turn right · Danilovsky" : "No active route";
+            sc.mapOverlay.routeEta =
+                st.routeActive ? "1.8 km · 6 min · 10:19" : "Options -> Toggle route";
+        }
     }
     else
     {
@@ -120,14 +129,23 @@ void BuildMapOrRouteNodes(const MapsViewState& st, UiBuilder& b, NodeId body) no
     vn.i1 = st.panY;
     vn.i2 = static_cast<std::int32_t>(st.viewer.GetZoom());
     vn.userData = &sc.mapOverlay;
-    b.SetTexts(vp, "Maps · z14", "148 MB", ScaleLabelForZoom(st.viewer.GetZoom()));
+    b.SetTexts(vp, st.liveMode ? "Maps" : "Maps · z14", st.liveMode ? "" : "148 MB",
+               ScaleLabelForZoom(st.viewer.GetZoom()));
 }
 
 void BuildPinsTabNodes(const DesktopShell& shell, const MapsViewState& st, UiBuilder& b,
                        NodeId body) noexcept
 {
     AddTabStrip(b, body, {"Map", "Route", "Pins", "GPS"}, kTabPins);
-    const std::size_t total = kSeedPins.size() + st.customPinCount;
+    const std::size_t seedN = st.liveMode ? 0U : kSeedPins.size();
+    const std::size_t total = seedN + st.customPinCount;
+    if (st.liveMode && total == 0U)
+    {
+        const NodeId emp = b.AddNode(body, UiNodeKind::Label, 40, UiSizeMode::Fixed);
+        b.Tree().Node(emp).align = E72TextAlign::Center;
+        b.SetTexts(emp, shell.Tr("No saved pins · Press W on Map", "Нет меток · W на карте"));
+        return;
+    }
     const std::size_t cur = (total > 0U) ? std::min(shell.ActiveCursor(), total - 1U) : 0U;
     const std::size_t first = (cur >= kVisiblePinRows) ? (cur - kVisiblePinRows + 1U) : 0U;
     for (std::size_t r = 0U; r < kVisiblePinRows && (first + r) < total; ++r)
@@ -144,14 +162,14 @@ void BuildPinsTabNodes(const DesktopShell& shell, const MapsViewState& st, UiBui
         rn.i0 = 1;
         rn.i1 = 1;
         rn.flags |= (idx == cur) ? kFlagSelected : kFlagNone;
-        if (idx < kSeedPins.size())
+        if (idx < seedN)
         {
             rn.icon = kSeedPins[idx].icon;
             b.SetTexts(row, kSeedPins[idx].name, kSeedPins[idx].distBearing, kSeedPins[idx].coords);
         }
         else
         {
-            const auto& cp = st.customPins[idx - kSeedPins.size()];
+            const auto& cp = st.customPins[idx - seedN];
             rn.icon = E72IconId::Maps;
             b.SetTexts(row, cp.name.view(), "0 m C", cp.coords.view());
         }

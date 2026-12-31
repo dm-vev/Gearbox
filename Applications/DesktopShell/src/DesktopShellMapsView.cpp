@@ -198,7 +198,8 @@ void HandleMapOrRouteInput(DesktopShell& shell, MapsViewState& st, const ShellIn
 
 void HandlePinsInput(DesktopShell& shell, MapsViewState& st, const ShellInputEvent& ev) noexcept
 {
-    const std::size_t total = kSeedPins.size() + st.customPinCount;
+    const std::size_t seedN = st.liveMode ? 0U : kSeedPins.size();
+    const std::size_t total = seedN + st.customPinCount;
     if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
     {
         StepCursor(shell, ev.key, total);
@@ -209,8 +210,8 @@ void HandlePinsInput(DesktopShell& shell, MapsViewState& st, const ShellInputEve
         return;
     }
     const std::size_t cur = std::min(shell.ActiveCursor(), total - 1U);
-    st.panX = (cur < kSeedPins.size()) ? kSeedPins[cur].panX : st.customPins[cur - 4U].dx;
-    st.panY = (cur < kSeedPins.size()) ? kSeedPins[cur].panY : st.customPins[cur - 4U].dy;
+    st.panX = (cur < seedN) ? kSeedPins[cur].panX : st.customPins[cur - seedN].dx;
+    st.panY = (cur < seedN) ? kSeedPins[cur].panY : st.customPins[cur - seedN].dy;
     st.tab = kTabMap;
     shell.SetActiveCursor(0U);
 }
@@ -225,6 +226,8 @@ void InitMapsView(DesktopShell& shell, std::uint64_t nowMs) noexcept
     if (shell.LiveGnss().hasFix ||
         (shell.LiveContext() != nullptr && shell.LiveContext()->maps != nullptr))
     {
+        st->liveMode = true;
+        st->routeActive = false;
         if (shell.LiveGnss().hasFix)
         {
             SyncLiveGnss(shell, *st, nowMs, true);

@@ -119,6 +119,13 @@ public:
                                                      std::span<const std::uint8_t> payload,
                                                      std::uint64_t nowMs) noexcept;
 
+    /// @brief Sends a JSON control command (`OutboxPush`) immediately when authenticated.
+    [[nodiscard]] foundation::Status SendControlJson(std::string_view json,
+                                                     std::uint64_t nowMs) noexcept;
+
+    /// @brief Requests an immediate burst sync / digest pull.
+    void RequestSyncNow() noexcept;
+
     /// @brief Requests initial Telegram, Mail, and RSS digests after `HelloAck`.
     void RequestInitialSyncPull(std::uint64_t nowMs) noexcept;
 

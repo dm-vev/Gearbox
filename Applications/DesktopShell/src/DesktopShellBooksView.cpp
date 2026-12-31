@@ -70,7 +70,12 @@ void HandleChaptersInput(DesktopShell& shell, BooksViewState& st,
 void HandleLibraryInput(DesktopShell& shell, BooksViewState& st, const ShellInputEvent& ev) noexcept
 {
     auto* lib = (shell.LiveContext() != nullptr) ? shell.LiveContext()->books : nullptr;
-    const bool liveLib = (lib != nullptr && lib->BookCount() > 0U);
+    const bool isLive = (lib != nullptr);
+    const bool liveLib = (isLive && lib->BookCount() > 0U);
+    if (isLive && !liveLib)
+    {
+        return;
+    }
     const std::size_t count = liveLib ? lib->BookCount() : kBooks.size();
     if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
     {
@@ -106,11 +111,9 @@ void InitBooksView(DesktopShell& shell, std::uint64_t) noexcept
     auto* st = shell.EmplaceActiveState<BooksViewState>();
     if (auto* ctx = shell.LiveContext(); ctx != nullptr && ctx->books != nullptr)
     {
-        if (ctx->books->RefreshLibrary().is_ok() && ctx->books->BookCount() > 0U)
-        {
-            shell.SetActiveCursor(0U);
-            return;
-        }
+        (void)ctx->books->RefreshLibrary();
+        shell.SetActiveCursor(0U);
+        return;
     }
     (void)st->engine.LoadDocument("The Quiet Channel", kBookSource, 38U, 6U);
     (void)st->engine.AddBookmark(0U, "The girl at the oars");

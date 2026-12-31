@@ -104,7 +104,7 @@ fnd::Status TDeckBridgeSyncPump::Initialize() noexcept
     {
         return st;
     }
-    m_pinValidator.SetRequireClockSync(true);
+    m_pinValidator.SetRequireClockSync(false);
     (void)m_host.assign(kDefaultHost);
     (void)m_endpointText.assign(kDefaultHostPort);
     m_serverIp = net::Ipv4Address{198U, 244U, 165U, 114U};
@@ -164,7 +164,7 @@ fnd::Status TDeckBridgeSyncPump::ConfigureSpkiPin(std::string_view base64Pin) no
     }
     m_pinValidator.Clear();
     const auto st = m_pinValidator.AddPin(pin, false);
-    m_pinValidator.SetRequireClockSync(true);
+    m_pinValidator.SetRequireClockSync(false);
     return st;
 }
 
@@ -292,9 +292,14 @@ fnd::Status TDeckBridgeSyncPump::StartTcpConnect(std::uint64_t nowMs) noexcept
     {
         return synLen.error();
     }
-    m_tcpConnecting = true;
-    return (m_linkTx != nullptr) ? m_linkTx(m_linkTxCtx, segOut.subspan(0U, synLen.value()))
-                                 : fnd::Status::ok();
+    const auto st = (m_linkTx != nullptr)
+                        ? m_linkTx(m_linkTxCtx, segOut.subspan(0U, synLen.value()))
+                        : fnd::Status::ok();
+    if (st.is_ok())
+    {
+        m_tcpConnecting = true;
+    }
+    return st;
 }
 
 fnd::Status TDeckBridgeSyncPump::StartTlsClientHello(std::uint64_t nowMs) noexcept

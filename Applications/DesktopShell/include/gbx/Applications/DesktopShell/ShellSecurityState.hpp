@@ -150,7 +150,7 @@ struct OobeConfig
     foundation::StaticString<31U> m_wifiPassword{};
     foundation::StaticString<47U> m_bridgeHost{kDefaultBridgeHost};
     foundation::StaticString<47U> m_bridgeSpkiPin{kDefaultBridgeSpkiPin};
-    foundation::StaticString<15U> m_bridgeToken{};
+    foundation::StaticString<31U> m_bridgeToken{};
     foundation::StaticString<8U> m_pin{"1234"};
     LoraRegionId m_loraRegion{LoraRegionId::Eu868};
     TimezoneId m_timezone{TimezoneId::UtcPlus3Moscow};

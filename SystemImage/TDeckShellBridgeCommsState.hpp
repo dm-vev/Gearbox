@@ -54,6 +54,7 @@ struct ShellBridgeCommsState
     apps::ai_assistant::AiLiveBinding ai;
 
     std::uint32_t commsVersion{0U};
+    apps::desktop_shell::LiveTelegramAuthStatus tgAuth{};
     std::array<std::uint8_t, 11264U> scratchEnv{};
     std::array<std::uint8_t, 11264U> scratchWork{};
 

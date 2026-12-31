@@ -77,9 +77,9 @@ SV FormatTime12h(std::uint32_t mins, std::span<char, 16U> out) noexcept
 SV FormatMailDate(const DesktopShell& sh, std::uint64_t tsMs, std::uint64_t dayMs,
                   std::span<char, 40U> out) noexcept
 {
-    if (sh.LiveContext() && sh.LiveContext()->mail && sh.LiveClock().synced)
+    if (sh.LiveContext() && sh.LiveContext()->mail)
     {
-        return FormatClockDateHm(sh.LiveClock(), out);
+        return sh.LiveClock().synced ? FormatClockDateHm(sh.LiveClock(), out) : SV{"Unsynced"};
     }
     std::array<char, 16U> tb{};
     const auto mins = static_cast<std::uint32_t>((tsMs / 60000ULL) % 1440ULL);
@@ -164,8 +164,15 @@ void ExecTelegramOption(DesktopShell& sh, TelegramViewState& st) noexcept
     }
     if (p == 1U)
     {
-        st.searchMode = true;
+        st.qrMode = true;
         st.inThread = false;
+        st.searchMode = false;
+        if (auto* ctx = sh.LiveContext();
+            ctx != nullptr && ctx->bridgeStatus.bridgeConnected &&
+            ctx->telegramAuthAction != nullptr)
+        {
+            (void)ctx->telegramAuthAction(ctx->hostCtx, 1U, {});
+        }
         sh.SetActiveCursor(0U);
         return;
     }
@@ -259,7 +266,7 @@ void HandleSearchOrList(DesktopShell& sh, TelegramViewState& st, const ShellInpu
 } // namespace
 
 void HandleTelegramInput(DesktopShell& sh, const ShellInputEvent& ev,
-                         std::uint64_t /*nowMs*/) noexcept
+                         std::uint64_t nowMs) noexcept
 {
     auto* box = sh.ActiveStateAs<live_comms::TelegramLiveBox>();
     if (box == nullptr)
@@ -267,46 +274,37 @@ void HandleTelegramInput(DesktopShell& sh, const ShellInputEvent& ev,
         return;
     }
     auto* st = &box->state;
+    if (st->qrMode)
+    {
+        if (auto* ctx = sh.LiveContext();
+            ctx != nullptr && ctx->telegramAuth.state == TelegramAuthState::Authorized)
+        {
+            st->qrMode = false;
+        }
+        else if (HandleTelegramQrInput(sh, *st, ev, nowMs))
+        {
+            return;
+        }
+    }
     const auto k = ev.key;
     if (st->optionsOpen)
     {
         if (k == ShellKey::Back || k == ShellKey::Backspace || k == ShellKey::Menu)
-        {
             st->optionsOpen = false;
-        }
         else if (k == ShellKey::Enter)
-        {
             ExecTelegramOption(sh, *st);
-        }
         else if (k == ShellKey::Up || k == ShellKey::Down)
-        {
             st->optionsCursor = (st->optionsCursor + (k == ShellKey::Up ? 6U : 1U)) % 7U;
-        }
         return;
     }
     if (k == ShellKey::Menu ||
         (!st->inThread && !st->searchMode && k == ShellKey::Char && (ev.ascii | 32) == 'o'))
-    {
-        st->optionsOpen = true;
-        st->optionsCursor = 0U;
-        return;
-    }
+        return st->optionsOpen = true, st->optionsCursor = 0U, void();
     if (k == ShellKey::Back || (k == ShellKey::Backspace && !st->inThread && !st->searchMode))
     {
-        if (st->inThread)
-        {
-            st->inThread = false;
-        }
-        else if (st->searchMode)
-        {
-            st->searchMode = false;
-        }
-        else
-        {
-            sh.ReturnHome();
-        }
-        sh.SetActiveCursor(0U);
-        return;
+        st->inThread ? (st->inThread = false, void())
+                     : (st->searchMode ? (st->searchMode = false, void()) : sh.ReturnHome());
+        return sh.SetActiveCursor(0U);
     }
     if (st->inThread)
     {
