@@ -309,6 +309,7 @@ void TickPocketView(DesktopShell& sh, std::uint64_t nowMs) noexcept
             if (auto* t = sh.ActiveStateAs<terminal::Vt100TerminalCore>(); t != nullptr)
             {
                 t->WriteUtf8({rx.data(), n.value()});
+                sh.MarkDirty();
             }
         }
         return;

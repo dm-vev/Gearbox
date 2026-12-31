@@ -1,18 +1,6 @@
 /*
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  System Image — LilyGO T-Deck Plus Integration
- * Module: gbx_tdeck_os
- * File:   TDeckPlusMain.cpp
- *
- * Exact 10-step ESP32-S3 production boot & main loop:
- *   1. Early WDT + Systimer + PowerLatch + GateUnusedPeripherals + Battery ADC
- *   2. PLL 240 MHz + Flash/PSRAM OPI 80 MHz cache (fail-safe -> Recovery BCB)
- *   3. InitSystemPsramWorkspace() (@ 0x3C800000) + CryptoAccel/HmacEfuse
- *   4. TDeckKernelRuntime::Boot() + TDeckStorageClock::MountAll()
- *   5. Display/Input/Touch + DesktopShell (PSRAM) + settings + 14 daemons
- *   6. Main tick / IME / GNSS / render / dual-core WDT / OTA / LightSleep loop
+ * Copyright (c) 2026 Gearbox6 Project | SystemImage | TDeckPlusMain.cpp
  */
 
 #include <array>
@@ -175,7 +163,16 @@ private:
             if (services.IsAudioStreamActive() || services.IsUsbMscActive() ||
                 m_lastServiceMs == 0ULL || (nowMs - m_lastServiceMs) >= 20ULL)
             {
+                const auto pVer = m_liveCtx.bridgeStatus.commsVersion;
+                const auto pUn = m_liveCtx.sysStats.unreadNotifications;
+                const bool pW = m_liveCtx.bridgeStatus.wifiConnected;
+                const bool pB = m_liveCtx.bridgeStatus.bridgeConnected;
                 m_lastServiceMs = nowMs, services.TickAll(nowMs), m_assembly.TickCore0(nowMs);
+                if (pVer != m_liveCtx.bridgeStatus.commsVersion ||
+                    pW != m_liveCtx.bridgeStatus.wifiConnected ||
+                    pB != m_liveCtx.bridgeStatus.bridgeConnected ||
+                    pUn != m_liveCtx.sysStats.unreadNotifications)
+                    shell.MarkDirty();
             }
             m_powerSup.SetWakeLock(WakeLockFlag::WifiBurst, services.IsWifiBurstActive());
             m_powerSup.SetWakeLock(WakeLockFlag::AudioStream, services.IsAudioStreamActive());
@@ -195,7 +192,8 @@ private:
                 }
             }
             ApplyPowerTarget(shell, target, br);
-            if (!TickRender(shell, services, target, nowMs) && !shell.IsAnimating())
+            if (!TickRender(shell, services, target, nowMs) && !shell.IsAnimating() &&
+                !shell.NeedsRender(nowMs))
             {
                 SleepOrIdle(target);
             }

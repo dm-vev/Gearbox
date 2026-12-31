@@ -73,15 +73,10 @@ struct ShellViewState
     }
 };
 
-void SeedLocalShell(ShellViewState& st) noexcept
+void InitLiveShell(ShellViewState& st) noexcept
 {
     st.logCount = 0U;
-    for (const std::string_view line :
-         {"gbx$ uname -a", "Gearbox6 ESP32-S3 r0.4", "gbx$ free", "SRAM 242/256K  PSRAM 6.2M free",
-          "gbx$ ls /sd", "apps/    logs/    maps/    music/", "boot.log          relay_log.txt"})
-    {
-        st.PushLine(line);
-    }
+    st.PushLine("Gearbox6 Shell — type 'help'");
 }
 
 bool HandleSysBuiltin(DesktopShell& shell, ShellViewState& st, std::string_view cmd) noexcept
@@ -291,7 +286,12 @@ void InitCoreView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) n
 {
     if (appId == ActiveAppId::Shell)
     {
-        return SeedLocalShell(*shell.EmplaceActiveState<ShellViewState>());
+        auto* st = shell.EmplaceActiveState<ShellViewState>();
+        if (shell.LiveContext() && shell.LiveContext()->shell)
+            return InitLiveShell(*st);
+        for (const std::string_view line : {"gbx$ uname -a", "Gearbox6 Host Simulator"})
+            st->PushLine(line);
+        return;
     }
     if (appId == ActiveAppId::FileManager)
     {
@@ -337,7 +337,6 @@ void HandleCoreInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     }
 }
 
-void TickCoreView(DesktopShell&, std::uint64_t) noexcept {}
 void BuildCoreViewNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const ActiveAppId app = shell.CurrentApp();

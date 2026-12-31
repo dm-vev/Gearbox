@@ -71,12 +71,15 @@ void DesktopShell::HandleModalInput(const ShellInputEvent& ev, std::uint64_t now
         break;
     case 3U:
         CycleE72Theme();
+        NotifySettingsChanged();
         break;
     case 4U:
         SetThemeEffectsEnabled(!ThemeEffectsEnabled());
+        NotifySettingsChanged();
         break;
     default:
         ToggleLocale();
+        NotifySettingsChanged();
         break;
     }
 }

@@ -83,16 +83,19 @@ void DesktopShell::ActivateMenuSlot(std::size_t index, std::uint64_t nowMs) noex
         if (index == 1U)
         {
             CycleE72Theme();
+            NotifySettingsChanged();
             return;
         }
         if (index == 2U)
         {
             SetThemeEffectsEnabled(!ThemeEffectsEnabled());
+            NotifySettingsChanged();
             return;
         }
         if (index == 3U)
         {
             ToggleLocale();
+            NotifySettingsChanged();
             return;
         }
     }

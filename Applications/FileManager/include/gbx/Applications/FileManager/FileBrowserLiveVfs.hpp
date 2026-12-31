@@ -274,6 +274,17 @@ public:
         return FileBrowserVfsHelpers::ClassifyFile(entry->name.view());
     }
 
+    [[nodiscard]] foundation::Expected<std::size_t>
+    ReadSelectedFile(std::span<std::uint8_t> outBuffer) const noexcept
+    {
+        const FileEntry* entry = SelectedEntry();
+        if (entry == nullptr)
+        {
+            return foundation::unexpected(foundation::Status{foundation::StatusCode::NotFound});
+        }
+        return m_fs.ReadFile(entry->path.view(), outBuffer);
+    }
+
     [[nodiscard]] std::string_view CurrentPath() const noexcept { return m_currentPath.view(); }
     [[nodiscard]] std::size_t EntryCount() const noexcept { return m_entryCount; }
     [[nodiscard]] std::size_t CursorIndex() const noexcept { return m_cursor; }

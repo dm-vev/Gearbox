@@ -1,11 +1,4 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   DesktopShellSystemViews.cpp
- * System desktop shell views for File Manager and VT100 Terminal.
- */
+// Gearbox6 OS — Layer 4 DesktopShell — DesktopShellSystemViews.cpp
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include "gbx/Applications/FileManager/FileBrowserLiveVfs.hpp"
 #include "gbx/Applications/FileManager/FileBrowserModel.hpp"
@@ -48,8 +41,8 @@ constexpr std::array<DriveRootSpec, 3U> kDrives{{
     {"Bridge Share", "Online", "BRIDGE:/share/", 100, 100, false},
 }};
 
-constexpr std::array<std::string_view, 7U> kFileOptions{
-    "Open", "Copy", "Move", "Rename", "Delete", "Details", "Send via Mesh"};
+constexpr std::array<std::string_view, 7U> kFileOptions{"Open",   "Copy",  "Move",   "Rename",
+                                                        "Delete", "Paste", "Up (..)"};
 
 constexpr std::array<std::string_view, 3U> kPreviewLines{
     "18:02:11  Relay started", "18:03:28  Peer Ridge connected", "18:04:03  Packet 418 forwarded"};
@@ -59,16 +52,10 @@ struct SeedSpec
     std::string_view name, sizeDate, sizeOnly, modified, typeLabel;
     bool isDir;
 };
-
-constexpr std::array<SeedSpec, 6U> kDefaultFiles{{
-    {"z14/", "26 Dec", "--", "26 Dec 2026", "Folder", true},
-    {"books/", "24 Dec", "--", "24 Dec 2026", "Folder", true},
-    {"roms/", "21 Dec", "--", "21 Dec 2026", "Folder", true},
-    {"relay_log.txt", "18 KB 26 Dec", "18 KB", "26 Dec 2026, 6:04 pm", "Plain text", false},
-    {"track_01.gpx", "76 KB 25 Dec", "76 KB", "25 Dec 2026, 4:12 pm", "GPX track", false},
-    {"backup.gbx", "1.2 MB 23 Dec", "1.2 MB", "23 Dec 2026, 9:40 am", "GBX package", false},
+constexpr std::array<SeedSpec, 3U> kDefaultFiles{{
+    {"z14/", "26 Dec", "--", "26 Dec 2026", "Folder", true}, {"books/", "24 Dec", "--", "24 Dec 2026", "Folder", true},
+    {"relay_log.txt", "18 KB 26 Dec", "18 KB", "26 Dec 2026", "Plain text", false},
 }};
-
 file_manager::FileBrowserLiveVfs* LiveFiles(DesktopShell& sh) noexcept
 {
     return (sh.LiveContext() != nullptr) ? sh.LiveContext()->files : nullptr;
@@ -121,21 +108,22 @@ void BuildStorageRoots(const DesktopShell& shell, UiBuilder& b, NodeId body) noe
     AddTabStrip(b, body, {"Roots", "Browse", "Info"}, 0U);
     const NodeId panel = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
     auto& pn = b.Tree().Node(panel);
-    pn.padX = 4;
-    pn.padY = 8;
-    pn.gap = 8;
+    pn.padX = 4, pn.padY = 8, pn.gap = 8;
+    const auto* ctx = shell.LiveContext();
     const std::size_t sel = std::min<std::size_t>(shell.ActiveCursor(), kDrives.size() - 1U);
     for (std::size_t i = 0U; i < kDrives.size(); ++i)
     {
         const auto& d = kDrives[i];
+        std::string_view usage = d.usage;
+        std::int32_t used = d.used, total = d.total;
+        FormatLiveDriveStats(ctx, i, usage, used, total);
         const NodeId bar = b.AddNode(panel, UiNodeKind::ProgressBar, 46, UiSizeMode::Fixed);
         auto& bn = b.Tree().Node(bar);
         bn.flags |= static_cast<std::uint8_t>(kFlagExpanded) |
                     (d.amber ? static_cast<std::uint8_t>(kFlagAccent) : 0U) |
                     ((i == sel) ? static_cast<std::uint8_t>(kFlagActive) : 0U);
-        bn.i0 = d.used;
-        bn.i1 = d.total;
-        b.SetTexts(bar, d.name, d.usage);
+        bn.i0 = used, bn.i1 = total;
+        b.SetTexts(bar, d.name, usage);
     }
 }
 
@@ -192,18 +180,20 @@ void BuildFilePreview(const DesktopShell& shell, const FilesViewState& st, UiBui
     AddInfoRow(b, body, "Size", item != nullptr ? item->sizeOnly : "0 B", true);
     AddInfoRow(b, body, "Modified", item != nullptr ? item->modified : "--");
     AddInfoRow(b, body, "Type", item != nullptr ? item->typeLabel : "Unknown");
-    AddInfoRow(b, body, "Path", kDrives[st.driveIdx % kDrives.size()].path);
-
+    const auto* vfs = (shell.LiveContext() != nullptr) ? shell.LiveContext()->files : nullptr;
+    AddInfoRow(b, body, "Path",
+               vfs ? vfs->CurrentPath() : kDrives[st.driveIdx % kDrives.size()].path);
     const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
     auto& pn = b.Tree().Node(paper);
-    pn.padX = 8;
-    pn.padY = 4;
-    pn.gap = 2;
+    pn.padX = 8, pn.padY = 4, pn.gap = 2;
+    if (vfs != nullptr)
+    {
+        return BuildLiveFilePreviewNodes(*vfs, item == nullptr || item->isDir, b, paper);
+    }
     for (const auto line : kPreviewLines)
     {
         const NodeId ln = b.AddNode(paper, UiNodeKind::Label, 18, UiSizeMode::Fixed);
-        b.Tree().Node(ln).font = E72FontFace::Mono14;
-        b.Tree().Node(ln).flags |= kFlagDarkBg;
+        b.Tree().Node(ln).font = E72FontFace::Mono14, b.Tree().Node(ln).flags |= kFlagDarkBg;
         b.SetTexts(ln, line);
     }
 }
@@ -214,7 +204,12 @@ void ApplyFilePopupAction(DesktopShell& shell, FilesViewState& st) noexcept
     st.popupOpen = false;
     const std::size_t idx = st.itemCount ? std::min(shell.ActiveCursor(), st.itemCount - 1U) : 0U;
     auto* vfs = LiveFiles(shell);
-    if (act == 0U || act == 5U)
+    std::array<std::uint8_t, 256U> scratch{};
+    if (act == 5U && vfs && vfs->PasteIntoCurrent(scratch).is_ok())
+        return SyncFromLiveVfs(*vfs, st);
+    if (act == 6U && vfs && vfs->NavigateUp().is_ok())
+        return SyncFromLiveVfs(*vfs, st), shell.SetActiveCursor(0U);
+    if (act == 0U)
     {
         (vfs && act == 0U && vfs->EntryCount() && vfs->OpenSelected().has_value())
             ? (SyncFromLiveVfs(*vfs, st), shell.SetActiveCursor(0U))
@@ -264,12 +259,17 @@ void HandleFilePopupKey(DesktopShell& shell, FilesViewState& st, const ShellInpu
 void InitFilesView(DesktopShell& shell, std::uint64_t) noexcept
 {
     auto* st = shell.EmplaceActiveState<FilesViewState>();
-    st->driveIdx = 1U;
-    if (auto* vfs = LiveFiles(shell); vfs && vfs->NavigateTo("/sd").is_ok())
+    if (auto* vfs = LiveFiles(shell); vfs != nullptr)
     {
-        return SyncFromLiveVfs(*vfs, *st), st->tab = 1U, shell.SetActiveCursor(0U);
+        if (vfs->NavigateTo("/sd").is_ok())
+            return st->driveIdx = 1U, SyncFromLiveVfs(*vfs, *st), st->tab = 1U,
+                   shell.SetActiveCursor(0U);
+        if (vfs->NavigateTo("/flash").is_ok())
+            return st->driveIdx = 0U, SyncFromLiveVfs(*vfs, *st), st->tab = 1U,
+                   shell.SetActiveCursor(0U);
+        return st->itemCount = 0U, st->driveIdx = 0U, st->tab = 0U, shell.SetActiveCursor(0U);
     }
-    SeedDefaultDirectory(*st), st->tab = 0U, shell.SetActiveCursor(1U);
+    st->driveIdx = 1U, SeedDefaultDirectory(*st), st->tab = 0U, shell.SetActiveCursor(1U);
 }
 void HandleFilesInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t) noexcept
 {
@@ -296,11 +296,15 @@ void HandleFilesInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
     }
     else if (ev.key == ShellKey::Back || ev.key == ShellKey::Backspace)
     {
-        (st->tab == 2U)
-            ? static_cast<void>(st->tab = 1U)
-            : (st->tab == 1U
-                   ? static_cast<void>((st->tab = 0U, shell.SetActiveCursor(st->driveIdx)))
-                   : shell.ReturnHome());
+        if (st->tab == 2U)
+            st->tab = 1U;
+        else if (st->tab == 1U && vfs && vfs->CurrentPath() != "/sd" &&
+                 vfs->CurrentPath() != "/flash" && vfs->NavigateUp().is_ok())
+            SyncFromLiveVfs(*vfs, *st), shell.SetActiveCursor(0U);
+        else if (st->tab == 1U)
+            st->tab = 0U, shell.SetActiveCursor(st->driveIdx);
+        else
+            shell.ReturnHome();
     }
     else if (ev.key == ShellKey::Enter && st->tab == 0U)
     {

@@ -1,9 +1,6 @@
 /*
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   DesktopShellFeedViews.cpp
+ * Copyright (c) 2026 Gearbox6 Project | Layer 4 DesktopShell | DesktopShellFeedViews.cpp
  * AI Assist conversation scroll, presets, quick prompts, and feed dispatch.
  */
 #include "DesktopShellAppSeeds.hpp"
@@ -108,18 +105,20 @@ void ExecAiOption(DesktopShell& sh, AiViewState& st) noexcept
     st.notice = {};
     if (st.optCursor == 0U || st.optCursor == 3U)
     {
-        st.model.ClearSession();
-        st.contextBaseTokens = 0U;
-        st.tabIdx = 0U;
+        st.model.ClearSession(), st.contextBaseTokens = 0U, st.tabIdx = 0U;
         st.notice = (st.optCursor == 0U) ? "New chat" : "Context cleared";
         return;
     }
+    const auto* last =
+        st.model.TurnCount() ? st.model.GetTurnAt(st.model.TurnCount() - 1U) : nullptr;
     (st.optCursor == 1U || st.optCursor == 6U)
         ? static_cast<void>(st.tabIdx = 1U, sh.SetActiveCursor(st.presetIdx))
-        : ((st.optCursor == 2U)
+        : (st.optCursor == 2U
                ? st.model.SetOnline(!st.model.IsOnline())
                : static_cast<void>(st.notice =
-                                       (st.optCursor == 4U) ? "Saved as Note" : "Reply copied"));
+                                       (st.optCursor == 4U)
+                                           ? SaveAiReplyToNotes(sh, last ? last->text.view() : SV{})
+                                           : "Copied"));
 }
 
 void InitAiView(DesktopShell& sh, std::uint64_t nowMs) noexcept

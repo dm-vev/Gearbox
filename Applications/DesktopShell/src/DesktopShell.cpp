@@ -1,13 +1,7 @@
 /*
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   DesktopShell.cpp
- *
- * Core DesktopShell lifecycle, app launch/navigation dispatch, long-press Power
- * Menu tracking, and periodic tick orchestration.
+ * Copyright (c) 2026 Gearbox6 Project | Layer 4 DesktopShell | DesktopShell.cpp
+ * Core DesktopShell lifecycle, dispatch, and tick orchestration.
  */
 
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
@@ -43,19 +37,13 @@ DesktopShell::~DesktopShell() noexcept
 std::string_view DesktopShell::ActiveTitle() const noexcept
 {
     if (m_viewMode == ShellViewMode::LockScreen)
-    {
         return Tr("Locked", "Заблокировано");
-    }
     if (m_viewMode == ShellViewMode::OobeWizard)
-    {
         return Tr("Setup", "Настройка");
-    }
     if (m_viewMode == ShellViewMode::HomeGrid)
-    {
         return (m_profiles.ActiveProfile() == profiles::ProfileId::Airplane)
                    ? Tr("Offline", "Автоном.")
                    : m_statusBar.m_profileLabel.view();
-    }
     if (m_viewMode == ShellViewMode::MainMenu)
     {
         return (m_activeFolder == e72_ui::E72FolderId::Office)
@@ -163,10 +151,11 @@ void DesktopShell::ReturnHome() noexcept
 
 bool DesktopShell::NeedsContinuousTick() const noexcept
 {
-    return (m_viewMode == ShellViewMode::ActiveApp &&
+    return (m_viewMode == ShellViewMode::MainMenu && m_animator.Enabled()) ||
+           (m_viewMode == ShellViewMode::ActiveApp &&
             (m_activeApp == ActiveAppId::Emulators || m_activeApp == ActiveAppId::NativeGames ||
              m_activeApp == ActiveAppId::MediaPlayer || m_activeApp == ActiveAppId::Clock ||
-             m_activeApp == ActiveAppId::SecurityVault)) ||
+             m_activeApp == ActiveAppId::SecurityVault || m_activeApp == ActiveAppId::Terminal)) ||
            (m_viewMode == ShellViewMode::LockScreen &&
             m_security.m_lock.m_lockoutUntilMs > m_lastNowMs) ||
            m_security.m_powerHeld;
@@ -174,11 +163,15 @@ bool DesktopShell::NeedsContinuousTick() const noexcept
 
 bool DesktopShell::NeedsRender(std::uint64_t nowMs) const noexcept
 {
-    if (m_dirty || m_animator.IsAnimating() || (nowMs / 60000ULL) != m_lastRenderedMinute)
+    if (m_dirty || IsAnimating() || (nowMs / 60000ULL) != m_lastRenderedMinute)
     {
         return true;
     }
-    const std::uint64_t intervalMs = (m_activeApp == ActiveAppId::SecurityVault) ? 1000ULL : 33ULL;
+    const std::uint64_t intervalMs = (m_viewMode == ShellViewMode::MainMenu) ? 120ULL
+                                     : (m_activeApp == ActiveAppId::SecurityVault ||
+                                        (m_activeApp == ActiveAppId::Clock && m_activeSubTab != 3U))
+                                         ? 1000ULL
+                                         : 33ULL;
     return NeedsContinuousTick() && (nowMs - m_lastRealtimeRenderMs) >= intervalMs;
 }
 
@@ -209,7 +202,10 @@ void DesktopShell::SyncStatusBar(std::uint64_t nowMs) noexcept
                    : api::user_interface::StatusWifiMode::Sleeping)
             : (pol.wifiAutoSyncEnabled ? api::user_interface::StatusWifiMode::Connected
                                        : api::user_interface::StatusWifiMode::Sleeping);
-    m_statusBar.m_unreadCount = 0U;
+    m_statusBar.m_unreadCount = (m_liveCtx != nullptr)
+                                    ? static_cast<std::uint8_t>(std::min<std::uint16_t>(
+                                          m_liveCtx->sysStats.unreadNotifications, 255U))
+                                    : 0U;
     m_statusBar.m_outboxCount = (m_liveCtx != nullptr)
                                     ? static_cast<std::uint8_t>(std::min<std::uint16_t>(
                                           m_liveCtx->bridgeStatus.pendingOutbox, 255U))
@@ -297,8 +293,15 @@ void DesktopShell::HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) n
 void DesktopShell::Tick(std::uint64_t nowMs) noexcept
 {
     m_lastNowMs = nowMs;
+    const bool wasAnimating = IsAnimating();
     m_animator.Tick(nowMs);
     StepTouchGestures(nowMs);
+    if (wasAnimating || IsAnimating() ||
+        (m_viewMode == ShellViewMode::MainMenu && m_animator.Enabled() &&
+         (nowMs - m_lastRealtimeRenderMs) >= 120ULL))
+    {
+        m_dirty = true;
+    }
     if (m_security.m_powerHeld && !m_security.m_powerMenuOpenedOnHold &&
         nowMs >= m_security.m_powerDownMs &&
         (nowMs - m_security.m_powerDownMs) >= kPowerLongPressMs)

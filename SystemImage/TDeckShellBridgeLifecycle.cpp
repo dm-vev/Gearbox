@@ -243,6 +243,8 @@ void TDeckShellBridge::RefreshLiveStatus(ds::DesktopShellLiveContext& ctx,
     ctx.bridgeStatus = m_deps.bridgeSync.StatusSnapshot();
     if (m_comms != nullptr)
         detail::RefreshCommsBridgeState(*m_comms, ctx, nowMs);
+    if (auto* os = TDeckOsServices::Active(); os != nullptr)
+        os->PopulateSystemStats(ctx.sysStats);
 }
 
 apps::security_vault::VaultFileHooks TDeckShellBridge::MakeVaultHooks() noexcept

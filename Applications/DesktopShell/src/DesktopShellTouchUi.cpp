@@ -1,13 +1,7 @@
 /*
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   DesktopShellTouchUi.cpp
- *
- * UiTree-accurate touch hit-testing, inertial scroll routing, and touch support
- * for Lock Screen, Power Menu, OOBE Wizard, TabStrips, and app popups/lists.
+ * Copyright (c) 2026 Gearbox6 Project | Layer 4 DesktopShell | DesktopShellTouchUi.cpp
+ * UiTree-accurate touch hit-testing, inertial scroll routing, and modal touch support.
  */
 
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
@@ -275,6 +269,10 @@ DesktopShell::HandleTouch(const api::input::TouchEvent& touch) noexcept
     ApplyTouchGesture(gest, touch.timestamp.nanoseconds() / 1'000'000ULL);
     return gest;
 }
+bool DesktopShell::IsTouchCoasting() const noexcept
+{
+    return g_gestureRouter.IsCoasting();
+}
 void DesktopShell::StepTouchGestures(std::uint64_t nowMs) noexcept
 {
     ApplyTouchGesture(g_gestureRouter.Tick(nowMs, LastUiTree()), nowMs);
@@ -287,6 +285,7 @@ void DesktopShell::ApplyTouchGesture(const api::user_interface::tree::UiGestureE
     {
         return;
     }
+    m_dirty = true;
     if (m_viewMode == ShellViewMode::LockScreen && m_security.m_lock.m_pocketGuardArmed)
     {
         if (k == UiGestureKind::EdgeSwipeBack || k == UiGestureKind::SwipeRight)

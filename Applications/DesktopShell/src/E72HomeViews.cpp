@@ -1,10 +1,6 @@
 /*
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   E72HomeViews.cpp
- * Desktop shell home screen rendering across Business, Personal, and Basic modes.
+ * Copyright (c) 2026 Gearbox6 Project | Layer 4 DesktopShell | E72HomeViews.cpp
  */
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
@@ -16,12 +12,8 @@ namespace gbx::apps::desktop_shell
 {
 namespace
 {
+using namespace api::user_interface::tree;
 using api::graphics::e72::E72IconId;
-using api::user_interface::tree::kFlagSelected;
-using api::user_interface::tree::kFlagUseLightText;
-using api::user_interface::tree::NodeId;
-using api::user_interface::tree::UiBuilder;
-using api::user_interface::tree::UiNodeKind;
 using e72_ui::E72HomeMode;
 
 struct StandbyRowSpec
@@ -49,8 +41,8 @@ constexpr std::array<E72IconId, 6U> kPersShortcuts{
 };
 
 constexpr std::array<ActiveAppId, 6U> kBizShortcutApps{
-    ActiveAppId::MailClient,  ActiveAppId::PocketPim, ActiveAppId::OfflineMaps,
-    ActiveAppId::FileManager, ActiveAppId::RssReader, ActiveAppId::None,
+    ActiveAppId::MailClient, ActiveAppId::Clock,     ActiveAppId::OfflineMaps,
+    ActiveAppId::PocketPim,  ActiveAppId::RssReader, ActiveAppId::None,
 };
 
 constexpr std::array<ActiveAppId, 6U> kPersShortcutApps{
@@ -198,19 +190,17 @@ void DesktopShell::HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowM
     {
         const ActiveAppId target = ResolveStandbyApp(m_homeMode, m_standbyFocus);
         if (m_homeMode == E72HomeMode::Basic)
-        {
-            OpenMainMenu(nowMs);
-        }
-        else if (target == ActiveAppId::None)
-        {
-            SetHomeMode((m_homeMode == E72HomeMode::Business) ? E72HomeMode::Personal
-                                                              : E72HomeMode::Business,
-                        nowMs);
-        }
-        else
-        {
-            OpenApp(target, nowMs);
-        }
+            return OpenMainMenu(nowMs);
+        if (target == ActiveAppId::None)
+            return SetHomeMode(m_homeMode == E72HomeMode::Business ? E72HomeMode::Personal
+                                                                   : E72HomeMode::Business,
+                               nowMs);
+        OpenApp(target, nowMs);
+        if (m_standbyFocus == 10U && target == ActiveAppId::Profiles)
+            m_activeSubTab = 4U;
+        else if (m_standbyFocus == 3U && m_homeMode == E72HomeMode::Business &&
+                 target == ActiveAppId::PocketPim)
+            m_activeSubTab = 1U;
         return;
     }
     if (ev.key == ShellKey::Char && ev.ascii == ' ')
@@ -275,7 +265,16 @@ void DesktopShell::BuildStandbyNodes(UiBuilder& b, NodeId body, E72HomeMode mode
                         ? static_cast<std::uint8_t>(kFlagSelected | glideFlag)
                         : 0U;
         std::string_view rowText = Tr(rows[i].en, rows[i].ru);
-        if (i == 4U && m_liveCtx != nullptr)
+        if (m_liveCtx != nullptr && i == 1U)
+        {
+            const bool br = m_liveCtx->bridgeStatus.bridgeConnected;
+            rowText = (mode == E72HomeMode::Business)
+                          ? (br ? Tr("Mail: synced", "Почта: онлайн")
+                                : Tr("Mail: offline", "Почта: офлайн"))
+                          : (br ? Tr("Telegram: synced", "Telegram: онлайн")
+                                : Tr("Telegram: offline", "Telegram: офлайн"));
+        }
+        else if (i == 4U && m_liveCtx != nullptr)
         {
             const auto& bs = m_liveCtx->bridgeStatus;
             if (bs.bridgeConnected || bs.wifiConnected)

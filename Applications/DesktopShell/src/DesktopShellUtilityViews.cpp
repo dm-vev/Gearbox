@@ -128,18 +128,10 @@ void BuildTelemetryTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noe
         sn.i1 = 256;
         b.SetTexts(sram, "World0 SRAM", "242 / 256 KB");
     }
-    if (const NodeId psram = b.AddNode(panel, UiNodeKind::ProgressBar, 42, UiSizeMode::Fixed);
-        psram != kInvalidNode)
-    {
-        auto& prn = b.Tree().Node(psram);
-        prn.flags |= kFlagExpanded;
-        prn.i0 = 18;
-        prn.i1 = 80;
-        b.SetTexts(psram, "World1 PSRAM", "1.8 / 8.0 MB");
-    }
-    const auto& t = shell.PowerTelemetry();
+    BuildLivePsramBar(shell.LiveContext(), b, panel);
     auto& sc = SharedScratch();
     std::array<char, 40U> buf{};
+    const auto& t = shell.PowerTelemetry();
     static constexpr std::array<std::string_view, 5U> kTiers{"Act", "Idle", "Dim", "Slp", "Deep"};
     foundation::BufferWriter w0{buf};
     w0.write("ESP32-S3 · ")
@@ -208,6 +200,7 @@ void HandleControlPanelEnter(DesktopShell& shell) noexcept
     {
         shell.ToggleLocale();
     }
+    shell.NotifySettingsChanged();
 }
 } // namespace
 
@@ -216,23 +209,28 @@ void HandleProfilesInput(DesktopShell& shell, const ShellInputEvent& ev,
 {
     if (ev.key == ShellKey::Back || ev.key == ShellKey::Backspace)
     {
-        shell.ReturnHome();
-        return;
+        if (shell.ActiveSubTab() != 4U || ev.key == ShellKey::Back)
+            return shell.ReturnHome();
     }
     if (ev.key == ShellKey::Tab)
     {
-        const auto next = static_cast<std::uint8_t>((shell.ActiveSubTab() + 1U) % 4U);
+        const auto next = static_cast<std::uint8_t>((shell.ActiveSubTab() + 1U) % 5U);
         shell.SetActiveSubTab(next);
         shell.SetActiveCursor((next == 0U) ? RowIndexForProfile(shell.Profiles().ActiveProfile())
                                            : 0U);
         return;
     }
-    const std::uint8_t tab = static_cast<std::uint8_t>(shell.ActiveSubTab() % 4U);
+    const std::uint8_t tab = static_cast<std::uint8_t>(shell.ActiveSubTab() % 5U);
+    if (tab == 4U)
+    {
+        return HandleWifiSettingsInput(shell, ev, nowMs);
+    }
     if (tab == 0U)
     {
         (ev.key == ShellKey::Enter)
-            ? shell.MutableProfiles().SetProfile(
-                  kProfileRows[shell.ActiveCursor() % kProfileRows.size()].id)
+            ? (shell.MutableProfiles().SetProfile(
+                   kProfileRows[shell.ActiveCursor() % kProfileRows.size()].id),
+               shell.NotifySettingsChanged())
         : (ev.key == ShellKey::Char && ev.ascii == 't')
             ? static_cast<void>(
                   shell.MutableProfiles().ActivateTimedSilent(nowMs, 30ULL * 60ULL * 1000ULL))
@@ -257,11 +255,12 @@ void HandleProfilesInput(DesktopShell& shell, const ShellInputEvent& ev,
 
 void BuildProfilesNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
-    const std::uint8_t tab = static_cast<std::uint8_t>(shell.ActiveSubTab() % 4U);
-    AddTabStrip(b, body, {"Profiles", "Control", "System", "Boot"}, tab);
+    const std::uint8_t tab = static_cast<std::uint8_t>(shell.ActiveSubTab() % 5U);
+    AddTabStrip(b, body, {"Profiles", "Control", "System", "Boot", "Wi-Fi"}, tab);
     (tab == 1U)   ? BuildControlPanelTab(shell, b, body)
     : (tab == 2U) ? BuildTelemetryTab(shell, b, body)
     : (tab == 3U) ? BuildBootControlTab(shell, b, body)
+    : (tab == 4U) ? BuildWifiSettingsNodes(shell, b, body)
                   : BuildProfilesListTab(shell, b, body);
 }
 

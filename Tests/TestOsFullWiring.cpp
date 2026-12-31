@@ -35,7 +35,9 @@
 #include "TDeckStorageClock.hpp"
 #include "Wave3SoakMocks.hpp"
 #include "gbx/Api/Networking/BareMetalNetif.hpp"
+#include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellLiveContext.hpp"
+#include "gbx/Applications/FileManager/FileBrowserLiveVfs.hpp"
 #include "gbx/Bootloader/BootPartitionTable.hpp"
 #include "gbx/Bootloader/Esp32S3/FlashStorage.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3FlashBlockDevice.hpp"
@@ -52,6 +54,7 @@ u32 FlashStorage::SectorBytes() const noexcept { return kDefaultFlashSectorBytes
 foundation::Status FlashStorage::Read(u32, u8*, usize) noexcept { return foundation::StatusCode::NotSupported; }
 foundation::Status FlashStorage::EraseSector(u32) noexcept { return foundation::StatusCode::NotSupported; }
 foundation::Status FlashStorage::Write(u32, const u8*, usize) noexcept { return foundation::StatusCode::NotSupported; } // clang-format on
+
 } // namespace gbx::bootloader::esp32s3
 #endif
 
@@ -359,6 +362,64 @@ void TestNetTools(WiredEnv& env) noexcept
     }
 }
 
+void TestUiSettingsWiring(WiredEnv& env) noexcept
+{
+    using gbx::apps::desktop_shell::ActiveAppId;
+    using gbx::apps::desktop_shell::DesktopShell;
+    using gbx::apps::desktop_shell::ShellKey;
+    static int s_persists = 0, s_scans = 0, s_connects = 0;
+    s_persists = s_scans = s_connects = 0;
+    auto shell = std::make_unique<DesktopShell>();
+    env.liveCtx.persistSettings =
+        [](void*, const gbx::apps::desktop_shell::LiveSettingsSnapshot&) noexcept { ++s_persists; };
+    env.liveCtx.scanWifiNetworks = [](void*, gbx::apps::desktop_shell::LiveWifiScanEntry* out,
+                                      std::size_t max, std::size_t& cnt) noexcept -> bool
+    {
+        ++s_scans;
+        if (max == 0U)
+            return false;
+        (void)out[0].ssid.assign("FieldAP");
+        out[0].rssiDbm = -58;
+        cnt = 1U;
+        return true;
+    };
+    env.liveCtx.connectWifi = [](void*, std::string_view ssid, std::string_view) noexcept -> bool
+    {
+        ++s_connects;
+        return ssid == "FieldAP";
+    };
+    shell->BindLiveContext(&env.liveCtx);
+    shell->Render(env.ws->FramebufferPixels());
+    // 1. Animation completion MUST mark shell dirty so the final settled frame renders.
+    shell->HandleInput({ShellKey::Menu, '\0', true}, 100ULL);
+    Check(shell->IsAnimating(), "Menu open starts animation");
+    shell->Render(env.ws->FramebufferPixels());
+    shell->Tick(100ULL + 500ULL);
+    Check(!shell->IsAnimating() && shell->NeedsRender(600ULL),
+          "Animation completion marks final frame dirty");
+    // 2. Live FileManager falls back to /flash when /sd is absent (no fake seed files).
+    shell->OpenApp(ActiveAppId::FileManager, 700ULL);
+    shell->Render(env.ws->FramebufferPixels());
+    Check(env.liveCtx.files != nullptr && env.liveCtx.files->CurrentPath() == "/flash",
+          "FileManager falls back to live /flash when /sd absent");
+    // 3. Profiles Wi-Fi tab (subTab 4) scans, picks AP, connects, and persists settings.
+    shell->OpenApp(ActiveAppId::Profiles, 800ULL);
+    shell->SetActiveSubTab(4U);
+    shell->HandleInput({ShellKey::Enter, '\0', true}, 810ULL); // Scan WLAN
+    shell->HandleInput({ShellKey::Down, '\0', true}, 820ULL);  // FieldAP
+    shell->HandleInput({ShellKey::Enter, '\0', true}, 830ULL); // Select FieldAP -> focuses Pass
+    shell->HandleInput({ShellKey::Down, '\0', true}, 840ULL);  // Connect & Save
+    shell->HandleInput({ShellKey::Enter, '\0', true}, 850ULL);
+    Check(s_scans == 1 && s_connects == 1 && s_persists >= 1,
+          "Wi-Fi tab scans, connects, and persists settings");
+    // 4. Control panel theme toggle persists settings.
+    const int before = s_persists;
+    shell->SetActiveSubTab(1U);
+    shell->SetActiveCursor(1U);
+    shell->HandleInput({ShellKey::Enter, '\0', true}, 900ULL);
+    Check(s_persists > before, "Control panel theme change persists settings");
+}
+
 } // namespace
 
 int main()
@@ -373,6 +434,7 @@ int main()
         TestSchedulerPubSubRpc(*env);
         TestSyscallDispatcher(*env);
         TestNetTools(*env);
+        TestUiSettingsWiring(*env);
     }
     if (g_failures > 0)
     {

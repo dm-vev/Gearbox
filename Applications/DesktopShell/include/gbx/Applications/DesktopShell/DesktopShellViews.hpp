@@ -273,6 +273,18 @@ void BuildFilesNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexc
 void HandleProfilesInput(DesktopShell& shell, const ShellInputEvent& ev,
                          std::uint64_t nowMs) noexcept;
 void BuildProfilesNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
+void HandleWifiSettingsInput(DesktopShell& shell, const ShellInputEvent& ev,
+                             std::uint64_t nowMs) noexcept;
+void BuildWifiSettingsNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
+void RefreshOpenFeedFromLive(DesktopShell& shell) noexcept;
+[[nodiscard]] std::string_view SaveAiReplyToNotes(DesktopShell& shell,
+                                                  std::string_view replyText) noexcept;
+void FormatLiveDriveStats(const DesktopShellLiveContext* ctx, std::size_t driveIdx,
+                          std::string_view& outUsage, std::int32_t& outUsed,
+                          std::int32_t& outTotal) noexcept;
+void BuildLiveFilePreviewNodes(const file_manager::FileBrowserLiveVfs& vfs, bool isDir,
+                               UiBuilder& b, NodeId paper) noexcept;
+void BuildLivePsramBar(const DesktopShellLiveContext* ctx, UiBuilder& b, NodeId panel) noexcept;
 void BuildTerminalNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
 void InitFeedView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) noexcept;
 void HandleFeedInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;

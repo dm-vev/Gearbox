@@ -92,7 +92,7 @@ constexpr std::array<MenuSlot, 6U> kControlFolder{{
      false, 0, 0},
     {E72IconId::Security, "Security 2FA", "Защита 2FA", ActiveAppId::SecurityVault,
      E72FolderId::Root, false, 0, 0},
-    {E72IconId::Terminal, "Shell", "Консоль", ActiveAppId::Shell, E72FolderId::Root, false, 0, 0},
+    {E72IconId::Terminal, "VT100", "VT100", ActiveAppId::Terminal, E72FolderId::Root, false, 0, 0},
 }};
 
 } // namespace gbx::apps::desktop_shell::menu_defs

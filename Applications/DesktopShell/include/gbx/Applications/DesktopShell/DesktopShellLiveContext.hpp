@@ -180,6 +180,22 @@ using ScanWifiNetworksFn = bool (*)(void* ctx, LiveWifiScanEntry* outEntries,
 using ConnectWifiFn = bool (*)(void* ctx, std::string_view ssid,
                                std::string_view password) noexcept;
 
+/// @brief Live hardware memory, storage mount, and notification counters pushed to UI.
+struct LiveSystemStats
+{
+    std::uint32_t psramFreeKb{0U};
+    std::uint32_t psramTotalKb{0U};
+    std::uint32_t sramUsedKb{0U};
+    std::uint32_t sramTotalKb{0U};
+    std::uint32_t flashFreeKb{0U};
+    std::uint32_t flashTotalKb{0U};
+    std::uint32_t sdFreeKb{0U};
+    std::uint32_t sdTotalKb{0U};
+    std::uint16_t unreadNotifications{0U};
+    bool flashMounted{false};
+    bool sdMounted{false};
+};
+
 /// @brief Non-owning live binding table injected into `DesktopShell` by the system image.
 ///
 /// Every pointer defaults to `nullptr` so standalone host rendering and unit tests
@@ -218,6 +234,7 @@ struct DesktopShellLiveContext
     ConnectWifiFn connectWifi{nullptr};
 
     LiveBridgeStatus bridgeStatus{};
+    LiveSystemStats sysStats{};
 };
 
 } // namespace gbx::apps::desktop_shell

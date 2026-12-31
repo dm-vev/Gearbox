@@ -136,7 +136,7 @@ SoftKeySpec ResolveSoftKeys(const DesktopShell& sh, std::string_view clk) noexce
     }
     if (vm == ShellViewMode::HomeGrid)
     {
-        return {sh.Tr("Menu", "Меню"), clk, sh.Tr("Camera", "Камера"), false, true};
+        return {sh.Tr("Menu", "Меню"), clk, sh.Tr("Tasks", "Задачи"), false, true};
     }
     if (vm == ShellViewMode::TaskSwitcher)
     {

@@ -34,6 +34,7 @@
 #include "TDeckStorageClock.hpp"
 #include "TDeckSyscallDispatcher.hpp"
 #include "TDeckWifiLinkPump.hpp"
+#include "gbx/Applications/DesktopShell/DesktopShellLiveContext.hpp"
 #include "gbx/Devices/LilygoTDeckPlus/LilygoTDeckPlusDevice.hpp"
 #include "gbx/Environment/DisplayCompositor/LiveCompositorRuntime.hpp"
 #include "gbx/Environment/NotificationCenterService/LiveNotificationHub.hpp"
@@ -73,6 +74,28 @@ public:
 
     /// @brief Executes persistent `KeymasterStore` panic wipe.
     void ExecutePanicWipe() noexcept;
+
+    /// @brief Populates real PSRAM, `/flash`, `/sd`, and notification stats for UI views.
+    void PopulateSystemStats(apps::desktop_shell::LiveSystemStats& out) const noexcept
+    {
+        const auto ps = m_kernel.PsramPool().Stats();
+        out.psramTotalKb = static_cast<std::uint32_t>(ps.totalPages * 64U);
+        out.psramFreeKb = static_cast<std::uint32_t>(ps.freePages * 64U);
+        out.flashMounted = m_storageClock.IsFlashMounted();
+        out.sdMounted = m_storageClock.IsSdMounted();
+        const auto caller = VfsStorageFileAdapter::SystemCaller();
+        if (const auto st = m_storageClock.Vfs().StatFs("/flash", caller); st.has_value())
+        {
+            out.flashTotalKb = static_cast<std::uint32_t>(st->totalBytes / 1024ULL);
+            out.flashFreeKb = static_cast<std::uint32_t>(st->freeBytes / 1024ULL);
+        }
+        if (const auto st = m_storageClock.Vfs().StatFs("/sd", caller); st.has_value())
+        {
+            out.sdTotalKb = static_cast<std::uint32_t>(st->totalBytes / 1024ULL);
+            out.sdFreeKb = static_cast<std::uint32_t>(st->freeBytes / 1024ULL);
+        }
+        out.unreadNotifications = m_notifyHub.Router().TotalUnreadCount();
+    }
 
     [[nodiscard]] devices::lilygo_tdeck_plus::LilygoTDeckPlusDevice& Device() noexcept
     {

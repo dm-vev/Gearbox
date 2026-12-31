@@ -142,6 +142,7 @@ public:
         return m_viewMode == ShellViewMode::OobeWizard;
     }
     [[nodiscard]] const ShellSecurityBundle& Security() const noexcept { return m_security; }
+    [[nodiscard]] ShellSecurityBundle& MutableSecurity() noexcept { return m_security; }
     [[nodiscard]] static const api::user_interface::tree::UiTree& LastUiTree() noexcept;
 
     void MarkDirty() noexcept { m_dirty = true; }
@@ -214,7 +215,11 @@ public:
     void OpenMainMenu(std::uint64_t nowMs = 0ULL) noexcept;
     [[nodiscard]] bool ThemeEffectsEnabled() const noexcept { return m_animator.Enabled(); }
     void SetThemeEffectsEnabled(bool enabled) noexcept { m_animator.SetEnabled(enabled); }
-    [[nodiscard]] bool IsAnimating() const noexcept { return m_animator.IsAnimating(); }
+    [[nodiscard]] bool IsTouchCoasting() const noexcept;
+    [[nodiscard]] bool IsAnimating() const noexcept
+    {
+        return m_animator.IsAnimating() || IsTouchCoasting();
+    }
     [[nodiscard]] ShellViewMode ViewMode() const noexcept { return m_viewMode; }
     [[nodiscard]] MenuModalKind ActiveModal() const noexcept { return m_modalKind; }
     [[nodiscard]] std::size_t HomeSelection() const noexcept { return m_homeCursor; }
@@ -308,11 +313,8 @@ private:
     StatusBarState m_statusBar{};
     ShellSecurityBundle m_security{};
     foundation::StaticString<kMaxSearchQueryBytes> m_searchQuery{};
-    std::size_t m_searchCursor{0U};
-    std::size_t m_homeCursor{4U};
-    std::size_t m_standbyFocus{0U};
-    std::size_t m_taskCursor{0U};
-    std::size_t m_modalCursor{0U};
+    std::size_t m_searchCursor{0U}, m_homeCursor{4U}, m_standbyFocus{0U};
+    std::size_t m_taskCursor{0U}, m_modalCursor{0U};
     e72_ui::E72Animator m_animator{};
     E72ThemeId m_e72Theme{E72ThemeId::ZodiumGraphite};
     e72_ui::E72HomeMode m_homeMode{e72_ui::E72HomeMode::Business};
@@ -332,10 +334,8 @@ private:
     ShellViewMode m_viewMode{ShellViewMode::HomeGrid};
     ActiveAppId m_activeApp{ActiveAppId::None};
     ShellPowerTelemetry m_powerTelemetry{};
-    std::uint64_t m_lastNowMs{0ULL};
-    std::uint64_t m_lastTickMs{0ULL};
-    std::uint64_t m_lastRenderedMinute{UINT64_MAX};
-    std::uint64_t m_lastRealtimeRenderMs{0ULL};
+    std::uint64_t m_lastNowMs{0ULL}, m_lastTickMs{0ULL};
+    std::uint64_t m_lastRenderedMinute{UINT64_MAX}, m_lastRealtimeRenderMs{0ULL};
     std::uint32_t m_frameCounter{0U};
     SystemActionFn m_systemActionFn{nullptr};
     void* m_systemActionCtx{nullptr};

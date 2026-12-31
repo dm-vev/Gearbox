@@ -91,7 +91,12 @@ public:
         {
             GbxDirectoryEntry e{};
             const auto ok = m_sc.Vfs().ReadDir(dir, cookie, e, caller);
-            if (!ok.has_value() || !ok.value())
+            if (!ok.has_value())
+            {
+                return (count > 0U) ? fnd::Expected<std::size_t>{count}
+                                    : fnd::unexpected(ok.error());
+            }
+            if (!ok.value())
             {
                 break;
             }
