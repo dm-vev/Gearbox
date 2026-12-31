@@ -11,6 +11,7 @@
  * incoming data directly into the Layer 4 app models and `/sd/cache/` checkpoints.
  */
 
+#include "TDeckOsServices.hpp"
 #include "TDeckShellBridgeCommsState.hpp"
 
 #include "gbx/Api/Companion/BridgeMessageCodec.hpp"
@@ -47,6 +48,10 @@ void IngestTelegram(ShellBridgeCommsState& c, std::span<const std::uint8_t> pay)
     else
     {
         (void)c.telegramCtrl.IngestIncoming(did, msg->sender.view(), msg->preview.view());
+        if (auto* os = TDeckOsServices::Active(); os != nullptr)
+            os->PublishNotification(
+                "telegram", msg->sender.view(), msg->preview.view(),
+                environment::notification_center_service::AlertPriority::PriorityDirect, 0ULL);
     }
     if (c.telegram.SaveState(c.scratchEnv).is_ok())
     {
@@ -79,6 +84,10 @@ void IngestMail(ShellBridgeCommsState& c, std::span<const std::uint8_t> pay) noe
     (void)item.subject.assign(msg->subject.view());
     (void)item.snippet.assign(msg->snippet.view());
     (void)c.mailModel.AddMessage(item);
+    if (auto* os = TDeckOsServices::Active(); os != nullptr)
+        os->PublishNotification("mail", msg->sender.view(), msg->subject.view(),
+                                environment::notification_center_service::AlertPriority::Normal,
+                                item.timestampMs);
     if (c.mail.SaveState(c.scratchEnv).is_ok())
     {
         ++c.commsVersion;
@@ -210,6 +219,10 @@ void RefreshCommsBridgeState(ShellBridgeCommsState& comms, ds::DesktopShellLiveC
         {
             (void)comms.meshCtrl.IngestWireMessage(
                 rx.protocol, std::span<const std::uint8_t>{wire.data(), enc.value()}, nowMs);
+            if (auto* os = TDeckOsServices::Active(); os != nullptr)
+                os->PublishNotification(
+                    "mesh", "LoRa Mesh", txt,
+                    environment::notification_center_service::AlertPriority::PriorityDirect, nowMs);
             meshUpdated = true;
         }
     }

@@ -237,6 +237,8 @@ inline void WipeFlashSecrets(TDeckStorageClock& sc,
     liveCtx.bridgeStatus.endpoint.clear();
     liveCtx.bridgeStatus.wifiConnected = false;
     liveCtx.bridgeStatus.bridgeConnected = false;
+    (void)sc.Vfs().Unlink("/flash/sys/keymaster.ckpt", caller);
+    (void)sc.Vfs().Unlink("/flash/vault.gbxv", caller);
 }
 
 /// @brief Pushes live wall-clock date/time and GNSS fix from OS services into `DesktopShell`.

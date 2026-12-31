@@ -232,11 +232,14 @@ endif()
 add_library(GbxKernelArchitecture STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/HostCpu/src/HostRelocator.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/Xtensa/src/XtensaRelocator.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/Xtensa/src/XtensaIsaBackend.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/Xtensa/src/XtensaExceptionHandler.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/Xtensa/src/XtensaInterruptRouter.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Realizations/EspressifEsp32S3/src/Esp32S3MmuPmsRegs.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Realizations/EspressifEsp32S3/src/HybridXipMmu.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Realizations/EspressifEsp32S3/src/Esp32S3InterruptTimerRuntime.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Realizations/EspressifEsp32S3/src/EspressifEsp32S3Realization.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Realizations/EspressifEsp32S3/src/EspressifEsp32S3Controllers.cpp"
 )
 target_include_directories(GbxKernelArchitecture PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Interfaces/include"
@@ -275,6 +278,7 @@ target_link_libraries(GbxDeviceHostSimulator PUBLIC
 )
 
 add_library(GbxDeviceLilygoTDeckPlus STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Devices/LilygoTDeckPlus/src/LilygoTDeckPlusDevice.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Devices/LilygoTDeckPlus/src/TDeckPlusBoardProfile.cpp"
 )
 target_include_directories(GbxDeviceLilygoTDeckPlus PUBLIC
@@ -862,6 +866,11 @@ if(GEARBOX_TARGET STREQUAL "host")
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutorApps.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutorIo.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelIpcBridge.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckSyscallDispatcher.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckNetToolClient.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckNetToolHttp.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckOsServices.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringup.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringupExtMem.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PowerControlEsp32S3.cpp"
@@ -1257,6 +1266,12 @@ if(GEARBOX_TARGET STREQUAL "host")
   target_link_libraries(TestStage4AppsLiveWiring PRIVATE GbxApplications GbxFoundation)
   add_test(NAME TestStage4AppsLiveWiring COMMAND TestStage4AppsLiveWiring)
 
+  add_executable(TestOsFullWiring
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestOsFullWiring.cpp"
+  )
+  target_link_libraries(TestOsFullWiring PRIVATE GbxSystemImageHost)
+  add_test(NAME TestOsFullWiring COMMAND TestOsFullWiring)
+
   add_executable(TestWave3IntegrationSoak
     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestWave3IntegrationSoak.cpp"
   )
@@ -1373,6 +1388,11 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutorApps.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutorIo.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelIpcBridge.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckSyscallDispatcher.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckNetToolClient.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckNetToolHttp.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckOsServices.cpp"
   )
   target_include_directories(gbx_tdeck_os.elf PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage"

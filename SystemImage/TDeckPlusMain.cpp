@@ -31,6 +31,7 @@
 #include "gbx/Bootloader/Esp32S3/BoardConfig.hpp"
 #include "gbx/Bootloader/Esp32S3/BootStartup.hpp"
 #include "gbx/Bootloader/Esp32S3/SocBringup.hpp"
+#include "gbx/Devices/LilygoTDeckPlus/TDeckPlusBoardProfile.hpp"
 
 namespace gbx::system_image
 {
@@ -76,13 +77,10 @@ private:
     }
     void InitHardwareKernel() noexcept
     {
-        m_hw.DisableWatchdogs();
-        m_hw.ConfigureWatchdog(esp::board::kBootWatchdogTimeoutMs);
-        m_hw.EnableSystimer();
-        m_hw.LatchBoardPower();
-        m_power.GateUnusedPeripherals();
-        m_battery.Init();
-        m_powerSup.Initialize();
+        m_hw.DisableWatchdogs(), m_hw.ConfigureWatchdog(esp::board::kBootWatchdogTimeoutMs);
+        m_hw.EnableSystimer(), m_hw.LatchBoardPower(), m_power.GateUnusedPeripherals();
+        m_battery.Init(), m_powerSup.Initialize();
+        m_hw.LogLine(gbx::devices::lilygo_tdeck_plus::TDeckPlusBoardProfile::BoardName());
         (void)esp::SocBringup::ConfigureCpuPll240Mhz();
         if (!esp::SocBringup::ConfigureExtMemCaches())
         {
@@ -241,6 +239,8 @@ private:
         if (!target.displaySleep && shell.NeedsRender(tickNowMs))
         {
             shell.Render(m_psram->FramebufferPixels());
+            if (auto* osSvc = m_assembly.OsServices())
+                osSvc->CompositeOverlay(m_psram->FramebufferPixels(), tickNowMs);
             detail::ArbitratedDisplayBlit(
                 m_storageClock, m_display,
                 reinterpret_cast<const bl::u16*>(m_psram->framebuffer.data()));

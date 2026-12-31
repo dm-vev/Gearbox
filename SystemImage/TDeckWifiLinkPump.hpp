@@ -113,6 +113,31 @@ public:
         m_attachedTcp = tcp;
     }
 
+    using InboundIpFn = void (*)(void* ctx, const api::networking::Ipv4Header& hdr,
+                                 std::span<const std::uint8_t> l4Payload,
+                                 std::uint64_t nowMs) noexcept;
+    void SetInboundIpObserver(InboundIpFn fn, void* ctx) noexcept
+    {
+        m_ipObserverFn = fn;
+        m_ipObserverCtx = ctx;
+    }
+    [[nodiscard]] foundation::Status SendRawIpv4(api::networking::IpProtocol proto,
+                                                 api::networking::Ipv4Address dstIp,
+                                                 std::span<const std::uint8_t> l4Payload,
+                                                 std::uint64_t nowMs) noexcept
+    {
+        if (!IsDhcpBound())
+            return foundation::StatusCode::InvalidState;
+        const auto nextHop = m_bridgeSync.Netif().ResolveNextHop(dstIp);
+        api::networking::MacAddress dstMac{};
+        if (!m_bridgeSync.Netif().LookupArpEntry(nextHop, nowMs, dstMac))
+        {
+            static_cast<void>(SendArpRequest(nextHop, nowMs));
+            return foundation::StatusCode::WouldBlock;
+        }
+        return WrapTransmitIp(m_bridgeSync.Netif().Config().localIp, dstIp, proto, l4Payload,
+                              dstMac, nowMs);
+    }
     /// @brief Advances STA state, DHCPv4 lease negotiation, ARP resolution, and L2 RX/TX pump.
     void Tick(std::uint64_t nowMs, std::uint64_t utcEpochSeconds, bool clockSynced) noexcept;
 
@@ -257,6 +282,8 @@ private:
     std::uint32_t m_tcpForwarded{0U};
     WifiLinkPhase m_phase{WifiLinkPhase::Idle};
     bool m_hasGatewayMac{false};
+    InboundIpFn m_ipObserverFn{nullptr};
+    void* m_ipObserverCtx{nullptr};
 };
 
 } // namespace gbx::system_image

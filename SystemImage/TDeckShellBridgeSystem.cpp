@@ -11,6 +11,7 @@
  * target & `/sd/sys/profile.ckpt`).
  */
 
+#include "TDeckOsServices.hpp"
 #include "TDeckShellBridge.hpp"
 
 #include <algorithm>
@@ -63,9 +64,7 @@ constexpr std::size_t AlignUp16(std::size_t n) noexcept
 [[nodiscard]] fnd::Expected<std::size_t> CopyStr(std::string_view s, std::span<char> out) noexcept
 {
     if (out.empty() || s.size() >= out.size())
-    {
         return fnd::unexpected(fnd::Status{fnd::StatusCode::BufferTooSmall});
-    }
     std::copy_n(s.data(), s.size(), out.data());
     out[s.size()] = '\0';
     return s.size();
@@ -89,9 +88,7 @@ public:
             GbxDirectoryEntry e{};
             const auto ok = m_sc.Vfs().ReadDir(dir, cookie, e, caller);
             if (!ok.has_value() || !ok.value())
-            {
                 break;
-            }
             (void)buf.append(std::string_view{e.name, e.name_length});
             (void)buf.append((e.type == GBX_NODE_DIRECTORY) ? "/\n" : "\n");
             cookie = e.next_cookie;
@@ -137,24 +134,28 @@ public:
     }
     fnd::Expected<std::size_t> Ping(std::string_view host, std::span<char> out) noexcept override
     {
-        fnd::StaticString<96U> msg{};
-        (void)msg.assign(m_bridge.IsWifiConnected() ? "wifi up -> " : "offline: ");
-        (void)msg.append(host);
-        return CopyStr(msg.view(), out);
+        if (auto* os = TDeckOsServices::Active(); os != nullptr)
+            return os->NetTools().Ping(host, out);
+        return CopyStr("ping: offline\n", out);
     }
-    fnd::Expected<std::size_t> WifiCommand(std::string_view /*sub*/, std::string_view /*arg*/,
+    fnd::Expected<std::size_t> WifiCommand(std::string_view sub, std::string_view arg,
                                            std::span<char> out) noexcept override
     {
+        if (auto* os = TDeckOsServices::Active(); os != nullptr)
+            return os->NetTools().WifiCommand(sub, arg, out);
         return CopyStr(m_bridge.IsWifiConnected() ? "wifi: connected\n" : "wifi: idle\n", out);
     }
     fnd::Expected<std::size_t> ResolveDns(std::string_view host,
                                           std::span<char> out) noexcept override
     {
+        if (auto* os = TDeckOsServices::Active(); os != nullptr)
+            return os->NetTools().ResolveDns(host, out);
         return CopyStr(host, out);
     }
-    fnd::Expected<std::size_t> HttpGet(std::string_view /*url*/,
-                                       std::span<char> out) noexcept override
+    fnd::Expected<std::size_t> HttpGet(std::string_view url, std::span<char> out) noexcept override
     {
+        if (auto* os = TDeckOsServices::Active(); os != nullptr)
+            return os->NetTools().HttpGet(url, out);
         return CopyStr(m_bridge.EndpointText(), out);
     }
 
@@ -336,9 +337,7 @@ void PopulateSystemBridgeContext(ShellBridgeSystemState& sys,
 void DestroySystemBridge(ShellBridgeSystemState* sys) noexcept
 {
     if (sys != nullptr)
-    {
         sys->~ShellBridgeSystemState();
-    }
 }
 void RefreshSystemBridgeState(ShellBridgeSystemState& sys, std::uint64_t nowMs) noexcept
 {

@@ -53,6 +53,7 @@ struct ShellBridgeDeps
     TDeckRadioAudioPump& radioAudio;
     TDeckBridgeSyncPump& bridgeSync;
     SystemPsramWorkspace& psramWorkspace;
+    class TDeckDaemonExecutor* daemonExec{nullptr};
 };
 
 namespace detail
@@ -130,6 +131,7 @@ public:
 
     /// @brief Attaches the live Wi-Fi STA/DHCP link pump for `connectWifi` shell callbacks.
     void SetWifiLink(TDeckWifiLinkPump* wifiLink) noexcept { m_wifiLink = wifiLink; }
+    void SetDaemonExecutor(class TDeckDaemonExecutor* exec) noexcept { m_deps.daemonExec = exec; }
 
     /// @brief Populates ALL 18 binding pointers and callbacks on `ctx`.
     void PopulateContext(apps::desktop_shell::DesktopShellLiveContext& ctx) noexcept;

@@ -225,17 +225,11 @@ void TDeckWifiLinkPump::DrainInboundFrames(std::uint64_t nowMs, std::uint64_t ut
         const auto payload = net::BareMetalNetif::DecodeEthernetFrame(
             std::span<const std::uint8_t>{m_rxFrame.data(), len}, dstMac, srcMac, ethType);
         if (!payload.has_value())
-        {
             continue;
-        }
         if (ethType == net::EtherType::Arp)
-        {
             HandleInboundArp(payload.value(), nowMs);
-        }
         else if (ethType == net::EtherType::Ipv4)
-        {
             HandleInboundIpv4(payload.value(), nowMs, utcEpochSeconds, clockSynced);
-        }
     }
 }
 
@@ -249,6 +243,8 @@ void TDeckWifiLinkPump::HandleInboundIpv4(std::span<const std::uint8_t> ipBytes,
     {
         return;
     }
+    if (m_ipObserverFn != nullptr)
+        m_ipObserverFn(m_ipObserverCtx, ipHdr, l4.value(), nowMs);
     if (ipHdr.protocol == net::IpProtocol::Udp)
     {
         const auto udp = net::BareMetalNetif::DecodeUdp(ipHdr.srcIp, ipHdr.dstIp, l4.value());
@@ -268,9 +264,7 @@ void TDeckWifiLinkPump::HandleInboundDhcp(std::span<const std::uint8_t> udpPaylo
 {
     const auto st = m_dhcp.HandleServerPacket(udpPayload, nowMs);
     if (!st.is_ok())
-    {
         return;
-    }
     if (m_dhcp.State() == net::DhcpState::Selecting && !m_dhcp.Lease().offeredIp.is_unspecified())
     {
         m_phase = WifiLinkPhase::DhcpRequest;

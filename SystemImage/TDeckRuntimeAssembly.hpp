@@ -23,6 +23,7 @@
 #include "TDeckDaemonExecutor.hpp"
 #include "TDeckKernelRuntime.hpp"
 #include "TDeckLiveServices.hpp"
+#include "TDeckOsServices.hpp"
 #include "TDeckPsramWorkspace.hpp"
 #include "TDeckRadioAudioPump.hpp"
 #include "TDeckShellBridge.hpp"
@@ -60,18 +61,13 @@ struct Wave5PsramLayout
         kWifiLinkOffset + AlignPsram32(sizeof(TDeckWifiLinkPump));
 };
 static_assert(TDeckRadioAudioPump::kMixedScratchOffset +
-                      (TDeckRadioAudioPump::kPcmChunkSamples * sizeof(std::int16_t)) <=
-                  Wave5PsramLayout::kBridgeScratchOffset,
-              "BridgeSync scratch overlaps RadioAudio");
+                  (TDeckRadioAudioPump::kPcmChunkSamples * sizeof(std::int16_t)) <=
+              Wave5PsramLayout::kBridgeScratchOffset);
 static_assert(Wave5PsramLayout::kBridgeScratchOffset + TDeckBridgeSyncPump::kMinPsramScratchBytes <=
-                  SystemPsramWorkspace::kAudioStreamBytes,
-              "BridgeSync scratch overflows audioStreamScratch");
-static_assert(Wave5PsramLayout::kBridgeSyncEnd <= SystemPsramWorkspace::kReservedMarginBytes,
-              "BridgeSync exceeds reservedMargin");
-static_assert(Wave5PsramLayout::kMapTileUsedEnd <= SystemPsramWorkspace::kMapTileCacheBytes,
-              "Wave5+6 objects exceed mapTileCache");
-static_assert(Wave5PsramLayout::kLoaderTailOffset < SystemPsramWorkspace::kLoaderSnapshotBytes,
-              "Loader tail offset exceeds loaderSnapshotScratch");
+              SystemPsramWorkspace::kAudioStreamBytes);
+static_assert(Wave5PsramLayout::kBridgeSyncEnd <= SystemPsramWorkspace::kReservedMarginBytes);
+static_assert(Wave5PsramLayout::kMapTileUsedEnd <= SystemPsramWorkspace::kMapTileCacheBytes);
+static_assert(Wave5PsramLayout::kLoaderTailOffset < SystemPsramWorkspace::kLoaderSnapshotBytes);
 
 /// @brief Health summary produced by `TDeckRuntimeAssembly::Initialize()`.
 struct RuntimeAssemblyReport
@@ -79,6 +75,7 @@ struct RuntimeAssemblyReport
     bool psramLayoutOk{false};
     bool bridgeSyncOk{false};
     bool daemonExecReady{false};
+    bool osServicesOk{false};
     bool shellBridgeOk{false};
     bool all18Bound{false};
     std::size_t reservedMarginUsedBytes{0U};
@@ -120,6 +117,9 @@ public:
             TDeckDaemonExecutor(kernel, storageClock, services, loaderTail);
         services.SetDaemonIpcCallbacks(m_daemonExec->MakeSupervisorCallbacks());
         rep.daemonExecReady = true;
+        m_osServices = PlacementCreateOsServicesInPsram(
+            kernel, storageClock, services, *m_radioAudio, *m_bridgeSync, *m_daemonExec, 0ULL);
+        rep.osServicesOk = (m_osServices != nullptr) && m_osServices->IsReady();
         const auto bridgeScratch = std::span<std::uint8_t>(
             psram.audioStreamScratch.data() + Wave5PsramLayout::kBridgeScratchOffset,
             TDeckBridgeSyncPump::kMinPsramScratchBytes);
@@ -140,6 +140,7 @@ public:
         if (rep.shellBridgeOk)
         {
             m_shellBridge->SetWifiLink(m_wifiLink);
+            m_shellBridge->SetDaemonExecutor(m_daemonExec);
             m_shellBridge->PopulateContext(liveCtx);
             rep.all18Bound = AreAll18BindingsNonNull(liveCtx);
         }
@@ -188,10 +189,10 @@ public:
             }
             m_bridgeSync->Tick(nowMs, epochSec, synced);
         }
+        if (m_osServices != nullptr)
+            m_osServices->TickCore0(nowMs);
         if (m_shellBridge != nullptr && m_liveCtx != nullptr)
-        {
             m_shellBridge->RefreshLiveStatus(*m_liveCtx, nowMs);
-        }
     }
 
     /// @brief Returns true if every one of the 18 live app bindings is populated.
@@ -210,27 +211,22 @@ public:
     {
         m_core1Ready.store(false, std::memory_order_release);
         if (m_kernel != nullptr)
-        {
-            m_kernel->SetCore1WorkCallback(nullptr, nullptr);
-            m_kernel = nullptr;
-        }
+            m_kernel->SetCore1WorkCallback(nullptr, nullptr), m_kernel = nullptr;
         while (m_radioBusy.test_and_set(std::memory_order_acquire))
-        {
             foundation::PlatformSyncHooks::cpu_pause();
-        }
         m_radioBusy.clear(std::memory_order_release);
         DestroyPtr(m_shellBridge);
+        DestroyPtr(m_osServices);
         if (m_psramPool != nullptr)
         {
+            (void)m_psramPool->ReleaseProcessArena(kOsServicesOwnerPid, false);
             (void)m_psramPool->ReleaseProcessArena(Wave5PsramLayout::kShellBridgeOwnerPid, false);
             m_psramPool = nullptr;
         }
         DestroyPtr(m_wifiLink);
         m_wifiLinkSlot = nullptr;
         if (m_services != nullptr)
-        {
             m_services->SetExternalWifiPump(false);
-        }
         DestroyPtr(m_daemonExec);
         DestroyPtr(m_bridgeSync);
         DestroyPtr(m_radioAudio);
@@ -243,6 +239,7 @@ public:
     [[nodiscard]] TDeckBridgeSyncPump* BridgeSync() noexcept { return m_bridgeSync; }
     [[nodiscard]] TDeckWifiLinkPump* WifiLink() noexcept { return m_wifiLink; }
     [[nodiscard]] TDeckDaemonExecutor* DaemonExecutor() noexcept { return m_daemonExec; }
+    [[nodiscard]] TDeckOsServices* OsServices() noexcept { return m_osServices; }
     [[nodiscard]] TDeckShellBridge* ShellBridge() noexcept { return m_shellBridge; }
     [[nodiscard]] std::uint32_t Core1RadioTicks() const noexcept
     {
@@ -275,9 +272,9 @@ private:
                 TDeckWifiLinkPump(*m_services->WifiBlobBridge(), *m_bridgeSync);
             m_services->SetExternalWifiPump(true);
             if (m_shellBridge != nullptr)
-            {
                 m_shellBridge->SetWifiLink(m_wifiLink);
-            }
+            if (m_osServices != nullptr)
+                m_osServices->AttachWifiLink(m_wifiLink);
         }
         if (m_wifiLink->Phase() == WifiLinkPhase::Idle &&
             m_wifiLink->LoadFromSettings(m_storageClock->Settings().Store()))
@@ -341,6 +338,7 @@ private:
     TDeckWifiLinkPump* m_wifiLink{nullptr};
     std::uint8_t* m_wifiLinkSlot{nullptr};
     TDeckDaemonExecutor* m_daemonExec{nullptr};
+    TDeckOsServices* m_osServices{nullptr};
     TDeckShellBridge* m_shellBridge{nullptr};
     std::atomic<bool> m_core1Ready{false};
     std::atomic<std::uint32_t> m_core1RadioTicks{0U};

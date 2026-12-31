@@ -158,6 +158,10 @@ void HostOsRuntime::Render() noexcept
     else if (m_shell != nullptr)
     {
         m_shell->Render(m_psram->FramebufferPixels());
+        if (auto* osSvc = m_assembly.OsServices(); osSvc != nullptr)
+        {
+            osSvc->CompositeOverlay(m_psram->FramebufferPixels(), m_lastTickMs);
+        }
     }
 }
 
@@ -270,6 +274,10 @@ void HostOsRuntime::OnSystemAction(void* ctx, SystemAction action) noexcept
     }
     if (action == SystemAction::PanicWipe)
     {
+        if (auto* osSvc = self->m_assembly.OsServices(); osSvc != nullptr)
+        {
+            osSvc->ExecutePanicWipe();
+        }
         sys::detail::WipeFlashSecrets(self->m_storageClock, self->m_liveCtx);
         self->SyncStorage();
         self->m_rebootRequested = true;

@@ -11,6 +11,7 @@
  * `configureBridge`), and VFS-backed Vault hooks.
  */
 
+#include "TDeckOsServices.hpp"
 #include "TDeckShellBridge.hpp"
 #include "TDeckShellPersistence.hpp"
 #include "gbx/Api/System/DescriptorHandle.hpp"
@@ -32,6 +33,8 @@ constexpr std::size_t AlignUp16(std::size_t n) noexcept
 {
     return (n + 15U) & ~static_cast<std::size_t>(15U);
 }
+
+TDeckStorageClock* g_activeStorageClock = nullptr;
 
 [[nodiscard]] fnd::Expected<std::size_t> ReadByteFile(TDeckStorageClock& sc, std::string_view path,
                                                       std::span<std::uint8_t> out) noexcept
@@ -89,11 +92,15 @@ void PersistShellSettings(ShellBridgeDeps& deps, const ds::LiveSettingsSnapshot&
     const std::string_view host =
         snap.bridgeHost.view().empty() ? ds::kDefaultBridgeHost : snap.bridgeHost.view();
     (void)deps.bridgeSync.ConfigureEndpoint(host, snap.bridgeToken.view());
+    if (auto* os = TDeckOsServices::Active(); os != nullptr)
+        os->SyncUnlockPin(snap.unlockPin.view(), snap.panicPin.view());
 }
 
 bool LaunchShellGbxPackage(ShellBridgeDeps& deps, std::string_view appId,
                            std::uint64_t nowMs) noexcept
 {
+    if (deps.daemonExec != nullptr)
+        return deps.daemonExec->LaunchGbxApplication(appId, nowMs).has_value();
     constexpr std::size_t kOff = 128U * 1024U;
     constexpr std::size_t kManifestBytes = 16U * 1024U;
     auto tail = std::span<std::uint8_t>(deps.psramWorkspace.loaderSnapshotScratch.data() + kOff,
@@ -156,8 +163,9 @@ apps::security_vault::VaultFileHooks MakeVfsVaultHooks(ShellBridgeDeps& deps) no
 TDeckShellBridge::TDeckShellBridge(TDeckStorageClock& sc, TDeckLiveServices& svc,
                                    TDeckRadioAudioPump& ra, TDeckBridgeSyncPump& br,
                                    SystemPsramWorkspace& ws) noexcept
-    : m_deps{sc, svc, ra, br, ws}
+    : m_deps{sc, svc, ra, br, ws, nullptr}
 {
+    g_activeStorageClock = &sc;
 }
 
 TDeckShellBridge::~TDeckShellBridge() noexcept
@@ -207,21 +215,13 @@ TDeckShellBridge::PlacementCreateInPsram(std::span<std::uint8_t> arena, TDeckSto
 void TDeckShellBridge::PopulateContext(ds::DesktopShellLiveContext& ctx) noexcept
 {
     if (m_core != nullptr)
-    {
         detail::PopulateCoreBridgeContext(*m_core, ctx);
-    }
     if (m_system != nullptr)
-    {
         detail::PopulateSystemBridgeContext(*m_system, ctx);
-    }
     if (m_comms != nullptr)
-    {
         detail::PopulateCommsBridgeContext(*m_comms, ctx);
-    }
     if (m_mapMedia != nullptr)
-    {
         detail::PopulateMapMediaBridgeContext(*m_mapMedia, ctx);
-    }
     ctx.hostCtx = this;
     ctx.persistSettings = &TDeckShellBridge::HookPersistSettings;
     ctx.launchGbxPackage = &TDeckShellBridge::HookLaunchGbxPackage;
@@ -275,9 +275,7 @@ bool TDeckShellBridge::HookScanWifiNetworks(void* ctx, ds::LiveWifiScanEntry* ou
     auto* self = static_cast<TDeckShellBridge*>(ctx);
     auto* radio = (self != nullptr) ? self->m_deps.services.WifiBlobBridge() : nullptr;
     if (radio == nullptr || outEntries == nullptr || maxEntries == 0U)
-    {
         return false;
-    }
     std::array<hardware::realizations::WifiScanApRecord, 16U> recs{};
     const std::size_t cap = (maxEntries < recs.size()) ? maxEntries : recs.size();
     std::size_t found = 0U;
@@ -289,9 +287,7 @@ bool TDeckShellBridge::HookScanWifiNetworks(void* ctx, ds::LiveWifiScanEntry* ou
     bootloader::esp32s3::HardwareBringup::Instance().LogLine(msg.View());
 #endif
     if (!st.is_ok())
-    {
         return false;
-    }
     for (std::size_t i = 0U; i < found; ++i)
     {
         auto& dst = outEntries[i];
@@ -339,8 +335,12 @@ namespace gbx::api::system
 __attribute__((weak)) foundation::Status
 DescriptorHandle::close_raw_handle(RawHandleValue raw) noexcept
 {
-    return (raw == kInvalidRawHandle) ? foundation::Status::ok()
-                                      : foundation::Status{foundation::StatusCode::NotSupported};
+    if (raw == kInvalidRawHandle)
+        return foundation::Status::ok();
+    if (auto* sc = gbx::system_image::g_activeStorageClock; sc != nullptr)
+        return sc->Vfs().Close(static_cast<kernel::virtual_file_system::VfsDescriptor>(raw),
+                               gbx::system_image::VfsStorageFileAdapter::SystemCaller().processId);
+    return foundation::Status{foundation::StatusCode::InvalidHandle};
 }
 } // namespace gbx::api::system
 #endif
