@@ -111,6 +111,12 @@ BootDecision BootSelector::HandleOneShotRequest(BootControlBlock& bcb, BootOtaMe
         }
     }
 
+    if (!decision.control_block_valid || (metaOk && !decision.metadata_valid))
+    {
+        decision.reason = BootDecisionReason::PersistenceFailure;
+        decision.reason_code = static_cast<u8>(decision.reason);
+        return decision;
+    }
     u8 toState = kEventStateRecovery;
     if (req == BootRequestMode::Fastboot)
     {
@@ -164,6 +170,11 @@ BootDecision BootSelector::HandleMetadataBoot(BootOtaMetadata& meta, bool bcbOk,
     if (meta.sequence_number != prevSeq && !m_store.CommitOta(meta).is_ok())
     {
         decision.metadata_valid = false;
+        decision.target = BootSlotId::Recovery;
+        decision.rolled_back = false;
+        decision.reason = BootDecisionReason::PersistenceFailure;
+        decision.reason_code = static_cast<u8>(decision.reason);
+        return decision;
     }
 
     // Classify the resulting transition and emit an audit event for non-trivial boot paths.

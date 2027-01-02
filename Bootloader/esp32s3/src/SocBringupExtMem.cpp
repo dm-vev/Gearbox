@@ -129,6 +129,11 @@ GBX_IRAM_SOC_FN u32 ExecPsramSpi1Cmd(u16 cmd, u32 addr, u8 addrBits, u8 dummyCyc
     regs::WriteReg(regs::kSpi1User2Reg, (15U << kSpi1User2CmdBitLenShift) | cmd);
     regs::WriteReg(regs::kSpi1CmdReg, kSpi1CmdUsr);
     WaitSpi1Idle();
+    if ((regs::ReadReg(regs::kSpi1CmdReg) & kSpi1CmdUsr) != 0U)
+    {
+        regs::WriteReg(regs::kSpi1MiscReg, savedMisc);
+        return UINT32_MAX;
+    }
 
     const u32 rxVal = (rxBits > 0U) ? regs::ReadReg(regs::kSpi1W0Reg) : 0U;
     regs::WriteReg(regs::kSpi1MiscReg, savedMisc);
@@ -138,13 +143,14 @@ GBX_IRAM_SOC_FN u32 ExecPsramSpi1Cmd(u16 cmd, u32 addr, u8 addrBits, u8 dummyCyc
 GBX_IRAM_SOC_FN bool InitOctalPsramAps6408Iram() noexcept
 {
     // Issue APS6408L global reset and allow tRST recovery.
-    (void)ExecPsramSpi1Cmd(kPsramCmdReset, 0U, 0U, 0U, nullptr, 0U, 0U);
+    if (ExecPsramSpi1Cmd(kPsramCmdReset, 0U, 0U, 0U, nullptr, 0U, 0U) != 0)
+        return false;
     ets_delay_us(50U);
 
     // Probe MR0/MR1/MR2 identification registers to confirm OPI PSRAM responds on CS1.
     const u32 mr0Probe =
         ExecPsramSpi1Cmd(kPsramCmdReadReg, kPsramMr0Addr, 32U, 6U, nullptr, 0U, 16U);
-    if (mr0Probe == 0U || mr0Probe == 0xFFFFFFFFU)
+    if (mr0Probe == 0U || (mr0Probe & 0xFFFFU) == 0xFFFFU)
     {
         return false;
     }
@@ -153,9 +159,12 @@ GBX_IRAM_SOC_FN bool InitOctalPsramAps6408Iram() noexcept
     const u32 mr0Val = kPsramMr0DefaultVal;
     const u32 mr4Val = kPsramMr4DefaultVal;
     const u32 mr8Val = kPsramMr8DefaultVal;
-    (void)ExecPsramSpi1Cmd(kPsramCmdWriteReg, kPsramMr0Addr, 32U, 0U, &mr0Val, 16U, 0U);
-    (void)ExecPsramSpi1Cmd(kPsramCmdWriteReg, kPsramMr4Addr, 32U, 0U, &mr4Val, 16U, 0U);
-    (void)ExecPsramSpi1Cmd(kPsramCmdWriteReg, kPsramMr8Addr, 32U, 0U, &mr8Val, 16U, 0U);
+    if (ExecPsramSpi1Cmd(kPsramCmdWriteReg, kPsramMr0Addr, 32U, 0U, &mr0Val, 16U, 0U) != 0)
+        return false;
+    if (ExecPsramSpi1Cmd(kPsramCmdWriteReg, kPsramMr4Addr, 32U, 0U, &mr4Val, 16U, 0U) != 0)
+        return false;
+    if (ExecPsramSpi1Cmd(kPsramCmdWriteReg, kPsramMr8Addr, 32U, 0U, &mr8Val, 16U, 0U) != 0)
+        return false;
 
     // Configure MSPI0 cache SRAM channel for 80 MHz Octal DDR reads/writes.
     const u32 sramCmd = kSpi0SramCmdOpiReadEn | kSpi0SramCmdOpiWriteEn | kSpi0SramCmdOctAddrEn |
@@ -230,23 +239,20 @@ GBX_IRAM_SOC_FN bool ConfigureFlashQioPsramOpiIram(ExtMemStatus& status) noexcep
     status.dcacheSizeKb = 32U;
     status.cacheLineBytes = 32U;
     status.psramLinearBase = opiActive ? SocBringup::kPsramLinearBase : 0U;
-    return status.icacheEnabled && status.dcacheEnabled;
+    return status.icacheEnabled && status.dcacheEnabled && status.psramOpi80Mhz &&
+           status.psramLinearMapped;
 }
 
 [[nodiscard]] u32 CountMappedPsramBytes() noexcept
 {
-    u32 psramPages = 0U;
-    for (u32 idx = 0U; idx < regs::kExtmemMmuEntryCount; ++idx)
+    for (u32 page = 0; page < SocBringup::kPsramMmuPageCount; ++page)
     {
-        const u32 entry = regs::ReadReg(regs::kExtmemMmuBase + (idx * 4U));
-        const bool isValid = (entry & regs::kExtmemMmuInvalidBit) == 0U;
-        const bool isSpiram = (entry & regs::kExtmemMmuSpiramBit) != 0U;
-        if (isValid && isSpiram)
-        {
-            ++psramPages;
-        }
+        const u32 idx = SocBringup::kPsramMmuStartEntry + page;
+        const u32 entry = regs::ReadReg(regs::kExtmemMmuBase + idx * 4U);
+        if (entry != SocBringup::ComputePsramMmuEntry(page))
+            return page * SocBringup::kMmuPageBytes;
     }
-    return psramPages * SocBringup::kMmuPageBytes;
+    return SocBringup::kDefaultPsramBytes;
 }
 #endif
 
@@ -257,11 +263,14 @@ bool SocBringup::ConfigureExtMemCaches() noexcept
 #if defined(__XTENSA__)
     const bool ok = ConfigureFlashQioPsramOpiIram(g_extMemStatus);
     g_extMemStatus.psramBytes = ProbeExternalPsramBytes();
-    return ok;
+    return ok && g_extMemStatus.psramBytes == kDefaultPsramBytes;
 #else
     g_extMemStatus = ExtMemStatus{
         true, true, true, true, true, 32U, 32U, 32U, ProbeExternalPsramBytes(), kPsramLinearBase};
-    return true;
+    g_extMemStatus.psramLinearMapped = g_extMemStatus.psramBytes == kDefaultPsramBytes;
+    if (!g_extMemStatus.psramLinearMapped)
+        g_extMemStatus.psramLinearBase = 0U;
+    return g_extMemStatus.psramLinearMapped;
 #endif
 }
 
@@ -276,8 +285,7 @@ u32 SocBringup::ProbeExternalPsramBytes() noexcept
     {
         return 0U;
     }
-    const u32 mappedBytes = CountMappedPsramBytes();
-    return (mappedBytes > 0U) ? mappedBytes : kDefaultPsramBytes;
+    return CountMappedPsramBytes();
 #else
     return g_extMemStatus.psramBytes;
 #endif

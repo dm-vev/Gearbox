@@ -59,17 +59,23 @@ bool TDeckPowerSupervisor::TryConfirmActiveOtaSlot(const OtaHealthGates& gates) 
     {
         return false;
     }
+    const hardware::realizations::ScopedFlashPeerCorePark guard(
+        m_storageClock.FlashDevice().CoreParkHooks());
+    if (!guard.ParkStatus().is_ok())
+        return false;
     bootloader::BootOtaMetadata ota{};
     if (!m_bootStore.LoadOta(ota))
     {
         return false;
     }
-    if (!ota.confirm_active_slot().is_ok())
+    const auto& active = ota.slots[static_cast<unsigned>(ota.active_slot)];
+    if (active.health_state == bootloader::BootSlotHealthState::ConfirmedHealthy &&
+        active.is_bootable())
     {
-        m_otaConfirmed = true; // Already confirmed healthy; avoid repeated flash writes.
+        m_otaConfirmed = true;
         return false;
     }
-    if (!m_bootStore.CommitOta(ota).is_ok())
+    if (!ota.confirm_active_slot().is_ok() || !m_bootStore.CommitOta(ota).is_ok())
     {
         return false;
     }

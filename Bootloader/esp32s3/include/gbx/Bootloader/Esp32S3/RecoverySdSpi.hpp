@@ -50,6 +50,7 @@ private:
     u32 m_sectorCount{0U};
     bool m_sdhc{false};
     bool m_ready{false};
+    bool m_timedOut{false};
 };
 
 } // namespace gbx::bootloader::esp32s3

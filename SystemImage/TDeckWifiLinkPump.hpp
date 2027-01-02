@@ -6,14 +6,8 @@
  * Module: gbx_tdeck_os
  * File:   TDeckWifiLinkPump.hpp
  *
- * Connects the bare-metal ESP32-S3 Wi-Fi STA radio bridge
- * (`Esp32S3WifiBlobBridge`) to `TDeckBridgeSyncPump` (`198.244.165.114:8443`)
- * via real Ethernet II framing, RFC 2131 DHCPv4 lease acquisition, ARP gateway
- * resolution, and bidirectional IPv4/TCP forwarding.
- *
- * Invariants:
- *   - Zero dynamic allocation; all Ethernet/IP/UDP/TCP scratch buffers live inline.
- *   - Reads SSID/password from runtime `ConfigureWifi()` or the selected persistent Wi-Fi profile.
+ * Wi-Fi STA bridge with DHCP, ARP and IPv4/TCP forwarding. Scratch storage is inline.
+ * Credentials come from ConfigureWifi() or the selected persistent profile.
  */
 
 #pragma once
@@ -186,8 +180,7 @@ public:
     void StartIfDue(std::uint64_t nowMs) noexcept
     {
         if (m_enabled && !m_radio.Scan().Active() && m_phase == WifiLinkPhase::Idle &&
-            !m_ssid.empty() &&
-            nowMs >= m_nextStartMs)
+            !m_ssid.empty() && nowMs >= m_nextStartMs)
         {
             m_nextStartMs = nowMs + kDhcpRetryMs;
             (void)Start(nowMs);

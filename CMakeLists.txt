@@ -127,10 +127,13 @@ add_library(GbxBootloader STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootEd25519.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootSha256.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootSha512.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootImage.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/BootDecisionEngine.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/OtaUpdateManager.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/OtaTrailer.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/UsbMscBotProtocol.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/RecoverySdFatReader.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/RecoverySdDirectory.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/FastbootProtocol.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/FastbootVars.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/src/FastbootCommands.cpp"
@@ -1353,6 +1356,10 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
     endif()
   endfunction()
 
+  set(GBX_FIRMWARE_VERSION 1 CACHE STRING "Monotonic firmware version embedded in the signed kernel payload")
+  if(NOT GBX_FIRMWARE_VERSION MATCHES "^[1-9][0-9]*$" OR GBX_FIRMWARE_VERSION GREATER 4294967295)
+    message(FATAL_ERROR "GBX_FIRMWARE_VERSION must be a positive uint32")
+  endif()
   set(GBX_ESP32S3_BINS "")
   gbx_add_esp32s3_image(gbx_stage2
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/Stage2Main.cpp"
@@ -1362,6 +1369,7 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
     "esp32s3_recovery.ld")
   target_sources(gbx_recovery.elf PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/RecoveryAppActions.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/RecoverySdInstall.cpp"
   )
   gbx_add_esp32s3_image(gbx_kernel_stub
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/KernelStubMain.cpp"
@@ -1374,6 +1382,9 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
     GbxApplications
     GbxEnvironment
     GbxHardwareRealizations)
+  foreach(kernel_target gbx_tdeck_os.elf gbx_kernel_stub.elf)
+    target_link_options(${kernel_target} PRIVATE "-Wl,--defsym=gbx_image_version=${GBX_FIRMWARE_VERSION}")
+  endforeach()
   target_sources(gbx_tdeck_os.elf PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckCore1Trampoline.S"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelRuntime.cpp"

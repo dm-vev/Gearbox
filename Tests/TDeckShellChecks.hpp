@@ -55,7 +55,7 @@ void CheckShellPing(sys::TDeckRuntimeAssembly& assembly, ShellRadio& radio, Live
               std::string_view{out.data()}.find(kLanIp.format().view()) != std::string_view::npos,
           "ifconfig displays lease");
     Check(sh.ExecuteLive("wifi status", out) &&
-              std::string_view{out.data()}.find("-52 dBm") != std::string_view::npos,
+              std::string_view{out.data()}.find("-71 dBm") != std::string_view::npos,
           "Current Wi-Fi reception");
     Check(sh.ExecuteLive("status", out) &&
               std::string_view{out.data()}.find("bridge offline") != std::string_view::npos,

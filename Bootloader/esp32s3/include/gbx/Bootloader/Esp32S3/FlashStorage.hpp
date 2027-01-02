@@ -30,7 +30,7 @@ public:
     }
 
     /// Configures SPI flash geometry and attaches ROM flash routines.
-    void Init() noexcept;
+    [[nodiscard]] foundation::Status Init() noexcept;
 
     /// Returns total addressable flash size in bytes.
     [[nodiscard]] u32 TotalBytes() const noexcept override;

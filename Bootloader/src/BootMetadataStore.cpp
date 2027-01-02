@@ -7,7 +7,7 @@
  * File:   BootMetadataStore.cpp
  *
  * Dual-copy persistent flash storage for OTA metadata and the BCB, plus the
- * single-sector circular boot event log. Writes backup before primary so an
+ * single-sector circular boot event log. Replaces the older copy first so an
  * unexpected reset always leaves at least one CRC32-valid copy intact.
  */
 #include "gbx/Bootloader/BootControlBlock.hpp"
@@ -20,29 +20,62 @@ namespace gbx::bootloader
 namespace
 {
 
-Status WriteDualCopy(IBootFlashStorage& flash, u32 primaryOffset, u32 backupOffset, const u8* data,
-                     usize size) noexcept
+template <typename T>
+[[nodiscard]] Status
+WriteDualCopy(IBootFlashStorage& flash, u32 primaryOffset, u32 backupOffset, T& value,
+              bool (*decode)(const std::array<u8, sizeof(T)>&, T&) noexcept,
+              void (*encode)(const T&, std::array<u8, sizeof(T)>&) noexcept) noexcept
 {
-    // Backup sector first, then primary sector for power-fail safety.
-    Status st = flash.EraseSector(backupOffset);
+    std::array<u8, sizeof(T)> raw{};
+    T current{};
+    // Do not erase a sector when an I/O error leaves its generation unknown.
+    Status st = flash.Read(primaryOffset, raw.data(), raw.size());
     if (!st.is_ok())
-    {
         return st;
-    }
-
-    st = flash.Write(backupOffset, data, size);
+    const bool primaryValid = decode(raw, current);
+    const u64 primarySeq = primaryValid ? current.sequence_number : 0U;
+    st = flash.Read(backupOffset, raw.data(), raw.size());
     if (!st.is_ok())
-    {
         return st;
-    }
-
-    st = flash.EraseSector(primaryOffset);
-    if (!st.is_ok())
+    const bool backupValid = decode(raw, current);
+    const bool keepBackup = backupValid && (!primaryValid || current.sequence_number > primarySeq);
+    const u64 latest = keepBackup ? current.sequence_number : primarySeq;
+    if (latest == UINT64_MAX || value.sequence_number == UINT64_MAX)
     {
-        return st;
+        return StatusCode::InvalidState;
     }
+    T candidate = value;
+    // A fresh caller may replace existing metadata. Never publish an older generation.
+    if (candidate.sequence_number < latest)
+        candidate.sequence_number = latest;
+    ++candidate.sequence_number;
+    if constexpr (std::is_same_v<T, BootOtaMetadata>)
+        candidate.update_crc32();
+    else
+        candidate.UpdateCrc32();
+    encode(candidate, raw);
+    if (!decode(raw, current))
+        return StatusCode::InvalidArgument;
 
-    return flash.Write(primaryOffset, data, size);
+    const u32 first = keepBackup ? primaryOffset : backupOffset;
+    const u32 second = keepBackup ? backupOffset : primaryOffset;
+    for (const u32 offset : {first, second})
+    {
+        st = flash.EraseSector(offset);
+        if (!st.is_ok())
+            return st;
+        st = flash.Write(offset, raw.data(), raw.size());
+        if (!st.is_ok())
+            return st;
+        std::array<u8, sizeof(T)> check{};
+        st = flash.Read(offset, check.data(), check.size());
+        if (!st.is_ok())
+            return st;
+        if (check != raw)
+            return StatusCode::ChecksumMismatch;
+    }
+    value = candidate;
+    return Status::ok();
 }
 
 template <typename T>
@@ -136,13 +169,8 @@ bool BootMetadataStore::LoadOta(BootOtaMetadata& out) noexcept
 
 Status BootMetadataStore::CommitOta(BootOtaMetadata& meta) noexcept
 {
-    ++meta.sequence_number;
-    meta.update_crc32();
-
-    std::array<u8, sizeof(BootOtaMetadata)> raw{};
-    internal::SerializeOta(meta, raw);
-    return WriteDualCopy(m_flash, kOtaMetaPrimaryOffset, kOtaMetaBackupOffset, raw.data(),
-                         raw.size());
+    return WriteDualCopy(m_flash, kOtaMetaPrimaryOffset, kOtaMetaBackupOffset, meta,
+                         internal::DeserializeOta, internal::SerializeOta);
 }
 
 bool BootMetadataStore::LoadControlBlock(BootControlBlock& out) noexcept
@@ -154,13 +182,17 @@ bool BootMetadataStore::LoadControlBlock(BootControlBlock& out) noexcept
 
 Status BootMetadataStore::CommitControlBlock(BootControlBlock& bcb) noexcept
 {
-    ++bcb.sequence_number;
-    bcb.UpdateCrc32();
+    return WriteDualCopy(m_flash, kControlBlockPrimaryOffset, kControlBlockBackupOffset, bcb,
+                         internal::DeserializeControlBlock, internal::SerializeControlBlock);
+}
 
-    std::array<u8, sizeof(BootControlBlock)> raw{};
-    internal::SerializeControlBlock(bcb, raw);
-    return WriteDualCopy(m_flash, kControlBlockPrimaryOffset, kControlBlockBackupOffset, raw.data(),
-                         raw.size());
+Status BootMetadataStore::RequestBootMode(BootRequestMode mode) noexcept
+{
+    BootControlBlock bcb{};
+    if (!LoadControlBlock(bcb))
+        return StatusCode::CheckpointCorrupt;
+    bcb.request_mode = mode;
+    return CommitControlBlock(bcb);
 }
 
 bool BootMetadataStore::LoadEventLog(BootEventLog& out) noexcept

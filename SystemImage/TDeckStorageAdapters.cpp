@@ -12,6 +12,7 @@
  */
 
 #include "TDeckStorageClock.hpp"
+#include <cstring>
 
 #include "gbx/Kernel/Abi/Core/Capabilities.h"
 #include "gbx/Kernel/Abi/Core/SecurityIdentity.h"
@@ -172,4 +173,84 @@ foundation::Status RtcClockAdapter::CancelWake() noexcept
     return m_rtc.CancelWakeup();
 }
 
+kernel::core::MinidumpStorageHooks
+TDeckStorageClock::MakeMinidumpHooks(std::span<std::uint8_t> rtcSlowPanicSlot) noexcept
+{
+    kernel::core::MinidumpStorageHooks hooks{};
+    hooks.writeFile = &HookWriteCrashFile;
+    hooks.rtcSlowPanicSlot = rtcSlowPanicSlot;
+    hooks.context = this;
+#if defined(__XTENSA__)
+    hooks.writeRawSector = &HookWriteRawPanic;
+    hooks.readRawSector = &HookReadRawPanic;
+#endif
+    return hooks;
+}
+
+foundation::Status TDeckStorageClock::HookWriteCrashFile(std::string_view path,
+                                                         std::span<const std::uint8_t> data,
+                                                         void* ctx) noexcept
+{
+    auto* self = static_cast<TDeckStorageClock*>(ctx);
+    if (path.starts_with("/flash/"))
+    {
+        return self->m_storage.WriteFlashAtomic(path.substr(7U), data);
+    }
+    if (path.starts_with("/sd/"))
+    {
+        return self->m_sdMounted ? self->m_storage.WriteSdAtomic(path.substr(4U), data)
+                                 : foundation::StatusCode::DeviceOffline;
+    }
+    return foundation::StatusCode::InvalidArgument;
+}
+
+#if defined(__XTENSA__)
+foundation::Status TDeckStorageClock::HookWriteRawPanic(std::uint32_t offset,
+                                                        std::span<const std::uint8_t> data,
+                                                        void* ctx) noexcept
+{
+    using namespace kernel::core;
+    if (!ctx || offset != kPanicReservedFlashOffset || data.size() != kPanicSlotBytes)
+        return foundation::StatusCode::InvalidArgument;
+    auto* self = static_cast<TDeckStorageClock*>(ctx);
+    const hardware::realizations::ScopedFlashPeerCorePark guard(
+        self->m_flashDevice.CoreParkHooks());
+    if (!guard.ParkStatus().is_ok())
+        return guard.ParkStatus();
+    bootloader::esp32s3::FlashStorage raw(true);
+    if (const auto st = raw.Init(); !st.is_ok())
+        return st;
+    if (const auto st = raw.EraseSector(offset); !st.is_ok())
+        return st;
+    if (const auto st = raw.Write(offset, data.data(), data.size()); !st.is_ok())
+        return st;
+    alignas(4) std::array<std::uint8_t, 64> chunk{};
+    for (std::uint32_t pos = 0; pos < data.size(); pos += chunk.size())
+    {
+        if (const auto st = raw.Read(offset + pos, chunk.data(), chunk.size()); !st.is_ok())
+            return st;
+        if (std::memcmp(chunk.data(), data.data() + pos, chunk.size()) != 0)
+            return foundation::StatusCode::ChecksumMismatch;
+    }
+    return foundation::Status::ok();
+}
+
+foundation::Status TDeckStorageClock::HookReadRawPanic(std::uint32_t offset,
+                                                       std::span<std::uint8_t> outData,
+                                                       void* ctx) noexcept
+{
+    if (!ctx || offset != kernel::core::kPanicReservedFlashOffset ||
+        outData.size() != kernel::core::kPanicSlotBytes)
+        return foundation::StatusCode::InvalidArgument;
+    auto* self = static_cast<TDeckStorageClock*>(ctx);
+    const hardware::realizations::ScopedFlashPeerCorePark guard(
+        self->m_flashDevice.CoreParkHooks());
+    if (!guard.ParkStatus().is_ok())
+        return guard.ParkStatus();
+    bootloader::esp32s3::FlashStorage raw(true);
+    if (const auto st = raw.Init(); !st.is_ok())
+        return st;
+    return raw.Read(offset, outData.data(), outData.size());
+}
+#endif
 } // namespace gbx::system_image

@@ -14,6 +14,7 @@
 #include "gbx/Api/UserInterface/UiLayoutEngine.hpp"
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
+#include "gbx/Applications/Shell/ShellLiveBindings.hpp"
 #include "gbx/Foundation/Format.hpp"
 
 namespace gbx::apps::desktop_shell

@@ -67,11 +67,11 @@ private:
 
 } // namespace
 
-void FlashStorage::Init() noexcept
+Status FlashStorage::Init() noexcept
 {
     if (m_initialized)
     {
-        return;
+        return Status::ok();
     }
 
 #if defined(__XTENSA__)
@@ -80,12 +80,17 @@ void FlashStorage::Init() noexcept
         spi_flash_attach(0, false);
     }
 
-    (void)esp_rom_spiflash_config_param(0, kInternalFlashTotalBytes, kFlashMmuPageBytes,
-                                        kDefaultFlashSectorBytes, 256, 0xFFFF);
-    (void)esp_rom_spiflash_unlock();
+    if (esp_rom_spiflash_config_param(0, kInternalFlashTotalBytes, kFlashMmuPageBytes,
+                                      kDefaultFlashSectorBytes, 256,
+                                      0xFFFF) != RomSpiFlashResult::Ok ||
+        esp_rom_spiflash_unlock() != RomSpiFlashResult::Ok)
+    {
+        return StatusCode::InputOutputError;
+    }
 #endif
 
     m_initialized = true;
+    return Status::ok();
 }
 
 u32 FlashStorage::TotalBytes() const noexcept

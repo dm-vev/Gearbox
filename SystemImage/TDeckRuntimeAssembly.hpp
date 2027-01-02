@@ -284,26 +284,25 @@ private:
                                            TDeckLiveServices& services,
                                            SystemPsramWorkspace& psram) noexcept
     {
-        const auto shellBytes = TDeckShellBridge::RequiredPsramBytes();
-        m_psramPool = &kernel.PsramPool();
-        auto arenaExp =
-            m_psramPool->AllocateProcessArena(Wave5PsramLayout::kShellBridgeOwnerPid,
-                                              Wave5PsramLayout::kShellBridgeArenaBytes, 0ULL, true);
-        if (!arenaExp.has_value() || arenaExp.value() == nullptr)
-        {
-            return false;
-        }
+        constexpr auto owner = Wave5PsramLayout::kShellBridgeOwnerPid;
+        constexpr auto bytes = Wave5PsramLayout::kShellBridgeArenaBytes;
         constexpr auto scratch = TDeckBridgeSyncPump::kMinPsramScratchBytes;
-        if (shellBytes > Wave5PsramLayout::kShellBridgeArenaBytes - scratch)
+        const auto shellBytes = TDeckShellBridge::RequiredPsramBytes();
+        if (shellBytes > bytes - scratch)
+            return false;
+        auto& pool = kernel.PsramPool();
+        auto arena = pool.AllocateProcessArena(owner, bytes, 0ULL, true);
+        if (!arena || !*arena)
+            return false;
+        // A combined request rounds up to the entire arena in TLSF, leaving no header space.
+        auto* buffer = static_cast<std::uint8_t*>((*arena)->Allocate(scratch, 16U));
+        auto* raw = static_cast<std::uint8_t*>((*arena)->Allocate(shellBytes, 16U));
+        if (!buffer || !raw || !m_bridgeSync->BindPsramScratch({buffer, scratch}).is_ok())
         {
+            (void)pool.ReleaseProcessArena(owner, false);
             return false;
         }
-        auto* raw =
-            static_cast<std::uint8_t*>(arenaExp.value()->Allocate(shellBytes + scratch, 16U));
-        if (raw == nullptr || !m_bridgeSync->BindPsramScratch({raw + shellBytes, scratch}).is_ok())
-        {
-            return false;
-        }
+        m_psramPool = &pool;
         m_shellBridge = TDeckShellBridge::PlacementCreateInPsram(
             std::span<std::uint8_t>(raw, shellBytes), storageClock, services, *m_radioAudio,
             *m_bridgeSync, psram);

@@ -20,6 +20,7 @@
 #include <span>
 #include <string_view>
 
+#include "BootloaderTestHarness.hpp"
 #include "gbx/Api/Security/Sha1Engine.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellLiveContext.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
@@ -169,6 +170,40 @@ void CheckRollback(MemoryFlash& flash)
           "independent BCB integrity");
 }
 
+auto SignedImage(const gbx::bootloader::BootControlBlock& bcb)
+{
+    using namespace gbx::bootloader;
+    std::array<std::uint8_t, 64U + kBootSignatureEnvelopeBytes> img{};
+    img[0] = esp32s3::kEspImageMagic;
+    img[12] = 9U;
+    img[1] = 2U;
+    auto word = [&](usize pos, u32 value)
+    { gbx::foundation::write_little_endian_u32(img.data() + pos, value); };
+    word(4, 0x40378000U);
+    word(24, 0x3C180020U);
+    word(28, 8);
+    word(32, esp32s3::kVersionMagic);
+    word(36, 11);
+    word(40, 0x40378000U);
+    word(44, 12);
+    std::uint8_t x = 0xEF;
+    for (usize i = 32; i < 40; ++i)
+        x ^= img[i];
+    img[63U] = x;
+    Sha256Digest sha{};
+    Sha256::Compute(img.data(), 64U, sha);
+    BootImageSignatureEnvelope env{};
+    env.payload_size_bytes = 64U;
+    env.payload_sha256 = sha;
+    MockEd25519Sign(bcb.ed25519_owner_pubkey.data(), sha.data(), 32U, env.ed25519_signature.data());
+    env.UpdateCrc32();
+    std::array<std::uint8_t, kBootSignatureEnvelopeBytes> rawEnv{};
+    (void)SerializeSignatureEnvelope(env, rawEnv);
+    std::memcpy(img.data() + 64U, rawEnv.data(), rawEnv.size());
+
+    return img;
+}
+
 void TestOtaChainloader()
 {
     using namespace gbx::bootloader;
@@ -185,36 +220,16 @@ void TestOtaChainloader()
     bcb.ed25519_owner_pubkey.fill(0x42U);
     Check(store.CommitOta(meta).is_ok() && store.CommitControlBlock(bcb).is_ok(), "seed meta/bcb");
 
-    std::array<std::uint8_t, 64U + kBootSignatureEnvelopeBytes> img{};
-    img[0] = esp32s3::kEspImageMagic;
-    img[1] = 1U;
-    gbx::foundation::write_little_endian_u32(img.data() + 4U, 0x40378000U);
-    gbx::foundation::write_little_endian_u32(img.data() + 24U, 0x40378000U);
-    gbx::foundation::write_little_endian_u32(img.data() + 28U, 16U);
-    std::uint8_t x = 0xEFU;
-    for (std::size_t i = 0U; i < 16U; ++i)
-    {
-        img[32U + i] = static_cast<std::uint8_t>(i + 1U);
-        x ^= img[32U + i];
-    }
-    img[63U] = x;
-    Sha256Digest sha{};
-    Sha256::Compute(img.data(), 64U, sha);
-    BootImageSignatureEnvelope env{};
-    env.payload_size_bytes = 64U;
-    env.payload_sha256 = sha;
-    MockEd25519Sign(bcb.ed25519_owner_pubkey.data(), sha.data(), 32U, env.ed25519_signature.data());
-    env.UpdateCrc32();
-    std::array<std::uint8_t, kBootSignatureEnvelopeBytes> rawEnv{};
-    (void)SerializeSignatureEnvelope(env, rawEnv);
-    std::memcpy(img.data() + 64U, rawEnv.data(), rawEnv.size());
-
+    const auto img = SignedImage(bcb);
     std::array<std::uint8_t, OtaUpdateManager::kChunkBytes> sbuf{};
     int wdt = 0;
     OtaUpdateManager ota{
-        flash, sbuf, {&wdt, [](void* p) noexcept { ++(*static_cast<int*>(p)); }, nullptr}};
+        flash, sbuf, {&wdt, [](void* p) noexcept { ++(*static_cast<int*>(p)); }, nullptr, true}};
     OtaCommitResult res{};
     Check(!ota.Begin(9U, static_cast<u32>(img.size()), 10U).is_ok(), "anti-rollback downgrade");
+    Check(ota.Begin(12U, img.size()).is_ok() && ota.WriteChunk(img).is_ok() &&
+              !ota.Finalize(bcb, &MockEd25519Verify, true, res).is_ok(),
+          "reject relabeled version");
     Check(ota.Begin(11U, static_cast<u32>(img.size()), 10U).is_ok() &&
               ota.WriteChunk(img).is_ok() && !ota.Finalize(bcb, nullptr, true, res).is_ok(),
           "null verifier fails closed");
@@ -231,7 +246,70 @@ void TestOtaChainloader()
             lOk.ValidateLockdownSignature(slotB->offset_bytes, slotB->size_bytes, 64U, bcb).is_ok(),
         "chainloader lockdown check");
 
+    Check(res.payloadCrc32 == gbx::foundation::crc32_ieee(img.data(), 64U),
+          "signed CRC excludes trailer");
+    Check(!ota.Begin(12U, img.size()).is_ok(), "preserve rollback peer during trial");
+    Check(lOk.Chainload(slotB->offset_bytes, slotB->size_bytes).is_ok(),
+          "boot signed pending image");
+    Check(store.LoadOta(meta), "read slot");
+    meta.slots[1].image_crc32 ^= 1;
+    Check(store.CommitOta(meta).is_ok() &&
+              !lOk.Chainload(slotB->offset_bytes, slotB->size_bytes).is_ok(),
+          "boot must match recorded CRC");
+    meta.slots[1].image_crc32 ^= 1;
+    Check(store.CommitOta(meta).is_ok(), "restore slot CRC");
     CheckRollback(flash);
+}
+
+void TestRejectedUpdates()
+{
+    using namespace gbx::bootloader;
+    static test_harness::VirtualFlashStorage flash;
+    flash.Reset();
+    std::array<u8, 4096> buf{};
+    OtaUpdateManager ota(flash, buf);
+    BootMetadataStore store(flash);
+    auto meta = BootMetadataStore::DefaultOta();
+    meta.slots[0].health_state = BootSlotHealthState::ConfirmedHealthy;
+    meta.slots[0].image_size_bytes = 64;
+    Check(!ota.Begin(1, 64).is_ok(), "no inferred slot on metadata failure");
+    Check(store.CommitOta(meta).is_ok(), "seed update slot");
+    Check(!ota.Begin(1, 0).is_ok() && !ota.Begin(1, 47).is_ok() && !ota.Begin(1, 0x200001).is_ok(),
+          "size limits");
+    std::array<u8, 64> img{};
+    OtaCommitResult res{};
+    const auto apply = [&]()
+    {
+        return ota.Begin(1, img.size()).is_ok() && ota.WriteChunk(img).is_ok() &&
+               ota.Finalize(BootControlBlock{}, nullptr, false, res).is_ok();
+    };
+    const auto before = flash.EraseCount();
+    Check(!apply() && flash.EraseCount() == before, "invalid header before erase");
+    img[0] = esp32s3::kEspImageMagic;
+    img[12] = 9U;
+    img[1] = 1;
+    img[12] = 0U;
+    Check(!apply() && flash.EraseCount() == before, "reject wrong chip");
+    img[12] = 9U;
+    gbx::foundation::write_little_endian_u32(img.data() + 4, 0x40378000U);
+    gbx::foundation::write_little_endian_u32(img.data() + 24, 0x40378000U);
+    gbx::foundation::write_little_endian_u32(img.data() + 28, UINT32_MAX);
+    Check(!apply(), "overlong segment");
+    gbx::foundation::write_little_endian_u32(img.data() + 28, 16);
+    Check(!apply(), "bad image XOR");
+    img.back() = 0xEF;
+    Check(ota.Begin(1, 65).is_ok() && ota.WriteChunk(img).is_ok() &&
+              !ota.Finalize(BootControlBlock{}, nullptr, false, res).is_ok(),
+          "truncated stream");
+    flash.FailNextErase();
+    Check(!apply(), "failed sector erase");
+    flash.FailNextWrite();
+    Check(!apply(), "failed sector write");
+    flash.CorruptNextWrite();
+    Check(!apply() && store.LoadOta(meta) && meta.active_slot == BootSlotId::SlotA,
+          "corrupt readback leaves A active");
+    Check(apply() && res.payloadCrc32 == gbx::foundation::crc32_ieee(img.data(), img.size()),
+          "good unsigned readback");
 }
 
 void TestTelemetryViews()
@@ -307,9 +385,16 @@ void TestMscFat32()
               std::memcmp(resp.data() + 8U, "Gearbox6", 8U) == 0 &&
               msc.ReadDataIn({resp.data(), kMscCswBytes}) == kMscCswBytes && resp[12] == 0U,
           "MSC INQUIRY/CSW");
+    cbw[15] = 0x2AU;
+    cbw[14] = 10U;
+    cbw[23] = 1;
+    Check(msc.HandleCbw(cbw) && msc.ReadDataIn({resp.data(), kMscCswBytes}) == kMscCswBytes &&
+              resp[12] != 0U,
+          "MSC rejects partial WRITE10 request");
     blk.mem[12] = 2U;
     blk.mem[13] = blk.mem[14] = blk.mem[16] = blk.mem[36] = 1U;
     blk.mem[44] = 2U;
+    gbx::foundation::write_little_endian_u32(blk.mem.data() + 32U, blk.SectorCount());
     blk.mem[510] = 0x55U;
     blk.mem[511] = 0xAAU;
     gbx::foundation::write_little_endian_u32(blk.mem.data() + 520U, 0x0FFFFFFFU);
@@ -337,6 +422,7 @@ int main()
     TestVaultKdbx();
     TestKeymasterPanicWipe();
     TestOtaChainloader();
+    TestRejectedUpdates();
     TestTelemetryViews();
     TestMscFat32();
     (void)std::printf("TestStage6SecurityOta PASSED (%d checks)\n", g_checks);

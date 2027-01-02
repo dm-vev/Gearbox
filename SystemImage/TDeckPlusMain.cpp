@@ -19,6 +19,7 @@
 #include "TDeckStorageClock.hpp"
 #include "gbx/Bootloader/Esp32S3/BoardConfig.hpp"
 #include "gbx/Bootloader/Esp32S3/BootStartup.hpp"
+#include "gbx/Bootloader/Esp32S3/Registers.hpp"
 #include "gbx/Bootloader/Esp32S3/RegistersPower.hpp"
 #include "gbx/Bootloader/Esp32S3/SocBringup.hpp"
 
@@ -59,10 +60,6 @@ public:
     }
 
 private:
-    void RebootToMode(bl::BootRequestMode m) noexcept
-    {
-        detail::RebootWithBcbMode(m_store, m_hw, m);
-    }
     void InitHardwareKernel() noexcept
     {
         m_hw.DisableWatchdogs();
@@ -73,11 +70,15 @@ private:
         m_battery.Init();
         m_powerSup.Initialize();
         (void)esp::SocBringup::ConfigureCpuPll240Mhz();
-        if (!esp::SocBringup::ConfigureExtMemCaches())
+        const bool flashReady = m_flash.Init().is_ok();
+        if (!flashReady || !esp::SocBringup::ConfigureExtMemCaches())
         {
-            m_hw.LogLine("[OS] FATAL: OPI PSRAM init failed -> Recovery");
-            m_flash.Init();
-            RebootToMode(bl::BootRequestMode::Recovery);
+            m_hw.LogLine("[OS] Memory init failed -> Recovery");
+            if (flashReady)
+                detail::RebootWithBcbMode(m_store, m_hw, bl::BootRequestMode::Recovery);
+            esp::regs::WriteReg(esp::regs::kRtcCntlStore0Reg, bl::kRtcRecoveryFallback);
+            m_hw.Reboot();
+            __builtin_unreachable(); // HardwareBringup::Reboot never returns on Xtensa.
         }
         m_psram = InitSystemPsramWorkspace();
         if (g_cryptoContext.Initialize())
@@ -95,7 +96,6 @@ private:
         m_display.Init();
         m_input.Init(true);
         (void)m_touch.Init(m_input);
-        m_flash.Init();
         StorageClockConfig sCfg{};
         sCfg.flashParkHooks = m_kernel.MakeFlashCoreParkHooks();
         sCfg.minidumpWriter = &m_kernel.Minidump();
@@ -151,7 +151,8 @@ private:
             (void)m_kernel.FeedCore0Watchdog(nowMs);
             (void)m_kernel.CheckWatchdogs(nowMs);
             const auto kStat = m_kernel.QueryStatus();
-            if (m_powerSup.TryConfirmActiveOtaSlot(
+            if (!m_kernel.PanicStorageFailed() &&
+                m_powerSup.TryConfirmActiveOtaSlot(
                     {kStat.core1Running, m_storageClock.IsFlashMounted(), m_firstFrameOk,
                      m_display.LastDmaDiagnostics().timeoutCount, nowMs}))
             {
@@ -300,10 +301,7 @@ private:
     [[nodiscard]] static foundation::Status OnFastbootLatch(void* ctx, std::uint32_t) noexcept
     {
         auto* s = static_cast<TDeckOsRunner*>(ctx);
-        bl::BootControlBlock bcb = bl::BootMetadataStore::DefaultControlBlock();
-        (void)s->m_store.LoadControlBlock(bcb);
-        bcb.request_mode = bl::BootRequestMode::Fastboot;
-        return s->m_store.CommitControlBlock(bcb);
+        return s->m_store.RequestBootMode(bl::BootRequestMode::Fastboot);
     }
     static void OnSystemAction(void* ctx, SystemAction action) noexcept
     {
@@ -326,8 +324,8 @@ private:
     TDeckPowerSupervisor m_powerSup;
     DesktopShellLiveContext m_liveCtx{};
     TDeckRuntimeAssembly m_assembly{};
-    DesktopShell* m_shell{nullptr};
-    SystemPsramWorkspace* m_psram{nullptr};
+    DesktopShell* m_shell{};
+    SystemPsramWorkspace* m_psram{};
     alignas(TDeckLiveServices) std::array<std::uint8_t, sizeof(TDeckLiveServices)> m_svcBuf{};
     std::uint64_t m_lastInputMs{0ULL}, m_lastBatterySampleMs{0ULL}, m_lastTickMs{0ULL},
         m_lastLivePushMs{0ULL};

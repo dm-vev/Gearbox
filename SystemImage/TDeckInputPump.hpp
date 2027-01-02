@@ -224,12 +224,10 @@ inline void RebootWithBcbMode(bootloader::BootMetadataStore& store,
                               bootloader::esp32s3::HardwareBringup& hw,
                               bootloader::BootRequestMode mode) noexcept
 {
-    bootloader::BootControlBlock bcb = bootloader::BootMetadataStore::DefaultControlBlock();
-    (void)store.LoadControlBlock(bcb);
-    bcb.request_mode = mode;
-    if (!store.CommitControlBlock(bcb).is_ok())
+    if (!store.RequestBootMode(mode).is_ok())
     {
         hw.LogLine("[OS] Warning: reboot mode write failed");
+        return;
     }
     hw.Reboot();
 }
