@@ -10,7 +10,8 @@
 #include <array>
 #include <span>
 
-#include "DesktopShellMailCompose.hpp"
+#include "DesktopShellMailLayout.hpp"
+#include "DesktopShellPimLayout.hpp"
 #include "DesktopShellSeeds.hpp"
 #include "gbx/Applications/MailClient/MailInboxModel.hpp"
 
@@ -25,7 +26,9 @@ using SV = std::string_view;
 constexpr std::uint8_t kReadBit = static_cast<std::uint8_t>(MailFlag::Read);
 constexpr std::uint8_t kStarBit = static_cast<std::uint8_t>(MailFlag::Starred);
 constexpr std::uint64_t kDayMs = seeds::kSeedDayMs;
-constexpr auto& kMailOpts = seeds::kMailOpts;
+constexpr std::array<SV, 8> kMailOpts{seeds::kMailOpts[0], seeds::kMailOpts[1], seeds::kMailOpts[2],
+                                      seeds::kMailOpts[3], seeds::kMailOpts[4], seeds::kMailOpts[5],
+                                      seeds::kMailOpts[6], "New message"};
 constexpr auto& kSeeds = seeds::kMailSeeds;
 
 using namespace mail_detail;
@@ -94,22 +97,49 @@ void BuildReaderNodes(const DesktopShell& sh, const MailMessage& m, std::uint8_t
 void BuildInboxNodes(const DesktopShell& shell, const MailViewState& st, UiBuilder& b, NodeId body,
                      std::span<const std::uint32_t> ids, std::size_t curIdx) noexcept
 {
-    AddTabStrip(b, body, {"Inbox", "Star", "Outbox", "Sent"}, st.folderIdx, true);
-    const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
-    const std::size_t first = (curIdx >= 4U) ? (curIdx - 3U) : 0U;
-    int lastGrp = -1;
-    for (std::size_t i = first; i < std::min(ids.size(), first + 4U); ++i)
+    const auto filter = b.AddAbsolute(body, UiNodeKind::MailFilterBar, 0, 21, 320, 27);
+    b.SetTexts(filter, kFolders[st.folderIdx], shell.IsRussian() ? "Дата" : "Date");
+    b.AddAbsolute(body, UiNodeKind::Paper, 311, 48, 9, 171);
+    const auto paper = b.AddAbsolute(body, UiNodeKind::Paper, 0, 48, 311, 171);
+    const auto day = [&](std::size_t i)
+    { return st.Model().FindMessage(ids[i])->timestampMs / kDayMs; };
+    std::size_t first = curIdx;
+    for (int height = 69; first > 0;)
+    {
+        height += day(first) == day(first - 1) ? 46 : 69;
+        if (height > 171)
+        {
+            break;
+        }
+        --first;
+    }
+    int y = 48;
+    std::size_t i = first;
+    for (; i < ids.size() && y < 219; ++i)
     {
         const MailMessage& m = *st.Model().FindMessage(ids[i]);
-        if (const int g = (m.timestampMs >= kDayMs) ? 1 : 0; !st.live && g != lastGrp)
+        if (i == first || day(i) != day(i - 1))
         {
-            b.SetTexts(b.AddNode(paper, UiNodeKind::MailGroupHeader, 18, UiSizeMode::Fixed),
-                       g ? (shell.IsRussian() ? "Сегодня" : "Today")
-                         : (shell.IsRussian() ? "Вчера" : "Yesterday"));
-            lastGrp = g;
+            const auto group =
+                b.AddAbsolute(paper, UiNodeKind::MailGroupHeader, 0, y, 311, std::min(23, 219 - y));
+            std::array<char, 40> date{};
+            const SV title = st.live ? GroupDate(day(i), date)
+                                     : (day(i) ? (shell.IsRussian() ? "Сегодня" : "Today")
+                                               : (shell.IsRussian() ? "Вчера" : "Yesterday"));
+            b.SetTexts(group, title);
+            if (day(i) == day(curIdx))
+            {
+                b.Tree().Node(group).flags |= kFlagSelected;
+            }
+            y += 23;
         }
-        const NodeId r = b.AddNode(paper, UiNodeKind::MailItemRow, (i < first + 2U) ? 34 : 33,
-                                   UiSizeMode::Fixed);
+        if (y >= 219)
+        {
+            break;
+        }
+        const auto r =
+            b.AddAbsolute(paper, UiNodeKind::MailItemRow, 0, y, 311, std::min(46, 219 - y));
+        y += 46;
         auto& rn = b.Tree().Node(r);
         rn.i0 = m.IsStarred() ? 2 : (m.IsRead() ? 1 : 0);
         const bool hasAttach = st.live ? m.snippet.view().starts_with("[Attachment] ")
@@ -130,14 +160,22 @@ void BuildInboxNodes(const DesktopShell& shell, const MailViewState& st, UiBuild
         b.Tree().Node(e).align = E72TextAlign::Center;
         b.SetTexts(e, shell.IsRussian() ? "Нет писем" : "No messages");
     }
-    AddAppScrollbar(b, body, 47, 167, 4U, ids.size(), first);
+    auto& bar = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 313, 49, 5, 169));
+    bar.i0 = static_cast<int>(i - first);
+    bar.i1 = static_cast<int>(ids.size());
+    bar.i2 = static_cast<int>(first);
 }
 
-void ExecOpt(DesktopShell& shell, MailViewState& st, const MailMessage* cur, std::uint32_t id,
+void ExecOpt(DesktopShell& shell, InboxState& st, const MailMessage* cur, std::uint32_t id,
              std::uint64_t nowMs) noexcept
 {
     const std::size_t p = st.optionsCursor;
     st.optionsOpen = false;
+    if (p == 7)
+    {
+        st.sms = true;
+        return;
+    }
     live_comms::ExecMailAction(shell, st.Model(), st.ckpt, p, cur, id, nowMs,
                                [&](const MailMessage* m, bool fwd) noexcept
                                { StartCompose(st, m, fwd); });
@@ -147,7 +185,7 @@ void ExecOpt(DesktopShell& shell, MailViewState& st, const MailMessage* cur, std
 
 void InitMailView(DesktopShell& shell, std::uint64_t /*nowMs*/) noexcept
 {
-    auto* st = shell.EmplaceActiveState<MailViewState>();
+    auto* st = shell.EmplaceActiveState<InboxState>();
     if (auto* ctx = shell.LiveContext(); ctx && ctx->mail)
     {
         st->live = &ctx->mail->Model();
@@ -176,7 +214,7 @@ void InitMailView(DesktopShell& shell, std::uint64_t /*nowMs*/) noexcept
 
 void HandleMailInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
-    auto* st = shell.ActiveStateAs<MailViewState>();
+    auto* st = shell.ActiveStateAs<InboxState>();
     if (!st)
     {
         return;
@@ -186,6 +224,10 @@ void HandleMailInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     const std::uint32_t id = n ? ids[std::min(shell.ActiveCursor(), n - 1U)] : 0U;
     const MailMessage* cur = n ? st->Model().FindMessage(id) : nullptr;
     const auto k = ev.key;
+    if (st->folders || st->sms)
+    {
+        return AuxiliaryInput(shell, *st, ev);
+    }
     if (st->optionsOpen)
     {
         return (k == ShellKey::Back || k == ShellKey::Menu)
@@ -194,7 +236,7 @@ void HandleMailInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
                       : (k == ShellKey::Up || k == ShellKey::Down)
                           ? static_cast<void>(
                                 st->optionsCursor =
-                                    (st->optionsCursor + (k == ShellKey::Up ? 6U : 1U)) % 7U)
+                                    (st->optionsCursor + (k == ShellKey::Up ? 7U : 1U)) % 8U)
                           : static_cast<void>(0));
     }
     if (k == ShellKey::Back)
@@ -210,11 +252,18 @@ void HandleMailInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     }
     else if (st->composeOpen)
     {
-        HandleCompose(shell, *st, ev, nowMs);
+        EditCompose(shell, *st, ev, nowMs);
     }
     else if (k == ShellKey::Char)
     {
         const char lc = static_cast<char>(ev.ascii | 32);
+        if (lc == 'f' || lc == 's')
+        {
+            st->folders = lc == 'f';
+            st->folderCursor = st->folderIdx;
+            st->sms = lc == 's';
+            return;
+        }
         lc == 'c' ? StartCompose(*st, nullptr, false)
                   : (lc == 'r' && cur
                          ? StartCompose(*st, cur, false)
@@ -246,22 +295,23 @@ void HandleMailInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
 
 void BuildMailNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 {
-    const auto* st = sh.ActiveStateAs<MailViewState>();
+    const auto* st = sh.ActiveStateAs<InboxState>();
     if (!st)
     {
         return;
     }
-    if (st->live && !sh.LiveContext()->commsStatus.empty())
+    pim_layout::Frame(b, body,
+                      st->sms ? (sh.IsRussian() ? "      Сообщение" : "      Message")
+                      : st->composeOpen ? (sh.IsRussian() ? "Новое письмо" : "New e-mail")
+                                        : (sh.IsRussian() ? "Почта" : "E-mail"));
+    if (st->sms)
     {
-        AddFormRow(b, body, "", sh.LiveContext()->commsStatus.view(), "", false, 0);
+        return BuildSmsNodes(b, body, {st->number.data(), st->numberSize},
+                             {st->message.data(), st->messageSize}, st->editingBody);
     }
     if (st->composeOpen)
     {
-        const NodeId p = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
-        AddFormRow(b, p, "To:", st->Field(0U), "recipient@example.org", st->composeField == 0U, 58);
-        AddFormRow(b, p, "Cc:", st->Field(1U), "", st->composeField == 1U, 58);
-        AddFormRow(b, p, "Subject:", st->Field(2U), "Subject", st->composeField == 2U, 58);
-        AddSymbianInput(b, p, st->Field(3U), "Write email...", st->composeField == 3U);
+        BuildCompose(*st, b, body);
     }
     else
     {
@@ -272,6 +322,15 @@ void BuildMailNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
             (sh.ActiveDetailOpen() && n) ? st->Model().FindMessage(ids[curIdx]) : nullptr;
         m ? BuildReaderNodes(sh, *m, st->readerScroll, b, body)
           : BuildInboxNodes(sh, *st, b, body, {ids.data(), n}, curIdx);
+    }
+    if (st->live && !sh.LiveContext()->commsStatus.empty())
+    {
+        const auto status = b.AddAbsolute(body, UiNodeKind::Paper, 0, 197, 311, 22);
+        AddFormRow(b, status, "", sh.LiveContext()->commsStatus.view(), "", false, 0, true, 22);
+    }
+    if (st->folders)
+    {
+        FolderMenu(b, body, *st);
     }
     if (st->optionsOpen)
     {

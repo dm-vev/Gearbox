@@ -1,7 +1,7 @@
 /* Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
  * Layer:  Layer 4 — World1 Applications | Module: GbxApplications (DesktopShell)
  * File:   DesktopShellPimView.cpp — Calendar, contacts, notes, and tasks views. */
-#include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
+#include "DesktopShellPimLayout.hpp"
 #include "gbx/Applications/PocketPim/PimNotebookModel.hpp"
 #include "gbx/Applications/PocketPim/PimStorageSync.hpp"
 #include "gbx/Foundation/AsciiText.hpp"
@@ -13,7 +13,6 @@ namespace gbx::apps::desktop_shell::views
 {
 using sv = std::string_view;
 using sz = std::size_t;
-void BuildContactsListNodes(UiBuilder&, NodeId, std::span<const sv>, sz, sv) noexcept;
 void BuildContactCardNodes(UiBuilder&, NodeId, sv, sv, std::span<const sv>, sz, bool, sz) noexcept;
 void BuildContactEditNodes(UiBuilder&, NodeId, std::span<const sv>, sz) noexcept;
 void BuildEventDetailNodes(UiBuilder&, NodeId, std::span<const sv>, sz) noexcept;
@@ -32,7 +31,6 @@ using K = ShellKey;
 using u8 = std::uint8_t;
 constexpr sz kMaxC = pocket_pim::PimNotebookModel::kMaxContacts;
 constexpr sv kDue[4]{"Today", "Tomorrow", "+2d", "+3d"};
-constexpr std::uint16_t kCol[4]{0x3C2CU, 0x4BF6U, 0x8315U, 0xCBA4U};
 struct PimState
 {
     pocket_pim::PimNotebookModel m{};
@@ -44,8 +42,8 @@ struct PimState
     std::array<sz, 6U> el{};
     sz qL{0U}, dL{0U}, cC{3U}, rC{0U}, oC{0U}, eF{1U}, calC{1U}, evC{0U}, nC{0U}, tC{0U};
     std::uint32_t seq{1U};
-    u8 day{4U}, cM{0U};
-    bool optO{false}, wk{false}, det{false}, creating{false}, liveMode{false};
+    u8 day{4U}, mode{0U}, cM{0U};
+    bool optO{false}, det{false}, creating{false}, liveMode{false};
 };
 void SavePim(const DesktopShell& sh, PimState& st) noexcept
 {
@@ -197,19 +195,36 @@ void HandleNotesTasks(DesktopShell& sh, PimState& st, const ShellInputEvent& ev,
 
 void HandleCalendar(DesktopShell& sh, PimState& st, const ShellInputEvent& ev) noexcept
 {
-    std::array<sz, 8U> hits{};
-    const sz cnt = st.m.QueryEventsForDay(st.day + 1U, hits);
+    pim_layout::Hits hits{};
+    const sz cnt = pim_layout::Events(st.m, pim_layout::Week{sh.LiveClock()}, st.day, hits);
     const K k = ev.key;
-    const bool lr = k == K::Left || k == K::Right,
-               w = k == K::Char && (ev.ascii == 'w' || ev.ascii == 'W');
-    st.det ? (k == K::Enter ? (st.det = false, void()) : (st.evC = Step(st.evC, k, 7U), void()))
-           : (lr ? (st.day = u8((st.day + (k == K::Left ? 6U : 1U)) % 7U), st.calC = 0U, void())
-                 : (w ? (st.wk = !st.wk, void())
-                      : (k == K::Enter
-                             ? (st.wk ? (st.wk = false, void())
-                                      : (cnt ? (st.det = true, st.evC = 0U, void()) : void()))
-                             : (st.calC = Step(st.calC, k, cnt ? cnt : 1U),
-                                sh.SetActiveCursor(st.calC)))));
+    const int ch = k == K::Char ? (ev.ascii | 32) : 0;
+    if (st.det)
+    {
+        st.det = k != K::Enter;
+        st.evC = Step(st.evC, k, 7U);
+    }
+    else if (k == K::Left || k == K::Right)
+    {
+        st.day = u8((st.day + (k == K::Left ? 6U : 1U)) % 7U);
+        st.calC = 0;
+    }
+    else if (ch == 'w' || ch == 'a' || ch == 'm' || ch == 'd')
+    {
+        const u8 mode = ch == 'w' ? 1 : ch == 'a' ? 2 : ch == 'm' ? 3 : 0;
+        st.mode = st.mode == mode ? 0 : mode;
+    }
+    else if (k == K::Enter)
+    {
+        st.det = st.mode != 1 && cnt;
+        st.mode = st.mode == 1 ? 0 : st.mode;
+        st.evC = 0;
+    }
+    else
+    {
+        st.calC = Step(st.calC, k, cnt);
+        sh.SetActiveCursor(st.calC);
+    }
 }
 
 void BuildContacts(const PimState& st, UiBuilder& b, NodeId body) noexcept
@@ -232,15 +247,7 @@ void BuildContacts(const PimState& st, UiBuilder& b, NodeId body) noexcept
                                          st.oC)
                  : void();
     }
-    auto& sc = SharedScratch();
-    const sz n = std::min<sz>(cnt, sc.lines.size());
-    for (sz i = 0U; i < n; ++i)
-    {
-        const auto c = st.m.GetContactAt(hits[i]);
-        c ? ((void)sc.lines[i].assign(c->name.view()), sc.lineViews[i] = sc.lines[i].view(), void())
-          : void();
-    }
-    BuildContactsListNodes(b, body, {sc.lineViews.data(), n}, cur, {st.q.data(), st.qL});
+    pim_layout::Contacts(b, body, st.m, {hits.data(), cnt}, cur, {st.q.data(), st.qL});
 }
 
 void BuildNotesTasks(const PimState& st, UiBuilder& b, NodeId body, bool isT) noexcept
@@ -260,8 +267,8 @@ void BuildNotesTasks(const PimState& st, UiBuilder& b, NodeId body, bool isT) no
 
 void BuildCalendar(const DesktopShell& sh, const PimState& st, UiBuilder& b, NodeId body) noexcept
 {
-    std::array<sz, 8U> hits{};
-    const sz cnt = st.m.QueryEventsForDay(st.day + 1U, hits),
+    pim_layout::Hits hits{};
+    const sz cnt = pim_layout::Events(st.m, pim_layout::Week{sh.LiveClock()}, st.day, hits),
              cur = cnt ? std::min(st.calC, cnt - 1U) : 0U;
     std::array<char, 28U> db{};
     const sv dayText = FormatWeekDayDate(sh.LiveClock(), st.day % 7U, db);
@@ -279,30 +286,9 @@ void BuildCalendar(const DesktopShell& sh, const PimState& st, UiBuilder& b, Nod
                        ev ? BW{durB}.write_u64(ev->durationMinutes).write(" min").view() : sv{"0"}};
         return BuildEventDetailNodes(b, body, vs, st.evC);
     }
-    auto& sc = SharedScratch();
-    auto& ov = sc.calOverlay;
-    (void)sc.labels[7U].assign(dayText);
-    ov = {.dayLabel = sc.labels[7U].view(), .weekMode = u8(st.wk ? 1U : 0U), .activeDay = st.day};
-    std::array<char, 52U> tb{};
-    const sz lim =
-        st.wk ? std::min<sz>(st.m.GetEventCount(), ov.events.size()) : std::min<sz>(cnt, 4U);
-    for (sz i = 0U; i < lim; ++i)
-    {
-        if (const auto ev = st.m.GetEventAt(st.wk ? i : hits[i]))
-        {
-            auto& o = ov.events[ov.eventCount++];
-            st.wk ? (o = {u8(std::min<std::uint16_t>(ev->startMinute / 240U, 5U)),
-                          1U,
-                          kCol[i % 4U],
-                          {},
-                          ev->dayKey ? u8((ev->dayKey - 1U) % 7U) : u8(0U)},
-                     void())
-                  : ((void)sc.lines[i].assign(FmtHm(tb, {}, ev->startMinute, ev->title.view())),
-                     o = {u8(i), 1U, kCol[i % 4U], sc.lines[i].view(), st.day}, void());
-        }
-    }
-    auto& gn = b.Tree().Node(b.AddNode(body, UiNodeKind::CalendarGrid, 0, UiSizeMode::Fill));
-    gn.userData = &ov, gn.i0 = static_cast<std::int32_t>(cur);
+    pim_layout::Frame(b, body, dayText);
+    pim_layout::Calendar(b, body, st.m, pim_layout::Week{sh.LiveClock()}, st.day,
+                         {hits.data(), cnt}, cur, st.mode, sh.LiveClock().hour);
 }
 } // namespace
 
@@ -327,24 +313,32 @@ void HandlePimInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t n
                                                     ? static_cast<void>(--st->cM)
                                                     : (st->det ? static_cast<void>(st->det = false)
                                                                : sh.ReturnHome())))))
-           : ev.key == K::Tab
-               ? (st->det = st->optO = st->creating = false,
-                  (st->wk = (t == 3U && !st->wk)) ? void() : sh.SetActiveSubTab(u8("\3\2\0\1"[t])))
-               : (t == 0U ? HandleContacts(sh, *st, ev, nowMs)
-                          : (t == 3U ? HandleCalendar(sh, *st, ev)
-                                     : HandleNotesTasks(sh, *st, ev, t == 2U)));
+           : ev.key == K::Tab ? (st->det = st->optO = st->creating = false,
+                                 (t == 3U && st->mode == 0)
+                                     ? (st->mode = 1, void())
+                                     : (st->mode = 0, sh.SetActiveSubTab(u8("\3\2\0\1"[t]))))
+                              : (t == 0U ? HandleContacts(sh, *st, ev, nowMs)
+                                         : (t == 3U ? HandleCalendar(sh, *st, ev)
+                                                    : HandleNotesTasks(sh, *st, ev, t == 2U)));
 }
 void BuildPimNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 {
     const auto* st = sh.ActiveStateAs<PimState>();
     const u8 t = sh.ActiveSubTab() % 4U;
-    const sz ti = t == 3U ? sz(st ? st->wk : false) : sz(t + 1U);
-    return (!st || t == 0U)
-               ? (st ? BuildContacts(*st, b, body) : void())
-               : ((t == 3U && st->det)
-                      ? void()
-                      : AddTabStrip(b, body, {"Day", "Week", "Notes", "Tasks"}, ti, true),
-                  t == 3U ? BuildCalendar(sh, *st, b, body)
-                          : BuildNotesTasks(*st, b, body, t == 2U));
+    if (!st)
+    {
+        return;
+    }
+    if (t == 0)
+    {
+        pim_layout::Frame(b, body, sh.IsRussian() ? "Контакты" : "Contacts");
+        return BuildContacts(*st, b, body);
+    }
+    if (t == 3)
+    {
+        return BuildCalendar(sh, *st, b, body);
+    }
+    AddTabStrip(b, body, {"Day", "Week", "Notes", "Tasks"}, t + 1, true);
+    BuildNotesTasks(*st, b, body, t == 2);
 }
 } // namespace gbx::apps::desktop_shell::views
