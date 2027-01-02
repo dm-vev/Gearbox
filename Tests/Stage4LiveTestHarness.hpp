@@ -116,6 +116,7 @@ struct MemFs
 struct FakeFmPort final : gbx::apps::file_manager::IFileSystemPort
 {
     MemFs& fs;
+    bool failListing{};
     explicit FakeFmPort(MemFs& m) noexcept
         : fs(m)
     {
@@ -125,6 +126,8 @@ struct FakeFmPort final : gbx::apps::file_manager::IFileSystemPort
     ListDirectory(std::string_view dir,
                   std::span<gbx::apps::file_manager::VfsRawEntry> out) noexcept override
     {
+        if (failListing)
+            return Status{StatusCode::InputOutputError};
         std::size_t n = 0U;
         for (const auto& f : fs.files)
         {

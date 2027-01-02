@@ -23,6 +23,7 @@
 #include "gbx/Api/Storage/OpenOptions.hpp"
 #include "gbx/Applications/BookReader/BookStreamSession.hpp"
 #include "gbx/Applications/Emulators/GameBoyVm.hpp"
+#include "gbx/Applications/FileManager/FileBrowserLiveVfs.hpp"
 #include "gbx/Applications/MediaPlayer/MediaLiveAudioBinding.hpp"
 #include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
 #include "gbx/Applications/OfflineMaps/GpxTrackBrowser.hpp"
@@ -68,7 +69,6 @@ foundation::Status FlashStorage::Write(u32, const u8*, usize) noexcept
 }
 } // namespace gbx::bootloader::esp32s3
 #endif
-
 namespace
 {
 namespace sys = gbx::system_image;
@@ -89,7 +89,6 @@ constexpr net::Ipv4Address kSrvIp{198U, 244U, 165U, 114U};
 constexpr std::size_t kTestFlashBytes = 64U * 4096U;
 constexpr std::size_t kTestPsramPoolBytes = 8U * 65536U;
 int g_failures = 0;
-
 void Check(bool cond, const char* msg) noexcept
 {
     if (!cond)
@@ -192,13 +191,13 @@ void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
 #include "TDeckBridgeRecovery.hpp"
 
 #include "TDeckBookMapChecks.hpp"
+#include "TDeckFileChecks.hpp"
 #include "TDeckMediaChecks.hpp"
 #include "TDeckMeshChecks.hpp"
 #include "TDeckPeripheralChecks.hpp"
 #include "TDeckShellChecks.hpp"
 #include "TDeckVaultChecks.hpp"
 #include "TDeckWifiChecks.hpp"
-
 void CheckTelemetry(SoakEnv& env, sys::TDeckStorageClock& clock,
                     const ui_apps::LiveTelemetry& sample) noexcept
 {
@@ -387,6 +386,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     const auto usedBefore = env.kernel.PsramPool().Stats().usedPages;
     if (!CheckRuntimeBindings(env, clock, svc, *ws, assembly, liveCtx))
         return assembly.Destroy();
+    CheckSdFiles(clock, *liveCtx.files, sd);
     auto* shell = new (ws->shellStorage.data()) ui_apps::DesktopShell();
     Check(!assembly.WifiLink(), "No STA before blob attachment");
     svc.SetWifiBlobBridge(radio.get());
