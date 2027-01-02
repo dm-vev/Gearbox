@@ -33,6 +33,7 @@ enum class DhcpState : std::uint8_t
     Selecting = 1U,
     Requesting = 2U,
     Bound = 3U,
+    Renewing = 4U,
 };
 
 struct DhcpLease
@@ -57,6 +58,7 @@ public:
     static constexpr std::uint8_t kMsgOffer = 2U;
     static constexpr std::uint8_t kMsgRequest = 3U;
     static constexpr std::uint8_t kMsgAck = 5U;
+    static constexpr std::uint8_t kMsgNak = 6U;
 
     explicit BareMetalDhcpClient(const MacAddress& clientMac = {},
                                  std::uint32_t xid = 0x47425801U) noexcept;

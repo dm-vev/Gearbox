@@ -267,16 +267,19 @@ fnd::Expected<std::size_t> MailSyncBackend::HtmlToPlainText(std::string_view htm
 fnd::Expected<std::uint64_t>
 MailSyncBackend::QueueOfflineDraft(OfflineOutboxStore& outbox, std::uint32_t accountId,
                                    std::string_view toAddr, std::string_view subject,
-                                   std::string_view snippet, std::uint64_t nowMs) noexcept
+                                   std::string_view snippet, std::uint64_t nowMs,
+                                   std::string_view clientId) noexcept
 {
     std::array<std::uint8_t, OutboxEntry::kMaxPayloadBytes> cbor{};
     CborWriter w{cbor};
-    const bool ok = w.WriteMapHeader(5U).is_ok() && w.WriteText("op").is_ok() &&
-                    w.WriteText("mail_send").is_ok() && w.WriteText("account_id").is_ok() &&
-                    w.WriteUInt(accountId).is_ok() && w.WriteText("to").is_ok() &&
-                    w.WriteText(toAddr).is_ok() && w.WriteText("subject").is_ok() &&
-                    w.WriteText(subject).is_ok() && w.WriteText("body").is_ok() &&
-                    w.WriteText(snippet).is_ok();
+    const bool ok = w.WriteMapHeader(clientId.empty() ? 5U : 6U).is_ok() &&
+                    w.WriteText("op").is_ok() && w.WriteText("mail_send").is_ok() &&
+                    w.WriteText("account_id").is_ok() && w.WriteUInt(accountId).is_ok() &&
+                    w.WriteText("to").is_ok() && w.WriteText(toAddr).is_ok() &&
+                    w.WriteText("subject").is_ok() && w.WriteText(subject).is_ok() &&
+                    w.WriteText("body").is_ok() && w.WriteText(snippet).is_ok() &&
+                    (clientId.empty() ||
+                     (w.WriteText("client_msg_id").is_ok() && w.WriteText(clientId).is_ok()));
     if (!ok)
     {
         return fnd::unexpected(w.GetStatus());

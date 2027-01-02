@@ -160,7 +160,7 @@ def decode_frame(data: bytes) -> BridgeFrame:
 
 def encode_telegram_digest(msg: TelegramDigest) -> bytes:
     return (
-        struct.pack("<QQQB", msg.dialog_id, msg.message_id, msg.timestamp_utc_sec, msg.flags & 0xFF)
+        struct.pack("<QQQB", msg.dialog_id & 0xFFFFFFFFFFFFFFFF, msg.message_id, msg.timestamp_utc_sec, msg.flags & 0xFF)
         + _write_lp_str(msg.sender)
         + _write_lp_str(msg.preview)
     )

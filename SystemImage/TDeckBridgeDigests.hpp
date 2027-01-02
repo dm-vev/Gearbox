@@ -161,7 +161,7 @@ struct Digests
         auto feed = static_cast<std::uint32_t>(index.feeds.Find(0, d->feedId));
         if (feed && !store.FindFeed(feed))
         {
-            return Status::ok();
+            return Code::NotFound;
         }
         if (!feed)
         {
