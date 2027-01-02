@@ -1,12 +1,5 @@
 /* Layer: Verification — Host ASan/UBSan Integration & Soak Suite (TestWave3IntegrationSoak.cpp) */
 
-#include <array>
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
-#include <memory>
-#include <span>
-
 #include "SetupEntropy.hpp"
 #include "SyntheticGbxPackage.hpp"
 #include "TDeckBridgeWire.hpp"
@@ -37,6 +30,12 @@
 #include "gbx/Hardware/Realizations/Esp32S3FlashBlockDevice.hpp"
 #include "gbx/Kernel/Abi/Core/SystemCallGate.h"
 #include "gbx/Kernel/VirtualFileSystem/Fat32FileSystem.hpp"
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <span>
 
 #if !defined(__XTENSA__)
 namespace gbx::bootloader::esp32s3
@@ -188,12 +187,12 @@ void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
 
 #include "TDeckBridgeChecks.hpp"
 
+#include "TDeckBookMapChecks.hpp"
 #include "TDeckBridgeActions.hpp"
 #include "TDeckBridgeRecovery.hpp"
-
-#include "TDeckBookMapChecks.hpp"
 #include "TDeckMediaChecks.hpp"
 #include "TDeckMeshChecks.hpp"
+#include "TDeckOutboxChecks.hpp"
 #include "TDeckPeripheralChecks.hpp"
 #include "TDeckShellChecks.hpp"
 #include "TDeckVaultChecks.hpp"
@@ -363,6 +362,7 @@ void CheckBridgeSession(BridgeWire& wirePeer, ui_apps::DesktopShell& shell,
     CheckBridgeFailures(wirePeer, liveCtx, svc);
     VerifyBridgeRecovery(wirePeer, svc, liveCtx);
     VerifyLeaseRecovery();
+    VerifyOutboxRecovery(wirePeer, svc, liveCtx, clock, shell);
 }
 
 void TestWave5RuntimeAssembly(SoakEnv& env) noexcept

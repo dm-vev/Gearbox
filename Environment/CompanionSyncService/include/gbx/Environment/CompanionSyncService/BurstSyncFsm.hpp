@@ -86,8 +86,8 @@ public:
     [[nodiscard]] foundation::Status OnItemAcked(std::uint64_t entryId,
                                                  std::uint64_t nowMs) noexcept;
     /// Records a delivery failure and enters Cooldown if no ready items remain.
-    [[nodiscard]] foundation::Status OnItemFailed(std::uint64_t entryId,
-                                                  std::uint64_t nowMs) noexcept;
+    [[nodiscard]] foundation::Status OnItemFailed(std::uint64_t entryId, std::uint64_t nowMs,
+                                                  bool retain = false) noexcept;
     /// Exits Flushing to Cooldown when the queue is drained or burst cap is hit.
     [[nodiscard]] foundation::Status CompleteFlushIfEmpty(std::uint64_t nowMs) noexcept;
     /// Enforces lease expiration and transitions expired Cooldown back to Idle.

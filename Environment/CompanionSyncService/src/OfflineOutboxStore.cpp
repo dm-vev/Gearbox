@@ -59,7 +59,7 @@ const OutboxEntry* OfflineOutboxStore::PeekReady(std::uint64_t nowMs) const noex
     for (std::size_t i = 0U; i < m_count; ++i)
     {
         const OutboxEntry& entry = m_entries[(m_head + i) % kCapacity];
-        if (entry.retryCount < entry.maxRetries && entry.nextRetryAtMs <= nowMs)
+        if (!entry.confirmed && entry.retryCount < entry.maxRetries && entry.nextRetryAtMs <= nowMs)
         {
             return &entry;
         }
@@ -88,8 +88,8 @@ foundation::Status OfflineOutboxStore::Acknowledge(std::uint64_t entryId) noexce
     return foundation::Status::ok();
 }
 
-foundation::Expected<bool> OfflineOutboxStore::RecordFailure(std::uint64_t entryId,
-                                                             std::uint64_t nowMs) noexcept
+foundation::Expected<bool>
+OfflineOutboxStore::RecordFailure(std::uint64_t entryId, std::uint64_t nowMs, bool retain) noexcept
 {
     const std::size_t idx = IndexOfId(entryId);
     if (idx == kCapacity)
@@ -97,7 +97,10 @@ foundation::Expected<bool> OfflineOutboxStore::RecordFailure(std::uint64_t entry
         return foundation::unexpected(foundation::Status{foundation::StatusCode::NotFound});
     }
     OutboxEntry& entry = m_entries[(m_head + idx) % kCapacity];
-    entry.retryCount = static_cast<std::uint16_t>(entry.retryCount + 1U);
+    if (entry.confirmed)
+        return true;
+    if (!retain || entry.retryCount + 1U < entry.maxRetries)
+        ++entry.retryCount;
     if (entry.retryCount >= entry.maxRetries)
     {
         RemoveAtLogicalIndex(idx);
@@ -222,14 +225,18 @@ OfflineOutboxStore::SerializePayload(foundation::BinaryWriter& writer) const noe
     for (std::size_t i = 0U; i < m_count; ++i)
     {
         const OutboxEntry& entry = m_entries[(m_head + i) % kCapacity];
-        const bool ok = writer.WriteU64(entry.id).is_ok() &&
-                        writer.WriteU8(static_cast<std::uint8_t>(entry.kind)).is_ok() &&
-                        writer.WriteU16(entry.retryCount).is_ok() &&
-                        writer.WriteU16(entry.maxRetries).is_ok() &&
-                        writer.WriteU64(entry.enqueuedAtMs).is_ok() &&
-                        writer.WriteU64(entry.nextRetryAtMs).is_ok() &&
-                        writer.WriteU16(entry.payloadLen).is_ok() &&
-                        writer.WriteBytes(entry.PayloadSpan()).is_ok();
+        const bool ok =
+            writer.WriteU64(entry.id).is_ok() &&
+            writer
+                .WriteU8(static_cast<std::uint8_t>(entry.kind) |
+                         (entry.confirmed ? OutboxEntry::kConfirmed : 0U))
+                .is_ok() &&
+            writer.WriteU16(entry.retryCount).is_ok() &&
+            writer.WriteU16(entry.maxRetries).is_ok() &&
+            writer.WriteU64(entry.enqueuedAtMs).is_ok() &&
+            writer.WriteU64(entry.confirmed ? entry.remoteId : entry.nextRetryAtMs).is_ok() &&
+            writer.WriteU16(entry.payloadLen).is_ok() &&
+            writer.WriteBytes(entry.PayloadSpan()).is_ok();
         if (!ok)
         {
             return writer.GetStatus();
@@ -254,7 +261,8 @@ foundation::Status OfflineOutboxStore::DecodeEntry(foundation::BinaryReader& rea
     {
         return foundation::StatusCode::CheckpointCorrupt;
     }
-    if (id.value() == 0ULL || !IsValidKind(rawKind.value()) || maxRetries.value() == 0U ||
+    const auto kind = static_cast<std::uint8_t>(*rawKind & ~OutboxEntry::kConfirmed);
+    if (id.value() == 0ULL || !IsValidKind(kind) || maxRetries.value() == 0U ||
         retries.value() >= maxRetries.value() || payloadLen.value() > OutboxEntry::kMaxPayloadBytes)
     {
         return foundation::StatusCode::CheckpointCorrupt;
@@ -266,7 +274,9 @@ foundation::Status OfflineOutboxStore::DecodeEntry(foundation::BinaryReader& rea
     }
     outEntry = OutboxEntry{};
     outEntry.id = id.value();
-    outEntry.kind = static_cast<OutboxEntryKind>(rawKind.value());
+    outEntry.kind = static_cast<OutboxEntryKind>(kind);
+    outEntry.confirmed = (*rawKind & OutboxEntry::kConfirmed) != 0;
+    outEntry.remoteId = outEntry.confirmed ? *nextRetry : 0;
     outEntry.retryCount = retries.value();
     outEntry.maxRetries = maxRetries.value();
     outEntry.enqueuedAtMs = enqueued.value();

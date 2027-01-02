@@ -89,6 +89,15 @@ void TestMeshCoreCodec() noexcept
     EXPECT_TRUE(mr::MeshCoreCodec::EncodeDirectEnvelope(env, direct).is_ok());
     const auto envDec = mr::MeshCoreCodec::DecodeDirectEnvelope(direct);
     EXPECT_TRUE(envDec.has_value() && envDec->WantAck() && envDec->TextView() == cyr);
+    const auto len = mr::MeshCoreCodec::Encode(direct, wire);
+    EXPECT_TRUE(len.has_value());
+    std::uint8_t hops{};
+    for (std::size_t i = 0; i < len.value_or(0); ++i)
+        EXPECT_TRUE(!mr::MeshCoreCodec::DecodeDirectWire(std::span{wire}.first(i), hops));
+    direct.payloadType = mr::MeshCorePayloadType::Ack;
+    EXPECT_TRUE(!mr::MeshCoreCodec::DecodeDirectEnvelope(direct));
+    direct.payloadLen = UINT8_MAX;
+    EXPECT_TRUE(!mr::MeshCoreCodec::DecodeDirectEnvelope(direct));
 }
 
 void TestMeshtasticCodec() noexcept
@@ -118,6 +127,17 @@ void TestMeshtasticCodec() noexcept
     EXPECT_TRUE(body.has_value() && port == mr::MeshtasticCodec::kPortTextMessage);
     const std::string_view decodedText{reinterpret_cast<const char*>(body->data()), body->size()};
     EXPECT_TRUE(decodedText == msg);
+    for (std::size_t i = 0; i < *enc; ++i)
+        EXPECT_TRUE(!mr::MeshtasticCodec::Decode(std::span{wire}.first(i)));
+    mr::MeshtasticPacket malformed{};
+    malformed.payloadLen = UINT8_MAX;
+    malformed.payload[0] = mr::MeshtasticCodec::kPortTextMessage;
+    malformed.payload[1] = UINT8_MAX - 2U;
+    EXPECT_TRUE(!mr::MeshtasticCodec::ExtractPortPayload(malformed, port));
+    malformed.payloadLen = 3;
+    malformed.payload[0] = mr::MeshtasticCodec::kPortRoutingAck;
+    malformed.payload[1] = 1;
+    EXPECT_TRUE(!mr::MeshtasticCodec::ExtractPortPayload(malformed, port));
 
     wire[4U] ^= 0x01U;
     EXPECT_TRUE(!mr::MeshtasticCodec::Decode(std::span<const std::uint8_t>{wire.data(), *enc}));
@@ -253,6 +273,32 @@ void TestVirtualLoraPipe() noexcept
     EXPECT_TRUE(dec.has_value() && dec->rf.Matches(mcRf) && dec->rssiDbm == -75);
 }
 
+void CheckReplayReceipts(svc::MeshDaemon& sender, svc::MeshDaemon& receiver) noexcept
+{
+    constexpr std::uint32_t id = 0x8000002AU;
+    constexpr auto proto = mr::MeshProtocolKind::MeshCore;
+    for (std::uint64_t now : {1031ULL, 1036ULL})
+    {
+        const auto tx =
+            sender.QueueDirectTextForProtocol(proto, 0x20000002U, "repeat", true, 3, now, id);
+        EXPECT_TRUE(tx && tx->raw() == id && sender.Pump(now).is_ok());
+        EXPECT_TRUE(receiver.Pump(now + 1).is_ok());
+        svc::MeshReceivedText msg{};
+        EXPECT_TRUE(receiver.PopReceivedMessage(msg) == (now == 1031));
+        EXPECT_TRUE(receiver.Pump(now + 2).is_ok() && sender.Pump(now + 3).is_ok());
+        mr::DeliveryReceipt ack{};
+        EXPECT_TRUE(sender.PopReceipt(ack) && ack.is_confirmed_delivered() &&
+                    ack.packet_id.raw() == id);
+    }
+    const auto broadcast = sender.QueueDirectTextForProtocol(proto, mr::kBroadcastNodeNumber32,
+                                                             "broadcast", false, 3, 1041, id + 1);
+    mr::DeliveryReceipt sent{};
+    EXPECT_TRUE(broadcast && !sender.PopReceipt(sent) && sender.Pump(1041).is_ok());
+    EXPECT_TRUE(sender.PopReceipt(sent) && sent.stage == mr::DeliveryStage::TransmittedOverAir);
+    svc::MeshReceivedText msg{};
+    EXPECT_TRUE(receiver.Pump(1042).is_ok() && receiver.PopReceivedMessage(msg) && msg.broadcast);
+}
+
 void TestMeshDaemonEndToEnd() noexcept
 {
     svc::MeshDaemon denied{};
@@ -290,6 +336,7 @@ void TestMeshDaemonEndToEnd() noexcept
     mr::DeliveryReceipt rcpt{};
     EXPECT_TRUE(nodeA.PopReceipt(rcpt) && rcpt.is_confirmed_delivered());
 
+    CheckReplayReceipts(nodeA, nodeB);
     const auto parkedId = nodeA.QueueDirectTextForProtocol(
         mr::MeshProtocolKind::Meshtastic, 0x20000002U, "Отложено для MT", false, 3U, 1050ULL);
     EXPECT_TRUE(parkedId.has_value() && nodeA.Telemetry(1050ULL).parkedTxCount == 1U);

@@ -75,6 +75,7 @@ struct MeshQueuedTx
     bool wantAck{false};
     bool isAck{false};
     std::uint8_t cadBackoffs{0U};
+    bool notifySent{};
     std::uint64_t readyAtMs{0ULL};
     foundation::StaticString<api::mesh_radio::kMaxPacketPayloadBytes> utf8Text{};
 };
@@ -140,7 +141,8 @@ public:
     [[nodiscard]] foundation::Expected<api::mesh_radio::PacketId>
     QueueDirectTextForProtocol(api::mesh_radio::MeshProtocolKind protocol,
                                std::uint32_t recipientNode32, std::string_view utf8Text,
-                               bool wantAck, std::uint8_t hopLimit, std::uint64_t nowMs) noexcept;
+                               bool wantAck, std::uint8_t hopLimit, std::uint64_t nowMs,
+                               std::uint32_t replayId = 0) noexcept;
 
     [[nodiscard]] foundation::Status Pump(std::uint64_t nowMs, MeshTxSink sink = {}) noexcept;
 

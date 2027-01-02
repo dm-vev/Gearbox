@@ -162,6 +162,21 @@ public:
         return i < m_outboxCount ? &m_outbox[i] : nullptr;
     }
     bool RemoveQueued(std::uint32_t id) noexcept;
+    [[nodiscard]] bool RecoverQueued(const QueuedMail& mail) noexcept
+    {
+        if (!mail.queueId || mail.queueId == UINT32_MAX || m_outboxCount == kMaxQueued ||
+            HasQueued(mail.queueId))
+            return false;
+        m_outbox[m_outboxCount++] = mail;
+        if (m_nextQueueId <= mail.queueId)
+            m_nextQueueId = mail.queueId + 1;
+        if (m_draft.active && m_draft.recipient.view() == mail.recipient.view() &&
+            m_draft.subject.view() == mail.subject.view() &&
+            m_draft.body.view() == mail.body.view())
+            ClearDraft();
+        return true;
+    }
+    [[nodiscard]] std::uint32_t NextQueueId() const noexcept { return m_nextQueueId; }
     bool DeleteMessage(std::uint32_t id) noexcept;
     void RestoreDraft(const MailDraft& draft) noexcept { m_draft = draft; }
     /// Records a queued message as Sent (with a UTF-8 safe snippet) and removes it from outbox.

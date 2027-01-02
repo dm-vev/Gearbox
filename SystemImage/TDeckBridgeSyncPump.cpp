@@ -142,7 +142,7 @@ void TDeckBridgeSyncPump::Tick(std::uint64_t nowMs, std::uint64_t, bool) noexcep
         }
         else if (m_syncFsm.State() == State::Flushing)
         {
-            if (m_dirty || !m_loaded)
+            if (m_dirty || m_confirming || !m_loaded)
                 return;
             st = FlushPendingOutbox(nowMs);
         }

@@ -49,6 +49,11 @@ struct OutboxEntry
     std::uint16_t maxRetries{5U};
     std::uint64_t enqueuedAtMs{0ULL};
     std::uint64_t nextRetryAtMs{0ULL};
+    // The wire kind's high bit marks a receipt. Confirmed entries use the retry
+    // timestamp slot for the remote ID and must never be offered to transport.
+    static constexpr std::uint8_t kConfirmed = 0x80U;
+    bool confirmed{};
+    std::uint64_t remoteId{};
     std::uint16_t payloadLen{0U};
     std::array<std::uint8_t, kMaxPayloadBytes> payload{};
 
@@ -112,6 +117,16 @@ public:
 
     [[nodiscard]] const OutboxEntry* PeekReady(std::uint64_t nowMs) const noexcept;
     [[nodiscard]] const OutboxEntry* FindById(std::uint64_t entryId) const noexcept;
+    [[nodiscard]] bool Confirm(std::uint64_t id, std::uint64_t remote) noexcept
+    {
+        const auto idx = IndexOfId(id);
+        if (idx == kCapacity)
+            return false;
+        auto& item = m_entries[(m_head + idx) % kCapacity];
+        item.confirmed = true;
+        item.remoteId = remote;
+        return true;
+    }
     [[nodiscard]] foundation::Status Acknowledge(std::uint64_t entryId) noexcept;
 
     // Keep FIFO order, correlation ID and backoff unchanged if the disk rejects cancellation.
@@ -134,8 +149,8 @@ public:
     }
 
     /// Returns true if entry remains queued with backoff, false if permanently dropped.
-    [[nodiscard]] foundation::Expected<bool> RecordFailure(std::uint64_t entryId,
-                                                           std::uint64_t nowMs) noexcept;
+    [[nodiscard]] foundation::Expected<bool>
+    RecordFailure(std::uint64_t entryId, std::uint64_t nowMs, bool retain = false) noexcept;
 
     /// Serializes queue state into a CRC-32 sealed CheckpointEnvelope.
     [[nodiscard]] foundation::Expected<std::size_t>

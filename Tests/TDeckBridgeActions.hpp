@@ -200,7 +200,7 @@ void CheckAiActions(BridgeWire& w, CommsInput input, cache::Context& ctx) noexce
           "Single live prompt");
     const auto f = w.Take(FrameType::OutboxPush);
     wire::CborReader r{f.payload};
-    Check(r.ReadMapHeader().value_or(0) == 4 && r.ReadText().value_or("") == "op" &&
+    Check(r.ReadMapHeader().value_or(0) == 5 && r.ReadText().value_or("") == "op" &&
               r.ReadText().value_or("") == "ai_complete" &&
               r.ReadText().value_or("") == "request_id" && r.ReadUInt().value_or(0) == 1,
           "Single layer AI request with prompt ID");

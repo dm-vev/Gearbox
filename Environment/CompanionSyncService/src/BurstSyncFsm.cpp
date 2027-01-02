@@ -123,7 +123,8 @@ foundation::Status BurstSyncFsm::OnItemAcked(std::uint64_t entryId, std::uint64_
     return foundation::Status::ok();
 }
 
-foundation::Status BurstSyncFsm::OnItemFailed(std::uint64_t entryId, std::uint64_t nowMs) noexcept
+foundation::Status BurstSyncFsm::OnItemFailed(std::uint64_t entryId, std::uint64_t nowMs,
+                                              bool retain) noexcept
 {
     if (m_state != BurstSyncState::Flushing)
     {
@@ -134,7 +135,7 @@ foundation::Status BurstSyncFsm::OnItemFailed(std::uint64_t entryId, std::uint64
         EnterCooldown(nowMs, true);
         return foundation::StatusCode::TimedOut;
     }
-    const auto retained = m_outbox.RecordFailure(entryId, nowMs);
+    const auto retained = m_outbox.RecordFailure(entryId, nowMs, retain);
     if (!retained.has_value())
     {
         return retained.error();

@@ -1,6 +1,7 @@
 // Layer: Verification — synthetic client and server TLS application records over bare-metal TCP.
 #pragma once
 #include "TDeckBridgeInbox.hpp"
+#include "TDeckMeshQueue.hpp"
 #include "gbx/Applications/PocketPim/PimStorageSync.hpp"
 
 namespace gbx::system_image
@@ -8,6 +9,7 @@ namespace gbx::system_image
 // Inject only synthetic application traffic keys. Stage 3 exercises the pinned handshake itself.
 struct BridgePumpTestPeer
 {
+    static bool Checkpoint(TDeckBridgeSyncPump& pump) noexcept { return pump.SaveOutbox().is_ok(); }
     static void RebootOutbox(TDeckBridgeSyncPump& pump) noexcept
     {
         pump.m_services.Outbox().Clear();

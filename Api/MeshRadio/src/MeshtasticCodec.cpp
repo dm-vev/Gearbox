@@ -206,7 +206,7 @@ foundation::Expected<std::span<const std::uint8_t>>
 MeshtasticCodec::ExtractPortPayload(const MeshtasticPacket& packet,
                                     std::uint8_t& outPortNum) noexcept
 {
-    if (packet.payloadLen < 2U)
+    if (packet.payloadLen < 2U || packet.payloadLen > packet.payload.size())
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::MalformedPayload});
     }
@@ -217,7 +217,8 @@ MeshtasticCodec::ExtractPortPayload(const MeshtasticPacket& packet,
     }
     outPortNum = packet.payload[0U];
     const auto body = std::span<const std::uint8_t>{packet.payload.data() + 2U, bodyLen};
-    if (outPortNum == kPortTextMessage && !IsValidUtf8Bytes(body))
+    if ((outPortNum == kPortTextMessage && (body.empty() || !IsValidUtf8Bytes(body))) ||
+        (outPortNum == kPortRoutingAck && !body.empty()))
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::MalformedPayload});
     }

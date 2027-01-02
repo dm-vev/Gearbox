@@ -45,7 +45,9 @@ fnd::Status OutboxDiskPersistence::LoadOutbox(OfflineOutboxStore& outbox,
     {
         return len.error();
     }
-    return outbox.RestoreCheckpoint(std::span<const std::uint8_t>{readBuf.data(), *len});
+    if (*len > readBuf.size())
+        return fnd::StatusCode::CheckpointCorrupt;
+    return outbox.RestoreCheckpoint(readBuf.first(*len));
 }
 
 fnd::Status OutboxDiskPersistence::SavePairing(const BridgePairingRecord& pairing,
