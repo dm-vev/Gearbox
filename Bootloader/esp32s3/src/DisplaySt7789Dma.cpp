@@ -1,9 +1,5 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 1 — Bootloader (ESP32-S3 World0) | Module: GbxBootloader
- * File:   DisplaySt7789Dma.cpp — SPI2/GDMA strip blitter, tile hash & band fallback.
- */
+// Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
+// ESP32-S3 bootloader — SPI2/GDMA strip blitter, tile hash and band fallback.
 #include "gbx/Bootloader/Esp32S3/DisplaySt7789.hpp"
 #include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"
 #include "gbx/Bootloader/Esp32S3/Registers.hpp"
@@ -33,9 +29,13 @@ constexpr u32 kSpi2Clock20MhzFromPll80 = (3u << regs::kSpiClkCntNShift) |
            (static_cast<u32>(p1 >> 8u) << 16u) | (static_cast<u32>(p1 & 0xFFu) << 24u);
 }
 #if defined(__XTENSA__)
-constexpr u16 kDmaStripRows = 12u, kMaxDescsPerStrip = 2u;
-constexpr usize kDmaStripMaxWords =
-    (static_cast<usize>(kDmaStripRows) * kRecoveryDisplayWidth * 2u) / sizeof(u32);
+#if defined(GBX_KERNEL_STUB)
+constexpr u16 kStripRows = 4U;
+#else
+constexpr u16 kStripRows = DisplaySt7789::kDmaStripRows;
+#endif
+constexpr u16 kMaxDescsPerStrip = 2u;
+constexpr usize kDmaStripMaxWords = kStripRows * kRecoveryDisplayWidth / 2u;
 constexpr u32 kMaxDmaDescBytes = 4092u, kGdmaDescLenMask = 0xFFFu, kGdmaDescLenShift = 12u;
 constexpr u32 kGdmaDescSucEof = 1u << 30u, kGdmaDescOwner = 1u << 31u, kDmaWaitSpiSpins = 2000000u;
 struct alignas(4) GdmaDescriptor
@@ -195,11 +195,16 @@ void DisplaySt7789::InitDma() noexcept
 void DisplaySt7789::WaitDmaStripComplete() noexcept
 {
 #if defined(__XTENSA__)
+    const auto start = ReadSystimerUs();
     u32 spins = kDmaWaitSpiSpins;
     while (spins > 0u && ((regs::ReadReg(regs::kSpi2DmaIntRawReg) & regs::kSpiTransDoneInt) == 0u ||
                           (regs::ReadReg(regs::kSpi2CmdReg) & regs::kSpiCmdUsr) != 0u))
     {
         --spins;
+        if ((spins & 255U) == 0U && ReadSystimerUs() - start > 4000U)
+        {
+            spins = 0U;
+        }
     }
     m_dmaDiag.timeoutCount += (spins == 0u) ? 1u : 0u;
     WaitRegBit(regs::kGdmaOutLinkCh0Reg, regs::kGdmaOutLinkPark, true, 2000u);
@@ -209,10 +214,6 @@ void DisplaySt7789::WaitDmaStripComplete() noexcept
         regs::ReadReg(regs::kGdmaOutIntRawCh0Reg) &
         (regs::kGdmaOutDscrErrInt | regs::kGdmaOutFifoOvfInt | regs::kGdmaOutFifoUdfInt);
     regs::WriteReg(regs::kSpi2DmaIntClrReg, regs::kSpiTransDoneInt);
-    if (m_dmaDiag.timeoutCount > 0u || m_dmaDiag.gdmaErrFlags != 0u || m_dmaDiag.spiErrFlags != 0u)
-    {
-        ReportTransferError();
-    }
 #endif
 }
 bool DisplaySt7789::BlitRectDma(const u16* pixels, u16 x0, u16 y0, u16 x1, u16 y1) noexcept
@@ -239,13 +240,18 @@ bool DisplaySt7789::BlitRectDma(const u16* pixels, u16 x0, u16 y0, u16 x1, u16 y
     for (u16 stripY = y0; stripY <= y1;)
     {
         const u16 rem = static_cast<u16>((y1 - stripY) + 1u);
-        const u16 rows = (rem > kDmaStripRows) ? kDmaStripRows : rem;
+        const u16 rows = (rem > kStripRows) ? kStripRows : rem;
         const u32 bytes = static_cast<u32>(rows) * rectWidth * 2u;
         SwapRectStrip(pixels, x0, stripY, rectWidth, rows, g_dmaStripBufs[bufIdx].data());
         BuildDescriptors(g_dmaDescs[bufIdx].data(), g_dmaStripBufs[bufIdx].data(), bytes);
         if (inFlight)
         {
             WaitDmaStripComplete();
+            if (m_dmaDiag.timeoutCount || m_dmaDiag.gdmaErrFlags || m_dmaDiag.spiErrFlags)
+            {
+                inFlight = false;
+                break;
+            }
         }
         StartDmaStrip(g_dmaDescs[bufIdx].data(), bytes, m_dmaDiag);
         inFlight = true;
@@ -272,6 +278,10 @@ bool DisplaySt7789::BlitRectDma(const u16* pixels, u16 x0, u16 y0, u16 x1, u16 y
     }
     m_pendingResumeRect = yielded ? m_pendingResumeRect : DirtyRect{};
     ParkSpi2AfterDma(hw);
+    if (m_dmaDiag.timeoutCount || m_dmaDiag.gdmaErrFlags || m_dmaDiag.spiErrFlags)
+    {
+        ReportTransferError();
+    }
     ConfigureSpi2Clock(false);
     return true;
 #else
@@ -287,14 +297,6 @@ u32 DisplaySt7789::HashTileSegment(const u16* segment) noexcept
         hash *= 16777619u;
     }
     return hash;
-}
-void DisplaySt7789::BlitRect(const u16* pixels, u16 x0, u16 y0, u16 x1, u16 y1) noexcept
-{
-    if (m_dmaReady && BlitRectDma(pixels, x0, y0, x1, y1))
-    {
-        return;
-    }
-    BlitBand(pixels, x0, y0, x1, y1);
 }
 void DisplaySt7789::BlitBand(const u16* pixels, u16 x0, u16 yStart, u16 x1, u16 yEnd) noexcept
 {

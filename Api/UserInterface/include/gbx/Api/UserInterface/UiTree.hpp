@@ -11,6 +11,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string_view>
 
 #include "gbx/Api/Graphics/E72Renderer.hpp"
@@ -134,6 +135,7 @@ struct UiNode
     UiTextSlice text0{};
     UiTextSlice text1{};
     UiTextSlice text2{};
+    NodeId lastChild{kInvalidNode};
     const void* userData{nullptr};
 };
 
@@ -141,8 +143,9 @@ struct UiNode
 class UiTree final
 {
 public:
-    void Reset() noexcept
+    void Reset(const void* owner = nullptr) noexcept
     {
+        m_owner = owner;
         m_nodeCount = 0U;
         m_textUsed = 0U;
         m_root = kInvalidNode;
@@ -169,10 +172,7 @@ public:
         }
         const std::size_t avail = kTextPoolBytes - m_textUsed;
         const std::size_t n = (text.size() < avail) ? text.size() : avail;
-        for (std::size_t i = 0U; i < n; ++i)
-        {
-            m_textPool[m_textUsed + i] = text[i];
-        }
+        std::memmove(m_textPool.data() + m_textUsed, text.data(), n);
         const UiTextSlice slice{static_cast<std::uint16_t>(m_textUsed),
                                 static_cast<std::uint16_t>(n)};
         m_textUsed += n;
@@ -196,19 +196,22 @@ public:
         }
         m_nodes[childId].parent = parentId;
         m_nodes[childId].nextSibling = kInvalidNode;
-        if (m_nodes[parentId].firstChild == kInvalidNode)
-        {
-            m_nodes[parentId].firstChild = childId;
-            return;
-        }
-        NodeId tail = m_nodes[parentId].firstChild;
-        while (m_nodes[tail].nextSibling != kInvalidNode)
-        {
-            tail = m_nodes[tail].nextSibling;
-        }
-        m_nodes[tail].nextSibling = childId;
+        auto& parent = m_nodes[parentId];
+        auto& link = parent.lastChild == kInvalidNode ? parent.firstChild
+                                                      : m_nodes[parent.lastChild].nextSibling;
+        link = childId;
+        parent.lastChild = childId;
     }
-
+    [[nodiscard]] bool OwnedBy(const void* owner) const noexcept { return m_owner == owner; }
+    bool ReplaceText(UiTextSlice slice, std::string_view text) noexcept
+    {
+        if (text.empty() || TextOf(slice).size() != text.size())
+        {
+            return false;
+        }
+        std::memmove(m_textPool.data() + slice.offset, text.data(), text.size());
+        return true;
+    }
     void SetRoot(NodeId id) noexcept { m_root = id; }
     [[nodiscard]] NodeId Root() const noexcept { return m_root; }
     [[nodiscard]] std::size_t NodeCount() const noexcept { return m_nodeCount; }
@@ -221,6 +224,7 @@ private:
     std::size_t m_nodeCount{0U};
     std::size_t m_textUsed{0U};
     NodeId m_root{kInvalidNode};
+    const void* m_owner{};
 };
 
 // Fluent declarative builder over a UiTree. Apps construct frames purely via UiBuilder
@@ -275,10 +279,8 @@ public:
             n.hMode = UiSizeMode::Fixed;
             n.x = x;
             n.y = y;
-            n.w = w;
-            n.h = h;
-            n.fixedW = w;
-            n.fixedH = h;
+            n.w = n.fixedW = w;
+            n.h = n.fixedH = h;
             m_tree.AddChild(parent, id);
         }
         return id;
@@ -294,9 +296,7 @@ public:
             return;
         }
         auto& n = m_tree.Node(id);
-        n.text0 = m_tree.InternText(title);
-        n.text1 = m_tree.InternText(rightDate);
-        n.text2 = m_tree.InternText(radioLabel);
+        SetTexts(id, title, rightDate, radioLabel);
         n.i0 = sigBars;
         n.i1 = batPercent;
         n.i2 = statusExtras;
@@ -316,9 +316,7 @@ public:
             return;
         }
         auto& n = m_tree.Node(id);
-        n.text0 = m_tree.InternText(left);
-        n.text1 = m_tree.InternText(center);
-        n.text2 = m_tree.InternText(right);
+        SetTexts(id, left, center, right);
         n.i0 = clockRightOfCenter ? 1 : 0;
         if (darkBar)
         {

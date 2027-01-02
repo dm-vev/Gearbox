@@ -291,6 +291,7 @@ void DesktopShell::HandleTouchGesture(const Ev& g, u64 nowMs) noexcept
     {
         return;
     }
+    TickSecurity(nowMs, true);
     m_lastNowMs = nowMs;
     if (!HandleTreeTouchOverlay(g, nowMs))
     {

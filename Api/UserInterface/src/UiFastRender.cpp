@@ -170,6 +170,15 @@ void WallpaperCache::Blit(graphics::Rgb565Canvas& canvas, graphics::e72::E72Them
     if (HasExternalBuffer() && m_bufferValid)
     {
         const std::size_t spanBytes = static_cast<std::size_t>(x1 - x0) * sizeof(std::uint16_t);
+        if (x0 == 0 && x1 == kWidth && canvas.Stride() == kWidth)
+        {
+            const auto offset = static_cast<std::size_t>(y0) * kWidth;
+            auto dst = canvas.MutableRowPixels(static_cast<std::uint16_t>(y0));
+            std::memcpy(dst.data(), m_externalBuffer.data() + offset,
+                        spanBytes * static_cast<std::size_t>(y1 - y0));
+            ++m_cacheHits;
+            return;
+        }
         for (std::int32_t y = y0; y < y1; ++y)
         {
             auto dst = canvas.MutableRowPixels(static_cast<std::uint16_t>(y));
@@ -225,27 +234,43 @@ void UiDirtyTracker::MarkDirty(const graphics::Rectangle& rect) noexcept
     {
         return;
     }
-    graphics::Rectangle merged = rect;
-    std::size_t writeIdx = 0U;
-    for (std::size_t i = 0U; i < m_count; ++i)
+    const auto area = [](graphics::Rectangle r) { return std::uint64_t{r.width} * r.height; };
+    auto merged = rect;
+    // Revisit earlier entries when an enlarged union reaches a new neighbour.
+    // Avoid amplifying an L-shaped update into a large empty bounding box.
+    for (std::size_t i = 0; i < m_count;)
     {
-        if (IntersectsOrTouches(m_rects[i], merged))
+        const auto old = m_rects[i];
+        if (IntersectsOrTouches(old, merged))
         {
-            merged = UnionRect(m_rects[i], merged);
+            const auto bounds = UnionRect(old, merged);
+            if (area(bounds) <= area(old) + area(merged) + 256U)
+            {
+                merged = bounds;
+                m_rects[i] = m_rects[--m_count];
+                i = 0;
+                continue;
+            }
         }
-        else
-        {
-            m_rects[writeIdx++] = m_rects[i];
-        }
+        ++i;
     }
-    m_count = writeIdx;
     if (m_count < kMaxRects)
     {
         m_rects[m_count++] = merged;
         return;
     }
-    m_rects[0U] = UnionRect(BoundingRect(), merged);
-    m_count = 1U;
+    std::size_t best = 0;
+    std::uint64_t cost = UINT64_MAX;
+    for (std::size_t i = 0; i < m_count; ++i)
+    {
+        const auto extra = area(UnionRect(m_rects[i], merged)) - area(m_rects[i]);
+        if (extra < cost)
+        {
+            cost = extra;
+            best = i;
+        }
+    }
+    m_rects[best] = UnionRect(m_rects[best], merged);
 }
 
 graphics::Rectangle UiDirtyTracker::BoundingRect() const noexcept
