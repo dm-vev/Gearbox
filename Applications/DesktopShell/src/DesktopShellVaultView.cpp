@@ -1,3 +1,4 @@
+// Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
 // Layer: Applications | DesktopShell Security Vault navigation
 #include "DesktopShellAppSeeds.hpp"
 #include "DesktopShellVault.hpp"
@@ -85,13 +86,18 @@ void Browse(DesktopShell& sh, Bundle& vb, const ShellInputEvent& ev, std::uint64
         return PolicyAction(sh, vb);
     if (tab != 2)
     {
-        if (c == 'a' || c == 'n')
+        if (c == 'a' || c == 'n' || (enter && !vb.count))
             return StartEditor(sh, vb, false);
         if (c == 'e' && vb.count)
             return StartEditor(sh, vb, true);
         if (c == 'd' && vb.count)
             return vb.Show(Mode::Delete);
-        if (enter || c == 'c' || c == 't')
+        if (enter)
+        {
+            vb.message = {};
+            return sh.SetActiveSubTab(tab == 0 ? 1U : 0U);
+        }
+        if (c == 'c' || c == 't')
             return Copy(sh, vb, c == 't' || tab == 0, now);
     }
     vb.message = {};

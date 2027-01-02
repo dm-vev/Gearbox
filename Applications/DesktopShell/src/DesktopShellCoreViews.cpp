@@ -133,23 +133,40 @@ void ExecuteShellLine(DesktopShell& shell, ShellViewState& st, std::uint64_t now
 
 void ApplyShellPopupAction(DesktopShell& shell, ShellViewState& st) noexcept
 {
-    const std::uint8_t act = static_cast<std::uint8_t>(st.popupCursor % kShellOptions.size());
     st.popupOpen = false;
-    if (act == 1U && st.live)
-        st.live->Cancel();
-    if (act == 3U)
+    st.scrollOffset = 0;
+    switch (st.popupCursor)
     {
+    case 0:
+        st.tab = static_cast<std::uint8_t>((st.tab + 1U) % 3U);
+        break;
+    case 1:
+        if (st.live)
+            st.live->Cancel();
+        st.SetInput("");
+        st.PushLine("gbx$ ^C");
+        break;
+    case 2:
+        st.SetInput("");
+        break;
+    case 3:
         st.large = !st.large;
-        st.scrollOffset = 0;
-        return;
+        break;
+    case 4:
+        shell.CycleE72Theme();
+        shell.NotifySettingsChanged();
+        break;
+    case 5:
+        st.logCount = 0;
+        break;
+    case 6:
+        SaveShellLogToSd(st);
+        break;
+    case 7:
+        st.tab = 0;
+        st.SetInput(st.Runner().HistoryPrev());
+        break;
     }
-    (act == 0U)   ? static_cast<void>(st.tab = static_cast<std::uint8_t>((st.tab + 1U) % 3U))
-    : (act == 1U) ? static_cast<void>((st.SetInput(""), st.PushLine("gbx$ ^C")))
-    : (act == 2U) ? st.SetInput("")
-    : (act == 4U) ? (shell.CycleE72Theme(), shell.NotifySettingsChanged())
-    : (act == 5U) ? static_cast<void>(st.logCount = 0U)
-    : (act == 6U) ? SaveShellLogToSd(st)
-                  : static_cast<void>(0);
 }
 void HandleShellKey(DesktopShell& shell, ShellViewState& st, const ShellInputEvent& ev,
                     std::uint64_t nowMs) noexcept

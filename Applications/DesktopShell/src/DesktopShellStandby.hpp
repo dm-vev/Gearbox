@@ -7,11 +7,33 @@
  */
 #pragma once
 
+#include "DesktopShellMenuDefs.hpp"
 #include "DesktopShellPimLayout.hpp"
 #include "gbx/Applications/PocketPim/PimStorageSync.hpp"
+#include <algorithm>
 
 namespace gbx::apps::desktop_shell::standby
 {
+[[nodiscard]] inline e72_ui::AnimRect FocusRect(std::size_t focus) noexcept
+{
+    if (focus < 6U)
+    {
+        return {static_cast<std::int16_t>(76 + static_cast<std::int32_t>(focus) * 39), 24, 39, 35};
+    }
+    return {65, static_cast<std::int16_t>(62 + static_cast<std::int32_t>(focus - 6U) * 23), 254,
+            23};
+}
+
+[[nodiscard]] inline ActiveAppId ResolveApp(bool business, std::size_t focus) noexcept
+{
+    using namespace menu_defs;
+    const auto& shortcuts = business ? kBizShortcutApps : kPersShortcutApps;
+    if (focus < shortcuts.size())
+        return shortcuts[focus];
+    const auto& rows = business ? kBizRows : kPersRows;
+    return rows[std::min(focus - shortcuts.size(), rows.size() - 1U)].app;
+}
+
 // Reuse the idle application arena, never the MCU stack, for the calendar decoder.
 struct CalendarScratch
 {
@@ -94,6 +116,11 @@ inline std::string_view Network(const DesktopShell& sh, foundation::BufferWriter
     return out.view();
 }
 
+inline bool TelegramRow(const LiveIndicators& data, bool business) noexcept
+{
+    return business && data.telegram && !data.mesh;
+}
+
 inline std::string_view Row(const DesktopShell& sh, const LiveIndicators& data,
                             const LiveAgenda& agenda, bool business, std::size_t index,
                             foundation::BufferWriter& out) noexcept
@@ -127,7 +154,7 @@ inline std::string_view Row(const DesktopShell& sh, const LiveIndicators& data,
         return agenda.next.empty() ? sh.Tr("No more entries today", "Нет событий сегодня")
                                    : agenda.next.view();
     case 3:
-        if (data.mesh || (business && data.telegram))
+        if (data.mesh || TelegramRow(data, business))
         {
             if (data.mesh)
             {

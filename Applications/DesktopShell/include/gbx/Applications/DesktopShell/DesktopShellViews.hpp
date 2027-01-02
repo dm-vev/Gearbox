@@ -203,10 +203,11 @@ inline void AddPopupOverlay(UiBuilder& b, NodeId root, std::span<const std::stri
     {
         sc.popupItems[i] = items[i];
     }
-    const auto height = static_cast<std::int16_t>(17 + std::min<std::size_t>(count, 6U) * 23);
+    const bool compact = count >= 6U;
+    const auto height = static_cast<std::int16_t>(compact ? 10 + 6 * 21 : 17 + count * 23);
     const NodeId id =
-        b.AddAbsolute(root, UiNodeKind::PopupMenu, count >= 6 ? 76 : x,
-                      static_cast<std::int16_t>(210 - height), count >= 6 ? 197 : w, height);
+        b.AddAbsolute(root, UiNodeKind::PopupMenu, compact ? 76 : x,
+                      static_cast<std::int16_t>(210 - height), compact ? 197 : w, height);
     if (id != api::user_interface::tree::kInvalidNode)
     {
         auto& n = b.Tree().Node(id);

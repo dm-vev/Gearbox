@@ -119,6 +119,7 @@ public:
     }
 
 private:
+    friend class EpubStreamReader;
     struct ZipEntryMeta
     {
         std::uint16_t method{0U};

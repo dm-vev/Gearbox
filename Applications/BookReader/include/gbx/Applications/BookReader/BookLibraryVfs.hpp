@@ -57,6 +57,15 @@ public:
     [[nodiscard]] virtual foundation::Expected<std::size_t>
     ReadFile(std::string_view path, std::span<std::uint8_t> outBytes) noexcept = 0;
 
+    // Older memory-backed catalogs implement whole-file reads only.
+    [[nodiscard]] virtual foundation::Expected<std::size_t>
+    ReadAt(std::string_view path, std::uint64_t offset, std::span<std::uint8_t> bytes) noexcept
+    {
+        if (offset)
+            return foundation::unexpected(foundation::Status{foundation::StatusCode::NotSupported});
+        return ReadFile(path, bytes);
+    }
+
     [[nodiscard]] virtual foundation::Status
     WriteFile(std::string_view path, std::span<const std::uint8_t> data) noexcept = 0;
 };
@@ -79,12 +88,12 @@ public:
     RefreshLibrary(std::string_view dir = kDefaultBooksDir) noexcept
     {
         std::array<BookCatalogEntry, kMaxBooks> raw{};
+        m_bookCount = 0;
         const auto n = m_storage.ListBooks(dir, raw);
         if (!n.has_value())
         {
             return n.error();
         }
-        m_bookCount = 0U;
         const std::size_t rawCount = std::min(n.value(), raw.size());
         for (std::size_t i = 0U; i < rawCount && m_bookCount < kMaxBooks; ++i)
         {
@@ -107,6 +116,10 @@ public:
                                              static_cast<std::int64_t>(m_bookCount - 1U)));
     }
 
+    [[nodiscard]] foundation::Status OpenBookAt(std::size_t index, BookReaderEngine& engine,
+                                                BookStreamSession& stream,
+                                                std::span<std::uint8_t> bookmarkScratch) noexcept;
+
     /// @brief Opens the selected book into `engine` using caller-supplied arena scratch spans.
     [[nodiscard]] foundation::Status OpenBookAt(std::size_t index, BookReaderEngine& engine,
                                                 std::span<std::uint8_t> rawScratch,
@@ -123,15 +136,16 @@ public:
         {
             return readLen.error();
         }
-        const std::size_t rawBytes = std::min(readLen.value(), rawScratch.size());
+        if (entry.sizeBytes > readLen.value() || readLen.value() > rawScratch.size())
+            return foundation::StatusCode::BufferTooSmall;
+        const auto rawBytes = readLen.value();
         const std::string_view rawView{reinterpret_cast<const char*>(rawScratch.data()), rawBytes};
         const auto textLen = BookXmlStreamer::ExtractToUtf8(entry.format, rawView, parsedScratch);
         if (!textLen.has_value())
         {
             return textLen.error();
         }
-        const std::size_t loadCap =
-            std::min({textLen.value(), parsedScratch.size(), BookReaderEngine::kMaxSourceBytes});
+        const auto loadCap = textLen.value();
         if (const auto st =
                 engine.LoadDocument(entry.filename.view(), {parsedScratch.data(), loadCap});
             !st.is_ok())

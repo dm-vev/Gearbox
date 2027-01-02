@@ -205,6 +205,18 @@ public:
                                                                    std::int32_t latE7,
                                                                    std::int32_t lonE7,
                                                                    std::uint8_t zoom) noexcept;
+    [[nodiscard]] foundation::Status UpdateWaypoint(std::uint32_t id, std::string_view name,
+                                                    std::int32_t lat, std::int32_t lon,
+                                                    std::uint8_t zoom) noexcept;
+    [[nodiscard]] std::uint32_t NextWaypointId() const noexcept { return m_nextWaypointId; }
+    [[nodiscard]] const Waypoint& WaypointAt(std::size_t index) const noexcept
+    {
+        return m_waypoints[index];
+    }
+    [[nodiscard]] const MeshNodePin& MeshPinAt(std::size_t index) const noexcept
+    {
+        return m_meshPins[index];
+    }
     [[nodiscard]] foundation::Status DeleteWaypoint(std::uint32_t id) noexcept
     {
         for (std::size_t i = 0U; i < m_waypointCount; ++i)
@@ -248,6 +260,7 @@ public:
     RestoreCheckpoint(std::span<const std::uint8_t> envelope) noexcept;
 
 private:
+    friend class MapPinStorage;
     static constexpr std::int64_t kQ24Scale = 16777216LL;
     [[nodiscard]] static std::int64_t LatE7ToMercatorQ24(std::int32_t latE7) noexcept;
     [[nodiscard]] static std::int32_t MercatorQ24ToLatE7(std::int64_t mercQ24) noexcept;

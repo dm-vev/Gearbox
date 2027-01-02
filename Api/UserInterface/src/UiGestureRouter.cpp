@@ -1,15 +1,4 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  Layer 2 — Platform API (World1)
- * Module: GbxApiUserInterface
- * File:   UiGestureRouter.cpp
- *
- * Implementation of UiTree hit-testing, gesture classification, and integer
- * friction-decay inertial scroll coasting.
- */
-
+// Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
 #include "gbx/Api/UserInterface/UiGestureRouter.hpp"
 
 #include <algorithm>
@@ -53,6 +42,10 @@ bool UiGestureRouter::IsInteractiveKind(UiNodeKind kind) noexcept
     case UiNodeKind::ListRow:
     case UiNodeKind::SettingRow:
     case UiNodeKind::MailItemRow:
+    case UiNodeKind::MailFilterBar:
+    case UiNodeKind::MailGroupHeader:
+    case UiNodeKind::ChatHeader:
+    case UiNodeKind::CalendarGrid:
     case UiNodeKind::ChatMessage:
     case UiNodeKind::SearchBar:
     case UiNodeKind::TextInput:
@@ -89,7 +82,8 @@ std::int8_t UiGestureRouter::ResolveSubIndex(const UiNode& node, std::int16_t lo
         const int pitch = pad == 6 || node.i0 <= 5 ? 23 : 21;
         const int rows = std::clamp((node.h - 10) / pitch, 1, std::min<int>(node.i0, 6));
         const int row = (localY - pad) / pitch;
-        return localY >= pad && row < rows
+        const auto width = node.w - ((pad == 6 || rows < node.i0) ? 19 : 8);
+        return localX >= 4 && localX < width + 4 && localY >= pad && row < rows
                    ? static_cast<std::int8_t>(std::max<int>(0, node.i1 - rows + 1) + row)
                    : -1;
     }

@@ -26,42 +26,6 @@ namespace
 
 using namespace maps_detail;
 
-struct SavedWaypoints
-{
-    std::array<CustomPin, 4U> pins{};
-    std::size_t count{0U};
-    std::uint32_t nextTag{1U};
-} g_savedWps{};
-
-void AddWaypointAtCenter(MapsViewState& st) noexcept
-{
-    std::array<char, 24U> nameBuf{};
-    foundation::BufferWriter nw{nameBuf};
-    nw.write("WP-0").write_u64(st.nextWpTag++);
-    const std::int32_t latE7 = st.viewer.GetCenterLatE7();
-    const std::int32_t lonE7 = st.viewer.GetCenterLonE7();
-    (void)st.viewer.SaveWaypoint(nw.view(), latE7, lonE7, st.viewer.GetZoom());
-    if (st.customPinCount >= st.customPins.size())
-    {
-        return;
-    }
-    auto& dst = st.customPins[st.customPinCount++];
-    (void)dst.name.assign(nw.view());
-    std::array<char, 32U> cBuf{};
-    foundation::BufferWriter cw{cBuf};
-    WriteCoordPart(cw, latE7, 'N', 'S');
-    cw.write("  ");
-    WriteCoordPart(cw, lonE7, 'E', 'W');
-    (void)dst.coords.assign(cw.view());
-    dst.latE7 = latE7;
-    dst.lonE7 = lonE7;
-    dst.dx = static_cast<std::int16_t>(std::clamp<std::int32_t>(st.panX, -120, 120));
-    dst.dy = static_cast<std::int16_t>(std::clamp<std::int32_t>(st.panY, -60, 60));
-    g_savedWps.pins = st.customPins;
-    g_savedWps.count = st.customPinCount;
-    g_savedWps.nextTag = st.nextWpTag;
-}
-
 void SyncLiveGnss(DesktopShell& shell, MapsViewState& st, std::uint64_t nowMs,
                   bool recenter) noexcept
 {
@@ -73,10 +37,10 @@ void SyncLiveGnss(DesktopShell& shell, MapsViewState& st, std::uint64_t nowMs,
         const std::int32_t latE7 = gnss.latMicroDeg * 10;
         const std::int32_t lonE7 = gnss.lonMicroDeg * 10;
         const std::int32_t altM = gnss.altMm / 1000;
-        st.viewer.UpdateGpsFix({latE7, lonE7, altM, 5U, sec, true});
+        st.Viewer().UpdateGpsFix({latE7, lonE7, altM, 5U, sec, true});
         if (recenter)
         {
-            st.viewer.SetCenter(latE7, lonE7);
+            st.Viewer().SetCenter(latE7, lonE7);
         }
         if (ctx != nullptr && ctx->maps != nullptr)
         {
@@ -94,7 +58,7 @@ void SyncLiveGnss(DesktopShell& shell, MapsViewState& st, std::uint64_t nowMs,
     }
     else if (ctx != nullptr && ctx->maps != nullptr)
     {
-        st.viewer.ClearGpsFix();
+        st.Viewer().ClearGpsFix();
     }
 }
 
@@ -117,38 +81,50 @@ void ToggleGpxRecording(DesktopShell& shell) noexcept
 
 void ExecuteMapOption(DesktopShell& shell, MapsViewState& st, std::uint64_t nowMs) noexcept
 {
+    st.popupOpen = false;
+    if (st.liveMode && st.tab == kTabPins)
+    {
+        if (st.popupCursor == 4)
+            BrowseTracks(shell, st);
+        else
+            PinAction(shell, st, st.popupCursor);
+        return;
+    }
     if (st.popupCursor == 0U)
     {
         st.panX = 0;
         st.panY = 0;
         SyncLiveGnss(shell, st, nowMs, true);
-        (void)st.viewer.CenterOnGps();
+        (void)st.Viewer().CenterOnGps();
         st.tab = kTabMap;
     }
     else if (st.popupCursor == 1U)
     {
-        if (shell.LiveContext() != nullptr && shell.LiveContext()->maps != nullptr)
-        {
-            ToggleGpxRecording(shell);
-        }
-        st.routeActive = true;
+        st.routeActive = st.tab != kTabRoute;
         st.tab = (st.tab == kTabRoute) ? kTabMap : kTabRoute;
     }
     else if (st.popupCursor == 2U)
     {
-        AddWaypointAtCenter(st);
+        PinAction(shell, st, 0);
     }
     else if (st.popupCursor == 3U)
     {
         st.routeActive = false;
+        st.hasTarget = false;
+        st.track.count = 0;
         st.tab = kTabMap;
     }
     else if (st.popupCursor == 4U)
     {
-        st.topoLayer = !st.topoLayer;
+        if (st.liveMode)
+            BrowseTracks(shell, st);
+        else
+            st.topoLayer = !st.topoLayer;
     }
     else if (st.popupCursor == 5U)
     {
+        if (st.liveMode)
+            RefreshCache(st);
         st.tab = kTabGps;
     }
     st.popupOpen = false;
@@ -162,26 +138,26 @@ void HandleMapOrRouteInput(DesktopShell& shell, MapsViewState& st, const ShellIn
     {
         const std::int32_t dx = (ev.key == ShellKey::Left) ? -kPanStepPx : kPanStepPx;
         st.panX += dx;
-        st.viewer.PanPixels(dx, 0);
+        st.Viewer().PanPixels(dx, 0);
     }
     else if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
     {
         const std::int32_t dy = (ev.key == ShellKey::Up) ? -kPanStepPx : kPanStepPx;
         st.panY += dy;
-        st.viewer.PanPixels(0, dy);
+        st.Viewer().PanPixels(0, dy);
     }
     else if (ev.key == ShellKey::Enter ||
              (ev.key == ShellKey::Char && (ev.ascii == '+' || ev.ascii == '=')))
     {
-        (void)st.viewer.ZoomIn();
+        (void)st.Viewer().ZoomIn();
     }
     else if (ev.key == ShellKey::Char && (ev.ascii == '-' || ev.ascii == '_'))
     {
-        (void)st.viewer.ZoomOut();
+        (void)st.Viewer().ZoomOut();
     }
     else if (ev.key == ShellKey::Char && (ev.ascii == 'w' || ev.ascii == 'W'))
     {
-        AddWaypointAtCenter(st);
+        PinAction(shell, st, 0);
     }
     else if (ev.key == ShellKey::Char && (ev.ascii == 't' || ev.ascii == 'T'))
     {
@@ -192,36 +168,8 @@ void HandleMapOrRouteInput(DesktopShell& shell, MapsViewState& st, const ShellIn
         st.panX = 0;
         st.panY = 0;
         SyncLiveGnss(shell, st, nowMs, true);
-        (void)st.viewer.CenterOnGps();
+        (void)st.Viewer().CenterOnGps();
     }
-}
-
-void HandlePinsInput(DesktopShell& shell, MapsViewState& st, const ShellInputEvent& ev) noexcept
-{
-    const std::size_t seedN = st.liveMode ? 0U : kSeedPins.size();
-    const std::size_t total = seedN + st.customPinCount;
-    if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
-    {
-        StepCursor(shell, ev.key, total);
-        return;
-    }
-    if (ev.key != ShellKey::Enter || total == 0U)
-    {
-        return;
-    }
-    const std::size_t cur = std::min(shell.ActiveCursor(), total - 1U);
-    if (cur < seedN)
-    {
-        st.panX = kSeedPins[cur].panX, st.panY = kSeedPins[cur].panY;
-    }
-    else
-    {
-        const auto& cp = st.customPins[cur - seedN];
-        st.viewer.SetCenter(cp.latE7, cp.lonE7), st.panX = 0, st.panY = 0;
-        st.hasTarget = true, st.targetLatE7 = cp.latE7, st.targetLonE7 = cp.lonE7;
-        st.targetName = cp.name, st.routeActive = true;
-    }
-    st.tab = kTabMap, shell.SetActiveCursor(0U);
 }
 
 } // namespace
@@ -230,13 +178,23 @@ void InitMapsView(DesktopShell& shell, std::uint64_t nowMs) noexcept
 {
     auto* st = shell.EmplaceActiveState<MapsViewState>();
     const std::uint64_t sec = nowMs / 1000ULL;
-    st->viewer.SetZoom(kSeedZoom);
-    st->customPins = g_savedWps.pins, st->customPinCount = g_savedWps.count,
-    st->nextWpTag = g_savedWps.nextTag;
-    if (shell.LiveGnss().hasFix ||
-        (shell.LiveContext() != nullptr && shell.LiveContext()->maps != nullptr))
+    auto* ctx = shell.LiveContext();
+    if (ctx || shell.LiveGnss().hasFix)
     {
-        st->liveMode = true, st->routeActive = false;
+        st->liveMode = true;
+        if (ctx && ctx->maps)
+        {
+            st->active = &ctx->maps->Viewer();
+            st->storage = ctx->maps->Storage();
+        }
+        st->Viewer().SetZoom(kSeedZoom);
+        if (st->storage)
+        {
+            st->pinsReady = st->pins.Load(*st->storage, st->Viewer()).is_ok();
+            RefreshCache(*st);
+        }
+        if (!st->pinsReady)
+            st->notice = "Waypoint storage unavailable";
         if (shell.LiveGnss().hasFix)
         {
             SyncLiveGnss(shell, *st, nowMs, true);
@@ -247,17 +205,18 @@ void InitMapsView(DesktopShell& shell, std::uint64_t nowMs) noexcept
         }
         else
         {
-            st->viewer.SetCenter(0, 0), st->viewer.ClearGpsFix();
+            st->Viewer().SetCenter(0, 0), st->Viewer().ClearGpsFix();
         }
         return shell.SetActiveCursor(0U);
     }
+    st->Viewer().SetZoom(kSeedZoom);
     st->routeActive = true;
     st->headingDeg = 34U;
-    st->viewer.SetCenter(kSeedLatE7, kSeedLonE7);
-    st->viewer.UpdateGpsFix({kSeedLatE7, kSeedLonE7, 156, 4U, sec, true});
-    (void)st->viewer.UpsertMeshPin(101U, "K3PL", 557647000, 376331000, -78, sec);
-    (void)st->viewer.UpsertMeshPin(102U, "R4MX", 557531000, 376126000, -84, sec);
-    (void)st->viewer.SaveWaypoint("Home Base", 557531000, 376126000, kSeedZoom);
+    st->Viewer().SetCenter(kSeedLatE7, kSeedLonE7);
+    st->Viewer().UpdateGpsFix({kSeedLatE7, kSeedLonE7, 156, 4U, sec, true});
+    (void)st->Viewer().UpsertMeshPin(101U, "K3PL", 557647000, 376331000, -78, sec);
+    (void)st->Viewer().UpsertMeshPin(102U, "R4MX", 557531000, 376126000, -84, sec);
+
     shell.SetActiveCursor(0U);
 }
 
@@ -268,6 +227,8 @@ void HandleMapsInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     {
         return;
     }
+    if (st->browsing || st->editing || st->confirmDelete)
+        return HandleMapDialog(shell, *st, ev);
     if (ev.key == ShellKey::Menu ||
         (ev.key == ShellKey::Char && (ev.ascii == 'o' || ev.ascii == 'O')))
     {
@@ -277,7 +238,7 @@ void HandleMapsInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     }
     if (st->popupOpen)
     {
-        const std::size_t n = kMapOptions.size();
+        const std::size_t n = st->Options().size();
         if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
         {
             st->popupCursor = (st->popupCursor + (ev.key == ShellKey::Up ? (n - 1U) : 1U)) % n;
@@ -292,6 +253,8 @@ void HandleMapsInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
         }
         return;
     }
+    if (st->liveMode && ev.key == ShellKey::Char && (ev.ascii == 'p' || ev.ascii == 'P'))
+        return BrowseTracks(shell, *st);
     if (ev.key == ShellKey::Back)
     {
         shell.ReturnHome();
@@ -300,7 +263,8 @@ void HandleMapsInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     if (ev.key == ShellKey::Tab)
     {
         st->tab = static_cast<std::uint8_t>((st->tab + 1U) % kTabCount);
-        shell.SetActiveCursor((st->tab == kTabPins) ? 1U : 0U);
+        shell.SetActiveCursor((!st->liveMode && st->tab == kTabPins) ? 1U : 0U);
+        st->notice = {};
     }
     else if (st->tab == kTabMap || st->tab == kTabRoute)
     {
@@ -310,7 +274,7 @@ void HandleMapsInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     {
         HandlePinsInput(shell, *st, ev);
     }
-    else if (ev.key == ShellKey::Left || ev.key == ShellKey::Right)
+    else if (!st->liveMode && (ev.key == ShellKey::Left || ev.key == ShellKey::Right))
     {
         st->headingDeg = static_cast<std::uint16_t>(
             (st->headingDeg + (ev.key == ShellKey::Right ? 10U : 350U)) % 360U);
@@ -324,6 +288,8 @@ void BuildMapsNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexce
     {
         return;
     }
+    if (st->browsing || st->editing || st->confirmDelete)
+        return BuildMapDialog(shell, *st, b, body);
     if (st->tab == kTabMap || st->tab == kTabRoute)
     {
         BuildMapOrRouteNodes(*st, b, body);
@@ -340,7 +306,7 @@ void BuildMapsNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexce
     }
     if (st->popupOpen)
     {
-        AddPopupOverlay(b, body, kMapOptions, st->popupCursor, 4, 168);
+        AddPopupOverlay(b, body, st->Options(), st->popupCursor, 4, 168);
     }
 }
 

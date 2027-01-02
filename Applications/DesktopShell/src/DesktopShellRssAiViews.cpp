@@ -95,6 +95,7 @@ void BuildRssReader(const RssViewState& st, UiBuilder& b, NodeId body,
         }
         p = e + ((e == seg && nl != SV::npos) ? 1U : 0U);
     }
+    st.maxScroll = lc > 7U ? lc - 7U : 0U;
     auto& sb = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 26, 6, 188));
     sb.i0 = 7, sb.i1 = std::max<I32>(static_cast<I32>(lc), 7),
     sb.i2 = static_cast<I32>(std::min(st.readerScroll, lc));
@@ -216,7 +217,8 @@ void HandleRssAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t
     }
     if (st->editing)
     {
-        return EditSubscription(sh, *st, ev);
+        return EditSubscription(
+            sh, *st, ev.key == ShellKey::Menu ? ShellInputEvent{ShellKey::Enter, 0, true} : ev);
     }
     st->notice = {};
     const K k = ev.key;
@@ -237,6 +239,7 @@ void HandleRssAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t
         if (k == K::Enter && (st->optCursor == 1 || st->optCursor == 3 || st->optCursor == 6))
         {
             st->Save(sh);
+            sh.SetActiveCursor(0);
         }
         return;
     }
@@ -255,9 +258,9 @@ void HandleRssAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t
                    : (st->filterFeedId != 0U
                           ? static_cast<void>(st->filterFeedId = 0U, sh.SetActiveCursor(0U))
                           : sh.ReturnHome()))
-        : (k == K::Up && sc)         ? static_cast<void>(--st->readerScroll)
-        : (k == K::Down && sc < 12U) ? static_cast<void>(++st->readerScroll)
-                                     : static_cast<void>(0);
+        : (k == K::Up && sc)                   ? static_cast<void>(--st->readerScroll)
+        : (k == K::Down && sc < st->maxScroll) ? static_cast<void>(++st->readerScroll)
+                                               : static_cast<void>(0);
         return;
     }
     const auto* a = (st->tabIdx != 1U && n > 0U) ? st->Store().FindArticle(ids[cur]) : nullptr;

@@ -1,11 +1,4 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   DesktopShellSystemViews.cpp
- * System desktop shell views for File Manager and VT100 Terminal.
- */
+// Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
 #include "DesktopShellAppSeeds.hpp"
 #include "DesktopShellSeeds.hpp"
 #include "gbx/Api/Graphics/E72Renderer.hpp"
@@ -141,6 +134,8 @@ void BuildDirectoryBrowser(const DesktopShell& shell, const FilesViewState& st, 
         const auto& item = st.items[top + row];
         const NodeId r = b.AddNode(list, UiNodeKind::ListRow, 32, UiSizeMode::Fixed);
         auto& rn = b.Tree().Node(r);
+        if (top + row == sel)
+            rn.flags |= kFlagSelected;
         rn.icon = item.isDir ? E72IconId::Folder : E72IconId::Files, rn.iconSize = E72IconSize::S24,
         rn.font = E72FontFace::Title16, rn.i0 = 1, rn.i1 = 1,
         b.SetTexts(r, item.name.view(), item.sizeDate.view());
@@ -206,12 +201,13 @@ void ApplyFilePopupAction(DesktopShell& shell, FilesViewState& st) noexcept
         SyncFromLiveVfs(*vfs, st),
             shell.SetActiveCursor(st.itemCount ? std::min(idx, st.itemCount - 1U) : 0U);
     }
-    else if (act == 5U && st.itemCount > 1U)
+    else if (act == 5U && !vfs && st.itemCount > 0U)
     {
         std::copy(st.items.begin() + static_cast<std::ptrdiff_t>(idx + 1U),
                   st.items.begin() + static_cast<std::ptrdiff_t>(st.itemCount),
                   st.items.begin() + static_cast<std::ptrdiff_t>(idx)),
-            --st.itemCount, shell.SetActiveCursor(std::min(idx, st.itemCount - 1U));
+            --st.itemCount,
+            shell.SetActiveCursor(st.itemCount ? std::min(idx, st.itemCount - 1U) : 0U);
     }
 }
 
@@ -241,9 +237,14 @@ void HandleRenameInput(DesktopShell& shell, FilesViewState& st, const ShellInput
         auto* vfs = LiveFiles(shell);
         const std::size_t idx =
             st.itemCount ? std::min(shell.ActiveCursor(), st.itemCount - 1U) : 0U;
-        (vfs && vfs->RenameSelected(nn).is_ok())
-            ? SyncFromLiveVfs(*vfs, st)
-            : (st.itemCount ? static_cast<void>(st.items[idx].name.assign(nn)) : void());
+        if (vfs)
+        {
+            if (!vfs->RenameSelected(nn).is_ok())
+                return;
+            SyncFromLiveVfs(*vfs, st);
+        }
+        else if (st.itemCount)
+            (void)st.items[idx].name.assign(nn);
     }
     st.renaming = false;
 }
@@ -285,14 +286,19 @@ void HandleFilesInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
     }
     else if (ev.key == ShellKey::Tab)
     {
+        if (st->tab == 0)
+            return HandleFilesInput(shell, {ShellKey::Enter, 0, true}, 0);
         st->tab = static_cast<std::uint8_t>((st->tab + 1U) % 3U);
         const std::size_t maxIdx =
-            (st->itemCount > 0U) ? std::min<std::size_t>(3U, st->itemCount - 1U) : 0U;
+            (st->itemCount > 0U) ? std::min(shell.ActiveCursor(), st->itemCount - 1U) : 0U;
         shell.SetActiveCursor((st->tab == 0U) ? st->driveIdx : maxIdx);
         (st->tab == 2U) ? LoadFilePreviewLines(shell, st->preview, st->previewCount) : void();
     }
     else if (ev.key == ShellKey::Back)
     {
+        if (st->tab == 1 && vfs && vfs->CurrentPath() != "/sd" && vfs->CurrentPath() != "/flash" &&
+            vfs->CurrentPath() != "/" && vfs->NavigateUp().is_ok())
+            return SyncFromLiveVfs(*vfs, *st), shell.SetActiveCursor(0);
         (st->tab == 2U)
             ? static_cast<void>(st->tab = 1U)
             : (st->tab == 1U

@@ -16,6 +16,7 @@ namespace gbx::apps::desktop_shell::views
 using sv = std::string_view;
 using sz = std::size_t;
 using i32 = std::int32_t;
+void HandleCalcIn(DesktopShell&, const ShellInputEvent&) noexcept;
 void BuildCalcTapeNodes(UiBuilder&, NodeId, std::span<const sv>, std::span<const sv>, sv,
                         sz) noexcept;
 void DrawE72CalcScreen(const void*, api::graphics::Rgb565Canvas&, i32, i32, i32, i32) noexcept;
@@ -32,7 +33,7 @@ using u8 = std::uint8_t;
 using u64 = std::uint64_t;
 using i64 = std::int64_t;
 using CalcState = seeds::CalcStateData;
-constexpr i64 kFix = 100, kMax = 999999900;
+
 std::array<seeds::AlarmEntry, 3U> g_alarms{
     {{7U, 0U, 0U, false}, {8U, 30U, 1U, false}, {21U, 0U, 2U, false}}};
 struct ClockState
@@ -53,70 +54,26 @@ void CheckAlarm(DesktopShell& sh, ClockState& st, u64 nowMs) noexcept
     h >= 0 ? (st.ringingIdx = h, sh.MarkDirty()) : void();
 }
 
-void HandleCalcIn(DesktopShell& sh, const ShellInputEvent& ev) noexcept
-{
-    auto* st = sh.ActiveStateAs<CalcState>();
-    const K k = ev.key;
-    const u8 tab = sh.ActiveSubTab() % 3U;
-    const char ch = k == K::Char ? ev.ascii : '\0';
-    const bool ud = k == K::Up || k == K::Down, lr = k == K::Left || k == K::Right;
-    if (!st || k == K::Back || k == K::Tab)
-    {
-        return !st ? void()
-                   : (k == K::Tab ? (st->optO = false, sh.SetActiveSubTab(u8((tab + 1U) % 3U)))
-                                  : (st->optO ? (st->optO = false, void()) : sh.ReturnHome()));
-    }
-    if (tab == 2U)
-    {
-        if (st->optO)
-        {
-            return k == K::Enter
-                       ? ((st->oCur == 6U ? (st->swap = !st->swap) : (st->cTyp = st->oCur)),
-                          st->optO = false, void())
-                       : (ud ? (st->oCur = u8((st->oCur + (k == K::Up ? 6U : 1U)) % 7U), void())
-                             : void());
-        }
-        const bool op = k == K::Menu || ch == 'o' || ch == 'O' || (k == K::Enter && !st->cRow);
-        const bool swR = (st->cRow == 1U || st->cRow == 3U) && (lr || k == K::Enter);
-        const i64 nA =
-            lr ? std::clamp<i64>(st->amt + (k == K::Left ? -50 : 50), -99900, 999900)
-               : (ch >= '0' && ch <= '9'
-                      ? std::clamp<i64>((st->amt / kFix) * 1000 + i64(ch - '0') * kFix, 0, 999900)
-                      : (k == K::Backspace ? ((st->amt / kFix) / 10) * kFix : st->amt));
-        return op    ? (st->optO = true, st->oCur = st->cTyp, void())
-               : ud  ? (st->cRow = u8((st->cRow + (k == K::Up ? 4U : 1U)) % 5U), void())
-               : swR ? (st->swap = !st->swap, void())
-                     : (st->amt = nA, void());
-    }
-    if (tab == 1U)
-    {
-        const i64 d = st->mBtn == 2U ? st->res : -st->res;
-        return lr ? (st->mBtn = u8((st->mBtn + (k == K::Left ? 3U : 1U)) % 4U), void())
-                  : (k == K::Enter ? (st->mBtn == 0U ? (st->mem = 0, st->memA = false, void())
-                                      : st->mBtn == 1U
-                                          ? (st->res = st->ent = st->mem, st->fresh = true, void())
-                                          : (st->mem = std::clamp(st->mem + d, -kMax, kMax),
-                                             st->memA = true, void()))
-                                   : void());
-    }
-    constexpr i32 kD[4]{-2, 2, -1, 1};
-    constexpr char kOp[10]{'+', '=', '-', 'C', '*', '=', '/', 'C', 'n', '='};
-    (ud || lr) ? (st->foc = u8((st->foc % 10U + 10 + kD[sz(k) - 1U]) % 10), void())
-               : ((k == K::Enter || ch) ? seeds::ApplyCalcKey(*st, ch ? ch : kOp[st->foc % 10U])
-                  : k == K::Backspace ? (st->res = st->ent = (st->ent / kFix / 10) * kFix, void())
-                                        : void());
-}
-
 void HandleClockIn(DesktopShell& sh, const ShellInputEvent& ev, u64 nowMs) noexcept
 {
     auto* st = sh.ActiveStateAs<ClockState>();
-    const K k = ev.key;
     const u8 t = sh.ActiveSubTab() % 4U;
+    const K k = ev.key == K::Menu && (t != 1 || (st && st->editing)) ? K::Enter : ev.key;
     if (!st || st->ringingIdx >= 0)
     {
         return st ? static_cast<void>(st->now = nowMs, st->ringingIdx = -1) : void();
     }
     st->now = nowMs;
+    if (t == 0 && k == K::Enter)
+    {
+        sh.SetActiveSubTab(1);
+        return sh.SetActiveCursor(0);
+    }
+    if (t == 2 && k == K::Enter)
+    {
+        sh.SetActiveSubTab(3);
+        return sh.SetActiveCursor(0);
+    }
     if (st->editing && t == 1U)
     {
         auto& al = g_alarms[std::min<sz>(sh.ActiveCursor(), 2U)];
@@ -159,6 +116,11 @@ void HandleClockIn(DesktopShell& sh, const ShellInputEvent& ev, u64 nowMs) noexc
     const u8 mx = st->lapN > 2U ? u8(st->lapN - 2U) : 0U;
     if (t == 3U)
     {
+        if (ch >= '0' && ch <= '2')
+        {
+            st->swFoc = static_cast<u8>(ch - '0');
+            return HandleClockIn(sh, {K::Enter, 0, true}, nowMs);
+        }
         ud   ? (st->lapSc = k == K::Down ? std::min<u8>(u8(st->lapSc + 1U), mx)
                                          : (st->lapSc ? u8(st->lapSc - 1U) : 0U),
               void())
@@ -256,7 +218,7 @@ void BuildClock(const DesktopShell& sh, const ClockState& st, u8 t, UiBuilder& b
     sc.keypad = {seeds::kCalcKeys, st.swFoc, 3U, 1U, false, {}, sc.labels[0].view()};
     tr.Node(b.AddNode(body, UiNodeKind::KeypadGrid, 92, UiSizeMode::Fixed)).userData = &sc.keypad;
     const sz sc0 = std::min<sz>(st.lapSc, st.lapN > 2U ? sz(st.lapN - 2U) : 0U);
-    for (sz r = 0U; r < std::min<sz>(st.lapN - sc0, 3U); ++r)
+    for (sz r = 0U; r < std::min<sz>(st.lapN - sc0, 2U); ++r)
     {
         const sz i = st.lapN - 1U - (sc0 + r), prev = i ? st.laps[i - 1U] : 0ULL;
         const sv sp =

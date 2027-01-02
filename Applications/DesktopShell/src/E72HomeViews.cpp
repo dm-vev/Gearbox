@@ -75,26 +75,6 @@ std::array<std::pair<E72IconId, std::string_view>, 4U> g_taskEntries{};
     }
     return ru ? "Прилож." : "App";
 }
-
-[[nodiscard]] e72_ui::AnimRect StandbyFocusRect(std::size_t focus) noexcept
-{
-    if (focus < 6U)
-    {
-        return {static_cast<std::int16_t>(76 + static_cast<std::int32_t>(focus) * 39), 24, 39, 35};
-    }
-    return {65, static_cast<std::int16_t>(62 + static_cast<std::int32_t>(focus - 6U) * 23), 254,
-            23};
-}
-
-[[nodiscard]] ActiveAppId ResolveStandbyApp(E72HomeMode mode, std::size_t focus) noexcept
-{
-    if (focus < 6U)
-    {
-        return (mode == E72HomeMode::Business) ? kBizShortcutApps[focus] : kPersShortcutApps[focus];
-    }
-    const auto& rows = (mode == E72HomeMode::Business) ? kBizRows : kPersRows;
-    return rows[std::min(focus - 6U, rows.size() - 1U)].app;
-}
 } // namespace
 
 void DesktopShell::SetHomeMode(E72HomeMode mode, std::uint64_t nowMs) noexcept
@@ -106,20 +86,40 @@ void DesktopShell::SetHomeMode(E72HomeMode mode, std::uint64_t nowMs) noexcept
     m_homeMode = mode;
 }
 
+void DesktopShell::ActivateStandby(E72HomeMode mode, std::uint64_t nowMs) noexcept
+{
+    const bool business = mode == E72HomeMode::Business;
+    if (mode == E72HomeMode::Basic)
+        return OpenMainMenu(nowMs);
+    if (m_standbyFocus == 10U)
+    {
+        StartWifiPicker(nowMs);
+        return static_cast<void>(m_activeFolder = e72_ui::E72FolderId::Root);
+    }
+    const auto target = standby::ResolveApp(business, m_standbyFocus);
+    if (target == ActiveAppId::None)
+        return SetHomeMode(business ? E72HomeMode::Personal : E72HomeMode::Business, nowMs);
+    if (m_standbyFocus == 9U && standby::TelegramRow(m_indicators, business))
+        return OpenApp(ActiveAppId::TelegramCommunicator, nowMs);
+    OpenApp(target, nowMs);
+    if (target == ActiveAppId::PocketPim)
+        m_activeSubTab = m_standbyFocus == 8U ? 3U : 1U;
+}
+
 void DesktopShell::HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
-    const auto prev = StandbyFocusRect(m_standbyFocus);
+    const auto prev = standby::FocusRect(m_standbyFocus);
     if (ev.key == ShellKey::Left || ev.key == ShellKey::Right)
     {
         if (m_homeMode != E72HomeMode::Basic && m_standbyFocus < 6U)
         {
             const std::size_t step = (ev.key == ShellKey::Left) ? 5U : 1U;
             m_standbyFocus = (m_standbyFocus + step) % 6U;
-            m_animator.StartFocusGlide(prev, StandbyFocusRect(m_standbyFocus), nowMs);
+            m_animator.StartFocusGlide(prev, standby::FocusRect(m_standbyFocus), nowMs);
         }
         return;
     }
-    if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
+    if (m_homeMode != E72HomeMode::Basic && (ev.key == ShellKey::Up || ev.key == ShellKey::Down))
     {
         m_standbyFocus =
             (ev.key == ShellKey::Up)
@@ -127,7 +127,7 @@ void DesktopShell::HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowM
                                           : ((m_standbyFocus == 6U) ? 0U : 10U))
                 : ((m_standbyFocus < 6U) ? 6U
                                          : ((m_standbyFocus < 10U) ? (m_standbyFocus + 1U) : 0U));
-        m_animator.StartFocusGlide(prev, StandbyFocusRect(m_standbyFocus), nowMs);
+        m_animator.StartFocusGlide(prev, standby::FocusRect(m_standbyFocus), nowMs);
         return;
     }
     if (ev.key == ShellKey::Tab)
@@ -152,23 +152,7 @@ void DesktopShell::HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowM
     }
     if (ev.key == ShellKey::Enter)
     {
-        const ActiveAppId target = ResolveStandbyApp(m_homeMode, m_standbyFocus);
-        if (m_homeMode == E72HomeMode::Basic)
-        {
-            OpenMainMenu(nowMs);
-        }
-        else if (target == ActiveAppId::None)
-        {
-            SetHomeMode((m_homeMode == E72HomeMode::Business) ? E72HomeMode::Personal
-                                                              : E72HomeMode::Business,
-                        nowMs);
-        }
-        else
-        {
-            OpenApp(target, nowMs);
-            if (target == ActiveAppId::PocketPim)
-                m_activeSubTab = 3U;
-        }
+        ActivateStandby(m_homeMode, nowMs);
         return;
     }
     if (ev.key == ShellKey::Char && ev.ascii == ' ')
@@ -244,7 +228,7 @@ void DesktopShell::BuildStandbyNodes(UiBuilder& b, NodeId body, E72HomeMode mode
     }
     add(UiNodeKind::Panel, 65, 63, 254, 112).alpha =
         m_e72Theme == E72ThemeId::SilverWhite ? 48 : 51;
-    const auto focus = m_animator.CurrentFocusRect(StandbyFocusRect(m_standbyFocus));
+    const auto focus = m_animator.CurrentFocusRect(standby::FocusRect(m_standbyFocus));
     add(UiNodeKind::SelectionCard, focus.x, focus.y, focus.w, focus.h);
     for (int i = 0; i < 6; ++i)
     {
@@ -328,7 +312,8 @@ void DesktopShell::HandleTaskInput(const ShellInputEvent& ev, std::uint64_t nowM
     switch (ev.key)
     {
     case ShellKey::Back:
-        m_viewMode = ShellViewMode::HomeGrid;
+        m_viewMode =
+            m_activeApp == ActiveAppId::None ? ShellViewMode::HomeGrid : ShellViewMode::ActiveApp;
         return;
     case ShellKey::Left:
     case ShellKey::Right:
@@ -339,7 +324,11 @@ void DesktopShell::HandleTaskInput(const ShellInputEvent& ev, std::uint64_t nowM
                  m_recentApps[m_taskCursor] == ActiveAppId::None);
         return;
     case ShellKey::Enter:
-        OpenApp(m_recentApps[m_taskCursor], nowMs);
+        if (m_recentApps[m_taskCursor] == m_activeApp)
+            m_viewMode = m_activeApp == ActiveAppId::None ? ShellViewMode::HomeGrid
+                                                          : ShellViewMode::ActiveApp;
+        else
+            OpenApp(m_recentApps[m_taskCursor], nowMs);
         return;
     default:
         return;

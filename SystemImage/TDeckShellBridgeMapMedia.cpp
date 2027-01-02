@@ -6,12 +6,13 @@
  * Module: gbx_tdeck_os
  * File:   TDeckShellBridgeMapMedia.cpp
  *
- * Concrete zero-heap adapters for `maps` (`/sd/maps/osm/` `.gbt`, `/sd/tracks/`
+ * Concrete zero-heap adapters for `maps` (`/sd/maps/osm/` `.gbt`, `/sd/maps/gpx/`
  * GPX, GNSS telemetry) and `media` (`/sd/music/`, `/sd/recordings/`, I2S TX/RX,
  * live RMS VU meter).
  */
 
 #include "TDeckAudioProbe.hpp"
+#include "TDeckMapStorage.hpp"
 #include "TDeckMediaPort.hpp"
 #include "TDeckShellBridge.hpp"
 
@@ -28,24 +29,11 @@ namespace
 {
 
 namespace fnd = gbx::foundation;
-namespace vfs_ns = gbx::kernel::virtual_file_system;
 namespace ds = gbx::apps::desktop_shell;
 
 constexpr std::size_t AlignUp16(std::size_t n) noexcept
 {
     return (n + 15U) & ~static_cast<std::size_t>(15U);
-}
-
-void AppendSignedI32(fnd::StaticString<96U>& dst, std::int32_t value) noexcept
-{
-    if (value < 0)
-    {
-        (void)dst.append_char('-');
-        const auto mag = static_cast<std::uint64_t>(-static_cast<std::int64_t>(value));
-        (void)dst.append_unsigned(mag);
-        return;
-    }
-    (void)dst.append_unsigned(static_cast<std::uint64_t>(value));
 }
 
 class VfsGbtTileReader final : public apps::offline_maps::IGbtTileReader
@@ -86,77 +74,6 @@ public:
 
 private:
     TDeckStorageClock& m_sc;
-};
-
-class VfsGpxTrackSink final : public apps::offline_maps::IGpxTrackSink
-{
-public:
-    explicit VfsGpxTrackSink(TDeckStorageClock& sc) noexcept
-        : m_sc(sc)
-    {
-    }
-    fnd::Status BeginTrack(std::string_view trackName) noexcept override
-    {
-        fnd::StaticString<96U> path{};
-        if (!path.assign("/sd/tracks/") || !path.append(trackName) || !path.append(".gpx"))
-        {
-            return fnd::StatusCode::PathTooLong;
-        }
-        const auto fd =
-            m_sc.Vfs().Open(path.view(), GBX_OPEN_WRITE | GBX_OPEN_CREATE | GBX_OPEN_TRUNCATE,
-                            VfsStorageFileAdapter::SystemCaller());
-        if (!fd.has_value())
-        {
-            return fd.error();
-        }
-        m_fd = fd.value();
-        m_offset = 0ULL;
-        constexpr std::string_view kHdr{"<gpx version=\"1.1\"><trk><trkseg>\n"};
-        return AppendRaw(kHdr);
-    }
-    fnd::Status AppendTrackPoint(const apps::offline_maps::GpsFix& fix) noexcept override
-    {
-        if (m_fd == vfs_ns::kInvalidVfsDescriptor)
-        {
-            return fnd::StatusCode::InvalidState;
-        }
-        fnd::StaticString<96U> pt{};
-        (void)pt.assign("<trkpt lat=\"");
-        AppendSignedI32(pt, fix.latE7);
-        (void)pt.append("\" lon=\"");
-        AppendSignedI32(pt, fix.lonE7);
-        (void)pt.append("\"/>\n");
-        return AppendRaw(pt.view());
-    }
-    fnd::Status EndTrack() noexcept override
-    {
-        if (m_fd == vfs_ns::kInvalidVfsDescriptor)
-        {
-            return fnd::Status::ok();
-        }
-        (void)AppendRaw("</trkseg></trk></gpx>\n");
-        (void)m_sc.Vfs().Close(m_fd, VfsStorageFileAdapter::SystemCaller().processId);
-        m_fd = vfs_ns::kInvalidVfsDescriptor;
-        return fnd::Status::ok();
-    }
-
-private:
-    fnd::Status AppendRaw(std::string_view text) noexcept
-    {
-        const auto caller = VfsStorageFileAdapter::SystemCaller();
-        const auto bytes = std::span<const std::uint8_t>(
-            reinterpret_cast<const std::uint8_t*>(text.data()), text.size());
-        const auto w = m_sc.Vfs().Write(m_fd, caller.processId, m_offset, bytes);
-        if (!w.has_value())
-        {
-            return w.error();
-        }
-        m_offset += w.value();
-        return fnd::Status::ok();
-    }
-    TDeckStorageClock& m_sc;
-    vfs_ns::VfsDescriptor m_fd{vfs_ns::kInvalidVfsDescriptor};
-    std::uint64_t m_offset{0ULL};
 };
 
 } // namespace
@@ -208,7 +125,7 @@ struct ShellBridgeMapMediaState
     TDeckRadioAudioPump& radioAudio;
 
     VfsGbtTileReader tileReader;
-    VfsGpxTrackSink gpxSink;
+    TDeckMapStorage mapStorage;
     detail::PumpMediaAudioPort mediaPort;
 
     apps::offline_maps::MapTileViewer mapViewer{};
@@ -221,9 +138,9 @@ struct ShellBridgeMapMediaState
         : services(d.services)
         , radioAudio(d.radioAudio)
         , tileReader(d.storageClock)
-        , gpxSink(d.storageClock)
+        , mapStorage(d.storageClock)
         , mediaPort(d.storageClock, d.radioAudio)
-        , maps(mapViewer, &tileReader, &gpxSink)
+        , maps(mapViewer, &tileReader, &mapStorage, &mapStorage)
         , media(mediaDeck, mediaPort)
     {
     }
