@@ -777,6 +777,10 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTelegramInput.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellUtilityViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellVaultView.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellPolicy.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellVaultAuth.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellVaultEditor.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellVaultRender.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/FileManager/src/FileBrowserCheckpoint.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/FileManager/src/FileBrowserModel.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Launcher/src/LauncherModel.cpp"
@@ -792,6 +796,9 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/RssReader/src/RssFeedCheckpoint.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/RssReader/src/RssFeedStore.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/SecurityVault/src/TotpVaultCodec.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/SecurityVault/src/KdbxStream.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/SecurityVault/src/TotpVaultAuth.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/SecurityVault/src/VaultStore.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/SecurityVault/src/TotpVaultModel.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/SecurityVault/src/TotpSha512.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/SecurityVault/src/TotpVaultPersistence.cpp"
@@ -1026,6 +1033,9 @@ if(GEARBOX_TARGET STREQUAL "host")
   add_executable(TestDesktopShell "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestDesktopShell.cpp")
   target_link_libraries(TestDesktopShell PRIVATE GbxApplications GbxHostSystemRuntime)
   add_test(NAME TestDesktopShell COMMAND TestDesktopShell)
+  add_executable(TestVaultLive "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestVaultLive.cpp")
+  target_link_libraries(TestVaultLive PRIVATE GbxApplications GbxHostSystemRuntime)
+  add_test(NAME TestVaultLive COMMAND TestVaultLive)
 
   add_executable(TestTouchGestures "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestTouchGestures.cpp")
   target_link_libraries(TestTouchGestures PRIVATE GbxApiInput GbxApplications GbxHostSystemRuntime)

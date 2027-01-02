@@ -4,7 +4,6 @@
  * Layer:  System Image — LilyGO T-Deck Plus Integration | Module: gbx_tdeck_os
  * File:   TDeckPlusMain.cpp — Production ESP32-S3 boot & 60 FPS main loop.
  */
-
 #include <array>
 #include <cstdint>
 #include <new>
@@ -295,7 +294,8 @@ private:
     static void OnPersistSettings(void* ctx, const LiveSettingsSnapshot& snap) noexcept
     {
         auto* s = static_cast<TDeckOsRunner*>(ctx);
-        detail::SavePersistedSettingsSnapshot(s->m_storageClock, s->m_liveCtx, snap);
+        s->m_liveCtx.settingsSaved =
+            detail::SavePersistedSettingsSnapshot(s->m_storageClock, s->m_liveCtx, snap);
     }
     [[nodiscard]] static foundation::Status OnFastbootLatch(void* ctx, std::uint32_t) noexcept
     {

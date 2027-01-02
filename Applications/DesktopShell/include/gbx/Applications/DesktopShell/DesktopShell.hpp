@@ -90,6 +90,12 @@ public:
     void ApplyPersistedSettings(const LiveSettingsSnapshot& snapshot) noexcept;
     [[nodiscard]] LiveSettingsSnapshot BuildSettingsSnapshot() const noexcept;
     void NotifySettingsChanged() noexcept;
+    void RestoreSecurity(const LiveSettingsSnapshot& snapshot) noexcept;
+    bool SetSecurityPolicy(SecurityPolicy policy) noexcept;
+    void TickSecurity(std::uint64_t nowMs, bool activity) noexcept;
+    void ScrubClipboard() noexcept;
+    bool CopySensitive(std::string_view text, std::uint64_t nowMs) noexcept;
+    VaultAttempts& Attempts() noexcept { return m_security.vaultAttempts; }
     void SaveRadioRegion(std::uint8_t region) noexcept
     {
         m_security.m_oobe.m_loraRegion = static_cast<LoraRegionId>(region);

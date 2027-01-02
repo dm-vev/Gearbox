@@ -14,6 +14,7 @@
 #include "TDeckDaemonExecutor.hpp"
 #include "TDeckShellBridge.hpp"
 #include "TDeckShellPersistence.hpp"
+#include "TDeckVaultHooks.hpp"
 #include "TDeckWifiLinkPump.hpp"
 #include "gbx/Api/System/DescriptorHandle.hpp"
 #include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
@@ -130,14 +131,9 @@ apps::security_vault::VaultFileHooks MakeVfsVaultHooks(ShellBridgeDeps& deps) no
     h.writeFile = [](void* ctx, std::string_view p,
                      std::span<const std::uint8_t> d) noexcept -> fnd::Status
     { return WriteVfsFileHelper(*static_cast<TDeckStorageClock*>(ctx), p, d); };
-    h.readFile = [](void* ctx, std::string_view p,
-                    std::span<std::uint8_t> d) noexcept -> fnd::Expected<std::size_t>
-    { return ReadByteFile(*static_cast<TDeckStorageClock*>(ctx), p, d); };
-    h.scrubFile = [](void* ctx, std::string_view p) noexcept -> fnd::Status
-    {
-        return static_cast<TDeckStorageClock*>(ctx)->Vfs().Unlink(
-            p, VfsStorageFileAdapter::SystemCaller());
-    };
+    h.readFile = ReadVaultFile;
+    h.scrubFile = ScrubVaultFile;
+    h.clipboard = ClipboardHooks(deps.services);
     return h;
 }
 

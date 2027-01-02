@@ -131,8 +131,8 @@ struct SecurePinBuffer
 
 struct LockScreenState
 {
-    foundation::StaticString<8U> m_unlockPin{"1234"};
-    foundation::StaticString<8U> m_panicPin{"9119"};
+    foundation::StaticString<8U> m_unlockPin{};
+    foundation::StaticString<8U> m_panicPin{};
     SecurePinBuffer m_enteredPin{};
     std::uint8_t m_failedAttempts{0U};
     std::uint8_t m_keypadFocus{0U};
@@ -153,7 +153,7 @@ struct OobeConfig
     foundation::StaticString<47U> m_bridgeHost{kDefaultBridgeHost};
     foundation::StaticString<47U> m_bridgeSpkiPin{kDefaultBridgeSpkiPin};
     foundation::StaticString<15U> m_bridgeToken{};
-    foundation::StaticString<8U> m_pin{"1234"};
+    foundation::StaticString<8U> m_pin{};
     LoraRegionId m_loraRegion{LoraRegionId::Eu868};
     TimezoneId m_timezone{TimezoneId::UtcPlus3Moscow};
     std::uint8_t m_step{0U};
@@ -166,6 +166,10 @@ struct OobeConfig
 
 struct ShellSecurityBundle
 {
+    SecurityPolicy policy{};
+    DevicePins pins{};
+    VaultAttempts vaultAttempts{};
+    std::uint64_t lastActivityMs{}, localExpiryMs{};
     LockScreenState m_lock{};
     OobeConfig m_oobe{};
     std::uint8_t m_powerCursor{0U};

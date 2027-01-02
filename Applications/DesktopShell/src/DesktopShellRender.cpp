@@ -100,6 +100,8 @@ SoftKeySpec ResolveSoftKeys(const DesktopShell& sh, std::string_view clk) noexce
     default:
     {
         const ActiveAppId app = sh.CurrentApp();
+        if (app == ActiveAppId::SecurityVault)
+            return {sh.Tr("Select", "Выбрать"), clk, sh.Tr("Back", "Назад"), false, false};
         const bool dark = (app == ActiveAppId::MailClient || app == ActiveAppId::PocketPim ||
                            app == ActiveAppId::BookReader || app == ActiveAppId::RssReader);
         return {sh.Tr("Options", "Функции"), clk, sh.Tr("Back", "Назад"), dark, false};
@@ -134,7 +136,19 @@ void BuildSceneBody(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
         sh.BuildLockScreenNodes(b, body);
         return;
     case ShellViewMode::OobeWizard:
-        sh.BuildOobeNodes(b, body);
+        if (sh.LiveContext() &&
+            sh.Security().m_oobe.m_step == static_cast<std::uint8_t>(OobeStep::Pin))
+        {
+            const auto& sec = sh.Security();
+            views::AddInfoRow(b, body, "Device PIN", "4-8 digits");
+            views::AddSymbianInput(
+                b, body, std::string_view{"********"}.substr(0, sec.m_oobe.m_pin.size()),
+                sec.pins.configured ? "Blank keeps current PIN" : "Choose PIN", true);
+            if (!sh.LiveContext()->settingsSaved)
+                views::AddInfoRow(b, body, "PIN save failed", "Retry");
+        }
+        else
+            sh.BuildOobeNodes(b, body);
         return;
     case ShellViewMode::HomeGrid:
         sh.BuildHomeNodes(b, body);
@@ -221,29 +235,6 @@ std::string_view FormatIsoDate(const LiveWallClockSnapshot& clk, std::span<char,
     w.write_u64(clk.year >= 2000U ? clk.year : 2026U);
     w.write(clk.month < 10U ? "-0" : "-").write_u64(clk.month ? clk.month : 1U);
     return w.write(clk.day < 10U ? "-0" : "-").write_u64(clk.day ? clk.day : 1U).view();
-}
-std::array<std::uint8_t, 16U> DeriveVaultSalt(std::uint64_t epochSec, std::uint64_t nowMs) noexcept
-{
-    std::array<std::uint8_t, 16U> salt{};
-    const std::uint64_t s0 = epochSec ^ 0x9E3779B97F4A7C15ULL;
-    const std::uint64_t s1 = nowMs ^ 0xBF58476D1CE4E5B9ULL;
-    for (std::size_t i = 0U; i < 8U; ++i)
-    {
-        salt[i] = static_cast<std::uint8_t>((s0 >> (i * 8U)) & 0xFFU);
-        salt[i + 8U] = static_cast<std::uint8_t>((s1 >> (i * 8U)) & 0xFFU);
-    }
-    return salt;
-}
-void FormatTotpDigits(std::uint32_t rawCode, std::span<char, 16U> out) noexcept
-{
-    std::uint32_t v = rawCode % 1000000U;
-    std::array<char, 6U> d{};
-    for (std::size_t i = 0U; i < 6U; ++i)
-    {
-        d[5U - i] = static_cast<char>('0' + (v % 10U));
-        v /= 10U;
-    }
-    foundation::BufferWriter{out}.write({d.data(), 3U}).write(" ").write({d.data() + 3U, 3U});
 }
 } // namespace views
 

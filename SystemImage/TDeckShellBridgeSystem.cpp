@@ -5,12 +5,7 @@
  * Layer:  System Image — LilyGO T-Deck Plus Integration
  * Module: gbx_tdeck_os
  * File:   TDeckShellBridgeSystem.cpp
- *
- * Concrete zero-heap adapters for `shell` (VFS + net), `terminal` (USB-CDC
- * serial), `launcher` (`/sd/apps` + `/flash/apps`), and `profiles` (policy
- * target & `/sd/sys/profile.ckpt`).
  */
-
 #include "TDeckRuntimeAssembly.hpp"
 #include "gbx/Applications/Launcher/LauncherLiveBinding.hpp"
 #include "gbx/Applications/Profiles/ProfileLiveBinding.hpp"
@@ -264,6 +259,7 @@ private:
 
 struct ShellBridgeSystemState
 {
+    TDeckLiveServices& services;
     VfsShellPort shellVfsPort;
     NetShellPort shellNetPort;
     UsbSerialPort serialPort;
@@ -278,7 +274,8 @@ struct ShellBridgeSystemState
     apps::launcher::LauncherLiveBinding launcher{launcherModel, launcherPort};
     apps::profiles::ProfileLiveBinding profiles{profileModel, profileTarget};
     explicit ShellBridgeSystemState(ShellBridgeDeps& d) noexcept
-        : shellVfsPort(d.storageClock)
+        : services(d.services)
+        , shellVfsPort(d.storageClock)
         , shellNetPort(d.bridgeSync)
         , serialPort(d.services)
         , launcherPort(d.storageClock)
@@ -343,6 +340,7 @@ void DestroySystemBridge(ShellBridgeSystemState* sys) noexcept
 }
 void RefreshSystemBridgeState(ShellBridgeSystemState& sys, std::uint64_t nowMs) noexcept
 {
+    (void)sys.services.Clipboard().ExpireDue(nowMs);
     (void)sys.profiles.Tick(nowMs);
 }
 } // namespace detail

@@ -162,6 +162,7 @@ void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
 
 #include "TDeckMeshChecks.hpp"
 #include "TDeckPeripheralChecks.hpp"
+#include "TDeckVaultChecks.hpp"
 #include "TDeckWifiChecks.hpp"
 
 void CheckTelemetry(SoakEnv& env, sys::TDeckStorageClock& clock,
@@ -226,8 +227,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     sys::TDeckLiveServices svc(env.kernel, clock, *ws);
     auto radio = std::make_unique<hr::Esp32S3WifiBlobBridge>();
     Check(radio->Initialize(hr::BuildDefaultWifiInitConfig()).is_ok(), "Radio init");
-    auto& st = clock.Settings().Store();
-    const auto sc = gbx::environment::settings_broker_service::SettingsScope::System;
+
     ui_apps::DesktopShellLiveContext liveCtx{};
     sys::TDeckRuntimeAssembly assembly{};
     auto ota = SeedTelemetry(env);
@@ -254,13 +254,11 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     auto pSnap = shell->BuildSettingsSnapshot();
     Check(pSnap.wifiPassword.size() == 64U && pSnap.wifiSsid.size() == 32U,
           "Full-width flash profile remount");
-    (void)pSnap.unlockPin.assign("7391");
+    Check(pSnap.pins.Enroll("7391", {}), "Enroll live device verifier");
     pSnap.oobeCompleted = true;
     auto* p = liveCtx.hostCtx;
     liveCtx.persistSettings(p, pSnap);
-    Check(st.Get(sc, "sys.oobe_done").has_value() && *st.Get(sc, "sys.oobe_done") == "1" &&
-              st.Get(sc, "auth.unlock_pin").has_value() && *st.Get(sc, "auth.unlock_pin") == "7391",
-          "OOBE+PIN");
+    CheckVerifier(clock);
     (void)assembly.StartRadioCore1(env.kernel);
     const std::uint32_t before = assembly.Core1RadioTicks();
     env.kernel.RunCore1Step(600ULL);
@@ -284,6 +282,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     CheckAiActions(wirePeer, {*shell}, liveCtx);
     CheckBridgeCaches(clock);
     CheckBridgeFailures(wirePeer, liveCtx, svc);
+    VerifyVaultBridge(*shell, liveCtx, svc, clock);
     CheckRefresh(assembly, clock, liveCtx);
     shell->~DesktopShell();
     assembly.Destroy();
@@ -293,6 +292,16 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
 } // namespace
 int main()
 {
+    std::uint32_t random = 0;
+    const gbx::api::security::CryptoHardwareBackend mock{nullptr, nullptr,
+                                                         [](void* raw, std::uint32_t* out) noexcept
+                                                         {
+                                                             *out = ++*static_cast<std::uint32_t*>(
+                                                                 raw);
+                                                             return true;
+                                                         },
+                                                         &random};
+    gbx::api::security::RegisterCryptoBackend(&mock);
     auto env = std::make_unique<SoakEnv>();
     TestBootSequencePsram(*env);
     TestDelayedOtaConfirmation(*env);
@@ -300,6 +309,7 @@ int main()
     TestPowerCutSdRoundTrip();
     TestWave5UsbPowerImePersistence(*env);
     TestWave5RuntimeAssembly(*env);
+    gbx::api::security::RegisterCryptoBackend(nullptr);
     if (g_failures != 0)
     {
         return (void)std::fprintf(stderr, "TestWave3IntegrationSoak: %d fail\n", g_failures), 1;

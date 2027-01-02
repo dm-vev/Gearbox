@@ -12,6 +12,7 @@
  */
 
 #pragma once
+#include "gbx/Applications/SecurityVault/VaultStore.hpp"
 
 #include <array>
 #include <cstdint>
@@ -250,6 +251,12 @@ DispatchShellSystemAction(apps::desktop_shell::SystemAction action, TDeckStorage
     }
     if (action == SystemAction::PanicWipe)
     {
+        if (liveCtx.vaultHooks && liveCtx.vaultHooks->scrubFile)
+        {
+            const auto& hooks = *liveCtx.vaultHooks;
+            (void)hooks.scrubFile(hooks.userContext, apps::security_vault::VaultStore::kPath);
+            (void)hooks.scrubFile(hooks.userContext, apps::security_vault::VaultStore::kLegacy);
+        }
         WipeFlashSecrets(storageClock, liveCtx);
         (void)storageClock.SyncAllMounted();
         RebootWithBcbMode(store, hw, bootloader::BootRequestMode::Normal);

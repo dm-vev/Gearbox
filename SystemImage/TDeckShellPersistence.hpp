@@ -19,6 +19,7 @@
 
 #include "TDeckLiveServices.hpp"
 #include "TDeckRadioProfile.hpp"
+#include "TDeckSecuritySettings.hpp"
 #include "TDeckStorageClock.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Foundation/Format.hpp"
@@ -117,14 +118,7 @@ inline void LoadPersistedSettingsIntoShell(TDeckStorageClock& sc,
     {
         (void)snap.language.assign(l.value());
     }
-    if (const auto uPin = store.Get(Scope::System, "auth.unlock_pin"); uPin.has_value())
-    {
-        (void)snap.unlockPin.assign(uPin.value());
-    }
-    if (const auto pPin = store.Get(Scope::System, "auth.panic_pin"); pPin.has_value())
-    {
-        (void)snap.panicPin.assign(pPin.value());
-    }
+    security_settings::Load(sc, snap);
     const auto host = store.Get(Scope::System, "bridge.host");
     const std::string_view resolved = (host.has_value() && !host.value().empty())
                                           ? host.value()
@@ -158,7 +152,9 @@ inline void LoadPersistedSettingsIntoShell(TDeckStorageClock& sc,
     snap.tzOffsetMinutes = tzMin;
     const auto oobe = store.Get(Scope::System, "sys.oobe_done");
     snap.oobeCompleted = (oobe.has_value() && oobe.value() == "1");
+    snap.oobeCompleted = snap.oobeCompleted && snap.pins.configured;
     shell.ApplyPersistedSettings(snap);
+    shell.RestoreSecurity(snap);
     (void)liveCtx.bridgeStatus.endpoint.assign(resolved);
     if (!snap.oobeCompleted)
     {
@@ -249,9 +245,7 @@ SavePersistedSettingsSnapshot(TDeckStorageClock& sc,
     const auto set = [&](std::string_view key, std::string_view val) noexcept
     { return store.Set(Scope::System, key, val).is_ok(); };
     if (!repo.SetTheme(snap.theme.view()).is_ok() ||
-        !repo.SetLanguage(snap.language.view()).is_ok() ||
-        !set("auth.unlock_pin", snap.unlockPin.view()) ||
-        !set("auth.panic_pin", snap.panicPin.view()) || !set("bridge.host", host) ||
+        !repo.SetLanguage(snap.language.view()).is_ok() || !set("bridge.host", host) ||
         !set("bridge.token", snap.bridgeToken.view()) ||
         !set("sys.oobe_done", snap.oobeCompleted ? "1" : "0") ||
         !set("radio.lora_region", {&region, 1U}) || !set("sys.tz_offset_min", tzStr))
@@ -269,10 +263,12 @@ SavePersistedSettingsSnapshot(TDeckStorageClock& sc,
             return false;
         }
     }
-    if (!CommitWifiProfile(sc, liveCtx, snap, backup))
+    security_settings::Update update{store};
+    if (!update.Apply(snap) || !CommitWifiProfile(sc, liveCtx, snap, backup))
     {
         return false;
     }
+    update.Commit();
     (void)liveCtx.bridgeStatus.endpoint.assign(host);
     const auto tzOff = api::system::TimeZoneOffset::from_hours_minutes(snap.tzOffsetMinutes / 60,
                                                                        snap.tzOffsetMinutes % 60);

@@ -12,6 +12,7 @@
  */
 
 #pragma once
+#include "gbx/Applications/DesktopShell/ShellPolicy.hpp"
 
 #include "gbx/Api/MeshRadio/ModemPreset.hpp"
 #include "gbx/Api/Networking/WifiProfile.hpp"
@@ -161,6 +162,8 @@ struct LiveSettingsSnapshot
     std::uint8_t loraRegion{0U};
     std::int16_t tzOffsetMinutes{180};
     bool oobeCompleted{false};
+    SecurityPolicy policy{};
+    DevicePins pins{};
 };
 
 using PersistSettingsFn = void (*)(void* ctx, const LiveSettingsSnapshot& snapshot) noexcept;
