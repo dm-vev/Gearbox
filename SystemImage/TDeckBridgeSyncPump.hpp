@@ -67,114 +67,36 @@ public:
     /// @brief Advances burst sync FSM, TCP connection state, and TLS 1.3 handshake/flushing.
     void Tick(std::uint64_t nowMs, std::uint64_t utcEpochSeconds, bool clockSynced) noexcept;
 
-    void AttachInbox(bridge::Inbox* inbox) noexcept { m_inbox = inbox; }
+    void AttachInbox(bridge::Inbox* inbox) noexcept
+    {
+        m_inbox = inbox;
+        if (!inbox)
+        {
+            m_disk = nullptr;
+            m_loaded = false;
+        }
+    }
     void DrainTcp(std::uint64_t nowMs, std::uint64_t epoch, bool synced) noexcept;
     [[nodiscard]] foundation::Status ProcessInboundTcpPayload(bridge::Bytes bytes,
                                                               std::uint64_t nowMs,
                                                               std::uint64_t epoch = 0,
                                                               bool synced = false) noexcept;
 
+    void BindOutbox(bridge::svc::ISyncFileStore& disk, bridge::Buffer buffer) noexcept;
     [[nodiscard]] foundation::Status
     QueueTelegramReply(std::int64_t dialogId, std::int64_t messageId, std::string_view textUtf8,
-                       std::uint64_t nowMs, std::uint64_t reply = 0) noexcept
-    {
-        foundation::StaticString<24> id{};
-        if (!dialogId || messageId <= 0 || textUtf8.empty() ||
-            !id.append_unsigned(static_cast<std::uint64_t>(messageId)))
-        {
-            return foundation::StatusCode::InvalidArgument;
-        }
-        const auto q = bridge::svc::TelegramSyncBackend::QueueOfflineSend(
-            m_services.Outbox(), static_cast<std::uint64_t>(dialogId), textUtf8, id.view(), nowMs,
-            reply);
-        return CommitEntry(q);
-    }
+                       std::uint64_t nowMs, std::uint64_t reply = 0) noexcept;
+    [[nodiscard]] bool CancelMail(std::uint32_t id) noexcept;
+    void RequestSync() noexcept { m_mailRefresh = true; }
 
     [[nodiscard]] foundation::Status QueueMailDraft(std::uint32_t queueId,
                                                     std::string_view recipient,
                                                     std::string_view subject, std::string_view body,
-                                                    std::uint64_t nowMs) noexcept
-    {
-        foundation::StaticString<16> id{};
-        (void)id.append_unsigned(queueId);
-        return CommitEntry(bridge::svc::MailSyncBackend::QueueOfflineDraft(
-            m_services.Outbox(), 1U, recipient, subject, body, nowMs, id.view()));
-    }
-
-    [[nodiscard]] foundation::Status
-    CommitEntry(foundation::Expected<std::uint64_t> queued) noexcept
-    {
-        if (!queued)
-            return queued.error();
-        if (m_inbox)
-        {
-            const auto saved = m_inbox->SaveQueue();
-            if (!saved.is_ok())
-                (void)m_services.Outbox().Acknowledge(*queued);
-            return saved;
-        }
-        (void)m_services.Outbox().Acknowledge(*queued);
-        return foundation::StatusCode::DeviceOffline;
-    }
-
-    [[nodiscard]] bool CancelMail(std::uint32_t id) noexcept
-    {
-        auto& store = m_services.Outbox();
-        for (std::size_t i = 0; i < store.Count(); ++i)
-        {
-            const auto& item = *store.At(i);
-            bridge::Request request{"mail_send"};
-            if (item.kind != bridge::svc::OutboxEntryKind::MailDraft ||
-                !bridge::ReadTarget(item, request) || request.target != id)
-                continue;
-            if (item.id == m_pending.entry || !m_inbox)
-                return false;
-            const auto copy = item;
-            (void)store.Acknowledge(copy.id);
-            if (m_inbox->SaveQueue().is_ok())
-                return true;
-            (void)store.Enqueue(copy.kind, copy.PayloadSpan(), m_nowMs);
-            return false;
-        }
-        return false;
-    }
-
-    void RequestSync() noexcept
-    {
-        m_retryAt = 0;
-        if (m_syncFsm.State() == bridge::svc::BurstSyncState::Cooldown && !m_tcpConnecting)
-            m_syncFsm.Reset(m_nowMs);
-        if (m_bridgeConnected && m_syncFsm.State() == bridge::svc::BurstSyncState::Syncing &&
-            m_pull > 1)
-            m_pull = 1;
-    }
+                                                    std::uint64_t nowMs) noexcept;
 
     [[nodiscard]] foundation::Status QueueAiPrompt(std::uint32_t promptId, std::uint8_t modelPreset,
                                                    std::string_view promptText,
-                                                   std::uint64_t nowMs) noexcept
-    {
-        if (!promptId || modelPreset > 2)
-        {
-            return foundation::StatusCode::InvalidArgument;
-        }
-        std::array<std::uint8_t, 512> frame{};
-        const auto model = apps::ai_assistant::AiSessionModel::ModelPresetTag(
-            static_cast<apps::ai_assistant::AiModelPreset>(modelPreset));
-        const auto n = bridge::svc::AiSyncBackend::BuildCompleteRequestFrame(
-            0, promptId, promptText, model, frame);
-        if (!n)
-        {
-            return n.error();
-        }
-        const auto decoded = api::companion::BridgeFrameCodec::Decode(std::span{frame}.first(*n));
-        if (!decoded)
-        {
-            return decoded.error();
-        }
-        auto q =
-            m_syncFsm.QueueOffline(bridge::svc::OutboxEntryKind::AiPrompt, decoded->payload, nowMs);
-        return CommitEntry(q);
-    }
+                                                   std::uint64_t nowMs) noexcept;
 
     [[nodiscard]] foundation::Status RequestRssRefresh(std::uint32_t feedId) noexcept
     {
@@ -260,8 +182,9 @@ private:
     bridge::Buffer TxFrame() noexcept { return m_psramScratch.subspan(kTx, 512); }
     bridge::Buffer TxRecord() noexcept { return m_psramScratch.subspan(kTx + 512, 1024); }
     bridge::Buffer TxSegment() noexcept { return m_psramScratch.subspan(kTx + 1536, 1024); }
+    bool Outstanding(std::size_t slot) noexcept;
     void ResetTransport() noexcept;
-    void Abort(std::uint64_t nowMs) noexcept;
+    void CloseTransport(std::uint64_t nowMs) noexcept;
     [[nodiscard]] foundation::Status SendSegment(bridge::Bytes data, std::uint64_t nowMs) noexcept;
     [[nodiscard]] foundation::Status Send(bridge::Length length, std::uint64_t nowMs) noexcept;
     [[nodiscard]] foundation::Status SendHello(std::uint64_t nowMs) noexcept;
@@ -298,6 +221,25 @@ private:
     std::size_t m_recordBytes{}, m_assemblyBytes{};
     bridge::Request m_pending{};
     bridge::Inbox* m_inbox{};
+    bridge::svc::ISyncFileStore* m_disk{};
+    bridge::Buffer m_diskBuffer{};
+    std::uint64_t m_diskRetry{};
+    bool m_loaded{}, m_dirty{};
+    [[nodiscard]] foundation::Status SaveOutbox() noexcept;
+    void ServiceDisk(std::uint64_t now) noexcept;
+    [[nodiscard]] foundation::Status
+    CommitEntry(foundation::Expected<std::uint64_t> result) noexcept;
+    void ItemFailed(std::uint64_t nowMs) noexcept;
+    [[nodiscard]] foundation::Status FeedHello(bridge::Bytes record) noexcept;
+    [[nodiscard]] foundation::Status Transmit(bridge::Bytes segment, std::uint64_t nowMs) noexcept;
+    [[nodiscard]] bool RetrySegment(std::uint64_t nowMs) noexcept;
+    static constexpr std::size_t kFlight = kTx + 3072;
+    static_assert(kFlight + 3 * 1024 <= kMinPsramScratchBytes);
+    std::array<std::uint16_t, 3> m_lengths{};
+    std::uint64_t m_repeatAt{};
+    unsigned m_repeats{};
+    bool m_prioritizeFlush{};
+    bool m_mailRefresh{};
     std::uint64_t m_nowMs{};
     std::uint64_t m_retryAt{};
     unsigned m_pull{};

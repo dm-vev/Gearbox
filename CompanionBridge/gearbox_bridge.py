@@ -156,6 +156,7 @@ class CompanionBridgeServer:
         self._bound_health_port: int | None = None
         self._started_monotonic: float = time.monotonic()
         self._total_sessions: int = 0
+        self._send_lock = asyncio.Lock()
         self._spki_sha256: str = compute_cert_spki_sha256(config.cert_path)
 
     @property
@@ -337,17 +338,27 @@ class CompanionBridgeServer:
         else:
             await self._send_ack(writer, frame.seq_id, {"ok": False, "error": f"unsupported_type:{int(mt)}"})
 
+    async def _send_once(self, send, *args):
+        # Serialize receipt lookup, provider dispatch and receipt persistence across reconnects.
+        async with self._send_lock:
+            return await asyncio.to_thread(send, *args)
+
     async def _handle_telegram_pull(self, writer: asyncio.StreamWriter, frame: bf.BridgeFrame) -> None:
         use_cbor = _is_cbor_map(frame.payload)
         try:
             params, use_cbor = _decode_control_payload(frame.payload)
-            cursor = int(params.get("since_message_id", 0))
             limit = int(params.get("limit", 16))
-            if isinstance(self.telegram, BotApiTelegramGateway):
-                digests, cursor = await asyncio.to_thread(self.telegram.pull_page, cursor, limit)
+            if "after" in params:
+                digests, position = await asyncio.to_thread(self.telegram.pull_page, int(params["after"]), limit)
+                continuation = {"next_cursor": position}
             else:
-                digests = await asyncio.to_thread(self.telegram.pull_digests, cursor, limit)
-                cursor = max((d.message_id for d in digests), default=cursor)
+                cursor = int(params.get("since_message_id", 0))
+                if isinstance(self.telegram, BotApiTelegramGateway):
+                    digests, cursor = await asyncio.to_thread(self.telegram.pull_updates, cursor, limit)
+                else:
+                    digests = await asyncio.to_thread(self.telegram.pull_digests, cursor, limit)
+                    cursor = max((d.message_id for d in digests), default=cursor)
+                continuation = {"cursor": cursor}
         except (UnicodeDecodeError, json.JSONDecodeError, CborError, ValueError, RuntimeError, OSError) as exc:
             await self._send_ack(
                 writer, frame.seq_id, {"ok": False, "error": "bad_request", "detail": str(exc)}, use_cbor=use_cbor
@@ -356,7 +367,7 @@ class CompanionBridgeServer:
         for digest in digests:
             await bf.write_frame(writer, bf.MessageType.TELEGRAM_DIGEST, frame.seq_id, bf.encode_telegram_digest(digest))
         await self._send_ack(
-            writer, frame.seq_id, {"ok": True, "op": "tg_pull_digests", "count": len(digests), "cursor": cursor}, use_cbor=use_cbor
+            writer, frame.seq_id, {"ok": True, "op": "tg_pull_digests", "count": len(digests), **continuation}, use_cbor=use_cbor
         )
 
     async def _handle_mail_pull(self, writer: asyncio.StreamWriter, frame: bf.BridgeFrame) -> None:
@@ -391,15 +402,18 @@ class CompanionBridgeServer:
                 if feed_id is not None:
                     await asyncio.to_thread(self.rss_fetcher.refresh_feed, feed_id)
                 else:
-                    result = await asyncio.to_thread(self.rss_fetcher.refresh_all)
-                    if result["errors"]:
-                        raise RssFetcherError("Feed refresh incomplete")
-            items = await asyncio.to_thread(
-                self.rss_fetcher.pull_items,
-                feed_id,
-                int(params.get("since_article_id", 0)),
-                int(params.get("limit", 16)),
-            )
+                    summary = await asyncio.to_thread(self.rss_fetcher.refresh_all)
+                    if summary["errors"]:
+                        raise RssFetcherError("one or more feeds failed to refresh")
+            limit = int(params.get("limit", 16))
+            continuation = {}
+            if "after" in params and feed_id is None:
+                items, position = await asyncio.to_thread(self.rss_fetcher.pull_page, int(params["after"]), limit)
+                continuation["next_cursor"] = position
+            else:
+                items = await asyncio.to_thread(
+                    self.rss_fetcher.pull_items, feed_id, int(params.get("since_article_id", 0)), limit
+                )
         except (UnicodeDecodeError, json.JSONDecodeError, CborError, ValueError, RssFetcherError, OSError) as exc:
             await self._send_ack(
                 writer, frame.seq_id, {"ok": False, "error": "rss_error", "detail": str(exc)}, use_cbor=use_cbor
@@ -408,7 +422,7 @@ class CompanionBridgeServer:
         for item in items:
             await bf.write_frame(writer, bf.MessageType.RSS_ITEM, frame.seq_id, bf.encode_rss_item(item))
         await self._send_ack(
-            writer, frame.seq_id, {"ok": True, "op": "rss_pull_items", "count": len(items)}, use_cbor=use_cbor
+            writer, frame.seq_id, {"ok": True, "op": "rss_pull_items", "count": len(items), **continuation}, use_cbor=use_cbor
         )
 
     async def _handle_ai(
@@ -479,9 +493,12 @@ class CompanionBridgeServer:
                 dialogs = await asyncio.to_thread(self.telegram.list_dialogs, int(fid) if fid is not None else None)
                 out = {"ok": True, "dialogs": [asdict(d) for d in dialogs]}
             elif op == "tg_send":
-                rcpt = await asyncio.to_thread(
-                    self.telegram.send_message, int(req["dialog_id"]) - (1 << 64) if int(req["dialog_id"]) >= 1 << 63 else int(req["dialog_id"]),
-                    str(req["text"]), str(req.get("client_msg_id", "")), int(req.get("reply_to", 0))
+                dialog = int(req["dialog_id"])
+                if (1 << 63) <= dialog < (1 << 64):
+                    dialog -= 1 << 64
+                rcpt = await self._send_once(
+                    self.telegram.send_message, dialog, str(req["text"]),
+                    str(req.get("client_msg_id", "")), int(req.get("reply_to", 0))
                 )
                 out = {"ok": True, "op": "tg_send", "receipt": asdict(rcpt)}
             elif op == "tg_media_preview":
@@ -505,7 +522,7 @@ class CompanionBridgeServer:
                 flds = await asyncio.to_thread(self.mail_relay.list_folders, int(req.get("account_id", 1)))
                 out = {"ok": True, "op": "mail_list_folders", "folders": [asdict(f) for f in flds]}
             elif op == "mail_send":
-                rcpt = await asyncio.to_thread(
+                rcpt = await self._send_once(
                     self.mail_relay.send_mail,
                     int(req.get("account_id", 1)),
                     str(req["to"]),

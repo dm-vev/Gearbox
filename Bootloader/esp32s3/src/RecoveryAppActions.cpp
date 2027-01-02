@@ -12,12 +12,9 @@
  */
 
 #include "RecoveryAppInternal.hpp"
-#include "gbx/Bootloader/BootEd25519.hpp"
 #include "gbx/Bootloader/Esp32S3/RecoverySdSpi.hpp"
 #include "gbx/Bootloader/Esp32S3/UsbMscBotDevice.hpp"
 #include "gbx/Bootloader/LockdownPolicy.hpp"
-#include "gbx/Bootloader/OtaUpdateManager.hpp"
-#include "gbx/Bootloader/RecoverySdFatReader.hpp"
 
 namespace gbx::bootloader::esp32s3
 {
@@ -52,7 +49,7 @@ void RecoveryApp::HandleAction(const RecoveryActionRequest& action) noexcept
         HandleSlotAction(action);
         break;
     case RecoveryActionKind::InstallSdUpdate:
-        ExecuteSdUpdate();
+        // Handled by Run() so only an explicitly verified installation schedules a reboot.
         break;
     case RecoveryActionKind::RescueMassStorage:
         ExecuteRescueMassStorage();
@@ -83,10 +80,12 @@ void RecoveryApp::HandleLockdownAction(RecoveryActionKind kind) noexcept
 
     const char* reason = nullptr;
     m_renderState.security = m_security.ReadSnapshot();
-    if (LockdownGuard::RequestLock(m_renderState.bcb, m_renderState.security, reason))
+    auto next = m_renderState.bcb;
+    if (m_renderState.bcbValid && LockdownGuard::RequestLock(next, m_renderState.security, reason))
     {
-        if (m_store.CommitControlBlock(m_renderState.bcb).is_ok())
+        if (m_store.CommitControlBlock(next).is_ok())
         {
+            m_renderState.bcb = next;
             m_renderState.bcbValid = true;
         }
         else
@@ -104,32 +103,39 @@ void RecoveryApp::HandleLockdownAction(RecoveryActionKind kind) noexcept
 
 void RecoveryApp::HandleSlotAction(const RecoveryActionRequest& action) noexcept
 {
+    BootOtaMetadata next{};
+    if (!m_store.LoadOta(next))
+    {
+        m_renderState.otaValid = false;
+        m_menu.MarkDirty();
+        return;
+    }
+    const auto active = static_cast<usize>(next.active_slot);
+    const auto& peer = next.slots[active ^ 1U];
     if (action.kind == RecoveryActionKind::SwitchSlot)
     {
-        m_renderState.ota.active_slot = action.targetSlot;
-        if (m_store.CommitOta(m_renderState.ota).is_ok())
-        {
-            m_renderState.otaValid = true;
-        }
+        if (!peer.is_bootable() || action.targetSlot != static_cast<BootSlotId>(active ^ 1U))
+            return;
+        next.active_slot = action.targetSlot;
     }
     else if (action.kind == RecoveryActionKind::ConfirmActiveSlot)
     {
-        if (m_renderState.ota.confirm_active_slot().is_ok() &&
-            m_store.CommitOta(m_renderState.ota).is_ok())
-        {
-            m_renderState.otaValid = true;
-        }
+        if (action.targetSlot != next.active_slot || !next.confirm_active_slot().is_ok())
+            return;
     }
-    else if (action.kind == RecoveryActionKind::MarkActiveBad)
+    else
     {
-        const usize idx = (m_renderState.ota.active_slot == BootSlotId::SlotB) ? 1 : 0;
-        m_renderState.ota.slots[idx].health_state = BootSlotHealthState::Corrupt;
-        m_renderState.ota.slots[idx].remaining_boot_attempts = 0;
-        if (m_store.CommitOta(m_renderState.ota).is_ok())
-        {
-            m_renderState.otaValid = true;
-        }
+        if (action.targetSlot != next.active_slot || !peer.is_bootable() ||
+            peer.health_state != BootSlotHealthState::ConfirmedHealthy)
+            return;
+        next.slots[active].health_state = BootSlotHealthState::Corrupt;
+        next.slots[active].remaining_boot_attempts = 0;
     }
+    if (!m_store.CommitOta(next).is_ok())
+        m_hw.LogLine("[Recovery] Slot commit failed");
+    m_renderState.otaValid = m_store.LoadOta(m_renderState.ota);
+    m_menu.SetContext(m_renderState.ota, m_renderState.otaValid, m_renderState.bcb,
+                      m_renderState.bcbValid, m_renderState.security, m_renderState.sdUpdate);
     m_menu.MarkDirty();
 }
 
@@ -214,98 +220,12 @@ void RecoveryApp::ErasePartition(BootPartitionId id, bool isLittleFs) noexcept
 
 void RecoveryApp::RebootWithMode(BootRequestMode mode) noexcept
 {
-    BootControlBlock bcb{};
-    if (!m_store.LoadControlBlock(bcb))
-    {
-        bcb = BootMetadataStore::DefaultControlBlock();
-    }
-    bcb.request_mode = mode;
-    if (!m_store.CommitControlBlock(bcb).is_ok())
+    if (!m_store.RequestBootMode(mode).is_ok())
     {
         m_hw.LogLine("[Recovery] Warning: failed to persist reboot request mode");
+        return;
     }
     m_hw.Reboot();
-}
-
-namespace
-{
-struct SdStreamCtx
-{
-    RecoverySdFatReader* reader{nullptr};
-    RecoverySdFatReader::FileHandle* file{nullptr};
-};
-
-usize ReadSdOtaStream(void* ctx, u8* dst, usize maxBytes) noexcept
-{
-    auto* stream = static_cast<SdStreamCtx*>(ctx);
-    return (stream != nullptr && stream->reader != nullptr && stream->file != nullptr)
-               ? stream->reader->ReadFile(*stream->file, dst, maxBytes)
-               : 0U;
-}
-
-void FeedRecoveryWdt(void* ctx) noexcept
-{
-    if (ctx != nullptr)
-    {
-        static_cast<HardwareBringup*>(ctx)->FeedWatchdog();
-    }
-}
-} // namespace
-
-void RecoveryApp::ExecuteSdUpdate() noexcept
-{
-    RecoverySdSpi sd{};
-    m_renderState.sdUpdate = {};
-    if (!sd.Init().is_ok())
-    {
-        m_hw.LogLine("[Recovery] SD mount failed: card missing");
-        m_menu.MarkDirty();
-        return;
-    }
-
-    // Reuse idle Fastboot staging buffer (zero extra DRAM .bss in Recovery!).
-    std::span<u8, kMscSectorBytes> fatBuf{g_fastbootStaging, kMscSectorBytes};
-    std::span<u8, OtaUpdateManager::kChunkBytes> otaBuf{g_fastbootStaging + kMscSectorBytes,
-                                                        OtaUpdateManager::kChunkBytes};
-    RecoverySdFatReader fat{sd, fatBuf};
-    RecoverySdFatReader::FileHandle file{};
-    if (!fat.Mount().is_ok() || !fat.OpenFile("/sd/update/gearbox_ota.bin", file).is_ok())
-    {
-        m_hw.LogLine("[Recovery] /sd/update/gearbox_ota.bin not found");
-        m_menu.MarkDirty();
-        return;
-    }
-
-    m_renderState.sdUpdate.sd_mounted = true;
-    m_renderState.sdUpdate.package_present = true;
-    m_renderState.sdUpdate.package_size_bytes = file.fileSizeBytes;
-    const u32 activeIdx = (m_renderState.ota.active_slot == BootSlotId::SlotB) ? 1U : 0U;
-    const u32 minVer = (m_renderState.security.efuse_anti_rollback_version >
-                        m_renderState.ota.slots[activeIdx].image_version_code)
-                           ? m_renderState.security.efuse_anti_rollback_version
-                           : m_renderState.ota.slots[activeIdx].image_version_code;
-    const bool requireSig =
-        (m_renderState.bcb.lock_state == BootloaderLockState::ProductionLockdown) ||
-        (m_renderState.bcb.owner_key_present != 0U);
-
-    OtaUpdateManager ota{m_flash, otaBuf, OtaUpdateHooks{&m_hw, &FeedRecoveryWdt, nullptr}};
-    SdStreamCtx streamCtx{&fat, &file};
-    OtaCommitResult result{};
-    const Status st =
-        ota.ApplyFromStream(&ReadSdOtaStream, &streamCtx, minVer + 1U, file.fileSizeBytes, minVer,
-                            m_renderState.bcb, &BootEd25519Verify, requireSig, result);
-    if (st.is_ok())
-    {
-        m_renderState.sdUpdate.sha256_match = true;
-        m_renderState.sdUpdate.signature_verified = requireSig;
-        m_renderState.otaValid = m_store.LoadOta(m_renderState.ota);
-        m_hw.LogLine("[Recovery] SD OTA staged (PendingVerify, attempts=3)");
-    }
-    else
-    {
-        m_hw.LogLine("[Recovery] SD OTA rejected (digest/signature/flash error)");
-    }
-    m_menu.MarkDirty();
 }
 
 void RecoveryApp::ExecuteRescueMassStorage() noexcept
@@ -332,6 +252,11 @@ void RecoveryApp::ExecuteRescueMassStorage() noexcept
     {
         m_hw.FeedWatchdog();
         msc.Poll();
+        if (!msc.IsActive())
+        {
+            m_hw.LogLine("[Recovery] MSC transfer failed");
+            break;
+        }
         const BootInputEvent ev = m_input.Poll();
         if (ev.pressed && (ev.key == BootInputKey::Back || ev.key == BootInputKey::Click))
         {

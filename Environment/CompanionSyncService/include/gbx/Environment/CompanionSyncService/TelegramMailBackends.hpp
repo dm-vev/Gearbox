@@ -57,7 +57,8 @@ public:
 
     [[nodiscard]] static foundation::Expected<std::size_t>
     BuildPullDigestsFrame(std::uint32_t seqId, std::uint64_t sinceMessageId, std::uint16_t limit,
-                          std::span<std::uint8_t> outFrame) noexcept;
+                          std::span<std::uint8_t> outFrame,
+                          std::uint64_t after = UINT64_MAX) noexcept;
 
     [[nodiscard]] static foundation::Expected<TelegramMediaMeta>
     ParseMediaPreviewAck(std::span<const std::uint8_t> ackCborPayload, std::uint64_t dialogId,

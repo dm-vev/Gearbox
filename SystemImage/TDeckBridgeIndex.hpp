@@ -57,6 +57,7 @@ struct Index
     IdTable<rss::RssFeedStore::kMaxFeeds> feeds{};
     IdTable<rss::RssFeedStore::kMaxArticles> articles{};
 
+    std::uint64_t telegramPosition{}, rssPosition{};
     template <typename Visit> void Fields(Visit visit) noexcept
     {
         visit(telegramCursor);
@@ -74,6 +75,8 @@ struct Index
         table(letters);
         table(feeds);
         table(articles);
+        visit(telegramPosition);
+        visit(rssPosition);
     }
 
     [[nodiscard]] Status Save(TDeckStorageClock& sc, Buffer scratch) noexcept
@@ -88,7 +91,7 @@ struct Index
                 off += 8;
             });
         auto out = scratch.subspan(2048);
-        const auto n = foundation::CheckpointEnvelope::Seal(kMagic, 1, payload.first(off), out);
+        const auto n = foundation::CheckpointEnvelope::Seal(kMagic, 2, payload.first(off), out);
         return n ? detail::WriteVfsFileHelper(sc, kPath, out.first(*n)) : n.error();
     }
 
@@ -99,8 +102,11 @@ struct Index
         {
             return;
         }
-        auto payload = foundation::CheckpointEnvelope::Verify(kMagic, 1, scratch.first(*n));
-        if (!payload || payload->size() != sizeof(Index))
+        auto payload = foundation::CheckpointEnvelope::Verify(kMagic, 2, scratch.first(*n));
+        const bool legacy = !payload;
+        if (legacy)
+            payload = foundation::CheckpointEnvelope::Verify(kMagic, 1, scratch.first(*n));
+        if (!payload || payload->size() != sizeof(Index) - (legacy ? 16U : 0U))
         {
             return;
         }
@@ -108,14 +114,16 @@ struct Index
         Fields(
             [&](std::uint64_t& x) noexcept
             {
-                x = foundation::read_little_endian_u64(payload->data() + off);
+                x = off < payload->size()
+                        ? foundation::read_little_endian_u64(payload->data() + off)
+                        : 0;
                 off += 8;
             });
     }
 };
 
 // All reads are confined to initial attachment. Dirty cache retries serialize the current model.
-class BridgeCache final : public svc::ISyncFileStore
+class BridgeCache
 {
 public:
     static constexpr std::size_t kOffset = 48U * 1024U;
@@ -130,14 +138,6 @@ public:
         , m_buf(std::span{deps.psramWorkspace.audioStreamScratch}.subspan(kOffset, kSize))
     {
     }
-    [[nodiscard]] Status WriteFileAtomic(Text path, Bytes bytes) noexcept override
-    {
-        return detail::WriteVfsFileHelper(m_sc, path, bytes);
-    }
-    Length ReadFile(Text path, Buffer dest) noexcept override
-    {
-        return detail::ReadByteFile(m_sc, path, dest);
-    }
     bool Pending(std::uint64_t id) const noexcept { return m_outbox.FindById(id) != nullptr; }
     bool HasPrompt() const noexcept
     {
@@ -146,22 +146,6 @@ public:
                 return true;
         return false;
     }
-    [[nodiscard]] Status SaveQueue() noexcept
-    {
-        if (m_blocked)
-            return Code::CheckpointCorrupt;
-        constexpr auto size = svc::OfflineOutboxStore::kMaxCheckpointBytes;
-        static_assert(size * 2 <= kSize);
-        const auto result = svc::OutboxDiskPersistence{*this}.SaveOutbox(
-            m_outbox, m_buf.first(size), m_buf.subspan(size));
-        m_queueDirty = !result.is_ok();
-        if (m_queueDirty)
-            Notify("Outbox write failed");
-        else if (m_live->commsStatus.view() == "Outbox write failed")
-            Notify({});
-        return result;
-    }
-
     void Restore(Context& ctx) noexcept
     {
         if (m_live)
@@ -169,19 +153,10 @@ public:
             return;
         }
         m_live = &ctx;
-        const auto loaded = svc::OutboxDiskPersistence{*this}.LoadOutbox(m_outbox, m_buf);
-        if (loaded.is_ok())
-            m_outbox.Resume();
-        else if (loaded.code() != Code::NotFound)
-        {
-            m_blocked = true;
-            Notify("Outbox unreadable");
-        }
-
         index.Load(m_sc, m_buf);
         if (!ctx.telegram->LoadState(m_buf).is_ok())
         {
-            index.telegramCursor = 0, index.messages = {};
+            index.telegramCursor = index.telegramPosition = 0, index.messages = {};
         }
         if (!ctx.mail->LoadState(m_buf).is_ok())
         {
@@ -189,7 +164,7 @@ public:
         }
         if (!ctx.rss->LoadState(m_buf).is_ok())
         {
-            index.feeds = {}, index.articles = {};
+            index.rssPosition = 0, index.feeds = {}, index.articles = {};
         }
         CommitCursors();
         (void)ctx.ai->LoadState(m_buf);
@@ -202,6 +177,10 @@ public:
     [[nodiscard]] std::uint64_t Cursor(Type type) const noexcept
     {
         return type == Type::TelegramDigest ? m_committedTelegram : m_committedMail;
+    }
+    std::uint64_t Position(Type type) const noexcept
+    {
+        return type == Type::TelegramDigest ? m_telegramPosition : m_rssPosition;
     }
     void Changed(Type type) noexcept
     {
@@ -239,11 +218,9 @@ public:
     }
     void Retry(std::uint64_t now) noexcept
     {
-        if ((m_dirty || m_queueDirty) && now >= m_nextRetry)
+        if (m_dirty && now >= m_nextRetry)
         {
             m_nextRetry = now + 5000;
-            if (m_queueDirty)
-                (void)SaveQueue();
             (void)Flush();
         }
     }
@@ -260,13 +237,15 @@ private:
     }
     void CommitCursors() noexcept
     {
+        m_telegramPosition = index.telegramPosition;
+        m_rssPosition = index.rssPosition;
         m_committedTelegram = index.telegramCursor;
         m_committedMail = index.mailCursor;
     }
+    std::uint64_t m_telegramPosition{}, m_rssPosition{};
     std::uint64_t m_committedTelegram{}, m_committedMail{};
     TDeckStorageClock& m_sc;
     svc::OfflineOutboxStore& m_outbox;
-    bool m_queueDirty{}, m_blocked{};
     Buffer m_buf;
     Context* m_live{};
     std::uint64_t m_nextRetry{};

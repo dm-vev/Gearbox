@@ -110,7 +110,7 @@ void CheckSubscriptions(BridgeWire& w, CommsInput input, cache::Context& ctx) no
     w.Authenticate();
     const auto tg = w.Take(FrameType::TelegramDigest);
     wire::CborReader cursor{tg.payload};
-    Check(cursor.ReadMapHeader().value_or(0) == 2 &&
+    Check(cursor.ReadMapHeader().value_or(0) == 3 &&
               cursor.ReadText().value_or("") == "since_message_id" &&
               cursor.ReadUInt().value_or(0) == kMessage,
           "Confirmed Telegram cursor");
@@ -299,7 +299,9 @@ void CheckBridgeFailures(BridgeWire& w, cache::Context& ctx, sys::TDeckLiveServi
     constexpr Text error = R"({"ok":false,"error":"ai_error"})";
     w.Add(FrameType::OutboxAck,
           {reinterpret_cast<const std::uint8_t*>(error.data()), error.size()});
-    Check(!w.Deliver() && svc.Outbox().Count() == 1, "JSON AI error never confirms completion");
+    Check(w.Deliver(true) && svc.Outbox().Count() == 1 &&
+              ctx.commsStatus.view() == "AI service rejected",
+          "Fragmented JSON rejection retains the prompt and surfaces the reason");
     svc.Outbox().Clear();
     w.Authenticate();
     w.EmptyPulls();
@@ -312,12 +314,23 @@ void CheckBridgeFailures(BridgeWire& w, cache::Context& ctx, sys::TDeckLiveServi
               r.ReadText().value_or("") == "mail_send" &&
               r.ReadText().value_or("") == "account_id" && r.ReadUInt().value_or(0) == 1,
           "Mail uses server default account");
+    const auto mailKey = w.client;
     w.Add(FrameType::OutboxAck, req.payload.first(8));
     Check(!w.Deliver() && svc.Outbox().Count() == 1 && ctx.mail->Model().OutboxCount() == 1,
           "Eight-byte echo ACK cannot confirm a draft");
     w.Authenticate();
     w.EmptyPulls();
     (void)w.Take(FrameType::OutboxPush);
+    Check(!mailKey.empty() && mailKey.view() == w.client.view(),
+          "Retry preserves the idempotency key");
+    (void)w.client.assign("unrelated");
+    w.Ack("mail_send");
+    Check(!w.Deliver() && svc.Outbox().Count() == 1,
+          "Wrong client receipt cannot confirm delivery");
+    w.Authenticate();
+    w.EmptyPulls();
+    (void)w.Take(FrameType::OutboxPush);
+    Check(w.client.view() == mailKey.view(), "Retry after receipt mismatch uses the original key");
     w.Ack("mail_send");
     Check(w.Deliver() && !svc.Outbox().Count() && !ctx.mail->Model().OutboxCount(),
           "Matching retry ACK reconciles Mail Sent");

@@ -35,19 +35,6 @@ void SyncMenuContext(RecoveryMenu& menu, const RecoveryRenderState& state) noexc
                     state.sdUpdate);
 }
 
-[[nodiscard]] bool FinalizeSdInstall(RecoveryMenu& menu, RecoveryRenderState& state,
-                                     u64 prevSeq) noexcept
-{
-    const bool ok = state.otaValid && (state.ota.sequence_number != prevSeq);
-    if (!ok)
-    {
-        state.sdUpdate.sha256_match = false;
-        CopyString(state.sdUpdate.reason, sizeof(state.sdUpdate.reason), "Flash OTA failed");
-    }
-    SyncMenuContext(menu, state);
-    return ok;
-}
-
 } // namespace
 
 RecoveryApp::RecoveryApp() noexcept
@@ -93,31 +80,34 @@ RecoveryApp::RecoveryApp() noexcept
             {
                 continue;
             }
-            const bool hadUsb = m_usbActive;
-            const u64 prevSeq = m_renderState.ota.sequence_number;
+            if (action.kind == RecoveryActionKind::InstallSdUpdate)
+            {
+                const bool installed = ExecuteSdUpdate();
+                SyncMenuContext(m_menu, m_renderState);
+                RefreshScreen();
+                if (installed)
+                    m_hw.Reboot();
+                break;
+            }
             if (action.kind == RecoveryActionKind::RescueMassStorage)
             {
+                if (m_fastboot.IsBusy())
+                    break;
+                m_fastboot.Reset();
+                m_usbActive = false;
                 diagnostics::DrawRescueMscBanner(g_framebuffer, m_display);
             }
             HandleAction(action);
-            if (action.kind == RecoveryActionKind::RescueMassStorage)
-            {
-                m_usbActive = hadUsb ? false : m_usbActive;
-                m_menu.MarkDirty();
-            }
-            else if (action.kind == RecoveryActionKind::InstallSdUpdate &&
-                     FinalizeSdInstall(m_menu, m_renderState, prevSeq))
-            {
-                RefreshScreen();
-                m_hw.FeedWatchdog();
-                m_hw.DelayUs(400000U);
-                m_hw.Reboot();
-            }
         }
         if (m_menu.CurrentScreen() == RecoveryScreenId::ApplyUpdateSd &&
             prevScreen != RecoveryScreenId::ApplyUpdateSd)
         {
-            diagnostics::ProbeSdOtaPackage(m_hw, m_renderState, g_fastbootStaging);
+            m_renderState.sdUpdate = {};
+            if (!m_fastboot.IsBusy())
+            {
+                m_fastboot.Reset();
+                diagnostics::ProbeSdOtaPackage(m_hw, m_renderState, g_fastbootStaging);
+            }
             SyncMenuContext(m_menu, m_renderState);
         }
         m_menu.Tick(nowMs);
@@ -141,7 +131,14 @@ void RecoveryApp::InitHardware() noexcept
     m_hw.LatchBoardPower();
     m_hw.LogLine("[Recovery] Gearbox6 Standalone Recovery");
 
-    m_flash.Init();
+    if (!m_flash.Init().is_ok())
+    {
+        m_hw.LogLine("[Recovery] Flash init failed");
+        m_hw.PowerOff();
+        for (;;)
+        {
+        }
+    }
     m_display.Init();
     m_hw.LogLine("[Recovery] Display initialized");
     m_input.Init(true);

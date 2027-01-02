@@ -233,6 +233,85 @@ class CompanionBridgeE2ETest(unittest.TestCase):
             with self.assertRaises(BackupIntegrityError):
                 store.restore_snapshot(1)
 
+    def test_stream_pages(self) -> None:
+        from unittest.mock import patch
+        from bridge_framing import TelegramDigest, RssItem
+        from telegram_gateway import LoopbackTelegramGateway
+
+        tg = LoopbackTelegramGateway(seed_default_data=False)
+        for dialog, msg in ((1, 90), (2, 5), (3, 1)):
+            tg.push_digest(TelegramDigest(dialog, msg, 1, 0, "Sender", "Hi"))
+        first, after = tg.pull_page(0, 2)
+        last, after = tg.pull_page(after, 2)
+        self.assertEqual([d.message_id for d in first + last], [90, 5, 1])
+        self.assertEqual(tg.pull_page(after, 2), ([], after))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "feeds.json"
+            rss = RssFetcherService(path, seed_default_data=False)
+            for n in range(2):
+                fid = rss.add_feed(f"https://example.org/{n}").feed_id
+                rows = [RssItem(fid, 99 - i, i, 1, "Title", "", "") for i in range(10)]
+                with patch("rss_fetcher.parse_feed_xml", return_value=("feed", rows)):
+                    rss.ingest_feed_xml(fid, b"")
+            page, pos = rss.pull_page(0, 16)
+            self.assertEqual(len(page), 16)
+            rss.remove_feed(1)
+            remaining, end = RssFetcherService(path).pull_page(pos, 16)
+            self.assertEqual([i.article_id for i in remaining], [93, 92, 91, 90])
+            self.assertEqual(end, 20)
+        proxy = AiProxyService()
+        token = "€" * 400
+        with patch.object(proxy._provider, "stream_tokens", return_value=iter([token])):
+            chunks = proxy.stream_completion("page", 1, "Hi")
+        self.assertTrue(chunks[-1].is_final)
+        self.assertTrue(all(len(c.token_text.encode()) <= 511 for c in chunks))
+        self.assertEqual("".join(c.token_text for c in chunks), token)
+
+    def test_bot_cursor_recovery_and_replies(self) -> None:
+        from unittest.mock import patch
+
+        updates = [
+            {"update_id": 170, "message": {"message_id": 90, "text": "€" * 100,
+                "chat": {"id": -1, "type": "supergroup", "title": "Group"}}},
+            {"update_id": 175, "channel_post": {"message_id": 2, "caption": "News",
+                "chat": {"id": -2, "type": "channel", "title": "Channel"}}},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "telegram.json"
+            gateway = BotApiTelegramGateway("synthetic", state_path=path)
+            with patch.object(gateway, "_api_call", return_value=updates):
+                page, cursor = gateway.pull_updates(0, 1)
+            self.assertEqual((cursor, page[0].sender, page[0].flags), (170, "Group", 8))
+            self.assertEqual(page[0].preview, "€" * 85)
+            restored = BotApiTelegramGateway("synthetic", state_path=path)
+            with patch.object(restored, "_api_call", return_value=[]):
+                legacy, update_id = restored.pull_updates(cursor, 1)
+                positional, position = restored.pull_page(1, 1)
+            self.assertEqual((update_id, position), (175, 2))
+            self.assertEqual(legacy, positional)
+            self.assertEqual((legacy[0].message_id, legacy[0].flags), (2, 4))
+            with patch.object(restored, "_api_call", return_value={"message_id": 8}) as send:
+                receipt = restored.send_message(-2, "reply", "42.7", 2)
+                self.assertEqual(restored.send_message(-2, "reply", "42.7", 2), receipt)
+                send.assert_called_once_with("sendMessage", {
+                    "chat_id": -2, "text": "reply", "reply_parameters": {"message_id": 2}
+                })
+
+    def test_failed_pulls_do_not_skip_data(self) -> None:
+        from unittest.mock import MagicMock
+
+        relay = MagicMock()
+        conn = relay._open_imap.return_value.__enter__.return_value
+        conn.select.return_value = ("OK", [])
+        conn.uid.side_effect = [("OK", [b"14 11 12 9"]), ("NO", [])]
+        with self.assertRaisesRegex(RuntimeError, "UID 11"):
+            ImapSmtpMailRelay.pull_digests(relay, since_uid=10, limit=1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rss.json"
+            path.write_text('{"positions":[1],"next_position":2}', encoding="utf-8")
+            with self.assertRaises(RssFetcherError):
+                RssFetcherService(path)
+
     def test_mail_html_rfc822_and_persistence(self) -> None:
         self.assertEqual(
             html_to_plain_text("<html><head><style>p{color:red}</style></head><body><p>Hello</p><script>bad()</script><div>World</div></body></html>"),

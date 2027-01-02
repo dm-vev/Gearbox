@@ -103,10 +103,6 @@ public:
     Enqueue(OutboxEntryKind kind, std::span<const std::uint8_t> payload, std::uint64_t nowMs,
             std::uint16_t maxRetries = 5U) noexcept;
 
-    [[nodiscard]] const OutboxEntry* At(std::size_t i) const noexcept
-    {
-        return i < m_count ? &m_entries[(m_head + i) % kCapacity] : nullptr;
-    }
     // Retry deadlines refer to the previous boot's monotonic clock.
     void Resume() noexcept
     {
@@ -117,6 +113,25 @@ public:
     [[nodiscard]] const OutboxEntry* PeekReady(std::uint64_t nowMs) const noexcept;
     [[nodiscard]] const OutboxEntry* FindById(std::uint64_t entryId) const noexcept;
     [[nodiscard]] foundation::Status Acknowledge(std::uint64_t entryId) noexcept;
+
+    // Keep FIFO order, correlation ID and backoff unchanged if the disk rejects cancellation.
+    template <typename Save> [[nodiscard]] bool Cancel(std::uint64_t entryId, Save save) noexcept
+    {
+        const auto index = IndexOfId(entryId);
+        if (index == kCapacity)
+            return false;
+        const auto head = m_head;
+        const auto original = *At(index);
+        RemoveAtLogicalIndex(index);
+        if (save().is_ok())
+            return true;
+        m_head = head;
+        for (auto i = m_count; i > index; --i)
+            m_entries[(head + i) % kCapacity] = *At(i - 1);
+        m_entries[(head + index) % kCapacity] = original;
+        ++m_count;
+        return false;
+    }
 
     /// Returns true if entry remains queued with backoff, false if permanently dropped.
     [[nodiscard]] foundation::Expected<bool> RecordFailure(std::uint64_t entryId,
@@ -131,6 +146,21 @@ public:
     [[nodiscard]] foundation::Status
     RestoreCheckpoint(std::span<const std::uint8_t> envelopeBytes) noexcept;
 
+    // A reboot resets the monotonic epoch. Resume with at most one backoff interval.
+    void RebaseRetries(std::uint64_t nowMs) noexcept
+    {
+        for (std::size_t i = 0; i < m_count; ++i)
+        {
+            auto& item = m_entries[(m_head + i) % kCapacity];
+            item.enqueuedAtMs = nowMs;
+            const auto delay = ComputeBackoffMs(item.retryCount);
+            item.nextRetryAtMs = nowMs > UINT64_MAX - delay ? UINT64_MAX : nowMs + delay;
+        }
+    }
+    [[nodiscard]] const OutboxEntry* At(std::size_t i) const noexcept
+    {
+        return i < m_count ? &m_entries[(m_head + i) % kCapacity] : nullptr;
+    }
     void Clear() noexcept;
 
     [[nodiscard]] std::size_t Count() const noexcept { return m_count; }

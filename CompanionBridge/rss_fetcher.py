@@ -258,10 +258,18 @@ class RssFetcherService:
         self._feeds: dict[int, RssFeedInfo] = {}
         self._items: list[RssItem] = []
         self._next_feed_id = 1
-        if self._state_path is not None and self._state_path.is_file():
+        self._positions: list[int] = []
+        self._next_position = 1
+        have_state = self._state_path is not None and self._state_path.is_file()
+        if have_state:
             self._load_state()
         elif seed_default_data:
             self._seed_defaults()
+        # Migrate old snapshots in insertion order, independent of GUID hashes and timestamps.
+        if not self._positions and self._items:
+            self._positions = list(range(1, len(self._items) + 1))
+            self._next_position = len(self._items) + 1
+        if not have_state and seed_default_data:
             self._save_state()
 
     def _seed_defaults(self) -> None:
@@ -298,6 +306,13 @@ class RssFetcherService:
             self._next_feed_id = int(raw.get("next_feed_id", 1))
             self._feeds = {int(f["feed_id"]): RssFeedInfo(**f) for f in raw.get("feeds", [])}
             self._items = [RssItem(**item) for item in raw.get("items", [])]
+            if "positions" in raw:
+                self._next_position = int(raw["next_position"])
+                self._positions = [int(p) for p in raw["positions"]]
+                if len(self._positions) != len(self._items) or any(
+                    left >= right for left, right in zip([0] + self._positions, self._positions + [self._next_position])
+                ):
+                    raise ValueError("invalid feed positions")
         except (OSError, ValueError, TypeError, KeyError) as exc:
             raise RssFetcherError("Unreadable feed cache") from exc
 
@@ -309,6 +324,7 @@ class RssFetcherService:
             "feeds": [asdict(f) for f in self._feeds.values()],
             "items": [asdict(i) for i in self._items],
         }
+        payload.update(positions=self._positions, next_position=self._next_position)
         _atomic_write_json(self._state_path, payload)
 
     def list_feeds(self) -> list[RssFeedInfo]:
@@ -339,6 +355,7 @@ class RssFetcherService:
         if feed_id not in self._feeds:
             return False
         del self._feeds[feed_id]
+        self._positions = [p for p, i in zip(self._positions, self._items) if i.feed_id != feed_id]
         self._items = [i for i in self._items if i.feed_id != feed_id]
         self._save_state()
         return True
@@ -353,6 +370,8 @@ class RssFetcherService:
             key = (item.feed_id, item.article_id)
             if key not in existing_ids:
                 self._items.append(item)
+                self._positions.append(self._next_position)
+                self._next_position += 1
                 existing_ids.add(key)
                 added += 1
         old = self._feeds[feed_id]
@@ -397,6 +416,12 @@ class RssFetcherService:
             except RssFetcherError:
                 errors += 1
         return {"refreshed": refreshed, "added": added, "errors": errors}
+
+    def pull_page(self, after: int, limit: int) -> tuple[list[RssItem], int]:
+        if not 0 <= after < self._next_position:
+            raise RssFetcherError("invalid RSS cursor")
+        page = [(p, item) for p, item in zip(self._positions, self._items) if p > after][:max(0, min(limit, 64))]
+        return [item for _, item in page], page[-1][0] if page else after
 
     def pull_items(
         self, feed_id: int | None = None, since_article_id: int = 0, limit: int = 16

@@ -328,7 +328,7 @@ class LoopbackMailRelay(MailRelay):
         _ = folder
         capped = max(0, min(limit, 64))
         items = [d for d in self._digests if d.account_id == account_id and d.message_uid > since_uid]
-        return items[:capped]
+        return sorted(items, key=lambda d: d.message_uid)[:capped]
 
     def send_mail(
         self, account_id: int, to: str, subject: str, body: str, client_msg_id: str = ""
@@ -447,15 +447,17 @@ class ImapSmtpMailRelay(MailRelay):
                 raise RuntimeError(f"IMAP select failed for folder {folder}")
             search_expr = f"UID {since_uid + 1}:*" if since_uid > 0 else "ALL"
             typ, data = conn.uid("search", None, search_expr)
-            if typ != "OK" or not data or not data[0]:
+            if typ != "OK":
+                raise RuntimeError("IMAP search failed")
+            if not data or not data[0]:
                 return []
             uids = [int(tok) for tok in data[0].split() if tok.isdigit() and int(tok) > since_uid]
-            uids = uids[:capped]
+            uids = sorted(uids)[:capped]
             digests: list[MailDigest] = []
             for uid in uids:
                 ftyp, msg_data = conn.uid("fetch", str(uid), "(FLAGS BODY.PEEK[])")
                 if ftyp != "OK" or not msg_data:
-                    break
+                    raise RuntimeError(f"IMAP fetch failed for UID {uid}")
                 raw_bytes = b""
                 flags = 0
                 for item in msg_data:
@@ -467,8 +469,9 @@ class ImapSmtpMailRelay(MailRelay):
                             flags |= FLAG_FLAGGED
                         raw_bytes = item[1]
                         break
-                if raw_bytes:
-                    digests.append(parse_rfc822_to_digest(account_id, uid, raw_bytes, flags=flags))
+                if not raw_bytes:
+                    raise RuntimeError(f"Missing IMAP body for UID {uid}")
+                digests.append(parse_rfc822_to_digest(account_id, uid, raw_bytes, flags=flags))
             return digests
 
     def send_mail(

@@ -169,6 +169,21 @@ public:
                                                          std::uint64_t sentTimestampMs) noexcept;
 
     [[nodiscard]] std::uint32_t NextMessageId() const noexcept { return m_nextMessageId; }
+    void UndoQueue(std::uint32_t id, const MailDraft& draft) noexcept
+    {
+        if (m_outboxCount && m_outbox[m_outboxCount - 1].queueId == id)
+        {
+            m_outbox[--m_outboxCount] = {};
+            m_draft = draft;
+        }
+    }
+    [[nodiscard]] bool HasQueued(std::uint32_t id) const noexcept
+    {
+        for (std::size_t i = 0; i < m_outboxCount; ++i)
+            if (m_outbox[i].queueId == id)
+                return true;
+        return false;
+    }
     [[nodiscard]] bool ReserveInboxSlot() noexcept
     {
         if (m_messageCount < kMaxMessages)
