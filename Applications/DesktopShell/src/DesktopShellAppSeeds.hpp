@@ -8,7 +8,7 @@
  */
 
 #pragma once
-
+#include "DesktopShellSettings.hpp"
 #include <array>
 #include <cstdint>
 #include <string_view>
@@ -42,6 +42,9 @@ inline constexpr SV kDefaultPass{"gearbox"};
 inline constexpr std::array<SV, 3U> kAutoLockOpts{"1 minute", "2 minutes", "5 minutes"};
 inline constexpr std::array<SV, 3U> kClipOpts{"15 seconds", "30 seconds", "60 seconds"};
 inline constexpr std::array<SV, 3U> kWipeOpts{"5 tries", "10 tries", "Off"};
+inline constexpr std::array<SV, 3U> kAutoLockOptsRu{"1 минута", "2 минуты", "5 минут"};
+inline constexpr std::array<SV, 3U> kClipOptsRu{"15 секунд", "30 секунд", "60 секунд"};
+inline constexpr std::array<SV, 3U> kWipeOptsRu{"5 попыток", "10 попыток", "Выкл."};
 
 inline constexpr std::array<SV, 5U> kRssFeedNames{
     "Gearbox6 OS", "Hackaday", "Embedded FM", "ESP32 News", "Linux Weekly",
@@ -156,21 +159,17 @@ inline void BuildVaultPolicyTab(const DesktopShell& shell, UiBuilder& b, NodeId 
                                 std::uint8_t autoLockIdx, std::uint8_t clipIdx,
                                 std::uint8_t wipeIdx) noexcept
 {
-    using namespace api::user_interface::tree;
-    const std::array<std::pair<SV, SV>, 4U> rows{{
-        {"Auto-lock", kAutoLockOpts[autoLockIdx % 3U]},
-        {"Clipboard clear", kClipOpts[clipIdx % 3U]},
-        {"Wipe on fail", kWipeOpts[wipeIdx % 3U]},
-        {"Device key", "ESP32 HMAC"},
+    const bool ru = shell.IsRussian();
+    const SettingsRows rows{{
+        {shell.Tr("Auto-lock", "Автоблокировка"),
+         (ru ? kAutoLockOptsRu : kAutoLockOpts)[autoLockIdx % 3U]},
+        {shell.Tr("Clipboard clear", "Очистка буфера"),
+         (ru ? kClipOptsRu : kClipOpts)[clipIdx % 3U]},
+        {shell.Tr("Wipe on fail", "Стирание при ошибке"),
+         (ru ? kWipeOptsRu : kWipeOpts)[wipeIdx % 3U]},
+        {shell.Tr("Lock vault", "Заблокировать"), shell.Tr("Lock now", "Сейчас")},
     }};
-    const std::size_t cur = std::min(shell.ActiveCursor(), rows.size() - 1U);
-    for (std::size_t i = 0U; i < rows.size(); ++i)
-    {
-        const NodeId r = b.AddNode(body, UiNodeKind::SettingRow, 42, UiSizeMode::Fixed);
-        b.Tree().Node(r).flags |= (i == cur) ? static_cast<std::uint8_t>(kFlagSelected) : 0U;
-        b.SetTexts(r, rows[i].first, rows[i].second);
-    }
-    AddAppScrollbar(b, body, 48, 166, 4U, 8U, 0U);
+    DrawSettingsRows(b, body, rows, shell.ActiveCursor());
 }
 
 inline void WriteSize(foundation::BufferWriter& writer, std::uint64_t bytes) noexcept
@@ -185,7 +184,8 @@ inline void WriteSize(foundation::BufferWriter& writer, std::uint64_t bytes) noe
     writer.write_u64(bytes).write(units[unit]);
 }
 
-[[nodiscard]] SV FormatUsage(LiveUsage usage, std::span<char> buffer) noexcept;
+[[nodiscard]] SV FormatUsage(LiveUsage usage, std::span<char> buffer,
+                             SV unavailable = "Unavailable") noexcept;
 
 inline void BuildFilesRootsView(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {

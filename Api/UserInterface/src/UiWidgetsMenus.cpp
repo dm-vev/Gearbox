@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 
+#include "UiTaskCarousel.hpp"
 #include "gbx/Foundation/Format.hpp"
 
 namespace gbx::api::user_interface::tree::detail
@@ -139,46 +140,6 @@ void PaintPopupMenu(const UiNode& node, Rgb565Canvas& canvas) noexcept
     canvas.SetClipRect(old);
 }
 
-void PaintTaskCarousel(const UiNode& node, Rgb565Canvas& canvas) noexcept
-{
-    const auto& th = PaletteFor(node.theme);
-    struct TaskEntry
-    {
-        E72IconId icon;
-        std::string_view label;
-    };
-    const auto* tasks = static_cast<const TaskEntry*>(node.userData);
-    const auto count = static_cast<std::size_t>(std::clamp<std::int32_t>(node.i0, 0, 4));
-    const auto cursor = static_cast<std::size_t>(std::max<std::int32_t>(node.i1, 0));
-    R::FillRectAlpha(canvas, 0, 0, 320, 216, R::C565(0x0000U), 108U);
-    R::FillRoundRect(canvas, node.x, node.y, node.w, node.h, 3, R::C565(0xFFFFU));
-    R::FillRect(canvas, node.x + 1, node.y + 1, node.w - 2, node.h - 2, R::C565(th.popup));
-    R::FillRect(canvas, node.x + 1, node.y + 1, node.w - 2, 24, R::C565(th.base));
-    R::DrawTextVertCentered(canvas, node.x + 10, node.y + 1, 24,
-                            (node.flags & kFlagUseLightText) != 0U ? "Открытые приложения"
-                                                                   : "Open applications",
-                            R::C565(0xFFFFU), F::Title16, node.w - 16);
-    if (tasks == nullptr)
-    {
-        return;
-    }
-    const std::int32_t slotW = (node.w - 12) / 4;
-    for (std::size_t i = 0U; i < count; ++i)
-    {
-        const std::int32_t cx = node.x + 6 + static_cast<std::int32_t>(i) * slotW;
-        const std::int32_t cy = node.y + 29;
-        if (i == cursor)
-        {
-            DrawSelectionCard(canvas, cx, cy, slotW - 2, 82, th);
-        }
-        R::DrawIconScaled(canvas, tasks[i].icon, E72IconSize::S44, cx + (slotW - 2) / 2, cy + 30,
-                          233U);
-        R::DrawTextVertCentered(canvas, cx + (slotW - 2) / 2, cy + 58, 18, tasks[i].label,
-                                R::C565(0x0000U), (i == cursor) ? F::Bold14 : F::Grid14, slotW - 6,
-                                A::Center);
-    }
-}
-
 void PaintListRowTrailing(const UiNode& node, Rgb565Canvas& canvas, std::string_view badge,
                           ColorRgb565 fg, ColorRgb565 subFg, bool tgAvatar, bool hasPill) noexcept
 {
@@ -236,6 +197,19 @@ void PaintListRowTrailing(const UiNode& node, Rgb565Canvas& canvas, std::string_
         R::DrawTextVertCentered(canvas, node.x + node.w - 10, node.y, node.h, badge, fg, F::Small13,
                                 80, A::End);
     }
+}
+
+void PaintKey(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
+{
+    const auto& th = PaletteFor(node.theme);
+    const bool sel = (node.flags & kFlagSelected) != 0U;
+    if (sel)
+        DrawSelectionCard(canvas, node.x, node.y, node.w, node.h, th);
+    else
+        DrawBevelBox(canvas, node.x, node.y, node.w, node.h, 4, R::C565(th.metal), R::C565(th.slot),
+                     R::C565(th.rim));
+    R::DrawTextVertCentered(canvas, node.x + node.w / 2, node.y, node.h, tree.TextOf(node.text0),
+                            R::C565(sel ? th.selected : th.ink), node.font, node.w - 8, A::Center);
 }
 
 void PaintListRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
@@ -327,7 +301,8 @@ void PaintMenuNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas)
     case UiNodeKind::MenuGridItem:
         return PaintMenuGridItem(tree, node, canvas);
     case UiNodeKind::ListRow:
-        return PaintListRow(tree, node, canvas);
+        return node.align == A::Center ? PaintKey(tree, node, canvas)
+                                       : PaintListRow(tree, node, canvas);
     case UiNodeKind::PopupMenu:
         return PaintPopupMenu(node, canvas);
     case UiNodeKind::TaskCarousel:

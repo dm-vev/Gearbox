@@ -217,6 +217,11 @@ bool DesktopShell::HandleTreeTouchOverlay(const api::input::TouchGestureEvent& g
     if (m_modalKind == MenuModalKind::PowerMenu)
     {
         const auto hit = UiGestureRouter::HitTestTree(LastUiTree(), g.x, g.y);
+        if (isTap && hit.m_kind == UiNodeKind::SoftKeyBar)
+        {
+            DispatchTapHit(*this, hit, nowMs);
+            return true;
+        }
         const bool sel = isTap && hit.m_kind == UiNodeKind::PopupMenu && hit.m_subIndex >= 0;
         sel ? static_cast<void>(m_security.m_powerCursor =
                                     static_cast<std::uint8_t>(hit.m_subIndex),
@@ -278,7 +283,8 @@ void DesktopShell::ApplyTouchGesture(const api::user_interface::tree::UiGestureE
     {
         return;
     }
-    if (m_viewMode == ShellViewMode::LockScreen && m_security.m_lock.m_pocketGuardArmed)
+    if (m_viewMode == ShellViewMode::LockScreen && m_modalKind == MenuModalKind::None &&
+        m_security.m_lock.m_pocketGuardArmed)
     {
         if (k == UiGestureKind::EdgeSwipeBack || k == UiGestureKind::SwipeRight)
         {
@@ -321,17 +327,19 @@ void DesktopShell::ApplyTouchGesture(const api::user_interface::tree::UiGestureE
     }
     if (k == UiGestureKind::Tap || k == UiGestureKind::DoubleTap)
     {
+        if (m_viewMode == ShellViewMode::TaskSwitcher || m_modalKind == MenuModalKind::PowerMenu ||
+            (m_viewMode == ShellViewMode::ActiveApp && TreeHasOpenPopup(LastUiTree())))
+        {
+            const auto pos = gest.m_position;
+            return HandleTouchGesture({api::input::TouchGestureKind::Tap, pos.x, pos.y}, nowMs);
+        }
         if (m_viewMode == ShellViewMode::LockScreen)
         {
             return HandleLockScreenTap(gest.m_hit, nowMs);
         }
-        const bool isPopup =
-            (gest.m_hit.m_kind == UiNodeKind::PopupMenu && gest.m_hit.m_subIndex >= 0);
-        if (isPopup)
+        if (gest.m_hit.m_kind == UiNodeKind::PopupMenu && gest.m_hit.m_subIndex >= 0)
         {
-            const auto i = static_cast<std::uint8_t>(gest.m_hit.m_subIndex);
-            (m_modalKind == MenuModalKind::PowerMenu) ? (m_security.m_powerCursor = i, void())
-                                                      : (m_modalCursor = i, void());
+            m_modalCursor = static_cast<std::size_t>(gest.m_hit.m_subIndex);
             return SendKey(*this, ShellKey::Enter, nowMs);
         }
         DispatchTapHit(*this, gest.m_hit, nowMs);

@@ -8,6 +8,7 @@
  */
 #include "DesktopShellConsole.hpp"
 #include "DesktopShellSeeds.hpp"
+#include "DesktopShellSettings.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include "gbx/Applications/Launcher/LauncherLiveBinding.hpp"
 #include "gbx/Applications/Profiles/ProfileLiveBinding.hpp"
@@ -273,8 +274,8 @@ void InitCoreView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) n
     }
     auto* ctx = shell.LiveContext();
     (ctx && ctx->launcher) ? (void)ctx->launcher->SyncPackages() : void();
-    shell.SetActiveSubTab(0U),
-        shell.SetActiveCursor(static_cast<std::size_t>(shell.Profiles().ActiveProfile()));
+    shell.SetActiveSubTab(0U);
+    shell.SetActiveCursor(RowIndexForProfile(shell.Profiles().ActiveProfile()));
 }
 void HandleCoreInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {

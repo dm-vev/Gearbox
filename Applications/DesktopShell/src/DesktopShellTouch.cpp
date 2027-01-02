@@ -14,8 +14,6 @@
 #include <array>
 #include <cstdlib>
 
-#include "DesktopShellMapsState.hpp"
-#include "DesktopShellMediaState.hpp"
 #include "DesktopShellMenuDefs.hpp"
 
 namespace gbx::apps::desktop_shell
@@ -180,11 +178,18 @@ struct TouchDispatch
         }
         if (sh.m_viewMode == ShellViewMode::TaskSwitcher)
         {
-            return IsTap(g.kind) ? (InRect(g.x, g.y, 22, 58, 298, 178)
-                                        ? (sh.m_taskCursor = ClampSz((g.x - 22) / 69, 3),
-                                           sh.OpenApp(sh.m_recentApps[sh.m_taskCursor], nowMs))
-                                        : sh.ReturnHome())
-                                 : static_cast<void>(0);
+            using namespace api::user_interface::tree;
+            if (!IsTap(g.kind))
+                return;
+            const auto hit = UiGestureRouter::HitTestTree(sh.LastUiTree(), g.x, g.y);
+            if (hit.m_kind != UiNodeKind::TaskCarousel)
+                return sh.ReturnHome();
+            if (hit.m_subIndex >= 0)
+            {
+                sh.m_taskCursor = static_cast<sz>(hit.m_subIndex);
+                SendKey(sh, SK::Enter, '\0', nowMs);
+            }
+            return;
         }
         (IsTap(g.kind) && InRect(g.x, g.y, 0, 28, 319, 183))
             ? (sh.m_searchCursor = static_cast<sz>((g.y - 28) / 26),

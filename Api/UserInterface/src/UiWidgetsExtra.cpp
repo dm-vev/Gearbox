@@ -70,11 +70,9 @@ void PaintTabStrip(const UiNode& node, Rgb565Canvas& canvas) noexcept
 {
     const auto& th = PaletteFor(node.theme);
     const auto* data = static_cast<const TabStripData*>(node.userData);
-    R::FillRoundGradV(canvas, node.x, node.y, node.w, node.h, 0,
-                      th.isLight ? R::C565(0xE71CU) : R::C565(0x2966U),
-                      th.isLight ? R::C565(0xCE59U) : R::C565(0x39E7U));
-    R::FillRect(canvas, node.x, node.y + node.h - 1, node.w, 1,
-                th.isLight ? R::C565(0x8410U) : R::C565(0x2104U));
+    R::FillRoundGradV(canvas, node.x, node.y, node.w, node.h, 0, R::C565(th.metal),
+                      R::C565(th.base));
+    R::FillRect(canvas, node.x, node.y + node.h - 1, node.w, 1, R::C565(th.rim));
     if (data == nullptr || data->count == 0U)
     {
         return;
@@ -88,15 +86,14 @@ void PaintTabStrip(const UiNode& node, Rgb565Canvas& canvas) noexcept
         const bool active = (i == data->active);
         if (active)
         {
-            R::FillRoundGradV(canvas, tx + 1, node.y + 1, tw - 2, node.h - 1, 2, R::C565(0xFFFFU),
-                              R::C565(0xEF3DU));
+            DrawSelectionCard(canvas, tx + 1, node.y, tw - 2, node.h, th);
         }
         else if (i > 0U && i != data->active + 1U)
         {
-            R::FillRect(canvas, tx, node.y + 5, 1, node.h - 10, R::C565(0x6B6DU));
+            R::FillRect(canvas, tx, node.y + 5, 1, node.h - 10, R::C565(th.dots));
         }
         R::DrawTextVertCentered(canvas, tx + tw / 2, node.y, node.h, data->labels[i],
-                                active ? R::C565(0x1082U) : R::C565(0xE71CU),
+                                R::C565(active ? th.selected : th.ink),
                                 active ? F::Bold14 : F::Small13, tw - 6, A::Center);
     }
 }
@@ -138,7 +135,7 @@ void PaintInfoRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
         R::FillRect(canvas, node.x, node.y, node.w, node.h,
                     R::C565(darkText ? th.paper : th.metal));
         R::DrawTextVertCentered(canvas, node.x + 8, node.y, node.h, tree.TextOf(node.text0),
-                                darkText ? R::C565(0x52AAU) : R::C565(th.dots), F::Small13, lw + 4);
+                                darkText ? R::C565(0x52AAU) : R::C565(th.dots), F::Small13, lw - 8);
         const std::int32_t fx = node.x + lw + 4, fw = node.w - lw - 12;
         if (sel)
         {

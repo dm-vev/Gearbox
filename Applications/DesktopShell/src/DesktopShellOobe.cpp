@@ -33,10 +33,6 @@ constexpr std::array<LoraRegionId, 5U> kRegionIds{LoraRegionId::Eu868, LoraRegio
 constexpr std::array<std::string_view, 5U> kLoraChoices{
     "EU868 (868 MHz)", "US915 (915 MHz)", "AS923 (923 MHz)", "ANZ915 (915 MHz)", "RU868 (868 MHz)",
 };
-constexpr std::array<std::string_view, 6U> kTzChoices{
-    "UTC+3 Moscow",   "UTC+0 London", "UTC+1 Berlin",
-    "UTC-5 New York", "UTC+9 Tokyo",  "UTC+0 Universal",
-};
 constexpr std::array<std::int16_t, 6U> kTzOffsets{180, 0, 60, -300, 540, 0};
 
 [[nodiscard]] TimezoneId TzFromOffset(std::int16_t off) noexcept
@@ -54,7 +50,7 @@ constexpr std::array<std::int16_t, 6U> kTzOffsets{180, 0, 60, -300, 540, 0};
 std::size_t OptionCountForStep(OobeStep step) noexcept
 {
     return step == OobeStep::LoraRegion ? kLoraChoices.size()
-           : step == OobeStep::Timezone ? kTzChoices.size()
+           : step == OobeStep::Timezone ? kTzOffsets.size()
            : step == OobeStep::Bridge   ? 3U
                                         : 2U;
 }
@@ -147,12 +143,16 @@ void BuildOobeListStep(UiBuilder& b, NodeId paper, std::span<const std::string_v
     const std::size_t first = (cursor >= vis) ? (cursor - vis + 1U) : 0U;
     for (std::size_t i = 0U; i < vis && (first + i) < list.size(); ++i)
     {
-        const NodeId r = b.AddNode(paper, UiNodeKind::ListRow, 26, UiSizeMode::Fixed);
+        const NodeId r = b.AddNode(paper, UiNodeKind::ListRow, 29, UiSizeMode::Fixed);
+        tr.Node(r).wMode = UiSizeMode::Fixed;
+        tr.Node(r).fixedW = 305;
         tr.Node(r).font = E72FontFace::Title16;
         tr.Node(r).flags |= static_cast<std::uint8_t>(
             kFlagDarkBg | ((first + i) == cursor ? kFlagSelected : kFlagNone));
         b.SetTexts(r, list[first + i]);
     }
+    if (list.size() > vis)
+        views::AddAppScrollbar(b, paper, 66, 145, vis, list.size(), first);
 }
 
 } // namespace
@@ -303,12 +303,13 @@ void DesktopShell::BuildOobeNodes(UiBuilder& b, NodeId body) const noexcept
 
     std::array<char, 32U> stepBuf{};
     foundation::BufferWriter sw{stepBuf};
-    sw.write(Tr("Setup ", "Настройка "))
+    sw.write(setup::StepTitle(*this, step))
+        .write(" ")
         .write_u64(static_cast<std::uint64_t>(ob.m_step + 1U))
         .write("/")
         .write_u64(kOobeStepCount);
 
-    const NodeId prog = b.AddNode(body, UiNodeKind::ProgressBar, 34, UiSizeMode::Fixed);
+    const NodeId prog = b.AddNode(body, UiNodeKind::ProgressBar, 38, UiSizeMode::Fixed);
     tr.Node(prog).flags |= kFlagExpanded;
     tr.Node(prog).i0 = ob.m_wifiOnly ? kOobeStepCount : static_cast<std::int32_t>(ob.m_step + 1U);
     tr.Node(prog).i1 = kOobeStepCount;
@@ -330,14 +331,14 @@ void DesktopShell::BuildOobeNodes(UiBuilder& b, NodeId body) const noexcept
     }
     else if (step == OobeStep::Bridge || step == OobeStep::Pin)
     {
-        setup::BuildFields(ob, step, b, paper);
+        setup::BuildFields(*this, ob, step, b, paper);
     }
     else
     {
         BuildOobeListStep(b, paper,
                           (step == OobeStep::LoraRegion)
                               ? std::span<const std::string_view>{kLoraChoices}
-                              : std::span<const std::string_view>{kTzChoices},
+                              : setup::TimezoneChoices(IsRussian()),
                           ob.m_cursor);
     }
 }

@@ -13,6 +13,7 @@
 #include "gbx/Foundation/Format.hpp"
 #include <algorithm>
 #include <array>
+#include <utility>
 
 namespace gbx::apps::desktop_shell
 {
@@ -27,12 +28,16 @@ using api::user_interface::tree::UiNodeKind;
 using e72_ui::E72HomeMode;
 
 using namespace menu_defs;
-std::array<TaskEntry, 4U> g_taskEntries{};
+std::array<std::pair<E72IconId, std::string_view>, 4U> g_taskEntries{};
 
 [[nodiscard]] E72IconId TaskIconForApp(ActiveAppId app) noexcept
 {
     using A = ActiveAppId;
-    return (app == A::TelegramCommunicator)          ? E72IconId::Telegram
+    return (app == A::Profiles)                      ? E72IconId::Profiles
+           : (app == A::BookReader)                  ? E72IconId::Reader
+           : (app == A::RssReader)                   ? E72IconId::Rss
+           : (app == A::AiAssistant)                 ? E72IconId::Aichat
+           : (app == A::TelegramCommunicator)        ? E72IconId::Telegram
            : (app == A::MeshCommunicator)            ? E72IconId::Mesh
            : (app == A::MailClient)                  ? E72IconId::Email
            : (app == A::OfflineMaps)                 ? E72IconId::Maps
@@ -57,7 +62,7 @@ std::array<TaskEntry, 4U> g_taskEntries{};
                    : ((app == A::MeshCommunicator)
                           ? (ru ? "Сеть" : "Mesh")
                           : ((app == A::PocketPim)
-                                 ? (ru ? "Календарь" : "Calendar")
+                                 ? (ru ? "Календ." : "Calendar")
                                  : ((app == A::Calculator) ? (ru ? "Калькул." : "Calc")
                                                            : (ru ? "Часы" : "Clock"))));
     }
@@ -305,7 +310,9 @@ void DesktopShell::BuildTaskSwitcherNodes(UiBuilder& b, NodeId screen) const noe
         g_taskEntries[i] = {TaskIconForApp(m_recentApps[i]),
                             TaskLabelForApp(m_recentApps[i], IsRussian())};
     }
-    const NodeId tc = b.AddAbsolute(screen, UiNodeKind::TaskCarousel, 22, 58, 276, 120);
+    const NodeId tc = b.AddAbsolute(screen, UiNodeKind::TaskCarousel, 22, 62, 276, 113);
+    if (tc == api::user_interface::tree::kInvalidNode)
+        return;
     auto& tn = b.Tree().Node(tc);
     tn.i0 = static_cast<std::int32_t>(count);
     tn.i1 = static_cast<std::int32_t>(m_taskCursor);
