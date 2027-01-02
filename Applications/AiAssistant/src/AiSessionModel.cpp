@@ -74,6 +74,22 @@ Status AiSessionModel::SetTokenBudget(std::uint32_t maxTokens) noexcept
     return Status::ok();
 }
 
+Expected<PromptSubmitResult> AiSessionModel::PreviewPrompt(std::string_view prompt) const noexcept
+{
+    const auto t = AsciiText::TrimWhitespace(prompt);
+    if (t.empty())
+        return unexpected(Status{StatusCode::InvalidArgument});
+    if (t.size() > (m_online ? 191U : 159U))
+        return unexpected(Status{StatusCode::BufferTooSmall});
+    if (!m_online && m_queueCount >= kMaxQueuedPrompts)
+        return unexpected(Status{StatusCode::QueueFull});
+    if (m_online && m_streaming)
+        return unexpected(Status{StatusCode::Busy});
+    if (m_online && EstimateTokens(t) > RemainingTokens())
+        return unexpected(Status{StatusCode::QuotaExceeded});
+    return PromptSubmitResult{m_nextPromptId, !m_online};
+}
+
 Expected<PromptSubmitResult> AiSessionModel::SubmitUserPrompt(std::string_view prompt,
                                                               std::uint64_t timestampMs) noexcept
 {
@@ -121,7 +137,8 @@ Expected<PromptSubmitResult> AiSessionModel::SubmitUserPrompt(std::string_view p
         return unexpected(Status{StatusCode::BufferTooSmall});
     }
     m_usedTokens += tokens;
-    return PromptSubmitResult{PushTurn(turn), false};
+    (void)PushTurn(turn);
+    return PromptSubmitResult{m_nextPromptId++, false};
 }
 
 Expected<std::uint32_t> AiSessionModel::BeginAssistantStream(std::uint64_t timestampMs) noexcept
@@ -210,6 +227,8 @@ std::uint32_t AiSessionModel::PushTurn(const AiTurn& turn) noexcept
 {
     AiTurn copy = turn;
     copy.turnId = m_nextTurnId++;
+    if (m_turnCount == kMaxTurns)
+        m_usedTokens -= std::min<std::uint32_t>(m_usedTokens, m_turns[m_turnHead].tokenEstimate);
     m_turns[(m_turnHead + m_turnCount) % kMaxTurns] = copy;
     if (m_turnCount < kMaxTurns)
     {

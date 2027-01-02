@@ -38,6 +38,8 @@ void TDeckBridgeSyncPump::ServiceDisk(std::uint64_t now) noexcept
         }
         store.RebaseRetries(now);
         m_loaded = true;
+        if (m_inbox)
+            m_inbox->OutboxRestored();
     }
     if (m_dirty)
         (void)SaveOutbox();
@@ -81,10 +83,9 @@ void TDeckBridgeSyncPump::ItemFailed(std::uint64_t nowMs) noexcept
         (void)store.RecordFailure(entry, nowMs);
     if (m_inbox)
     {
+        m_inbox->Failed(m_pending);
         if (store.FindById(entry) && m_pending.op == "tg_send")
             m_inbox->Report("Telegram retry queued");
-        else
-            m_inbox->Failed(m_pending);
         if (!store.FindById(entry))
             m_inbox->Report("Retry limit reached");
     }
@@ -117,8 +118,8 @@ bool PrepareKey(const Store& store, Kind kind, std::uint64_t local, std::uint64_
 }
 } // namespace
 fnd::Status TDeckBridgeSyncPump::QueueTelegramReply(std::int64_t dialogId, std::int64_t messageId,
-                                                    std::string_view textUtf8,
-                                                    std::uint64_t nowMs) noexcept
+                                                    std::string_view textUtf8, std::uint64_t nowMs,
+                                                    std::uint64_t reply) noexcept
 {
     if (!m_loaded)
         return Code::DeviceOffline;
@@ -129,7 +130,32 @@ fnd::Status TDeckBridgeSyncPump::QueueTelegramReply(std::int64_t dialogId, std::
     if (!PrepareKey(store, Kind::TelegramReply, messageId, nowMs, key))
         return Code::AlreadyExists;
     return CommitEntry(sync_svc::TelegramSyncBackend::QueueOfflineSend(
-        store, static_cast<std::uint64_t>(dialogId), textUtf8, key.view(), nowMs));
+        store, static_cast<std::uint64_t>(dialogId), textUtf8, key.view(), nowMs, reply));
+}
+bool TDeckBridgeSyncPump::CancelMail(std::uint32_t id) noexcept
+{
+    if (!m_loaded || !id)
+        return false;
+    auto& store = m_services.Outbox();
+    for (std::size_t i = 0; i < store.Count(); ++i)
+    {
+        const auto& item = *store.At(i);
+        bridge::Request request{"mail_send"};
+        if (item.kind != Kind::MailDraft || item.id == m_pending.entry ||
+            !bridge::ReadTarget(item, request) || request.target != id)
+            continue;
+        if (!store.Cancel(item.id, [this]() noexcept { return SaveOutbox(); }))
+            return false;
+        // Removing an earlier entry may move the payload backing the in-flight client ID.
+        if (const auto* pending = store.FindById(m_pending.entry))
+        {
+            bridge::Request current{m_pending.op};
+            if (bridge::ReadTarget(*pending, current))
+                m_pending.client = current.client;
+        }
+        return true;
+    }
+    return false;
 }
 fnd::Status TDeckBridgeSyncPump::QueueMailDraft(std::uint32_t queueId, std::string_view recipient,
                                                 std::string_view subject, std::string_view body,

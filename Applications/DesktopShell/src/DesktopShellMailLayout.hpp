@@ -34,7 +34,11 @@ inline SV GroupDate(std::uint64_t epochDay, std::span<char, 40> buffer) noexcept
         .view();
 }
 
-constexpr SV kFolders[]{"Inbox", "Starred", "Drafts", "Sent"};
+inline SV FolderName(const MailViewState& st, std::size_t index) noexcept
+{
+    constexpr SV folders[]{"Inbox", "Starred", "Outbox", "Sent", "Drafts"};
+    return !st.live && index == 2 ? "Drafts" : folders[index];
+}
 struct Matches
 {
     std::array<SV, 3> addresses{};
@@ -89,7 +93,7 @@ inline void EditCompose(DesktopShell& shell, InboxState& st, const ShellInputEve
         st.flen[0] = foundation::BufferWriter{st.fld[0]}.write(address).size();
         if (st.live)
         {
-            (void)shell.LiveContext()->mail->SetDraft(st.Field(0), st.Field(2), st.Field(3));
+            (void)SaveDraft(shell, st);
         }
         st.composeField = 2;
         st.suggestion = 0;
@@ -117,7 +121,8 @@ inline void AuxiliaryInput(DesktopShell& shell, InboxState& st, const ShellInput
         }
         else if (key == ShellKey::Up || key == ShellKey::Down)
         {
-            st.folderCursor = (st.folderCursor + (key == ShellKey::Up ? 3 : 1)) % 4;
+            st.folderCursor = (st.folderCursor + (key == ShellKey::Up ? (st.live ? 4 : 3) : 1)) %
+                              (st.live ? 5 : 4);
         }
     }
     else if (key == ShellKey::Enter || key == ShellKey::Tab || key == ShellKey::Up ||
@@ -141,8 +146,11 @@ inline void BuildCompose(const InboxState& st, UiBuilder& b, NodeId body) noexce
     constexpr SV labels[]{"To:", "Cc:", "Subject:", ""};
     for (int i = 0; i < 4; ++i)
     {
+        if (st.live && i == 1)
+            continue;
         const auto id =
-            b.AddAbsolute(body, UiNodeKind::TextInput, 0, 21 + i * 47, 312, i == 3 ? 57 : 47);
+            b.AddAbsolute(body, UiNodeKind::TextInput, 0, 21 + (st.live && i > 1 ? i - 1 : i) * 47,
+                          312, i == 3 ? (st.live ? 94 : 57) : 47);
         auto& field = b.Tree().Node(id);
         field.flags |= kFlagActive;
         field.flags |= st.composeField == i ? kFlagSelected : kFlagNone;
@@ -162,13 +170,51 @@ inline void BuildCompose(const InboxState& st, UiBuilder& b, NodeId body) noexce
 
 inline void FolderMenu(UiBuilder& b, NodeId body, const InboxState& st) noexcept
 {
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < (st.live ? 5 : 4); ++i)
     {
         const auto id = b.AddAbsolute(body, UiNodeKind::MailFilterBar, 25, 25 + i * 32, 192, 32);
         auto& row = b.Tree().Node(id);
         row.flags |= kFlagExpanded;
         row.flags |= i == st.folderCursor ? kFlagSelected : kFlagNone;
-        b.SetTexts(id, kFolders[i]);
+        b.SetTexts(id, FolderName(st, i));
+    }
+}
+inline bool Pending(const MailViewState& st) noexcept
+{
+    return st.live && (st.folderIdx == 2 || st.folderIdx == 4);
+}
+
+inline std::size_t PendingCount(const MailViewState& st) noexcept
+{
+    return st.folderIdx == 2 ? st.Model().OutboxCount() : st.Model().GetDraft().active;
+}
+
+inline void PendingRows(const DesktopShell& sh, const InboxState& st, UiBuilder& b,
+                        NodeId body) noexcept
+{
+    const auto filter = b.AddAbsolute(body, UiNodeKind::MailFilterBar, 0, 21, 320, 27);
+    b.SetTexts(filter, FolderName(st, st.folderIdx), st.folderIdx == 2 ? "Queued" : "Edit");
+    const auto paper = b.AddAbsolute(body, UiNodeKind::Paper, 0, 48, 320, 171);
+    const auto n = PendingCount(st);
+    if (!n)
+    {
+        const auto empty = b.AddNode(paper, UiNodeKind::Label, 40, UiSizeMode::Fixed);
+        b.Tree().Node(empty).flags |= kFlagDarkBg;
+        b.SetTexts(empty, st.folderIdx == 2 ? "No pending mail" : "No draft");
+        return;
+    }
+    const auto cur = std::min(sh.ActiveCursor(), n - 1);
+    const auto first = cur > 2 ? cur - 2 : 0;
+    const auto& d = st.Model().GetDraft();
+    for (auto i = first; i < n && i < first + 3; ++i)
+    {
+        const auto* q = st.folderIdx == 2 ? st.Model().QueuedAt(i) : nullptr;
+        const auto row =
+            b.AddAbsolute(paper, UiNodeKind::MailItemRow, 0, 48 + 46 * (i - first), 311, 46);
+        if (i == cur)
+            b.Tree().Node(row).flags |= kFlagSelected;
+        b.SetTexts(row, q ? q->recipient.view() : d.recipient.view(), q ? "Queued" : "Draft",
+                   q ? q->subject.view() : d.subject.view());
     }
 }
 
@@ -194,7 +240,7 @@ inline void BuildReaderNodes(const DesktopShell& sh, const MailMessage& m, std::
     cn.wMode = UiSizeMode::Fixed, cn.fixedW = 166, cn.flags |= kFlagExpanded;
     b.SetTexts(c, (sh.LiveContext() && sh.LiveContext()->mail)
                       ? (sh.LiveContext()->bridgeStatus.bridgeConnected ? "Bridge online"
-                                                                        : "Queued offline")
+                                                                        : "Bridge offline")
                       : "relay_log.txt (4 KB)");
     const NodeId cnt = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
     b.Tree().Node(cnt).padX = 10, b.Tree().Node(cnt).padY = 6, b.Tree().Node(cnt).gap = 2;

@@ -2,6 +2,7 @@
 #include "DesktopShellAppSeeds.hpp"
 #include "DesktopShellPower.hpp"
 #include "DesktopShellSeeds.hpp"
+#include "DesktopShellSettings.hpp"
 #include "gbx/Api/Power/WakeReasonReport.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include "gbx/Applications/FileManager/FileBrowserLiveVfs.hpp"
@@ -12,11 +13,12 @@
 #include <array>
 namespace gbx::apps::desktop_shell::views
 {
-std::string_view app_seeds::FormatUsage(LiveUsage usage, std::span<char> buffer) noexcept
+std::string_view app_seeds::FormatUsage(LiveUsage usage, std::span<char> buffer,
+                                        std::string_view unavailable) noexcept
 {
     if (!usage.totalBytes || usage.usedBytes > usage.totalBytes)
     {
-        return "Unavailable";
+        return unavailable;
     }
     foundation::BufferWriter writer{buffer};
     WriteSize(writer, usage.usedBytes);
@@ -29,32 +31,8 @@ namespace
 {
 using namespace api::user_interface::tree;
 using profiles::ProfileId;
-struct ProfileRowSpec
-{
-    ProfileId id;
-    std::string_view en, ru, shortName;
-};
-constexpr std::array<ProfileRowSpec, 5U> kProfileRows{{
-    {ProfileId::Normal, "General", "Обычный", "General"},
-    {ProfileId::Silent, "Silent (until 18:00)", "Без звука (до 18:00)", "Silent"},
-    {ProfileId::Eco, "Meeting", "Совещание", "Meeting"},
-    {ProfileId::Outdoor, "Outdoor", "На улице", "Outdoor"},
-    {ProfileId::Airplane, "Offline", "Автономный", "Offline"},
-}};
 constexpr std::array<std::string_view, 3U> kE72ThemeNames{"Zodium Graphite", "Topaz Brown",
                                                           "Silver White"};
-
-[[nodiscard]] std::size_t RowIndexForProfile(ProfileId id) noexcept
-{
-    for (std::size_t i = 0U; i < kProfileRows.size(); ++i)
-    {
-        if (kProfileRows[i].id == id)
-        {
-            return i;
-        }
-    }
-    return 0U;
-}
 
 void AddIconListRow(UiBuilder& b, NodeId parent, std::int16_t h, E72IconId icon,
                     std::string_view label, bool selected, bool checked = false) noexcept
@@ -86,7 +64,7 @@ void BuildProfilesListTab(const DesktopShell& shell, UiBuilder& b, NodeId body) 
         {
             std::array<char, 32U> tb{};
             (void)sc.labels[i].assign(foundation::BufferWriter{tb}
-                                          .write("Silent (")
+                                          .write(shell.Tr("Silent (", "Без звука ("))
                                           .write_u64(remSec / 60ULL)
                                           .write((remSec % 60ULL) < 10ULL ? ":0" : ":")
                                           .write_u64(remSec % 60ULL)
@@ -100,51 +78,51 @@ void BuildProfilesListTab(const DesktopShell& shell, UiBuilder& b, NodeId body) 
 
 void BuildControlPanelTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
-    const std::array<std::pair<std::string_view, std::string_view>, 4U> rows{{
-        {"Active profile",
-         kProfileRows[RowIndexForProfile(shell.Profiles().ActiveProfile())].shortName},
-        {"Theme", kE72ThemeNames[static_cast<std::size_t>(shell.E72Theme()) % 3U]},
-        {"Effects", shell.ThemeEffectsEnabled() ? "On" : "Off"},
-        {"Language", shell.IsRussian() ? "Russian" : "English"},
+    const auto& active = kProfileRows[RowIndexForProfile(shell.Profiles().ActiveProfile())];
+    const SettingsRows<4> rows{{
+        {shell.Tr("Active profile", "Профиль"), shell.Tr(active.en, active.ru)},
+        {shell.Tr("Theme", "Тема"),
+         kE72ThemeNames[static_cast<std::size_t>(shell.E72Theme()) % 3U]},
+        {shell.Tr("Effects", "Эффекты"),
+         shell.ThemeEffectsEnabled() ? shell.Tr("On", "Вкл.") : shell.Tr("Off", "Выкл.")},
+        {shell.Tr("Language", "Язык"), shell.Tr("English", "Русский")},
     }};
-    const std::size_t cur = std::min(shell.ActiveCursor(), rows.size() - 1U);
-    for (std::size_t i = 0U; i < rows.size(); ++i)
-    {
-        if (const NodeId r = b.AddNode(body, UiNodeKind::SettingRow, 42, UiSizeMode::Fixed);
-            r != kInvalidNode)
-        {
-            b.Tree().Node(r).flags |= (i == cur) ? static_cast<std::uint8_t>(kFlagSelected) : 0U;
-            b.SetTexts(r, rows[i].first, rows[i].second);
-        }
-    }
+    DrawSettingsRows(b, body, rows, shell.ActiveCursor());
 }
-void AddReading(UiBuilder& b, NodeId body, std::string_view label, std::string_view value) noexcept
+void AddReading(const DesktopShell& shell, UiBuilder& b, NodeId body, std::string_view label,
+                std::string_view value) noexcept
 {
-    const auto id = b.AddNode(body, UiNodeKind::InfoRow, 17, UiSizeMode::Fixed);
-    b.SetTexts(id, label, value.empty() ? "Unavailable" : value);
+    // The System tab has 170 pixels for ten readings once a wake reason is available.
+    const bool showWake = shell.ActiveSubTab() % 4U == 2U && shell.PowerTelemetry().wakeReason;
+    const auto id = b.AddNode(body, UiNodeKind::InfoRow, showWake ? 17 : 18, UiSizeMode::Fixed);
+    b.SetTexts(id, label, value.empty() ? shell.Tr("Unavailable", "Нет данных") : value);
 }
 void BuildTelemetryTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const auto* ctx = shell.LiveContext();
     const auto data = ctx ? ctx->telemetry : LiveTelemetry{};
     std::array<char, 48> buf{};
-    AddReading(b, body, "Static SRAM", app_seeds::FormatUsage(data.dram, buf));
-    AddReading(b, body, "Core 0 stack free",
+    AddReading(shell, b, body, shell.Tr("Static SRAM", "Статич. SRAM"),
+               app_seeds::FormatUsage(data.dram, buf, {}));
+    AddReading(shell, b, body, shell.Tr("Core 0 stack free", "Стек ядра 0, своб."),
                data.stackFreeBytes != UINT32_MAX
                    ? foundation::BufferWriter{buf}.write_u64(data.stackFreeBytes).write(" B").view()
                    : "");
-    AddReading(b, body, "App PSRAM", app_seeds::FormatUsage(data.psram, buf));
-    AddReading(b, body, "/flash", app_seeds::FormatUsage(data.flash, buf));
-    AddReading(b, body, "/sd", app_seeds::FormatUsage(data.sd, buf));
+    AddReading(shell, b, body, shell.Tr("App PSRAM", "PSRAM прилож."),
+               app_seeds::FormatUsage(data.psram, buf, {}));
+    AddReading(shell, b, body, "/flash", app_seeds::FormatUsage(data.flash, buf, {}));
+    AddReading(shell, b, body, "/sd", app_seeds::FormatUsage(data.sd, buf, {}));
     if (!ctx)
     {
         return;
     }
     const auto& bs = ctx->bridgeStatus;
     foundation::BufferWriter link{buf};
-    link.write(bs.wifiConnected ? "Wi-Fi OK" : "Wi-Fi Off");
-    AddReading(b, body, "Connectivity",
-               link.write(bs.bridgeConnected ? " · Bridge OK" : " · Offline").view());
+    link.write(bs.wifiConnected ? "Wi-Fi OK" : shell.Tr("Wi-Fi Off", "Wi-Fi выкл."));
+    AddReading(shell, b, body, shell.Tr("Connectivity", "Соединение"),
+               link.write(bs.bridgeConnected ? shell.Tr(" · Bridge OK", " · Мост ОК")
+                                             : shell.Tr(" · Offline", " · Нет сети"))
+                   .view());
     const auto& t = shell.PowerTelemetry();
     static constexpr std::array<std::string_view, 6U> kTiers{"Act", "Idle", "Dim",
                                                              "Slp", "Deep", "Standby"};
@@ -152,14 +130,14 @@ void BuildTelemetryTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noe
     cpu.write_u64(t.cpuFreqMhz)
         .write(" MHz · ")
         .write(kTiers[std::min<std::size_t>(t.powerTier, kTiers.size() - 1U)]);
-    AddReading(b, body, "CPU", cpu.view());
-    AddReading(b, body, "Battery", BatteryText(shell, buf));
+    AddReading(shell, b, body, "CPU", cpu.view());
+    AddReading(shell, b, body, shell.Tr("Battery", "Батарея"), BatteryText(shell, buf));
     foundation::BufferWriter power{buf};
     power.write_u64(t.estimatedDrawMa).write(" mA · BL ").write_u64(t.backlightPercent);
     power.write("% · GPS ").write(t.gpsSleeping ? "Off" : "On");
-    AddReading(b, body, "Power", power.view());
+    AddReading(shell, b, body, shell.Tr("Power", "Питание"), power.view());
     if (t.wakeReason)
-        AddReading(b, body, "Last wake",
+        AddReading(shell, b, body, shell.Tr("Last wake", "Пробуждение"),
                    api::power::wake_source_name(static_cast<api::power::WakeSource>(t.wakeReason)));
 }
 void BuildBootControlTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
@@ -167,18 +145,22 @@ void BuildBootControlTab(const DesktopShell& shell, UiBuilder& b, NodeId body) n
     const auto* ctx = shell.LiveContext();
     const auto boot = ctx ? ctx->telemetry.boot : LiveBootStatus{};
     std::array<char, 24> buf{};
-    AddReading(b, body, "Active slot",
-               boot.slot ? foundation::BufferWriter{buf}.write("Slot ").write_char(boot.slot).view()
+    AddReading(shell, b, body, shell.Tr("Active slot", "Активный слот"),
+               boot.slot ? foundation::BufferWriter{buf}
+                               .write(shell.Tr("Slot ", "Слот "))
+                               .write_char(boot.slot)
+                               .view()
                          : "");
-    AddReading(b, body, "Boot status",
+    AddReading(shell, b, body, shell.Tr("Boot status", "Загрузка"),
                !boot.slot       ? ""
-               : boot.confirmed ? "Verified"
-               : boot.pending   ? "Pending verification"
-                                : "Unconfirmed");
-    AddReading(b, body, "Slot rollbacks",
+               : boot.confirmed ? shell.Tr("Verified", "Проверено")
+               : boot.pending ? shell.Tr("Pending verification", "Ожидает проверки")
+                              : shell.Tr("Unconfirmed", "Не подтверждено"));
+    AddReading(shell, b, body, shell.Tr("Slot rollbacks", "Откаты слота"),
                boot.slot ? foundation::BufferWriter{buf}.write_u64(boot.rollbacks).view() : "");
-    AddReading(b, body, "Bootloader", boot.lockState);
-    AddReading(b, body, "Bridge", ctx ? ctx->bridgeStatus.endpoint.view() : "");
+    AddReading(shell, b, body, shell.Tr("Bootloader", "Загрузчик"), boot.lockState);
+    AddReading(shell, b, body, shell.Tr("Bridge", "Мост"),
+               ctx ? ctx->bridgeStatus.endpoint.view() : "");
     foundation::BufferWriter version{buf};
     if (ctx && ctx->telemetry.abiMajor)
     {
@@ -186,21 +168,24 @@ void BuildBootControlTab(const DesktopShell& shell, UiBuilder& b, NodeId body) n
         version.write(".").write_u64(ctx->telemetry.abiMinor);
     }
 #if defined(__XTENSA__)
-    AddReading(b, body, "ESP32-S3 T-Deck", version.view());
+    AddReading(shell, b, body, "ESP32-S3 T-Deck", version.view());
 #else
-    AddReading(b, body, "Host Simulator", version.view());
+    AddReading(shell, b, body, shell.Tr("Host Simulator", "Симулятор"), version.view());
 #endif
     const std::size_t cur = shell.ActiveCursor() % 2U;
-    AddIconListRow(b, body, 32, E72IconId::ControlPanel, "Reboot to Recovery", cur == 0U),
-        AddIconListRow(b, body, 32, E72IconId::Terminal, "Enter Fastboot", cur == 1U);
+    AddIconListRow(b, body, 31, E72IconId::ControlPanel,
+                   shell.Tr("Reboot to Recovery", "Перейти в Recovery"), cur == 0U);
+    AddIconListRow(b, body, 31, E72IconId::Terminal,
+                   shell.Tr("Enter Fastboot", "Перейти в Fastboot"), cur == 1U);
 }
 
 void HandleControlPanelEnter(DesktopShell& shell) noexcept
 {
     const std::size_t cur = shell.ActiveCursor() % 4U;
-    (cur == 0U)
-        ? shell.MutableProfiles().SetProfile(
-              kProfileRows[(RowIndexForProfile(shell.Profiles().ActiveProfile()) + 1U) % 5U].id)
+    (cur == 0U) ? shell.MutableProfiles().SetProfile(
+                      kProfileRows[(RowIndexForProfile(shell.Profiles().ActiveProfile()) + 1U) %
+                                   kProfileRows.size()]
+                          .id)
     : (cur == 1U) ? shell.CycleE72Theme()
     : (cur == 2U) ? shell.SetThemeEffectsEnabled(!shell.ThemeEffectsEnabled())
                   : shell.ToggleLocale();
@@ -257,7 +242,10 @@ void HandleProfilesInput(DesktopShell& shell, const ShellInputEvent& ev,
 void BuildProfilesNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const std::uint8_t tab = static_cast<std::uint8_t>(shell.ActiveSubTab() % 4U);
-    AddTabStrip(b, body, {"Profiles", "Control", "System", "Boot"}, tab);
+    AddTabStrip(b, body,
+                {shell.Tr("Profiles", "Профили"), shell.Tr("Control", "Настройки"),
+                 shell.Tr("System", "Система"), shell.Tr("Boot", "Загрузка")},
+                tab);
     (tab == 1U)   ? BuildControlPanelTab(shell, b, body)
     : (tab == 2U) ? BuildTelemetryTab(shell, b, body)
     : (tab == 3U) ? BuildBootControlTab(shell, b, body)

@@ -37,7 +37,8 @@ struct Digests
     {
         const auto d = Codec::DecodeTelegramDigest(payload);
         if (!d || !d->dialogId || !d->messageId || !ValidText(d->sender.view()) ||
-            !ValidText(d->preview.view()) || (d->flags & ~3U) || ++q.count > 10)
+            !ValidText(d->preview.view()) || (d->flags & ~15U) || (d->flags & 12U) == 12U ||
+            ++q.count > 10)
         {
             return Code::MalformedPayload;
         }
@@ -51,9 +52,19 @@ struct Digests
         const auto sender = foundation::AsciiText::TrimWhitespace(d->sender.view());
         if (!ctrl.FindDialog(did))
         {
-            const auto st =
-                ctrl.AddDialog(did, 0, tg::DialogKind::DirectUser,
-                               sender.empty() ? "Telegram" : Preview(sender, 47), false, false);
+            const auto active = ctrl.ActiveDialogId();
+            const auto folder = static_cast<std::uint16_t>(d->flags & 4U   ? 2
+                                                           : d->flags & 8U ? 1
+                                                                           : 0);
+            if (folder)
+                (void)ctrl.AddFolder(folder, folder == 1 ? "Groups" : "Channels");
+            const auto kind = folder == 1   ? tg::DialogKind::Group
+                              : folder == 2 ? tg::DialogKind::Channel
+                                            : tg::DialogKind::DirectUser;
+            const auto st = ctrl.AddDialog(
+                did, folder, kind, sender.empty() ? "Telegram" : Preview(sender, 47), false, false);
+            if (!active)
+                ctrl.CloseDialog();
             if (!st.is_ok())
             {
                 return st;
@@ -62,20 +73,6 @@ struct Digests
         const auto text =
             d->preview.empty() ? Text{"[No preview]"} : Preview(d->preview.view(), 159);
         const bool outgoing = d->flags & cmp::TelegramDigestMessage::kFlagOutgoing;
-        if (outgoing)
-        {
-            for (std::size_t i = 0; i < ctrl.MessageCount(); ++i)
-            {
-                const auto& msg = *ctrl.MessageAt(i);
-                if (msg.dialogId == did && msg.outgoing && msg.text.view() == text &&
-                    (msg.queuedOutbox || msg.receipt == tg::DeliveryReceipt::Failed))
-                {
-                    (void)ctrl.UpdateReceipt(msg.messageId, tg::DeliveryReceipt::Delivered);
-                    MapMessage(d->dialogId, d->messageId, msg.messageId);
-                    return Status::ok();
-                }
-            }
-        }
         if (!ctrl.ReserveMessage())
         {
             return Code::QueueFull;
@@ -189,8 +186,8 @@ struct Digests
         {
             return Code::QueueFull;
         }
-        const auto id =
-            store.PushArticle(feed, title, d->summary.view(), d->publishedUtcSec * 1000);
+        const auto id = store.PushArticle(feed, title, d->summary.view(), d->publishedUtcSec * 1000,
+                                          d->url.view());
         if (!id)
         {
             return id.error();

@@ -1,15 +1,3 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   DesktopShellTelegramView.cpp
- *
- * Telegram messenger scene builders (scrollable dialog list, scrollable chat
- * thread with live scrollbars, global/in-chat search, and Options overlay).
- */
-
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
 #include <algorithm>
@@ -92,7 +80,12 @@ void AddTelegramRow(UiBuilder& b, NodeId p, std::uint16_t av, SV t0, SV t1, SV t
     auto& rn = b.Tree().Node(r);
     rn.font = E72FontFace::Bold14;
     rn.i0 = 1;
-    rn.i1 = 2;
+    rn.i1 = av == UINT16_MAX ? 1 : 2;
+    if (av == UINT16_MAX)
+    {
+        rn.icon = E72IconId::Telegram;
+        rn.iconSize = E72IconSize::S24;
+    }
     rn.i2 = pill;
     rn.customColor = av;
     rn.flags |= static_cast<std::uint8_t>(kFlagDarkBg | (sel ? kFlagSelected : kFlagNone) |
@@ -105,7 +98,11 @@ void BuildDialogList(const DesktopShell& sh, const TelegramViewState& st, UiBuil
 {
     const auto* ctx = sh.LiveContext();
     const bool isLive = (ctx != nullptr && ctx->telegram != nullptr);
-    AddTabStrip(b, body, {"All", "Work", "Channels"}, st.tab, false);
+    AddTabStrip(b, body, {"All"}, st.tab, false);
+    auto& tabs = SharedScratch().tabs;
+    for (std::size_t i = 0; i < st.Controller().FolderCount() && tabs.count < tabs.labels.size();
+         ++i)
+        tabs.labels[tabs.count++] = st.Controller().FolderAt(i)->title.view();
     const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
     std::array<const tg::TelegramDialog*, tg::TelegramChatController::kMaxDialogs> dlgs{};
     const std::size_t total = CollectDialogs(st.Controller(), dlgs);
@@ -149,8 +146,8 @@ void BuildDialogList(const DesktopShell& sh, const TelegramViewState& st, UiBuil
                                            ? 2
                                            : static_cast<std::int32_t>(d.unreadCount)));
         }
-        AddTelegramRow(b, paper, AvatarForDialog(d.dialogId), d.title.view(), rightLabel,
-                       d.lastPreview.view(), (first + r) == cur, unread);
+        AddTelegramRow(b, paper, isLive ? UINT16_MAX : AvatarForDialog(d.dialogId), d.title.view(),
+                       rightLabel, d.lastPreview.view(), (first + r) == cur, unread);
     }
     AddTelegramScrollbar(b, body, 48, 166, total, first);
 }
@@ -165,10 +162,9 @@ void BuildThread(const DesktopShell& sh, const TelegramViewState& st, UiBuilder&
     SV statusSuffix{};
     if (isLive)
     {
-        statusSuffix =
-            ctx->bridgeStatus.bridgeConnected
-                ? SV{" · online"}
-                : (ctx->bridgeStatus.pendingOutbox > 0U ? SV{" · queued"} : SV{" · offline"});
+        statusSuffix = ctx->bridgeStatus.bridgeConnected
+                           ? SV{" · bridge online"}
+                           : (dlg && dlg->hasQueuedOutbox ? SV{" · queued"} : SV{" · offline"});
     }
     else
     {
@@ -179,7 +175,9 @@ void BuildThread(const DesktopShell& sh, const TelegramViewState& st, UiBuilder&
             : (isLive ? SV{"Telegram"} : SV{"Alexey · online"});
     const NodeId hdr = b.AddNode(body, UiNodeKind::ChatHeader, 25, UiSizeMode::Fixed);
     b.Tree().Node(hdr).flags |= kFlagDarkBg;
-    b.Tree().Node(hdr).i0 = dlg ? static_cast<std::int32_t>(AvatarForDialog(dlg->dialogId)) : 0;
+    b.Tree().Node(hdr).i0 = isLive ? -1
+                            : dlg  ? static_cast<std::int32_t>(AvatarForDialog(dlg->dialogId))
+                                   : 0;
     b.SetTexts(hdr, title, (dlg && dlg->muted) ? "Muted" : "");
 
     const NodeId feed = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
@@ -207,14 +205,17 @@ void BuildThread(const DesktopShell& sh, const TelegramViewState& st, UiBuilder&
                      .write_u64(mOff)
                      .view();
         }
-        const SV who = msg->outgoing
-                           ? (isLive && msg->receipt == tg::DeliveryReceipt::Failed
-                                  ? SV{"You · failed"}
-                                  : (isLive && msg->receipt == tg::DeliveryReceipt::QueuedOffline
-                                         ? SV{"You · queued"}
-                                     : isLive ? SV{"You · sent"}
-                                              : SV{"You"}))
-                           : msg->sender.view();
+        const SV who = msg->outgoing ? "You" : msg->sender.view();
+        if (isLive && msg->outgoing)
+        {
+            using R = tg::DeliveryReceipt;
+            ts = msg->receipt == R::QueuedOffline ? "Wait"
+                 : msg->receipt == R::Failed      ? "Fail"
+                 : msg->receipt == R::Uploading   ? "TX"
+                 : msg->receipt == R::Read        ? "Read"
+                                                  : "Sent";
+            b.Tree().Node(row).i0 = 1;
+        }
         b.SetTexts(row, who, ts, msg->text.view());
     }
     AddTelegramScrollbar(b, body, 50, 134, total, startIdx);
@@ -239,7 +240,10 @@ void BuildSearch(const DesktopShell& sh, const TelegramViewState& st, UiBuilder&
         const auto& hit = hits[first + r];
         const auto* dlg = st.Controller().FindDialog(hit.dialogId);
         const auto* msg = hit.isDialogTitle ? nullptr : st.Controller().FindMessage(hit.messageId);
-        AddTelegramRow(b, paper, dlg ? AvatarForDialog(dlg->dialogId) : 3U,
+        AddTelegramRow(b, paper,
+                       st.live ? UINT16_MAX
+                       : dlg   ? AvatarForDialog(dlg->dialogId)
+                               : 3U,
                        dlg ? dlg->title.view() : "Chat",
                        hit.isDialogTitle ? "CHAT"
                        : st.live         ? ""
@@ -248,7 +252,7 @@ void BuildSearch(const DesktopShell& sh, const TelegramViewState& st, UiBuilder&
     }
     const NodeId sb = b.AddNode(body, UiNodeKind::SearchBar, 26, UiSizeMode::Fixed);
     b.Tree().Node(sb).flags |= kFlagSelected;
-    b.SetTexts(sb, q, "Search relay...");
+    b.SetTexts(sb, q, st.live ? "Search cached messages" : "Search relay...");
 }
 
 } // namespace
@@ -259,8 +263,15 @@ void InitTelegramView(DesktopShell& sh, std::uint64_t /*nowMs*/) noexcept
     if (auto* ctx = sh.LiveContext(); ctx && ctx->telegram)
     {
         box->state.live = &ctx->telegram->Controller();
+        auto& c = *box->state.live;
+        c.CloseDialog();
+        for (std::size_t i = 0; i < c.FolderCount(); ++i)
+            if (c.FolderAt(i)->folderId == c.ActiveFolderId())
+                box->state.tab = i + 1;
         return;
     }
+    if (sh.LiveContext())
+        return;
     auto* st = &box->state;
     auto& c = st->Controller();
     (void)c.AddFolder(1U, "Work");
@@ -293,11 +304,14 @@ void BuildTelegramNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexc
         st->inThread
             ? BuildThread(sh, *st, b, body)
             : (st->searchMode ? BuildSearch(sh, *st, b, body) : BuildDialogList(sh, *st, b, body));
+        if (!st->inThread && !st->notice.empty())
+            b.SetTexts(b.AddNode(body, UiNodeKind::Label, 18, UiSizeMode::Fixed), st->notice);
         if (st->optionsOpen)
         {
             auto opts = kTgOptions;
             if (st->inThread)
-                opts[0] = "Reply";
+                opts = {"Reply",       "Forward",    "Search in chat",   "Search all chats",
+                        "Toggle mute", "Toggle pin", "Delete local chat"};
             AddPopupOverlay(b, body, opts, st->optionsCursor, 4, 163);
         }
     }

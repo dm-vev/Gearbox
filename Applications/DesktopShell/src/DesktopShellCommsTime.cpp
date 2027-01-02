@@ -1,5 +1,6 @@
 // Gearbox6 OS - display timestamps for mail and messages.
 #include "DesktopShellCommsLive.hpp"
+#include "gbx/Api/System/TimeZone.hpp"
 namespace gbx::apps::desktop_shell::views::live_comms
 {
 SV FormatClockHm(const LiveWallClockSnapshot& clk, std::span<char, 12U> out) noexcept
@@ -45,9 +46,24 @@ SV FormatTime12h(std::uint32_t mins, std::span<char, 16U> out) noexcept
 SV FormatMailDate(const DesktopShell& sh, std::uint64_t tsMs, std::uint64_t dayMs,
                   std::span<char, 40U> out) noexcept
 {
-    if (sh.LiveContext() && sh.LiveContext()->mail && sh.LiveClock().synced)
+    if (sh.LiveContext())
     {
-        return FormatClockDateHm(sh.LiveClock(), out);
+        if (!tsMs)
+            return "Unknown";
+        const auto date = api::system::CivilDateTime::civil_from_days(tsMs / dayMs);
+        const auto mins = tsMs / 60000ULL;
+        return foundation::BufferWriter{out}
+            .write_u64(date.day)
+            .write(".")
+            .write_u64(date.month)
+            .write(".")
+            .write_u64(date.year)
+            .write(" ")
+            .write_u64(mins / 60 % 24)
+            .write(mins % 60 < 10 ? ":0" : ":")
+            .write_u64(mins % 60)
+            .write(" UTC")
+            .view();
     }
     std::array<char, 16U> tb{};
     const auto mins = static_cast<std::uint32_t>((tsMs / 60000ULL) % 1440ULL);
@@ -55,6 +71,15 @@ SV FormatMailDate(const DesktopShell& sh, std::uint64_t tsMs, std::uint64_t dayM
         .write(tsMs >= dayMs ? "Fri, 25 Dec 2026, " : "Thu, 24 Dec 2026, ")
         .write(FormatTime12h(mins, tb))
         .view();
+}
+
+void StepMeshNodeCursor(DesktopShell& sh, ShellKey k) noexcept
+{
+    if (auto* ctx = sh.LiveContext();
+        ctx != nullptr && ctx->mesh != nullptr && (k == ShellKey::Up || k == ShellKey::Down))
+    {
+        ctx->mesh->ScrollNodeCursor(k == ShellKey::Up ? -1 : 1);
+    }
 }
 
 } // namespace gbx::apps::desktop_shell::views::live_comms

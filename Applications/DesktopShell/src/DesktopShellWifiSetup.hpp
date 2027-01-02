@@ -158,7 +158,7 @@ inline std::string_view Caption(const DesktopShell& shell, OobeStep step) noexce
     const auto* live = shell.LiveContext();
     if (live && !live->settingsSaved)
     {
-        return "Save failed. Retry";
+        return shell.Tr("Save failed. Retry", "Сбой записи. Повтор");
     }
     const auto& ob = shell.Security().m_oobe;
     if (ob.m_invalid)
@@ -169,23 +169,23 @@ inline std::string_view Caption(const DesktopShell& shell, OobeStep step) noexce
         }
         if (step == OobeStep::Timezone)
         {
-            return "Clock unavailable";
+            return shell.Tr("Clock unavailable", "Часы недоступны");
         }
-        return "Check host and token";
+        return shell.Tr("Check host and token", "Проверьте параметры");
     }
     if (live && step == OobeStep::Wifi)
     {
         if (live->wifiScanning || live->wifiScanRequested)
         {
-            return "Scanning...";
+            return shell.Tr("Scanning...", "Поиск...");
         }
         if (live->wifiScanFailed)
         {
-            return "Scan unavailable";
+            return shell.Tr("Scan unavailable", "Поиск недоступен");
         }
         if (live->wifiScan.empty())
         {
-            return "No networks found";
+            return shell.Tr("No networks found", "Нет сетей");
         }
         return "Wi-Fi";
     }
@@ -200,18 +200,21 @@ inline void BuildWifi(const DesktopShell& shell, const OobeConfig& ob, UiBuilder
                       NodeId paper) noexcept
 {
     const auto cursor = ob.m_cursor;
-    views::AddInfoRow(b, paper, "Wi-Fi", ob.m_wifiOnly ? "Disconnect" : "Skip (offline)",
+    views::AddInfoRow(b, paper, "Wi-Fi",
+                      ob.m_wifiOnly ? shell.Tr("Disconnect", "Отключить")
+                                    : shell.Tr("Skip (offline)", "Пропустить"),
                       cursor == 0U, true);
-    views::AddFormRow(b, paper, "SSID", ob.m_ssidDraft.view(), "Custom network", cursor == 1U, 52,
-                      true, 26);
+    views::AddFormRow(b, paper, "SSID", ob.m_ssidDraft.view(),
+                      shell.Tr("Custom network", "Имя сети"), cursor == 1U, 52, true, 26);
     std::array<char, 64U> mask{};
     mask.fill('*');
-    views::AddFormRow(b, paper, "Key", {mask.data(), ob.m_keyDraft.size()}, "Empty for open",
-                      cursor == 2U, 52, true, 26);
+    views::AddFormRow(b, paper, shell.Tr("Key", "Ключ"), {mask.data(), ob.m_keyDraft.size()},
+                      shell.Tr("Empty for open", "Пусто для открытой"), cursor == 2U, 52, true, 26);
     const auto scans = Networks(shell);
     if (ob.m_wifiInvalid)
     {
-        views::AddInfoRow(b, paper, "Check SSID / key", "Open / WPA2", false, true);
+        views::AddInfoRow(b, paper, shell.Tr("Check SSID / key", "Проверьте SSID / ключ"),
+                          "Open / WPA2", false, true);
         return;
     }
     const std::size_t start = cursor > 4U ? cursor - 4U : 0U;
@@ -219,7 +222,8 @@ inline void BuildWifi(const DesktopShell& shell, const OobeConfig& ob, UiBuilder
     {
         if (i == scans.size())
         {
-            views::AddInfoRow(b, paper, "Rescan", "", cursor == i + 3U, true);
+            views::AddInfoRow(b, paper, shell.Tr("Rescan", "Повторить поиск"), "", cursor == i + 3U,
+                              true);
             break;
         }
         const auto& ap = scans[i];
@@ -230,8 +234,9 @@ inline void BuildWifi(const DesktopShell& shell, const OobeConfig& ob, UiBuilder
         {
             label.write(" ").write_i64(ap.rssi_dbm).write(" dBm");
         }
-        views::AddInfoRow(b, paper, ap.ssid.empty() ? "Hidden" : ap.ssid.view(), label.view(),
-                          cursor == i + 3U, true);
+        views::AddInfoRow(b, paper,
+                          ap.ssid.empty() ? shell.Tr("Hidden", "Скрытая") : ap.ssid.view(),
+                          label.view(), cursor == i + 3U, true);
     }
 }
 } // namespace gbx::apps::desktop_shell::setup

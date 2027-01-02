@@ -103,7 +103,7 @@ void DesktopShell::BuildModalNodes(UiBuilder& b, NodeId screen) const noexcept
                                                       : Tr("Theme: Silver", "Тема: Серебро")),
         ThemeEffectsEnabled() ? Tr("Effects: On", "Эффекты: Вкл")
                               : Tr("Effects: Off", "Эффекты: Выкл"),
-        IsRussian() ? std::string_view{"Язык: RU"} : std::string_view{"Language: EN"},
+        Tr("Language: EN", "Язык: RU"),
     }};
     const std::int32_t py = 55 + m_animator.PopupOffsetY();
     const NodeId pop =
