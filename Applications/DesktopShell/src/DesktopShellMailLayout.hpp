@@ -1,0 +1,172 @@
+// The local SMS editor has no transport. Its buffers must never enter the mail outbox.
+#pragma once
+#include "DesktopShellMailCompose.hpp"
+#include "gbx/Api/System/TimeZone.hpp"
+#include "gbx/Foundation/AsciiText.hpp"
+#include <algorithm>
+
+namespace gbx::apps::desktop_shell::views
+{
+void BuildSmsNodes(UiBuilder&, NodeId, std::string_view, std::string_view, bool) noexcept;
+namespace mail_detail
+{
+using namespace api::user_interface::tree;
+struct InboxState final : MailViewState
+{
+    bool folders{}, sms{}, editingBody{};
+    std::uint8_t folderCursor{};
+    std::size_t suggestion{};
+    std::array<char, 40> number{};
+    std::array<char, 161> message{};
+    std::size_t numberSize{}, messageSize{};
+};
+inline SV GroupDate(std::uint64_t epochDay, std::span<char, 40> buffer) noexcept
+{
+    const auto date =
+        api::system::CivilDateTime::civil_from_days(static_cast<std::int64_t>(epochDay));
+    return foundation::BufferWriter{buffer}
+        .write_u64(date.day)
+        .write(".")
+        .write_u64(date.month)
+        .write(".")
+        .write_u64(date.year)
+        .view();
+}
+
+constexpr SV kFolders[]{"Inbox", "Starred", "Outbox", "Sent"};
+struct Matches
+{
+    std::array<SV, 3> addresses{};
+    std::size_t size{};
+};
+
+inline Matches Complete(const InboxState& st) noexcept
+{
+    Matches result{};
+    if (st.composeField != 0 || st.Field(0).empty())
+    {
+        return result;
+    }
+    std::array<std::uint32_t, MailInboxModel::kMaxMessages> ids{};
+    const auto count = st.Model().Search("", ids);
+    for (std::size_t i = 0; i < count && result.size < result.addresses.size(); ++i)
+    {
+        const auto* mail = st.Model().FindMessage(ids[i]);
+        if (!mail)
+        {
+            continue;
+        }
+        const auto name = mail->sender.view();
+        const auto left = name.find('<'), right = name.find('>');
+        const SV address =
+            left < right && right != SV::npos ? name.substr(left + 1, right - left - 1) : name;
+        if (address.size() < 48 && address.find('@') != SV::npos && address != st.Field(0) &&
+            foundation::AsciiText::ContainsIgnoreCase(name, st.Field(0)) &&
+            std::find(result.addresses.begin(), result.addresses.end(), address) ==
+                result.addresses.end())
+        {
+            result.addresses[result.size++] = address;
+        }
+    }
+    return result;
+}
+
+inline void EditCompose(DesktopShell& shell, InboxState& st, const ShellInputEvent& ev,
+                        std::uint64_t now) noexcept
+{
+    const auto matches = Complete(st);
+    const auto key = ev.key;
+    if (matches.size && (key == ShellKey::Up || key == ShellKey::Down))
+    {
+        st.suggestion =
+            (st.suggestion + (key == ShellKey::Up ? matches.size - 1 : 1)) % matches.size;
+        return;
+    }
+    if (matches.size && (key == ShellKey::Right || (key == ShellKey::Enter && st.Field(2).empty())))
+    {
+        const auto address = matches.addresses[st.suggestion % matches.size];
+        st.flen[0] = foundation::BufferWriter{st.fld[0]}.write(address).size();
+        if (st.live)
+        {
+            (void)shell.LiveContext()->mail->SetDraft(st.Field(0), st.Field(2), st.Field(3));
+        }
+        st.composeField = 2;
+        st.suggestion = 0;
+        return;
+    }
+    st.suggestion = 0;
+    HandleCompose(shell, st, ev, now);
+}
+
+inline void AuxiliaryInput(DesktopShell& shell, InboxState& st, const ShellInputEvent& ev) noexcept
+{
+    const auto key = ev.key;
+    if (key == ShellKey::Back)
+    {
+        st.folders = st.sms = false;
+    }
+    else if (st.folders)
+    {
+        if (key == ShellKey::Enter)
+        {
+            st.folderIdx = st.folderCursor;
+            shell.SetActiveCursor(0);
+            st.folders = false;
+        }
+        else if (key == ShellKey::Up || key == ShellKey::Down)
+        {
+            st.folderCursor = (st.folderCursor + (key == ShellKey::Up ? 3 : 1)) % 4;
+        }
+    }
+    else if (key == ShellKey::Tab || key == ShellKey::Up || key == ShellKey::Down)
+    {
+        st.editingBody = !st.editingBody;
+    }
+    else if (st.editingBody)
+    {
+        (void)EditLineInput(st.message.data(), st.message.size(), st.messageSize, ev);
+    }
+    else
+    {
+        (void)EditLineInput(st.number.data(), st.number.size(), st.numberSize, ev);
+    }
+}
+
+inline void BuildCompose(const InboxState& st, UiBuilder& b, NodeId body) noexcept
+{
+    b.AddAbsolute(body, UiNodeKind::Paper, 0, 21, 320, 198);
+    constexpr SV labels[]{"To:", "Cc:", "Subject:", ""};
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto id =
+            b.AddAbsolute(body, UiNodeKind::TextInput, 0, 21 + i * 47, 312, i == 3 ? 57 : 47);
+        auto& field = b.Tree().Node(id);
+        field.flags |= kFlagActive;
+        field.flags |= st.composeField == i ? kFlagSelected : kFlagNone;
+        field.i0 = i;
+        b.SetTexts(id, st.Field(i), labels[i]);
+    }
+    const auto matches = Complete(st);
+    for (std::size_t i = 0; i < matches.size; ++i)
+    {
+        const auto id = b.AddAbsolute(body, UiNodeKind::TextInput, 35, 70 + 23 * i, 257, 23);
+        auto& row = b.Tree().Node(id);
+        row.flags |= kFlagActive | kFlagExpanded;
+        row.flags |= i == st.suggestion % matches.size ? kFlagSelected : kFlagNone;
+        b.SetTexts(id, matches.addresses[i]);
+    }
+}
+
+inline void FolderMenu(UiBuilder& b, NodeId body, const InboxState& st) noexcept
+{
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto id = b.AddAbsolute(body, UiNodeKind::MailFilterBar, 25, 25 + i * 32, 192, 32);
+        auto& row = b.Tree().Node(id);
+        row.flags |= kFlagExpanded;
+        row.flags |= i == st.folderCursor ? kFlagSelected : kFlagNone;
+        b.SetTexts(id, kFolders[i]);
+    }
+}
+} // namespace mail_detail
+} // namespace gbx::apps::desktop_shell::views

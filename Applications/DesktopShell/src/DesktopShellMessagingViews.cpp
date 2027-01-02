@@ -1,11 +1,4 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   DesktopShellMessagingViews.cpp
- * LoRa Mesh chat/nodes/radio views with union-packed state and TX error check.
- */
+// Gearbox6 OS — local message editor and live LoRa mesh views.
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
 #include <algorithm>
@@ -222,6 +215,18 @@ void HandleChatsInput(DesktopShell& shell, MeshLiveBox& box, const ShellInputEve
 }
 
 } // namespace
+
+void BuildSmsNodes(UiBuilder& b, NodeId body, std::string_view recipient, std::string_view message,
+                   bool editingBody) noexcept
+{
+    auto& icon = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Icon, 28, -3, 24, 24));
+    icon.icon = E72IconId::Messaging;
+    icon.iconSize = E72IconSize::S24;
+    const auto id = b.AddAbsolute(body, UiNodeKind::TextInput, 0, 21, 320, 198);
+    b.Tree().Node(id).icon = E72IconId::Messaging;
+    b.Tree().Node(id).flags |= kFlagActive | (editingBody ? kFlagSelected : kFlagNone);
+    b.SetTexts(id, recipient, message);
+}
 
 void InitMeshView(DesktopShell& shell, std::uint64_t /*nowMs*/) noexcept
 {

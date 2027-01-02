@@ -8,6 +8,8 @@
  */
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 
+#include "UiWidgetsCalendar.hpp"
+#include "UiWidgetsMail.hpp"
 #include <algorithm>
 
 namespace gbx::api::user_interface::tree::detail
@@ -70,45 +72,6 @@ void PaintSettingRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canva
                      sel ? R::C565(0x734EU) : R::C565(th.slot));
     R::DrawTextVertCentered(canvas, pillX + pillW / 2, pillY, pillH, tree.TextOf(node.text1),
                             R::C565(0xFFFFU), F::Grid14, pillW - 10, A::Center);
-}
-
-void PaintMailItemRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
-{
-    const auto& th = PaletteFor(node.theme);
-    const bool sel = (node.flags & kFlagSelected) != 0U, unread = (node.i0 == 0);
-    const bool starred = (node.i0 == 2), hasAttach = (node.flags & kFlagActive) != 0U;
-    if (sel)
-    {
-        DrawSelectionCard(canvas, node.x + 1, node.y, node.w - 10, node.h, th);
-    }
-    else
-    {
-        R::FillRect(canvas, node.x, node.y, node.w, node.h, R::C565(th.paper));
-        R::FillRect(canvas, node.x + 1, node.y + node.h - 1, node.w - 10, 1, R::C565(0xD67AU));
-    }
-    R::DrawIcon(canvas, unread ? E72IconId::Messaging : E72IconId::Email, E72IconSize::S24,
-                node.x + 6, node.y + 5);
-    if (unread)
-    {
-        R::FillRoundRect(canvas, node.x + 23, node.y + 7, 7, 7, 3, R::C565(0x4BF6U));
-        R::StrokeRoundRect(canvas, node.x + 23, node.y + 7, 7, 7, 3, R::C565(0x19ECU));
-    }
-    else if (starred)
-    {
-        R::FillRoundRect(canvas, node.x + 20, node.y + 5, 9, 9, 4, R::C565(0xFE42U));
-        R::StrokeRoundRect(canvas, node.x + 20, node.y + 5, 9, 9, 4, R::C565(0x8A81U));
-    }
-    const ColorRgb565 ink = R::C565(0x1083U), sub = unread ? ink : R::C565(0x526BU);
-    R::DrawTextVertCentered(canvas, node.x + 35, node.y + 2, 16, tree.TextOf(node.text0), ink,
-                            unread ? F::Bold14 : F::Title16, node.w - 108);
-    R::DrawTextVertCentered(canvas, node.x + node.w - 15, node.y + 2, 16, tree.TextOf(node.text1),
-                            sub, F::Small13, 62, A::End);
-    R::DrawTextVertCentered(canvas, node.x + 35, node.y + 18, 15, tree.TextOf(node.text2), sub,
-                            F::Small13, node.w - (hasAttach ? 68 : 48));
-    if (hasAttach)
-    {
-        DrawPaperclipGlyph(canvas, node.x + node.w - 29, node.y + 18);
-    }
 }
 
 void PaintChatBubble(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
@@ -285,8 +248,18 @@ void PaintAppNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
     const auto& th = PaletteFor(node.theme);
     switch (node.kind)
     {
+    case UiNodeKind::CalendarGrid:
+        if ((node.flags & kFlagAbsolute) && node.userData)
+        {
+            return organizer::Calendar(node, canvas);
+        }
+        return PaintViewportNode(tree, node, canvas);
     case UiNodeKind::Label:
     {
+        if ((node.flags & kFlagAccent) && node.font == F::Row17)
+        {
+            return organizer::Contact(tree, node, canvas);
+        }
         const ColorRgb565 col =
             (node.customColor != 0U)
                 ? R::C565(node.customColor)
@@ -307,6 +280,10 @@ void PaintAppNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
         return;
     }
     case UiNodeKind::Icon:
+        if (node.icon == E72IconId::Contacts && (node.flags & kFlagExpanded))
+        {
+            return organizer::Avatar(node, canvas);
+        }
         if ((node.flags & kFlagAccent) != 0)
         {
             return PaintChromeNode(tree, node, canvas);
@@ -318,23 +295,26 @@ void PaintAppNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
             return PaintChromeNode(tree, node, canvas);
         }
         return PaintSettingRow(tree, node, canvas);
+    case UiNodeKind::MailFilterBar:
+        return mail::Filter(tree, node, canvas);
     case UiNodeKind::MailGroupHeader:
-        R::FillRoundGradV(canvas, node.x, node.y, node.w, node.h - 1, 0, R::C565(0xF79EU),
-                          R::C565(0xDEDCU));
-        R::FillRect(canvas, node.x, node.y + node.h - 1, node.w, 1, R::C565(0xAD56U));
-        DrawBevelBox(canvas, node.x + 6, node.y + 4, 10, 10, 1, R::C565(0xFFFFU), R::C565(0xE6FCU),
-                     R::C565(0x73AEU));
-        R::FillRect(canvas, node.x + 8, node.y + 8, 6, 2, R::C565(0x32D2U));
-        R::DrawTextVertCentered(canvas, node.x + 22, node.y, node.h, tree.TextOf(node.text0),
-                                R::C565(0x1083U), F::Small13, node.w - 30);
-        return;
     case UiNodeKind::MailItemRow:
-        return PaintMailItemRow(tree, node, canvas);
+        return mail::Row(tree, node, canvas);
     case UiNodeKind::ChatHeader:
     case UiNodeKind::ChatMessage:
         return PaintChatRow(tree, node, canvas);
     case UiNodeKind::SearchBar:
+        if (node.flags & kFlagAccent)
+        {
+            return organizer::Search(tree, node, canvas);
+        }
+        return PaintInputWidget(tree, node, canvas);
     case UiNodeKind::TextInput:
+        if ((node.flags & (kFlagAbsolute | kFlagActive)) == (kFlagAbsolute | kFlagActive))
+        {
+            return node.icon == E72IconId::Messaging ? mail::Sms(tree, node, canvas)
+                                                     : mail::Editor(tree, node, canvas);
+        }
         return PaintInputWidget(tree, node, canvas);
     case UiNodeKind::ProgressBar:
         return PaintProgressBar(tree, node, canvas);
