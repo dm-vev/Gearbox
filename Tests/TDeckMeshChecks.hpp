@@ -64,14 +64,22 @@ void VerifyMeshCore(sys::TDeckRuntimeAssembly& a, ui_apps::DesktopShellLiveConte
     mesh_api::NodeRecord beacon{};
     beacon.identity = mesh_api::NodeIdentity::from_node_number32(123U);
     (void)daemon.MutableNodeDirectory().Upsert(beacon);
-    (void)daemon.Pump(1400U);
-    a.TickCore0(1400U);
+    (void)daemon.Pump(1390U);
+    a.TickCore0(1390U);
     auto& ctrl = live.mesh->Controller();
     const auto* node = ctrl.FindNodeByNumber32(src);
     Check(ctrl.FindNodeByNumber32(123U) && node && node->last_rssi_dbm == -64 &&
               node->last_snr_quarter_db == 11 && ctrl.TotalUnreadCount() == 1U &&
               ctrl.ThreadCount() == 3U && ctrl.ThreadAt(2U)->lastPreview.view() == "test rx",
           "Live node metrics, preview and dedup");
+    const auto pub = Codec::EncodeDirectWire(src, mesh_api::kBroadcastNodeNumber32, 32, "public",
+                                             true, false, wire);
+    Check(pub && pipe.Transmit(peer, rf, {wire.data(), *pub}).is_ok() && daemon.Pump(1400).is_ok(),
+          "Receive public MeshCore");
+    a.TickCore0(1400);
+    Check(ctrl.ThreadCount() == 3 && ctrl.ThreadAt(0)->lastPreview.view() == "public" &&
+              daemon.Telemetry(1400).queuedTxCount == 0,
+          "Broadcast thread without ACK");
     Check(ctrl.SelectThread(2U).is_ok(), "Direct peer selected");
     (void)daemon.QueueDirectText(src, "advance ID", false, 3U, 1400U);
     (void)daemon.Pump(1400U);
@@ -112,6 +120,17 @@ void VerifyMesh(sys::TDeckRuntimeAssembly& a, ui_apps::DesktopShellLiveContext& 
     auto& daemon = services.Mesh();
     auto& ctrl = live.mesh->Controller();
     VerifyRadioProfile(*a.RadioAudio(), live, daemon);
+    auto& pump = *a.RadioAudio();
+    using Mode = sys::TDeckRadioAudioPump::RadioMode;
+    pump.RequestRadioMode(Mode::WarmSleep);
+    pump.PumpRadio(1100);
+    Check(pump.Radio().State() == hr::Sx1262RadioState::Sleep, "Radio warm sleep");
+    pump.RequestRadioMode(Mode::RxDutyCycle);
+    pump.PumpRadio(1110);
+    Check(pump.Radio().State() == hr::Sx1262RadioState::DutyCycle, "Duty cycle wake");
+    pump.RequestRadioMode(Mode::BoostedRx);
+    pump.PumpRadio(1120);
+    Check(pump.Radio().State() == hr::Sx1262RadioState::Rx, "Continuous RX restored");
     VerifyMeshCore(a, live, daemon, shell);
     mesh_svc::VirtualLoraPipe pipe{};
     Check(daemon.AttachPipe(pipe).is_ok() && live.mesh->SwitchProtocol().has_value(),
@@ -143,6 +162,25 @@ void VerifyMesh(sys::TDeckRuntimeAssembly& a, ui_apps::DesktopShellLiveContext& 
     Check(live.meshStatus.view().starts_with("Timeout") && ctrl.PendingAckCount() == 0U &&
               !ctrl.LatestTraceroute().hasReport,
           "Delivery timeout without a synthetic route");
+    constexpr std::array<std::uint8_t, 2> hi{'h', 'i'};
+    const auto pub = Codec::EncodePortWire(77, mesh_api::kBroadcastNodeNumber32, 55, 3, true,
+                                           Codec::kPortTextMessage, hi, true, wire);
+    Check(pub && pipe.Transmit(peer, rf, {wire.data(), *pub}).is_ok() && daemon.Pump(9401).is_ok(),
+          "Receive public Meshtastic");
+    a.TickCore0(9410); // Allow the 8 ms shell refresh interval.
+    Check(ctrl.ThreadCount() == 4 && ctrl.ThreadAt(1)->lastPreview.view() == "hi" &&
+              daemon.Telemetry(9401).queuedTxCount == 0,
+          "Public Meshtastic thread without ACK");
     std::array<std::uint8_t, 11264U> buffer{};
     Check(live.mesh->LoadState(buffer).is_ok() && ctrl.ThreadCount() == 4U, "Mesh cache restored");
+    Check(daemon.QueueDirectText(77, "cad", false, 3, 9500).has_value(), "Queue physical TX");
+    pump.PumpRadio(9500);
+    Check(pump.Radio().State() == hr::Sx1262RadioState::Cad, "Physical CAD started");
+    pump.RequestRadioMode(Mode::ColdSleep);
+    pump.PumpRadio(9800);
+    Check(!pump.RadioReady() && pump.RadioErrors() && daemon.Telemetry(9800).queuedTxCount == 1,
+          "Missing CAD IRQ retains queued frame");
+    pump.PumpRadio(9901);
+    Check(pump.RadioReady() && pump.Radio().State() == hr::Sx1262RadioState::Sleep,
+          "Recovery respects deferred sleep");
 }

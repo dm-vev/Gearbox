@@ -124,6 +124,27 @@ public:
     /// Returns true while an assistant streaming turn is open.
     [[nodiscard]] bool IsStreaming() const noexcept { return m_streaming; }
 
+    // A failed transport enqueue must also undo a ring overwrite and token debit.
+    struct Submission
+    {
+        std::size_t head{}, count{}, queued{};
+        std::uint32_t tokens{};
+        AiTurn displaced{};
+    };
+    [[nodiscard]] Submission BeforeSubmit() const noexcept
+    {
+        return {m_turnHead, m_turnCount, m_queueCount, m_usedTokens,
+                m_turns[RingSlot(m_turnCount)]};
+    }
+    void UndoSubmit(const Submission& before) noexcept
+    {
+        m_turnHead = before.head;
+        m_turnCount = before.count;
+        if (m_queueCount > before.queued)
+            m_promptQueue[--m_queueCount] = {};
+        m_usedTokens = before.tokens;
+        m_turns[RingSlot(m_turnCount)] = before.displaced;
+    }
     /// Submits a trimmed user prompt directly (online) or queues it (offline).
     [[nodiscard]] gbx::foundation::Expected<PromptSubmitResult>
     SubmitUserPrompt(std::string_view prompt, std::uint64_t timestampMs) noexcept;

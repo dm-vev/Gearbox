@@ -184,7 +184,8 @@ fnd::Expected<std::uint32_t> MeshChatController::IngestWireMessage(
             return fnd::unexpected(dec.error());
         }
         mcEnv = *dec;
-        sender = mcEnv.senderNode32;
+        sender = mcEnv.recipientNode32 == mr::kBroadcastNodeNumber32 ? mcEnv.recipientNode32
+                                                                     : mcEnv.senderNode32;
         pktId = mcEnv.packetId;
         text = mcEnv.TextView();
     }
@@ -196,7 +197,7 @@ fnd::Expected<std::uint32_t> MeshChatController::IngestWireMessage(
             return fnd::unexpected(body.has_value() ? fnd::Status{fnd::StatusCode::MalformedPayload}
                                                     : body.error());
         }
-        sender = mtPkt.fromNode;
+        sender = mtPkt.toNode == mr::kBroadcastNodeNumber32 ? mtPkt.toNode : mtPkt.fromNode;
         pktId = mtPkt.packetId;
         text = std::string_view{reinterpret_cast<const char*>(body->data()), body->size()};
     }

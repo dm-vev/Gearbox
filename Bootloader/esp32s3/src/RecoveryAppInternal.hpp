@@ -91,7 +91,7 @@ private:
     void HandleSlotAction(const RecoveryActionRequest& action) noexcept;
     void ExecuteWipeXip() noexcept;
     void ExecuteFactoryReset() noexcept;
-    void ExecuteSdUpdate() noexcept;
+    [[nodiscard]] bool ExecuteSdUpdate() noexcept;
     void ExecuteRescueMassStorage() noexcept;
     void ErasePartition(BootPartitionId id, bool isLittleFs) noexcept;
     void RebootWithMode(BootRequestMode mode) noexcept;

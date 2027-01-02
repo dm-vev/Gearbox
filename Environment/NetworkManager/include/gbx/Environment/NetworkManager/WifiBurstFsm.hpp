@@ -98,6 +98,13 @@ public:
     explicit WifiBurstFsm(WifiBurstConfig config = {}) noexcept;
 
     [[nodiscard]] WifiBurstState State() const noexcept { return m_state; }
+    [[nodiscard]] bool HasLease(std::uint32_t id) const noexcept
+    {
+        for (const auto& lease : m_leases)
+            if (lease.active && lease.id == id)
+                return true;
+        return false;
+    }
     [[nodiscard]] std::size_t ActiveLeaseCount() const noexcept { return m_activeLeaseCount; }
     [[nodiscard]] std::size_t SoftApClientCount() const noexcept { return m_softApCount; }
     [[nodiscard]] bool IsCoalescing() const noexcept { return m_coalesceArmed; }

@@ -57,6 +57,7 @@ struct Index
     IdTable<rss::RssFeedStore::kMaxFeeds> feeds{};
     IdTable<rss::RssFeedStore::kMaxArticles> articles{};
 
+    std::uint64_t telegramPosition{}, rssPosition{};
     template <typename Visit> void Fields(Visit visit) noexcept
     {
         visit(telegramCursor);
@@ -74,6 +75,8 @@ struct Index
         table(letters);
         table(feeds);
         table(articles);
+        visit(telegramPosition);
+        visit(rssPosition);
     }
 
     [[nodiscard]] Status Save(TDeckStorageClock& sc, Buffer scratch) noexcept
@@ -88,7 +91,7 @@ struct Index
                 off += 8;
             });
         auto out = scratch.subspan(2048);
-        const auto n = foundation::CheckpointEnvelope::Seal(kMagic, 1, payload.first(off), out);
+        const auto n = foundation::CheckpointEnvelope::Seal(kMagic, 2, payload.first(off), out);
         return n ? detail::WriteVfsFileHelper(sc, kPath, out.first(*n)) : n.error();
     }
 
@@ -99,8 +102,11 @@ struct Index
         {
             return;
         }
-        auto payload = foundation::CheckpointEnvelope::Verify(kMagic, 1, scratch.first(*n));
-        if (!payload || payload->size() != sizeof(Index))
+        auto payload = foundation::CheckpointEnvelope::Verify(kMagic, 2, scratch.first(*n));
+        const bool legacy = !payload;
+        if (legacy)
+            payload = foundation::CheckpointEnvelope::Verify(kMagic, 1, scratch.first(*n));
+        if (!payload || payload->size() != sizeof(Index) - (legacy ? 16U : 0U))
         {
             return;
         }
@@ -108,7 +114,9 @@ struct Index
         Fields(
             [&](std::uint64_t& x) noexcept
             {
-                x = foundation::read_little_endian_u64(payload->data() + off);
+                x = off < payload->size()
+                        ? foundation::read_little_endian_u64(payload->data() + off)
+                        : 0;
                 off += 8;
             });
     }
@@ -139,7 +147,7 @@ public:
         index.Load(m_sc, m_buf);
         if (!ctx.telegram->LoadState(m_buf).is_ok())
         {
-            index.telegramCursor = 0, index.messages = {};
+            index.telegramCursor = index.telegramPosition = 0, index.messages = {};
         }
         if (!ctx.mail->LoadState(m_buf).is_ok())
         {
@@ -147,7 +155,7 @@ public:
         }
         if (!ctx.rss->LoadState(m_buf).is_ok())
         {
-            index.feeds = {}, index.articles = {};
+            index.rssPosition = 0, index.feeds = {}, index.articles = {};
         }
         CommitCursors();
         (void)ctx.ai->LoadState(m_buf);
@@ -160,6 +168,10 @@ public:
     [[nodiscard]] std::uint64_t Cursor(Type type) const noexcept
     {
         return type == Type::TelegramDigest ? m_committedTelegram : m_committedMail;
+    }
+    std::uint64_t Position(Type type) const noexcept
+    {
+        return type == Type::TelegramDigest ? m_telegramPosition : m_rssPosition;
     }
     void Changed(Type type) noexcept
     {
@@ -216,9 +228,12 @@ private:
     }
     void CommitCursors() noexcept
     {
+        m_telegramPosition = index.telegramPosition;
+        m_rssPosition = index.rssPosition;
         m_committedTelegram = index.telegramCursor;
         m_committedMail = index.mailCursor;
     }
+    std::uint64_t m_telegramPosition{}, m_rssPosition{};
     std::uint64_t m_committedTelegram{}, m_committedMail{};
     TDeckStorageClock& m_sc;
     Buffer m_buf;

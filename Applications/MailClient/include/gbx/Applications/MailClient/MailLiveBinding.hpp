@@ -82,6 +82,7 @@ public:
         item.body = draftSnapshot.body;
         if (const auto st = m_port.EnqueueOutbox(item); !st.is_ok())
         {
+            m_model.UndoQueue(*qId, draftSnapshot);
             return foundation::unexpected(st);
         }
         return qId;

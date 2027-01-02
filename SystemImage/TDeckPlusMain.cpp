@@ -19,6 +19,7 @@
 #include "TDeckStorageClock.hpp"
 #include "gbx/Bootloader/Esp32S3/BoardConfig.hpp"
 #include "gbx/Bootloader/Esp32S3/BootStartup.hpp"
+#include "gbx/Bootloader/Esp32S3/Registers.hpp"
 #include "gbx/Bootloader/Esp32S3/RegistersPower.hpp"
 #include "gbx/Bootloader/Esp32S3/SocBringup.hpp"
 
@@ -69,11 +70,15 @@ private:
         m_battery.Init();
         m_powerSup.Initialize();
         (void)esp::SocBringup::ConfigureCpuPll240Mhz();
-        if (!esp::SocBringup::ConfigureExtMemCaches())
+        const bool flashReady = m_flash.Init().is_ok();
+        if (!flashReady || !esp::SocBringup::ConfigureExtMemCaches())
         {
-            m_hw.LogLine("[OS] FATAL: OPI PSRAM init failed -> Recovery");
-            m_flash.Init();
-            detail::RebootWithBcbMode(m_store, m_hw, bl::BootRequestMode::Recovery);
+            m_hw.LogLine("[OS] Memory init failed -> Recovery");
+            if (flashReady)
+                detail::RebootWithBcbMode(m_store, m_hw, bl::BootRequestMode::Recovery);
+            esp::regs::WriteReg(esp::regs::kRtcCntlStore0Reg, bl::kRtcRecoveryFallback);
+            m_hw.Reboot();
+            __builtin_unreachable(); // HardwareBringup::Reboot never returns on Xtensa.
         }
         m_psram = InitSystemPsramWorkspace();
         if (g_cryptoContext.Initialize())
@@ -90,7 +95,6 @@ private:
         m_display.Init();
         m_input.Init(true);
         (void)m_touch.Init(m_input);
-        m_flash.Init();
         StorageClockConfig sCfg{};
         sCfg.flashParkHooks = m_kernel.MakeFlashCoreParkHooks();
         sCfg.minidumpWriter = &m_kernel.Minidump();
@@ -122,8 +126,6 @@ private:
         {
             shell->MarkDirty();
         }
-        m_periph.SetGpsBackupMode(!shell->NeedsGpsFix());
-        detail::ApplyRadioPower(m_storageClock, m_periph, esp::LoraHardwarePowerMode::RxDutyCycle);
         return shell;
     }
     TDeckLiveServices* InitServices() noexcept
@@ -134,11 +136,13 @@ private:
         const auto aRep =
             m_assembly.Initialize(m_kernel, m_storageClock, *services, *m_psram, m_liveCtx);
         const auto lRep = services->StartAll(static_cast<std::uint64_t>(m_hw.MonotonicMs()));
+        if (auto* pump = m_assembly.RadioAudio())
+            pump->AttachMicrophone(detail::Microphone(m_input));
         const bool rOk = m_assembly.StartRadioCore1(m_kernel);
-        m_hw.LogLine(
-            (aRep.all18Bound && lRep.daemonsStarted == TDeckLiveServices::kDaemonCount && rOk)
-                ? "[OS] Live services + 18 bindings + Core1 online"
-                : "[OS] Live services partial");
+        m_hw.LogLine((aRep.all18Bound && lRep.daemonsStarted == TDeckLiveServices::kDaemonCount &&
+                      lRep.audioReady && lRep.gnssReady && lRep.meshReady && rOk)
+                         ? "[OS] Live services + 18 bindings + Core1 online"
+                         : "[OS] Live services partial");
         return services;
     }
     [[noreturn]] void RunMainLoop(DesktopShell& shell, TDeckLiveServices& services) noexcept
@@ -169,7 +173,7 @@ private:
                 {
                 }
             }
-            const bool ready = ApplyPowerTarget(shell, target, br);
+            const bool ready = ApplyPowerTarget(shell, target, br, services);
             if (ready && !target.displaySleep)
             {
                 if (frame.Present(shell, m_hw.MonotonicMs(), input, m_storageClock.Arbiter(),
@@ -197,13 +201,14 @@ private:
     {
         if (frame.MaintenanceDue(nowMs))
         {
-            if (m_powerSup.TryConfirmActiveOtaSlot({m_kernel.QueryStatus().core1Running,
+            if (!m_kernel.PanicStorageFailed() &&
+                m_powerSup.TryConfirmActiveOtaSlot({m_kernel.QueryStatus().core1Running,
                                                     m_storageClock.IsFlashMounted(), m_firstFrameOk,
                                                     m_display.TransferErrorCount(), nowMs}))
             {
                 m_hw.LogLine("[OS] OTA slot confirmed healthy");
             }
-            detail::PushLiveClockGnss(m_storageClock, services, shell);
+            detail::PushLiveClockGnss(nowMs, m_storageClock, services, shell);
         }
         if (frame.BatteryDue(nowMs))
         {
@@ -230,7 +235,7 @@ private:
         m_powerSup.SetWakeLock(WakeLockFlag::UsbMsc, services.IsUsbMscActive());
     }
     bool ApplyPowerTarget(DesktopShell& shell, const pwr::PowerTargetState& t,
-                          const esp::BatteryReading& br) noexcept
+                          const esp::BatteryReading& br, TDeckLiveServices& services) noexcept
     {
         if (const auto cpu = detail::MapCpuFreq(t.targetCpuFreqMhz);
             m_power.CurrentFrequency() != cpu)
@@ -248,19 +253,17 @@ private:
             m_lastBacklightPercent = t.targetBacklightPercent;
             m_display.SetBacklightPercent(t.targetBacklightPercent);
         }
-        if (const bool gpsBackup = !shell.NeedsGpsFix(); m_periph.IsGpsInBackup() != gpsBackup)
-        {
-            m_periph.SetGpsBackupMode(gpsBackup);
-        }
-        if (const auto lora = detail::MapLoraMode(t.loraMode); m_periph.LoraPowerMode() != lora)
-        {
-            (void)m_assembly.RadioAudio()->TryWithRadio(
-                [&]() noexcept { detail::ApplyRadioPower(m_storageClock, m_periph, lora); });
-        }
+        using Profile = hardware::abstract::GnssPowerSaveProfile;
+        services.ApplyGnssPower(!shell.NeedsGpsFix(), m_hw.MonotonicMs());
+        auto* pump = m_assembly.RadioAudio();
+        if (pump)
+            pump->RequestRadioMode(detail::MapLoraMode(t.loraMode));
         const auto remTenths = static_cast<std::uint16_t>(t.estimatedRemainingMinutes / 6U);
-        shell.SetPowerTelemetry({br.voltageMv, t.targetCpuFreqMhz, t.estimatedCurrentMa, remTenths,
-                                 static_cast<std::uint8_t>(t.tier), t.targetBacklightPercent,
-                                 static_cast<std::uint8_t>(t.loraMode), m_periph.IsGpsInBackup()});
+        shell.SetPowerTelemetry(
+            {br.voltageMv, t.targetCpuFreqMhz, t.estimatedCurrentMa, remTenths,
+             static_cast<std::uint8_t>(t.tier), t.targetBacklightPercent,
+             static_cast<std::uint8_t>(t.loraMode),
+             services.Gnss().power_save_profile() == Profile::SoftwareBackupStandby});
         return true;
     }
     void EnterImmediateSleep() noexcept
@@ -287,10 +290,7 @@ private:
     [[nodiscard]] static foundation::Status OnFastbootLatch(void* ctx, std::uint32_t) noexcept
     {
         auto* s = static_cast<TDeckOsRunner*>(ctx);
-        bl::BootControlBlock bcb = bl::BootMetadataStore::DefaultControlBlock();
-        (void)s->m_store.LoadControlBlock(bcb);
-        bcb.request_mode = bl::BootRequestMode::Fastboot;
-        return s->m_store.CommitControlBlock(bcb);
+        return s->m_store.RequestBootMode(bl::BootRequestMode::Fastboot);
     }
     static void OnSystemAction(void* ctx, SystemAction action) noexcept
     {
@@ -313,8 +313,8 @@ private:
     TDeckPowerSupervisor m_powerSup;
     DesktopShellLiveContext m_liveCtx{};
     TDeckRuntimeAssembly m_assembly{};
-    DesktopShell* m_shell{nullptr};
-    SystemPsramWorkspace* m_psram{nullptr};
+    DesktopShell* m_shell{};
+    SystemPsramWorkspace* m_psram{};
     alignas(TDeckLiveServices) std::array<std::uint8_t, sizeof(TDeckLiveServices)> m_svcBuf{};
     std::uint64_t m_lastInputMs{};
     std::uint8_t m_lastBacklightPercent{65U};
