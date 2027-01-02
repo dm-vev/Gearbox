@@ -1,6 +1,7 @@
 // Gearbox6 OS — durable queue and retry bookkeeping on Core 0.
 #include "TDeckBridgeEndpoint.hpp"
 #include "gbx/Foundation/ByteOrder.hpp"
+#include "gbx/Foundation/CheckpointEnvelope.hpp"
 #include <algorithm>
 
 namespace gbx::system_image
@@ -12,12 +13,54 @@ using Code = fnd::StatusCode;
 using Kind = sync_svc::OutboxEntryKind;
 using Store = sync_svc::OfflineOutboxStore;
 
+namespace
+{
+constexpr std::string_view kRefreshPath = "/sd/outbox/rss.gbx";
+constexpr std::uint32_t kRefreshMagic = 0x31535352U;
+} // namespace
+
+fnd::Status TDeckBridgeSyncPump::SaveRefresh() noexcept
+{
+    std::array<std::uint8_t, sizeof(m_refresh)> data{};
+    for (std::size_t i = 0; i < m_rssRefreshCount; ++i)
+        fnd::write_little_endian_u32(data.data() + i * 4, m_refresh[i]);
+    const auto n = fnd::CheckpointEnvelope::Seal(
+        kRefreshMagic, 1, std::span{data}.first(m_rssRefreshCount * 4), m_diskBuffer);
+    const auto st = n ? m_disk->WriteFileAtomic(kRefreshPath, m_diskBuffer.first(*n)) : n.error();
+    m_refreshDirty = !st.is_ok();
+    if (m_refreshDirty)
+        m_diskRetry = m_nowMs + 5000;
+    return st;
+}
+
+void TDeckBridgeSyncPump::RestoreRefresh() noexcept
+{
+    const auto n = m_disk->ReadFile(kRefreshPath, m_diskBuffer);
+    if (!n && n.error().code() == Code::NotFound)
+        return;
+    if (n && *n <= m_diskBuffer.size())
+    {
+        const auto data = fnd::CheckpointEnvelope::Verify(kRefreshMagic, 1, m_diskBuffer.first(*n));
+        if (data && data->size() <= sizeof(m_refresh) && data->size() % 4 == 0)
+        {
+            m_rssRefreshCount = static_cast<std::uint16_t>(data->size() / 4);
+            for (std::size_t i = 0; i < m_rssRefreshCount; ++i)
+                m_refresh[i] = fnd::read_little_endian_u32(data->data() + i * 4);
+            return;
+        }
+    }
+    if (m_inbox)
+        m_inbox->Report("RSS queue read failed");
+}
+
 void TDeckBridgeSyncPump::BindOutbox(sync_svc::ISyncFileStore& disk, bridge::Buffer buffer) noexcept
 {
     m_disk = &disk;
     m_diskBuffer = buffer;
     m_diskRetry = 0;
-    m_loaded = false;
+    m_loaded = m_dirty = m_refreshDirty = false;
+    m_confirming = 0;
+    m_rssRefreshCount = 0;
     ServiceDisk(m_nowMs);
 }
 
@@ -38,11 +81,28 @@ void TDeckBridgeSyncPump::ServiceDisk(std::uint64_t now) noexcept
         }
         store.RebaseRetries(now);
         m_loaded = true;
+        RestoreRefresh();
         if (m_inbox)
-            m_inbox->OutboxRestored();
+            m_inbox->OutboxRestored(store);
+        for (std::size_t i = 0; i < store.Count(); ++i)
+            if (store.At(i)->confirmed)
+                m_confirming = store.At(i)->id;
     }
-    if (m_dirty)
+    if (m_refreshDirty)
+        (void)SaveRefresh();
+    if (m_dirty && !SaveOutbox().is_ok())
+        return;
+    if (m_confirming && m_inbox)
+    {
+        if (!m_inbox->FlushCache())
+        {
+            m_diskRetry = now + 5000;
+            return;
+        }
+        (void)m_services.Outbox().Acknowledge(m_confirming);
+        m_confirming = 0;
         (void)SaveOutbox();
+    }
 }
 
 fnd::Status TDeckBridgeSyncPump::SaveOutbox() noexcept
@@ -73,14 +133,17 @@ fnd::Status TDeckBridgeSyncPump::CommitEntry(fnd::Expected<std::uint64_t> result
     return st;
 }
 
-void TDeckBridgeSyncPump::ItemFailed(std::uint64_t nowMs) noexcept
+void TDeckBridgeSyncPump::ItemFailed(std::uint64_t nowMs, bool rejected) noexcept
 {
     auto& store = m_services.Outbox();
     const auto entry = m_pending.entry;
     if (!entry)
         return;
-    if (!m_syncFsm.OnItemFailed(entry, nowMs).is_ok())
-        (void)store.RecordFailure(entry, nowMs);
+    // A disconnect is not evidence of rejection. Mail keeps the cancelable original
+    // even on permanent server errors, since it has no separate failed folder.
+    const bool retain = !rejected || m_pending.op == "mail_send";
+    if (!m_syncFsm.OnItemFailed(entry, nowMs, retain).is_ok())
+        (void)store.RecordFailure(entry, nowMs, retain);
     if (m_inbox)
     {
         m_inbox->Failed(m_pending);
@@ -105,7 +168,9 @@ bool PrepareKey(const Store& store, Kind kind, std::uint64_t local, std::uint64_
         const auto& item = *store.At(i);
         if (item.kind != kind)
             continue;
-        bridge::Request req{kind == Kind::MailDraft ? "mail_send" : "tg_send"};
+        bridge::Request req{kind == Kind::MailDraft  ? "mail_send"
+                            : kind == Kind::AiPrompt ? "ai_complete"
+                                                     : "tg_send"};
         if (bridge::ReadTarget(item, req) && req.target == local)
             return false;
     }
@@ -141,7 +206,7 @@ bool TDeckBridgeSyncPump::CancelMail(std::uint32_t id) noexcept
     {
         const auto& item = *store.At(i);
         bridge::Request request{"mail_send"};
-        if (item.kind != Kind::MailDraft || item.id == m_pending.entry ||
+        if (item.kind != Kind::MailDraft || item.confirmed || item.id == m_pending.entry ||
             !bridge::ReadTarget(item, request) || request.target != id)
             continue;
         if (!store.Cancel(item.id, [this]() noexcept { return SaveOutbox(); }))
@@ -183,26 +248,32 @@ fnd::Status TDeckBridgeSyncPump::QueueAiPrompt(std::uint32_t promptId, std::uint
     std::array<std::uint8_t, 512> frame{};
     const auto model = apps::ai_assistant::AiSessionModel::ModelPresetTag(
         static_cast<apps::ai_assistant::AiModelPreset>(modelPreset));
-    const auto n = bridge::svc::AiSyncBackend::BuildCompleteRequestFrame(0, promptId, promptText,
-                                                                         model, frame);
-    if (!n)
-    {
-        return n.error();
-    }
-    const auto decoded = api::companion::BridgeFrameCodec::Decode(std::span{frame}.first(*n));
-    if (!decoded)
-    {
-        return decoded.error();
-    }
     if (!m_loaded)
         return Code::DeviceOffline;
     const auto& store = m_services.Outbox();
     for (std::size_t i = 0; i < store.Count(); ++i)
     {
         const auto& item = *store.At(i);
-        if (item.kind == Kind::AiPrompt && std::ranges::equal(item.PayloadSpan(), decoded->payload))
-            return fnd::Status::ok();
+        bridge::Request request{"ai_complete"};
+        bridge::OutgoingFields fields{};
+        if (item.kind == Kind::AiPrompt && bridge::ReadTarget(item, request, &fields) &&
+            request.target == promptId)
+        {
+            if (fields.body == promptText && fields.model == model)
+                return fnd::Status::ok();
+            return Code::AlreadyExists;
+        }
     }
+    ClientKey key{};
+    if (!PrepareKey(store, Kind::AiPrompt, promptId, nowMs, key))
+        return Code::AlreadyExists;
+    const auto n = bridge::svc::AiSyncBackend::BuildCompleteRequestFrame(0, promptId, promptText,
+                                                                         model, frame, key.view());
+    if (!n)
+        return n.error();
+    const auto decoded = api::companion::BridgeFrameCodec::Decode(std::span{frame}.first(*n));
+    if (!decoded)
+        return decoded.error();
     auto q =
         m_syncFsm.QueueOffline(bridge::svc::OutboxEntryKind::AiPrompt, decoded->payload, nowMs);
     return CommitEntry(q);

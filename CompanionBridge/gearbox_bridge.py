@@ -55,9 +55,28 @@ def _decode_control_payload(payload: bytes) -> tuple[dict[str, Any], bool]:
     if not payload:
         return {}, False
     is_cbor = _is_cbor_map(payload)
-    data = cbor_loads(payload) if is_cbor else json.loads(payload.decode("utf-8"))
+    try:
+        data = cbor_loads(payload) if is_cbor else json.loads(payload.decode("utf-8"))
+    except (RecursionError, TypeError, OverflowError) as exc:
+        raise ValueError("invalid control data") from exc
     if not isinstance(data, dict):
         raise (CborError if is_cbor else ValueError)("control payload must be a map/object")
+    for key in ("limit", "after", "since_message_id", "account_id", "since_uid",
+                "feed_id", "since_article_id", "request_id", "reply_to"):
+        if key not in data:
+            continue
+        value = data[key]
+        if type(value) is not int or not 0 <= value < 1 << 64:
+            raise ValueError(f"invalid {key}")
+    if "limit" in data and not 1 <= data["limit"] <= 256:
+        raise ValueError("invalid page limit")
+    if "refresh" in data and not isinstance(data["refresh"], bool):
+        raise ValueError("invalid refresh flag")
+    for key in ("op", "client_request_id", "client_msg_id", "text", "to", "body", "subject", "model", "prompt", "folder"):
+        if key in data:
+            if not isinstance(data[key], str):
+                raise ValueError(f"invalid {key}")
+            data[key].encode("utf-8")
     return data, is_cbor
 
 
@@ -157,6 +176,8 @@ class CompanionBridgeServer:
         self._started_monotonic: float = time.monotonic()
         self._total_sessions: int = 0
         self._send_lock = asyncio.Lock()
+        self._ai_lock = asyncio.Lock()
+        self._ai_replies: dict[str, tuple[bytes, list[bf.AiChunk]]] = {}
         self._spki_sha256: str = compute_cert_spki_sha256(config.cert_path)
 
     @property
@@ -425,11 +446,33 @@ class CompanionBridgeServer:
             writer, frame.seq_id, {"ok": True, "op": "rss_pull_items", "count": len(items), **continuation}, use_cbor=use_cbor
         )
 
+    async def _complete_once(
+        self, session_id: str, request_id: int, prompt: str, model: str, client_id: str
+    ) -> list[bf.AiChunk]:
+        if not client_id:
+            return await asyncio.to_thread(self.ai_proxy.stream_completion, session_id, request_id, prompt, model)
+        if len(client_id) > 48:
+            raise AiProxyError("invalid client request ID")
+        signature = hashlib.sha256(json.dumps([request_id, model, prompt]).encode()).digest()
+        # Replies survive device reconnects without writing conversation text to disk.
+        async with self._ai_lock:
+            cached = self._ai_replies.get(client_id)
+            if cached is not None:
+                if cached[0] != signature:
+                    raise AiProxyError("request ID reused with changed parameters")
+                return cached[1]
+            chunks = await asyncio.to_thread(self.ai_proxy.stream_completion, session_id, request_id, prompt, model)
+            if len(self._ai_replies) >= 8:
+                del self._ai_replies[next(iter(self._ai_replies))]
+            self._ai_replies[client_id] = (signature, chunks)
+            return chunks
+
     async def _handle_ai(
-        self, writer: asyncio.StreamWriter, session_id: str, seq_id: int, request_id: int, prompt: str, model: str = ""
+        self, writer: asyncio.StreamWriter, session_id: str, seq_id: int, request_id: int, prompt: str,
+        model: str = "", client_id: str = "",
     ) -> None:
         try:
-            chunks = await asyncio.to_thread(self.ai_proxy.stream_completion, session_id, request_id, prompt, model)
+            chunks = await self._complete_once(session_id, request_id, prompt, model, client_id)
         except TokenBudgetExceededError as exc:
             await self._send_ack(
                 writer,
@@ -475,10 +518,8 @@ class CompanionBridgeServer:
         try:
             req, use_cbor = _decode_control_payload(frame.payload)
         except (UnicodeDecodeError, json.JSONDecodeError, CborError, ValueError) as exc:
-            await (
-                self._send_ack(writer, frame.seq_id, {"ok": False, "error": "bad_request", "detail": str(exc)}, use_cbor=True)
-                if is_cbor
-                else bf.write_frame(writer, bf.MessageType.OUTBOX_ACK, frame.seq_id, frame.payload[:8])
+            await self._send_ack(
+                writer, frame.seq_id, {"ok": False, "error": "bad_request", "detail": str(exc)}, use_cbor=is_cbor
             )
             return
         op = req.get("op")
@@ -493,7 +534,9 @@ class CompanionBridgeServer:
                 dialogs = await asyncio.to_thread(self.telegram.list_dialogs, int(fid) if fid is not None else None)
                 out = {"ok": True, "dialogs": [asdict(d) for d in dialogs]}
             elif op == "tg_send":
-                dialog = int(req["dialog_id"])
+                dialog = req["dialog_id"]
+                if type(dialog) is not int or not -(1 << 63) <= dialog < 1 << 64 or not dialog:
+                    raise ValueError("invalid dialog_id")
                 if (1 << 63) <= dialog < (1 << 64):
                     dialog -= 1 << 64
                 rcpt = await self._send_once(
@@ -566,6 +609,7 @@ class CompanionBridgeServer:
                     int(req.get("request_id", 1)),
                     str(req.get("prompt", "")),
                     str(req.get("model", "")),
+                    req.get("client_request_id", ""),
                 )
                 return
             elif op == "backup_diff":

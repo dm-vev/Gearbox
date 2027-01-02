@@ -111,8 +111,13 @@ public:
         {
             return foundation::StatusCode::QueueFull;
         }
+        if (!m_loaded)
+            return foundation::StatusCode::DeviceOffline;
         m_refresh[m_rssRefreshCount++] = feedId;
-        return foundation::Status::ok();
+        const auto st = SaveRefresh();
+        if (!st.is_ok())
+            --m_rssRefreshCount;
+        return st;
     }
 
     apps::desktop_shell::LiveBridgeStatus StatusSnapshot() const noexcept
@@ -224,12 +229,15 @@ private:
     bridge::svc::ISyncFileStore* m_disk{};
     bridge::Buffer m_diskBuffer{};
     std::uint64_t m_diskRetry{};
-    bool m_loaded{}, m_dirty{};
+    bool m_loaded{}, m_dirty{}, m_refreshDirty{};
+    std::uint64_t m_confirming{};
+    [[nodiscard]] foundation::Status SaveRefresh() noexcept;
+    void RestoreRefresh() noexcept;
     [[nodiscard]] foundation::Status SaveOutbox() noexcept;
     void ServiceDisk(std::uint64_t now) noexcept;
     [[nodiscard]] foundation::Status
     CommitEntry(foundation::Expected<std::uint64_t> result) noexcept;
-    void ItemFailed(std::uint64_t nowMs) noexcept;
+    void ItemFailed(std::uint64_t nowMs, bool rejected = false) noexcept;
     [[nodiscard]] foundation::Status FeedHello(bridge::Bytes record) noexcept;
     [[nodiscard]] foundation::Status Transmit(bridge::Bytes segment, std::uint64_t nowMs) noexcept;
     [[nodiscard]] bool RetrySegment(std::uint64_t nowMs) noexcept;

@@ -98,7 +98,8 @@ public:
 
     [[nodiscard]] static foundation::Expected<std::size_t>
     BuildCompleteRequestFrame(std::uint32_t seqId, std::uint64_t requestId, std::string_view prompt,
-                              std::string_view model, std::span<std::uint8_t> outFrame) noexcept;
+                              std::string_view model, std::span<std::uint8_t> outFrame,
+                              std::string_view clientId = {}) noexcept;
 
     void BeginStream(std::uint64_t requestId, std::string_view userPrompt) noexcept;
 

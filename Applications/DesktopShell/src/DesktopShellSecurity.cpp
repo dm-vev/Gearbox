@@ -51,6 +51,8 @@ void DesktopShell::LockScreen(std::uint64_t nowMs) noexcept
     m_modalKind = MenuModalKind::None;
     if (m_liveCtx && IsOobeActive() && !m_security.pins.configured)
         return;
+    if (m_liveCtx && m_activeApp == ActiveAppId::TelegramCommunicator)
+        ReturnHome();
     if (m_activeApp == ActiveAppId::SecurityVault)
     {
         DestroyActiveState();

@@ -727,6 +727,29 @@ class CompanionBridgeE2ETest(unittest.TestCase):
                 self.assertTrue(health_cbor["ok"] and health_cbor["status"] == "healthy")
                 self.assertTrue(bool(health_cbor["spki_sha256_pin"]))
 
+                first = await server._complete_once("test-a", 33, "test", "", "33.unique")
+                replay = await server._complete_once("test-b", 33, "test", "", "33.unique")
+                self.assertIs(first, replay)
+                with self.assertRaises(AiProxyError):
+                    await server._complete_once("test-b", 33, "changed", "", "33.unique")
+
+                # Invalid controls must produce one error and leave the stream usable.
+                for seq, (kind, payload) in enumerate((
+                    (MessageType.TELEGRAM_DIGEST, cbor_dumps({"after": []})),
+                    (MessageType.MAIL_DIGEST, cbor_dumps({"limit": False})),
+                    (MessageType.RSS_ITEM, cbor_dumps({"feed_id": {}})),
+                    (MessageType.RSS_ITEM, cbor_dumps({"limit": 0})),
+                    (MessageType.OUTBOX_PUSH, cbor_dumps({"op": "ai_complete", "prompt": 4})),
+                ), 20):
+                    await write_frame(w, kind, seq, payload)
+                    reply = await read_frame(r)
+                    self.assertEqual(reply.msg_type, MessageType.OUTBOX_ACK)
+                    self.assertFalse(cbor_loads(reply.payload)["ok"])
+                await write_frame(w, MessageType.OUTBOX_PUSH, 25, b'{"op":')
+                self.assertFalse(json.loads((await read_frame(r)).payload)["ok"])
+                await write_frame(w, MessageType.PING, 26, b"ready")
+                self.assertEqual((await read_frame(r)).payload, b"ready")
+
                 self.assertIsNotNone(server.bound_health_port)
                 http_raw = await asyncio.to_thread(
                     lambda: urllib.request.urlopen(f"http://127.0.0.1:{server.bound_health_port}/healthz", timeout=3).read()

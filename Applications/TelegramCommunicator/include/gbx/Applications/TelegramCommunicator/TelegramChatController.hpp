@@ -240,6 +240,21 @@ public:
     {
         return AppendMessage(d, {}, t, r, true, m);
     }
+    [[nodiscard]] bool RecoverOutgoing(std::int64_t id, std::int64_t dialog,
+                                       std::string_view text) noexcept
+    {
+        if (id <= 0 || id == INT64_MAX || FindMessage(id) || !FindDialog(dialog) || text.empty() ||
+            text.size() > TelegramMessage{}.text.capacity() || !ReserveMessage())
+            return false;
+        const auto next = m_nextMessageId;
+        m_nextMessageId = id;
+        const auto restored = QueueOutgoing(dialog, text);
+        if (!restored || m_nextMessageId < next)
+            m_nextMessageId = next;
+        if (const auto* draft = FindDraft(dialog); restored && draft && draft->text.view() == text)
+            (void)ClearDraft(dialog);
+        return restored.has_value();
+    }
     [[nodiscard]] foundation::Status UpdateReceipt(std::int64_t id,
                                                    DeliveryReceipt receipt) noexcept;
     [[nodiscard]] bool ReserveMessage() noexcept

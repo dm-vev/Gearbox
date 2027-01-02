@@ -25,6 +25,10 @@ void MeshDaemon::AcceptIncomingText(mr::MeshProtocolKind proto, std::uint32_t se
                                     std::uint64_t nowMs) noexcept
 {
     auto& dedup = (proto == mr::MeshProtocolKind::MeshCore) ? m_meshCoreDedup : m_meshtasticDedup;
+    // A repeated direct packet may mean our first ACK was lost.
+    if (wantAck && m_txCount < kMaxTxQueue)
+        m_txQueue[m_txCount++] =
+            MeshQueuedTx{proto, pktId, sender, 3U, false, true, 0U, false, nowMs, {}};
     if (!dedup.Observe(sender, pktId, nowMs))
     {
         ++m_duplicatesDropped;
@@ -46,11 +50,6 @@ void MeshDaemon::AcceptIncomingText(mr::MeshProtocolKind proto, std::uint32_t se
     static_cast<void>(m_nodeDirectory.Upsert(rec));
     PushRing(m_inbox, m_inboxHead, m_inboxCount, msg);
     ++m_rxFramesAccepted;
-    // Queue an immediate ACK only for unicast frames requesting confirmation.
-    if (wantAck && m_txCount < kMaxTxQueue)
-    {
-        m_txQueue[m_txCount++] = MeshQueuedTx{proto, pktId, sender, 3U, false, true, 0U, nowMs, {}};
-    }
 }
 
 void MeshDaemon::HandleMeshCoreRx(const PipeRxFrame& frame, std::uint64_t nowMs) noexcept

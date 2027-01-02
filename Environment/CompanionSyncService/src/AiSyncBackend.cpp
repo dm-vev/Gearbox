@@ -21,10 +21,9 @@ namespace gbx::environment::companion_sync_service
 {
 namespace fnd = foundation;
 
-fnd::Expected<std::size_t>
-AiSyncBackend::BuildCompleteRequestFrame(std::uint32_t seqId, std::uint64_t requestId,
-                                         std::string_view prompt, std::string_view model,
-                                         std::span<std::uint8_t> outFrame) noexcept
+fnd::Expected<std::size_t> AiSyncBackend::BuildCompleteRequestFrame(
+    std::uint32_t seqId, std::uint64_t requestId, std::string_view prompt, std::string_view model,
+    std::span<std::uint8_t> outFrame, std::string_view clientId) noexcept
 {
     if (prompt.empty())
     {
@@ -32,11 +31,13 @@ AiSyncBackend::BuildCompleteRequestFrame(std::uint32_t seqId, std::uint64_t requ
     }
     std::array<std::uint8_t, 384U> cbor{};
     api::companion::CborWriter w{cbor};
-    const bool ok = w.WriteMapHeader(4U).is_ok() && w.WriteText("op").is_ok() &&
-                    w.WriteText("ai_complete").is_ok() && w.WriteText("request_id").is_ok() &&
-                    w.WriteUInt(requestId).is_ok() && w.WriteText("prompt").is_ok() &&
-                    w.WriteText(prompt).is_ok() && w.WriteText("model").is_ok() &&
-                    w.WriteText(model).is_ok();
+    const bool ok = w.WriteMapHeader(clientId.empty() ? 4U : 5U).is_ok() &&
+                    w.WriteText("op").is_ok() && w.WriteText("ai_complete").is_ok() &&
+                    w.WriteText("request_id").is_ok() && w.WriteUInt(requestId).is_ok() &&
+                    w.WriteText("prompt").is_ok() && w.WriteText(prompt).is_ok() &&
+                    w.WriteText("model").is_ok() && w.WriteText(model).is_ok() &&
+                    (clientId.empty() ||
+                     (w.WriteText("client_request_id").is_ok() && w.WriteText(clientId).is_ok()));
     if (!ok)
     {
         return fnd::unexpected(w.GetStatus());

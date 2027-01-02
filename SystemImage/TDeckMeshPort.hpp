@@ -112,9 +112,6 @@ public:
     void Refresh(ds::DesktopShellLiveContext& ctx, std::uint64_t nowMs) noexcept
     {
         m_nowMs = nowMs;
-        m_replay.Replay([this](auto p, auto frame) noexcept { return TransmitWire(p, frame); },
-                        nowMs, m_sc, m_cache, ctx, ctx.mesh->Controller().ActiveProtocol());
-
         auto& ctrl = ctx.mesh->Controller();
         if (!m_ra.TryWithRadio(
                 [&]() noexcept
@@ -141,12 +138,16 @@ public:
                     mr::DeliveryReceipt receipt{};
                     for (unsigned i = 0U; i < 8U && m_daemon.PopReceipt(receipt); ++i)
                     {
-                        Complete(ctx, ctrl, receipt);
+                        if (!m_replay.Observe(receipt))
+                            Complete(ctx, ctrl, receipt);
                     }
                 }))
         {
             return;
         }
+        m_replay.Replay([this](auto p, auto frame) noexcept { return TransmitWire(p, frame); },
+                        nowMs, m_sc, m_cache, ctx, ctx.mesh->Controller().ActiveProtocol());
+
         mr::DeliveryReceipt expired{};
         for (unsigned i = 0U;
              i < 8U && ctrl.PollAckRetry(nowMs, expired) != mr::AckPollAction::None; ++i)
@@ -180,7 +181,12 @@ private:
             return fnd::StatusCode::DeviceOffline;
         }
         Pending* slot = nullptr;
-        if (wantAck && target != mr::kBroadcastNodeNumber32)
+        if (m_replay.m_submitting)
+        {
+            m_replay.m_target = target;
+            m_replay.m_needsAck = wantAck && target != mr::kBroadcastNodeNumber32;
+        }
+        else if (wantAck && target != mr::kBroadcastNodeNumber32)
         {
             for (auto& entry : m_pending)
             {
@@ -191,20 +197,17 @@ private:
                 }
             }
             if (!slot)
-            {
                 return fnd::StatusCode::QueueFull;
-            }
         }
         const auto sent =
-            m_daemon.QueueDirectTextForProtocol(proto, target, text, wantAck, hopLimit, m_nowMs);
+            m_daemon.QueueDirectTextForProtocol(proto, target, text, wantAck, hopLimit, m_nowMs,
+                                                m_replay.m_submitting ? m_replay.m_packet : 0);
         if (!sent.has_value())
         {
             return sent.error();
         }
         if (slot)
-        {
             *slot = {sent->raw(), uiId, target, proto, m_nowMs};
-        }
         m_dirty = true;
         return fnd::Status::ok();
     }

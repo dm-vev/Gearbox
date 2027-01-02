@@ -149,10 +149,14 @@ struct Digests
         if (!d || !d->feedId || !d->articleId || !ValidText(d->title.view()) ||
             !ValidText(d->summary.view()) || !ValidText(d->url.view()) ||
             (q.target && q.target != d->feedId) || d->publishedUtcSec > UINT64_MAX / 1000 ||
-            ++q.count > 16)
+            q.count >= 16)
         {
             return Code::MalformedPayload;
         }
+        const auto title = Preview(foundation::AsciiText::TrimWhitespace(d->title.view()), 63);
+        if (title.empty())
+            return Code::MalformedPayload;
+        ++q.count;
         auto& store = m_ctx->rss->Store();
 
         auto feed = static_cast<std::uint32_t>(index.feeds.Find(0, d->feedId));
@@ -176,11 +180,6 @@ struct Digests
         if (store.FindArticle(index.articles.Find(d->feedId, d->articleId)))
         {
             return Status::ok();
-        }
-        const auto title = Preview(foundation::AsciiText::TrimWhitespace(d->title.view()), 63);
-        if (title.empty())
-        {
-            return Code::MalformedPayload;
         }
         if (!store.ReserveArticle())
         {

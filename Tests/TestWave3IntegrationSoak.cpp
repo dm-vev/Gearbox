@@ -109,7 +109,6 @@ struct SoakEnv
     sys::TDeckStorageClock storageClock{rawFlash};
     sys::TDeckPowerSupervisor powerSup{esp::PowerControlEsp32S3::Instance(),
                                        esp::BatteryAdcEsp32S3::Instance(), bootStore, storageClock};
-
     SoakEnv() noexcept { norPort.ResetErased(); }
 };
 
@@ -184,13 +183,13 @@ void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
 #include "TDeckBridgeChecks.hpp"
 #include "Wave3PowerChecks.hpp"
 
+#include "TDeckBookMapChecks.hpp"
 #include "TDeckBridgeActions.hpp"
 #include "TDeckBridgeRecovery.hpp"
-
-#include "TDeckBookMapChecks.hpp"
 #include "TDeckFileChecks.hpp"
 #include "TDeckMediaChecks.hpp"
 #include "TDeckMeshChecks.hpp"
+#include "TDeckOutboxChecks.hpp"
 #include "TDeckPeripheralChecks.hpp"
 #include "TDeckShellChecks.hpp"
 #include "TDeckVaultChecks.hpp"
@@ -359,6 +358,7 @@ void CheckBridgeSession(BridgeWire& wirePeer, ui_apps::DesktopShell& shell,
     CheckBridgeFailures(wirePeer, liveCtx, svc);
     VerifyBridgeRecovery(wirePeer, svc, liveCtx);
     VerifyLeaseRecovery();
+    VerifyOutboxRecovery(wirePeer, svc, liveCtx, clock, shell);
 }
 
 void TestWave5RuntimeAssembly(SoakEnv& env) noexcept

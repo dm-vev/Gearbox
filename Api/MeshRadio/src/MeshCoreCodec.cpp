@@ -204,7 +204,8 @@ MeshCoreCodec::DecodeDirectEnvelope(const MeshCoreFrame& frame) noexcept
     {
         return fnd::unexpected(fnd::Status{fnd::StatusCode::MalformedPayload});
     }
-    if (frame.payloadLen < MeshCoreDirectEnvelope::kHeaderBytes)
+    if (frame.payloadLen < MeshCoreDirectEnvelope::kHeaderBytes ||
+        frame.payloadLen > frame.payload.size())
     {
         return fnd::unexpected(fnd::Status{fnd::StatusCode::MalformedPayload});
     }
@@ -223,6 +224,11 @@ MeshCoreCodec::DecodeDirectEnvelope(const MeshCoreFrame& frame) noexcept
         return fnd::unexpected(make_mesh_radio_status(MeshRadioError::PayloadTooLarge));
     }
     MeshCoreDirectEnvelope env{*s, *d, *id, *fl, static_cast<std::uint8_t>(rem), {}};
+    if (env.IsAck() != (frame.payloadType == MeshCorePayloadType::Ack) ||
+        (env.flags &
+         ~(MeshCoreDirectEnvelope::kFlagIsAck | MeshCoreDirectEnvelope::kFlagWantAck)) ||
+        (env.IsAck() ? (rem != 0 || env.WantAck()) : rem == 0))
+        return fnd::unexpected(fnd::Status{fnd::StatusCode::MalformedPayload});
     if (rem > 0U)
     {
         const auto slice = r.SliceBytes(rem);

@@ -59,7 +59,8 @@ class Inbox
 {
 public:
     virtual ~Inbox() noexcept = default;
-    virtual void OutboxRestored() noexcept = 0;
+    virtual void OutboxRestored(const svc::OfflineOutboxStore& store) noexcept = 0;
+    virtual bool FlushCache() noexcept = 0;
     virtual std::uint64_t Cursor(Type type) const noexcept = 0;
     virtual std::uint64_t Position(Type type) const noexcept = 0;
     virtual void Report(Text message) noexcept = 0;
@@ -121,7 +122,13 @@ inline Length BuildControl(const Request& q, Text value, Buffer out) noexcept
 }
 
 // Recover the local correlation ID from the queued control payload, including after a retry.
-inline bool ReadTarget(const svc::OutboxEntry& item, Request& q) noexcept
+struct OutgoingFields
+{
+    Text recipient{}, subject{}, body{}, model{};
+    std::uint64_t dialog{};
+};
+inline bool ReadTarget(const svc::OutboxEntry& item, Request& q,
+                       OutgoingFields* fields = nullptr) noexcept
 {
     cmp::CborReader r{item.PayloadSpan()};
     auto n = r.ReadMapHeader();
@@ -169,6 +176,30 @@ inline bool ReadTarget(const svc::OutboxEntry& item, Request& q) noexcept
                 }
                 q.target = q.target * 10U + static_cast<unsigned>(c - '0');
             }
+        }
+        else if (fields && *key == "model")
+        {
+            const auto model = r.ReadText();
+            if (!model)
+                return false;
+            fields->model = *model;
+        }
+        else if (fields && *key == "dialog_id")
+        {
+            const auto dialog = r.ReadUInt();
+            if (!dialog || !*dialog)
+                return false;
+            fields->dialog = *dialog;
+        }
+        else if (fields && (*key == "to" || *key == "subject" || *key == "body" || *key == "text" ||
+                            *key == "prompt"))
+        {
+            const auto text = r.ReadText();
+            if (!text)
+                return false;
+            (*key == "to"        ? fields->recipient
+             : *key == "subject" ? fields->subject
+                                 : fields->body) = *text;
         }
         else if (!r.SkipValue().is_ok())
         {

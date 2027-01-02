@@ -160,6 +160,17 @@ inline void SyncLive(DesktopShell& sh, StatusBarState& bar, LiveIndicators& data
                      std::array<ActiveAppId, 4U>& tasks, std::uint64_t nowMs) noexcept
 {
     const auto& ctx = *sh.LiveContext();
+    if (ctx.mesh && sh.ViewMode() == ShellViewMode::ActiveApp &&
+        sh.CurrentApp() == ActiveAppId::MeshCommunicator && sh.ActiveSubTab() == 0U)
+    {
+        auto& mesh = ctx.mesh->Controller();
+        if (const auto* thread = mesh.ActiveThread();
+            thread && !thread->parked && thread->unreadCount)
+        {
+            mesh.MarkActiveRead();
+            ctx.mesh->Changed();
+        }
+    }
     const auto next = Read(ctx, sh.Profiles().ActivePolicy().loraRxEnabled, nowMs);
     const auto running = Tasks(sh.CurrentApp(), next);
     const auto previous = bar;

@@ -278,15 +278,23 @@ fnd::Status TDeckBridgeSyncPump::FinishRequest(const bridge::Ack& ack, std::uint
     const auto q = m_pending;
     if (ack.ok)
     {
-        if (auto st = m_inbox->Complete(q, ack, nowMs); !st.is_ok())
+        if (q.entry)
         {
-            return st;
+            // Commit the receipt before changing the app cache or retiring its source.
+            // After a restart, the entry can only be reconciled locally.
+            if (!m_services.Outbox().Confirm(q.entry, ack.remote))
+                return fnd::StatusCode::NotFound;
+            m_confirming = q.entry;
+            m_pending = {};
+            (void)SaveOutbox();
         }
+        if (auto st = m_inbox->Complete(q, ack, nowMs); !st.is_ok())
+            return st;
     }
     else
     {
         if (q.entry)
-            ItemFailed(nowMs);
+            ItemFailed(nowMs, true);
         else
             m_inbox->Failed(q);
         if (!ack.error.empty() && (!q.entry || m_services.Outbox().FindById(q.entry)))
@@ -304,10 +312,16 @@ fnd::Status TDeckBridgeSyncPump::FinishRequest(const bridge::Ack& ack, std::uint
     {
         if (!ack.ok)
             return fnd::Status::ok();
+        if (m_dirty || !m_inbox->FlushCache())
+        {
+            m_diskRetry = nowMs + 5000;
+            return fnd::Status::ok();
+        }
         const auto st = m_syncFsm.OnItemAcked(q.entry, nowMs);
-        if (st.is_ok())
-            (void)SaveOutbox();
-        return st;
+        if (!st.is_ok())
+            return st;
+        m_confirming = 0;
+        return SaveOutbox();
     }
     if (q.data == bridge::Type::OutboxAck)
     {
@@ -323,9 +337,9 @@ fnd::Status TDeckBridgeSyncPump::FinishRequest(const bridge::Ack& ack, std::uint
     {
         --m_rssRefreshCount;
         for (unsigned i = 0; i < m_rssRefreshCount; ++i)
-        {
             m_refresh[i] = m_refresh[i + 1];
-        }
+        if (!SaveRefresh().is_ok())
+            m_inbox->Report("RSS queue write failed");
     }
     ++m_pull;
     return fnd::Status::ok();

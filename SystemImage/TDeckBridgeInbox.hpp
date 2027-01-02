@@ -1,6 +1,6 @@
 // Gearbox6 OS — inbound Telegram, Mail, RSS and AI reconciliation on Core 0.
 #pragma once
-#include "TDeckBridgeDigests.hpp"
+#include "TDeckOutboxRecovery.hpp"
 #include "gbx/Api/Companion/BridgeMessageCodec.hpp"
 #include "gbx/Foundation/AsciiText.hpp"
 #include "gbx/Foundation/Crc32.hpp"
@@ -36,9 +36,10 @@ public:
                       BridgeCache::kSize);
         m_pump.BindOutbox(*this, m_scratch);
     }
-    void OutboxRestored() noexcept override
+    bool FlushCache() noexcept override { return m_cache.Flush(); }
+    void OutboxRestored(const svc::OfflineOutboxStore& store) noexcept override
     {
-        m_ctx->ai->Model().SetAwaitingReply(m_cache.HasPrompt());
+        RecoverOutbox(*m_ctx, m_cache, store);
     }
     void Refresh(std::uint64_t now) noexcept
     {
@@ -176,7 +177,8 @@ public:
             m_cache.Notify({});
             m_cache.Changed(Type::AiChunk);
         }
-        (void)m_cache.Flush();
+        if (!q.entry)
+            (void)m_cache.Flush();
         return Status::ok();
     }
     void Failed(const Request& q) noexcept override

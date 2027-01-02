@@ -184,10 +184,9 @@ MeshDaemon::HotSwitch(mr::MeshProtocolKind targetProtocol, mr::RadioRegionCode t
     return report;
 }
 
-fnd::Expected<mr::PacketId>
-MeshDaemon::QueueDirectTextForProtocol(mr::MeshProtocolKind protocol, std::uint32_t recipientNode32,
-                                       std::string_view utf8Text, bool wantAck,
-                                       std::uint8_t hopLimit, std::uint64_t nowMs) noexcept
+fnd::Expected<mr::PacketId> MeshDaemon::QueueDirectTextForProtocol(
+    mr::MeshProtocolKind protocol, std::uint32_t recipientNode32, std::string_view utf8Text,
+    bool wantAck, std::uint8_t hopLimit, std::uint64_t nowMs, std::uint32_t replayId) noexcept
 {
     if (const auto st = CheckCapability(); !st.is_ok())
     {
@@ -208,8 +207,17 @@ MeshDaemon::QueueDirectTextForProtocol(mr::MeshProtocolKind protocol, std::uint3
     if (protocol == mr::MeshProtocolKind::Meshtastic &&
         hopLimit > mr::MeshtasticCodec::kMaxHopField)
         return fnd::unexpected(fnd::Status{fnd::StatusCode::InvalidArgument});
-    MeshQueuedTx item{
-        protocol, m_nextPacketId++, recipientNode32, hopLimit, wantAck, false, 0U, nowMs, {}};
+    // A slow radio may still own the previous attempt when the receipt timer expires.
+    if (replayId)
+    {
+        for (std::size_t i = 0; i < m_txCount; ++i)
+            if (!m_txQueue[i].isAck && m_txQueue[i].packetId == replayId)
+                return fnd::unexpected(fnd::Status{fnd::StatusCode::Busy});
+    }
+    const auto id = replayId ? replayId : m_nextPacketId++;
+    MeshQueuedTx item{protocol, id, recipientNode32, hopLimit, wantAck};
+    item.notifySent = replayId && !wantAck;
+    item.readyAtMs = nowMs;
     if (!item.utf8Text.assign(utf8Text))
     {
         return fnd::unexpected(fnd::Status{fnd::StatusCode::BufferTooSmall});
@@ -287,6 +295,14 @@ fnd::Status MeshDaemon::TransmitFrame(const MeshQueuedTx& tx, std::uint64_t nowM
     // Admission and commit use the same timestamp under the caller's radio lock.
     if (auto st = m_airtimeTracker.record_transmission(air, monoNow); !st.is_ok())
         return st;
+    if (tx.notifySent)
+    {
+        mr::DeliveryReceipt sent{};
+        sent.packet_id = mr::PacketId{tx.packetId};
+        sent.protocol = tx.protocol;
+        sent.stage = mr::DeliveryStage::TransmittedOverAir;
+        PushRing(m_receipts, m_receiptHead, m_receiptCount, sent);
+    }
     ++m_txFramesSent;
     return fnd::Status::ok();
 }

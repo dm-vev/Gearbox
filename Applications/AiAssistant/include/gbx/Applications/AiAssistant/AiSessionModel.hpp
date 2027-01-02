@@ -157,6 +157,20 @@ public:
         return (idx < m_turnCount) ? &m_turns[RingSlot(idx)] : nullptr;
     }
     /// Clears conversation turns, offline queue, and token usage while preserving config.
+    bool RecoverPrompt(std::uint32_t id, std::string_view text) noexcept
+    {
+        if (id < m_nextPromptId || id == UINT32_MAX || text.empty() || m_queueCount)
+            return false;
+        const auto previous = m_nextPromptId;
+        const bool online = m_online;
+        m_online = text.size() > 159;
+        m_nextPromptId = id;
+        const auto result = SubmitUserPrompt(text, 0);
+        m_online = online;
+        if (!result)
+            m_nextPromptId = previous;
+        return result.has_value();
+    }
     bool AwaitingReply() const noexcept { return m_awaiting; }
     void SetAwaitingReply(bool value) noexcept { m_awaiting = value; }
     void ClearSession() noexcept;

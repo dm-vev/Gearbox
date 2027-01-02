@@ -180,6 +180,8 @@ fnd::Expected<std::uint32_t> MeshChatController::IngestWireMessage(
         {
             return fnd::unexpected(dec.error());
         }
+        if (dec->IsAck())
+            return fnd::unexpected(fnd::Status{fnd::StatusCode::MalformedPayload});
         mcEnv = *dec;
         sender = mcEnv.recipientNode32 == mr::kBroadcastNodeNumber32 ? mcEnv.recipientNode32
                                                                      : mcEnv.senderNode32;
@@ -209,8 +211,8 @@ fnd::Expected<std::uint32_t> MeshChatController::IngestWireMessage(
     }
     CopyUtf8(m_threads[idx].lastPreview, text);
     m_threads[idx].lastActivityMs = nowMs;
-    if ((idx != m_selectedThread || proto != m_activeProtocol) &&
-        m_threads[idx].unreadCount < 0xFFFFU)
+    // Only the shell knows whether the selected chat is actually visible.
+    if (m_threads[idx].unreadCount < 0xFFFFU)
     {
         ++m_threads[idx].unreadCount;
     }
