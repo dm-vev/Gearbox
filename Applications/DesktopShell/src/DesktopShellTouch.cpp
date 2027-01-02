@@ -1,11 +1,4 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   DesktopShellTouch.cpp
- * Gesture-driven touch dispatch across Home, Menu, Calc, Media, Maps, and apps.
- */
+// Gearbox6 OS | DesktopShell | Gesture dispatch.
 #include "DesktopShellAppSeeds.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 
@@ -261,17 +254,13 @@ struct TouchDispatch
         {
             return false;
         }
-        if (st->popupOpen && tap)
-        {
-            InRect(g.x, g.y, 4, 74, 172, 215) ? (st->popupCursor = ClampSz((g.y - 78) / 21, 5),
-                                                 SendKey(sh, SK::Enter, '\0', nowMs))
-                                              : static_cast<void>(st->popupOpen = false);
-            return true;
-        }
+        if (st->browsing || st->editing || st->confirmDelete || st->popupOpen ||
+            (st->tab == mp::kTabPins && g.y >= 46))
+            return mp::MapListTouch(sh, *st, tap, g.x, g.y, nowMs);
         if (tap && InRect(g.x, g.y, 0, 22, 319, 45))
         {
             st->tab = static_cast<u8>(ClampSz(g.x / 80, 3));
-            return sh.SetActiveCursor((st->tab == mp::kTabPins) ? 1U : 0U), true;
+            return sh.SetActiveCursor((!st->liveMode && st->tab == mp::kTabPins) ? 1U : 0U), true;
         }
         if (st->tab == mp::kTabMap || st->tab == mp::kTabRoute)
         {
@@ -284,12 +273,10 @@ struct TouchDispatch
             if (g.kind == K::DragStep && !IsEdgeOrigin(g))
             {
                 return (st->panX -= g.deltaX, st->panY -= g.deltaY,
-                        st->viewer.PanPixels(-g.deltaX, -g.deltaY), true);
+                        st->Viewer().PanPixels(-g.deltaX, -g.deltaY), true);
             }
         }
-        return (st->tab == mp::kTabPins && tap && InRect(g.x, g.y, 0, 46, 319, 213))
-                   ? (ActivateRow(sh, static_cast<sz>((g.y - 46) / 42), nowMs), true)
-                   : false;
+        return false;
     }
 
     static void ActiveApp(DesktopShell& sh, const Ev& g, u64 nowMs) noexcept

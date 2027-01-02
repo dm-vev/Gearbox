@@ -30,7 +30,7 @@
 #include <string_view>
 
 #include "gbx/Api/Navigation/GnssFix.hpp"
-#include "gbx/Applications/OfflineMaps/MapTileViewer.hpp"
+#include "gbx/Applications/OfflineMaps/MapStorage.hpp"
 #include "gbx/Foundation/Expected.hpp"
 #include "gbx/Foundation/StaticString.hpp"
 #include "gbx/Foundation/Status.hpp"
@@ -53,7 +53,7 @@ public:
     [[nodiscard]] virtual bool HasTileArchive() const noexcept = 0;
 };
 
-/// @brief Sink persisting GPX track points to `/sd/maps/tracks/*.gpx`.
+/// @brief Sink persisting GPX track points to `/sd/maps/gpx/*.gpx`.
 class IGpxTrackSink
 {
 public:
@@ -88,13 +88,17 @@ class MapLiveOverlay
 {
 public:
     explicit MapLiveOverlay(MapTileViewer& viewer, IGbtTileReader* tiles = nullptr,
-                            IGpxTrackSink* gpxSink = nullptr) noexcept
+                            IGpxTrackSink* gpxSink = nullptr,
+                            IMapStorage* storage = nullptr) noexcept
         : m_viewer(viewer)
         , m_tiles(tiles)
         , m_gpxSink(gpxSink)
+        , m_storage(storage)
     {
     }
 
+    [[nodiscard]] MapTileViewer& Viewer() noexcept { return m_viewer; }
+    [[nodiscard]] IMapStorage* Storage() const noexcept { return m_storage; }
     /// @brief Replaces or detaches the live `.gbt` SD tile reader callback.
     void SetTileReader(IGbtTileReader* tiles) noexcept { m_tiles = tiles; }
 
@@ -246,6 +250,7 @@ private:
     MapTileViewer& m_viewer;
     IGbtTileReader* m_tiles{nullptr};
     IGpxTrackSink* m_gpxSink{nullptr};
+    IMapStorage* m_storage{};
     LiveGnssTelemetry m_telemetry{};
     TrackRecordMode m_trackMode{TrackRecordMode::Idle};
     foundation::StaticString<40U> m_trackName{};

@@ -1,16 +1,4 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  System Image — LilyGO T-Deck Plus Integration
- * Module: gbx_tdeck_os
- * File:   TDeckShellBridgeCore.cpp
- *
- * Concrete zero-heap VFS/storage adapters for core `DesktopShell` bindings
- * (`files`, `books`, `pim`, `vault`, `emulators`, `arcadeSaves`, `dungeonSaves`).
- * Lifecycle and callbacks live in `TDeckShellBridgeLifecycle.cpp`.
- */
-
+// Gearbox6 OS | T-Deck | Core storage adapters.
 #include "TDeckShellBridge.hpp"
 
 #include <new>
@@ -29,23 +17,17 @@ namespace
 
 namespace fnd = gbx::foundation;
 namespace ds = gbx::apps::desktop_shell;
+using detail::ReadByteFile;
 
 constexpr std::size_t AlignUp16(std::size_t n) noexcept
 {
     return (n + 15U) & ~static_cast<std::size_t>(15U);
 }
 
-[[nodiscard]] fnd::Expected<std::size_t> ReadByteFile(TDeckStorageClock& sc, std::string_view path,
-                                                      std::span<std::uint8_t> out) noexcept
-{
-    std::size_t n = 0U;
-    const auto st = detail::ReadVfsFileHelper(sc, path, out, n);
-    return st.is_ok() ? fnd::Expected<std::size_t>{n} : fnd::unexpected(st);
-}
-
-template <typename EntryT>
+template <typename EntryT, typename Accept>
 [[nodiscard]] fnd::Expected<std::size_t>
-ListCatalogFiles(TDeckStorageClock& sc, std::string_view dir, std::span<EntryT> out) noexcept
+ListCatalogFiles(TDeckStorageClock& sc, std::string_view dir, std::span<EntryT> out,
+                 Accept accept) noexcept
 {
     const auto caller = VfsStorageFileAdapter::SystemCaller();
     std::size_t count = 0U;
@@ -54,21 +36,22 @@ ListCatalogFiles(TDeckStorageClock& sc, std::string_view dir, std::span<EntryT> 
     {
         GbxDirectoryEntry e{};
         const auto ok = sc.Vfs().ReadDir(dir, cookie, e, caller);
-        if (!ok.has_value() || !ok.value())
-        {
+        if (!ok)
+            return fnd::unexpected(ok.error());
+        if (!*ok)
             break;
-        }
-        if (e.type != GBX_NODE_DIRECTORY)
-        {
-            auto& item = out[count++];
-            const std::string_view name{e.name, e.name_length};
-            (void)item.filename.assign(name);
-            (void)item.path.assign(dir);
-            (void)item.path.append_char('/');
-            (void)item.path.append(name);
-            item.sizeBytes = static_cast<std::uint32_t>(e.size_bytes);
-        }
+        if (cookie == e.next_cookie)
+            return fnd::unexpected(fnd::Status{fnd::StatusCode::InputOutputError});
         cookie = e.next_cookie;
+        const std::string_view name{e.name, e.name_length};
+        if (e.type != GBX_NODE_REGULAR_FILE || !accept(name))
+            continue;
+        auto& item = out[count];
+        if (!item.filename.assign(name) || !item.path.assign(dir) || !item.path.append_char('/') ||
+            !item.path.append(name))
+            continue;
+        item.sizeBytes = static_cast<std::uint32_t>(e.size_bytes);
+        ++count;
     }
     return count;
 }
@@ -162,12 +145,29 @@ public:
     ListBooks(std::string_view dir,
               std::span<apps::book_reader::BookCatalogEntry> out) noexcept override
     {
-        return ListCatalogFiles(m_sc, dir, out);
+        return ListCatalogFiles(m_sc, dir, out,
+                                [](std::string_view name) noexcept
+                                {
+                                    using namespace apps::book_reader;
+                                    return BookXmlStreamer::DetectFormat(name) !=
+                                           BookFormat::Unsupported;
+                                });
     }
     fnd::Expected<std::size_t> ReadFile(std::string_view p,
                                         std::span<std::uint8_t> o) noexcept override
     {
         return ReadByteFile(m_sc, p, o);
+    }
+    fnd::Expected<std::size_t> ReadAt(std::string_view path, std::uint64_t offset,
+                                      std::span<std::uint8_t> bytes) noexcept override
+    {
+        const auto caller = VfsStorageFileAdapter::SystemCaller();
+        const auto fd = m_sc.Vfs().Open(path, GBX_OPEN_READ, caller);
+        if (!fd)
+            return fnd::unexpected(fd.error());
+        auto result = m_sc.Vfs().Read(*fd, caller.processId, offset, bytes);
+        (void)m_sc.Vfs().Close(*fd, caller.processId);
+        return result;
     }
     fnd::Status WriteFile(std::string_view p, std::span<const std::uint8_t> d) noexcept override
     {
@@ -189,7 +189,7 @@ public:
     ListRoms(std::string_view dir,
              std::span<apps::emulators::RomCatalogEntry> out) noexcept override
     {
-        return ListCatalogFiles(m_sc, dir, out);
+        return ListCatalogFiles(m_sc, dir, out, [](std::string_view) noexcept { return true; });
     }
     fnd::Expected<std::size_t> ReadBinary(std::string_view p,
                                           std::span<std::uint8_t> o) noexcept override

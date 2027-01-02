@@ -30,18 +30,19 @@ namespace
 {
     std::array<char, 32U> buf{};
     foundation::BufferWriter bw{buf};
-    bw.write(st.topoLayer ? "SD:/maps/topo z" : "SD:/maps/osm z").write_u64(st.viewer.GetZoom());
+    bw.write(st.topoLayer ? "SD:/maps/topo z" : "SD:/maps/osm z").write_u64(st.Viewer().GetZoom());
     (void)sc.labels[7U].assign(bw.view());
     return sc.labels[7U].view();
 }
 
 void PopulateMapPins(const MapsViewState& st, MapOverlayData& ov) noexcept
 {
-    const std::size_t livePins = st.viewer.GetMeshPinCount();
+    const std::size_t livePins = st.Viewer().GetMeshPinCount();
     const bool seedPins =
-        (livePins == 2U && st.viewer.GetMeshPinAt(0U).has_value() &&
-         st.viewer.GetMeshPinAt(0U)->nodeId == 101U && st.viewer.GetMeshPinAt(1U).has_value() &&
-         st.viewer.GetMeshPinAt(1U)->nodeId == 102U);
+        !st.liveMode &&
+        (livePins == 2U && st.Viewer().GetMeshPinAt(0U).has_value() &&
+         st.Viewer().GetMeshPinAt(0U)->nodeId == 101U && st.Viewer().GetMeshPinAt(1U).has_value() &&
+         st.Viewer().GetMeshPinAt(1U)->nodeId == 102U);
     ov.pinCount = 0U;
     if (seedPins)
     {
@@ -51,31 +52,31 @@ void PopulateMapPins(const MapsViewState& st, MapOverlayData& ov) noexcept
                        static_cast<std::int16_t>(24 - st.panY), 1U, "R4MX"};
         ov.pinCount = 2U;
     }
-    else
+    if (st.liveMode)
     {
-        for (std::size_t i = 0U; i < livePins && ov.pinCount < 6U; ++i)
+        const auto& view = st.Viewer();
+        for (std::size_t i = 0; i < view.GetWaypointCount() && ov.pinCount < ov.pins.size(); ++i)
         {
-            if (const auto pin = st.viewer.GetMeshPinAt(i); pin.has_value())
-            {
-                const std::int32_t dLat = (pin->latE7 - st.viewer.GetCenterLatE7()) / 200;
-                const std::int32_t dLon = (pin->lonE7 - st.viewer.GetCenterLonE7()) / 200;
-                const auto sx =
-                    static_cast<std::int16_t>(std::clamp<std::int32_t>(dLon, -140, 140));
-                const auto sy = static_cast<std::int16_t>(std::clamp<std::int32_t>(-dLat, -76, 76));
-                ov.pins[ov.pinCount++] = {sx, sy, 0U, pin->label.view()};
-            }
+            const auto& pin = view.WaypointAt(i);
+            ProjectPin(view, ov, pin.latE7, pin.lonE7, 1, pin.name.view());
         }
+        for (std::size_t i = 0; i < livePins && ov.pinCount < ov.pins.size(); ++i)
+        {
+            const auto& pin = view.MeshPinAt(i);
+            ProjectPin(view, ov, pin.latE7, pin.lonE7, 0, pin.label.view());
+        }
+        const auto& gps = view.GetGpsFix();
+        if (gps.valid && ov.pinCount < ov.pins.size())
+            ProjectPin(view, ov, gps.latE7, gps.lonE7, 2, {});
+        return;
     }
-    if (st.panX != 0 || st.panY != 0)
-    {
+    if (st.panX || st.panY)
         ov.pins[ov.pinCount++] = {static_cast<std::int16_t>(-st.panX),
-                                  static_cast<std::int16_t>(-st.panY), 2U, ""};
-    }
-    for (std::size_t i = 0U; i < st.customPinCount && ov.pinCount < 8U; ++i)
+                                  static_cast<std::int16_t>(-st.panY), 2, ""};
+    for (std::size_t i = 0; i < st.Viewer().GetWaypointCount() && ov.pinCount < ov.pins.size(); ++i)
     {
-        ov.pins[ov.pinCount++] = {static_cast<std::int16_t>(st.customPins[i].dx - st.panX),
-                                  static_cast<std::int16_t>(st.customPins[i].dy - st.panY), 1U,
-                                  st.customPins[i].name.view()};
+        const auto& pin = st.Viewer().WaypointAt(i);
+        ProjectPin(st.Viewer(), ov, pin.latE7, pin.lonE7, 1, pin.name.view());
     }
 }
 
@@ -92,11 +93,11 @@ void BuildMapOrRouteNodes(const MapsViewState& st, UiBuilder& b, NodeId body) no
     auto& sc = SharedScratch();
     sc.mapOverlay = {};
     sc.mapOverlay.mode = routeMode ? 1U : 0U;
-    sc.mapOverlay.gpsLocked = st.viewer.GetGpsFix().valid;
+    sc.mapOverlay.gpsLocked = st.Viewer().GetGpsFix().valid;
     sc.mapOverlay.sats = st.liveMode ? 0U : 9U;
     sc.mapOverlay.headingDeg = st.headingDeg;
     sc.mapOverlay.sdBadge = FormatSdBadge(st, sc);
-    sc.mapOverlay.cacheSize = st.liveMode ? "SD" : "148 MB";
+    sc.mapOverlay.cacheSize = st.liveMode ? st.cache.view() : "148 MB";
     if (routeMode)
     {
         if (st.liveMode)
@@ -123,55 +124,21 @@ void BuildMapOrRouteNodes(const MapsViewState& st, UiBuilder& b, NodeId body) no
     {
         PopulateMapPins(st, sc.mapOverlay);
     }
+    if (st.liveMode && st.track.count && st.routeActive)
+        PopulateTrack(st, sc.mapOverlay);
     auto& vn = b.Tree().Node(vp);
-    vn.i0 = st.panX, vn.i1 = st.panY, vn.i2 = static_cast<std::int32_t>(st.viewer.GetZoom());
+    vn.i0 = st.panX, vn.i1 = st.panY, vn.i2 = static_cast<std::int32_t>(st.Viewer().GetZoom());
+    if (st.liveMode)
+    {
+        auto c = st.Viewer().GetCenterTile();
+        vn.i0 = static_cast<std::int32_t>(c.x * 256 + c.pixelX) - 160;
+        vn.i1 = static_cast<std::int32_t>(c.y * 256 + c.pixelY) - 96;
+    }
     vn.userData = &sc.mapOverlay;
-    b.SetTexts(vp, st.liveMode ? "Offline Maps" : "Derbenevskaya Embankment",
-               st.liveMode ? "SD" : "148 MB", ScaleLabelForZoom(st.viewer.GetZoom()));
-}
-
-void BuildPinsTabNodes(const DesktopShell& shell, const MapsViewState& st, UiBuilder& b,
-                       NodeId body) noexcept
-{
-    AddTabStrip(b, body, {"Map", "Route", "Pins", "GPS"}, kTabPins);
-    const std::size_t seedN = st.liveMode ? 0U : kSeedPins.size();
-    const std::size_t total = seedN + st.customPinCount;
-    if (st.liveMode && total == 0U)
-    {
-        const NodeId row = b.AddNode(body, UiNodeKind::ListRow, 42, UiSizeMode::Fixed);
-        if (row != kInvalidNode)
-        {
-            b.Tree().Node(row).font = E72FontFace::Row17;
-            b.SetTexts(row, "No waypoints saved", "", "Press W or Options -> Add waypoint");
-        }
-        return;
-    }
-    const std::size_t cur = (total > 0U) ? std::min(shell.ActiveCursor(), total - 1U) : 0U;
-    const std::size_t first = (cur >= kVisiblePinRows) ? (cur - kVisiblePinRows + 1U) : 0U;
-    for (std::size_t r = 0U; r < kVisiblePinRows && (first + r) < total; ++r)
-    {
-        const std::size_t idx = first + r;
-        const NodeId row = b.AddNode(body, UiNodeKind::ListRow, 42, UiSizeMode::Fixed);
-        if (row == kInvalidNode)
-        {
-            continue;
-        }
-        auto& rn = b.Tree().Node(row);
-        rn.iconSize = E72IconSize::S24, rn.font = E72FontFace::Row17, rn.i0 = 1, rn.i1 = 1;
-        rn.flags |= (idx == cur) ? kFlagSelected : kFlagNone;
-        if (idx < seedN)
-        {
-            rn.icon = kSeedPins[idx].icon;
-            b.SetTexts(row, kSeedPins[idx].name, kSeedPins[idx].distBearing, kSeedPins[idx].coords);
-        }
-        else
-        {
-            const auto& cp = st.customPins[idx - seedN];
-            rn.icon = E72IconId::Maps;
-            b.SetTexts(row, cp.name.view(), "Saved", cp.coords.view());
-        }
-    }
-    AddAppScrollbar(b, body, 48, 166, kVisiblePinRows, total, first);
+    b.SetTexts(vp,
+               st.liveMode ? (st.notice.empty() ? "Offline Maps" : st.notice)
+                           : "Derbenevskaya Embankment",
+               st.liveMode ? st.cache.view() : "148 MB", ScaleLabelForZoom(st.Viewer().GetZoom()));
 }
 
 std::int32_t FloorDiv256(std::int32_t v) noexcept
@@ -183,7 +150,7 @@ bool ReadLiveTileRow(const void* ctx, std::uint8_t zoom, std::int32_t worldX, st
                      std::uint16_t* dst, std::int32_t w) noexcept
 {
     const auto* ov = static_cast<const offline_maps::MapLiveOverlay*>(ctx);
-    if (!ov || !dst || w <= 0)
+    if (!dst || w <= 0)
     {
         return false;
     }
@@ -191,7 +158,7 @@ bool ReadLiveTileRow(const void* ctx, std::uint8_t zoom, std::int32_t worldX, st
     const auto rowY = static_cast<std::uint16_t>(worldY - tyS * 256);
     const auto tileY = static_cast<std::uint32_t>(std::max<std::int32_t>(tyS, 0));
     std::array<std::uint16_t, 256U> tileRow{};
-    bool anyReal = false;
+
     for (std::int32_t outX = 0; outX < w;)
     {
         const std::int32_t wx = worldX + outX, txS = FloorDiv256(wx);
@@ -199,18 +166,16 @@ bool ReadLiveTileRow(const void* ctx, std::uint8_t zoom, std::int32_t worldX, st
         const auto tileX = static_cast<std::uint32_t>(std::max<std::int32_t>(txS, 0));
         const std::size_t take =
             std::min<std::size_t>(256U - col, static_cast<std::size_t>(w - outX));
-        if (ov->ReadOrFallbackTileRow(zoom, tileX, tileY, rowY, tileRow))
+        if (ov)
         {
-            anyReal = true;
+            (void)ov->ReadOrFallbackTileRow(zoom, tileX, tileY, rowY, tileRow);
             std::copy_n(tileRow.data() + col, take, dst + outX);
         }
         else
-        {
-            std::fill_n(dst + outX, take, std::uint16_t{0xF79EU});
-        }
+            std::fill_n(dst + outX, take, std::uint16_t{0xF79E});
         outX += static_cast<std::int32_t>(take);
     }
-    return anyReal;
+    return true;
 }
 
 void PatchLiveTelemetryLabels(const LiveGnssSnapshot& g, const offline_maps::MapLiveOverlay* maps,
@@ -256,16 +221,16 @@ void PatchLiveMapOverlay(const DesktopShell& shell) noexcept
     const auto* ctx = shell.LiveContext();
     const bool hasLiveGnss = shell.LiveGnss().hasFix;
     const auto* maps = (ctx != nullptr) ? ctx->maps : nullptr;
-    if (!hasLiveGnss && maps == nullptr)
+    if (!hasLiveGnss && ctx == nullptr)
     {
         return;
     }
     auto& sc = SharedScratch();
     auto& ov = sc.mapOverlay;
+    ov.readTileRow = &ReadLiveTileRow;
+    ov.tileCtx = maps;
     if (maps != nullptr)
     {
-        ov.readTileRow = &ReadLiveTileRow;
-        ov.tileCtx = maps;
         if (maps->RecordingMode() == offline_maps::TrackRecordMode::Recording)
         {
             std::array<char, 32U> bb{};
@@ -318,7 +283,7 @@ void BuildGpsTabNodes(const MapsViewState& st, UiBuilder& b, NodeId body) noexce
     {
         sc.mapOverlay.gpsLocked = false;
         sc.mapOverlay.sats = 0U;
-        sc.mapOverlay.cacheSize = "SD";
+        sc.mapOverlay.cacheSize = st.cache.view();
         sc.mapOverlay.telemetry = {"Fix: Searching", "Lat: --",   "Lon: --",
                                    "Alt: --",        "Speed: --", "GPX: Idle"};
     }
