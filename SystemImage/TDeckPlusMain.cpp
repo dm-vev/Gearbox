@@ -114,7 +114,7 @@ private:
         shell->SetSystemActionCallback(&TDeckOsRunner::OnSystemAction, this);
         m_liveCtx.hostCtx = this;
         m_liveCtx.persistSettings = &TDeckOsRunner::OnPersistSettings;
-        (void)m_liveCtx.bridgeStatus.endpoint.assign(kDefaultBridgeHost);
+        m_liveCtx.wifiRssiMeasured = false; // The STA callback supplies a nominal RSSI.
         shell->BindLiveContext(&m_liveCtx);
         detail::LoadPersistedSettingsIntoShell(m_storageClock, *shell, m_liveCtx,
                                                m_hw.MonotonicMs());

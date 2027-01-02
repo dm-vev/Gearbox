@@ -28,6 +28,58 @@ void Check(bool ok, const char* expr, int line) noexcept
 }
 #define CHECK(expr) Check((expr), #expr, __LINE__)
 
+} // namespace
+#include "Stage4ShellChecks.hpp"
+namespace
+{
+void TestShellLive() noexcept
+{
+    ShellFixture f{};
+    f.Draw();
+    CHECK(f.Header(0, 0) && !f.Find(Kind::VoicemailPill));
+    CHECK(f.Row(0) == "Mail unavailable" && f.Row(2) == "Calendar unavailable");
+    CHECK(f.Row(4) == "Wi-Fi disconnected" && f.shell.Launcher().TotalUnreadCount() == 0);
+    AllServicePorts ports{};
+    gbx::apps::mesh_communicator::MeshChatController mesh{};
+    gbx::apps::mesh_communicator::MeshLiveBinding radio{mesh, ports};
+    gbx::apps::mail_client::MailInboxModel mail{};
+    gbx::apps::mail_client::MailLiveBinding inbox{mail, ports};
+    gbx::apps::telegram_communicator::TelegramChatController tg{};
+    gbx::apps::telegram_communicator::TelegramLiveBinding telegram{tg, ports};
+    f.live.mail = &inbox;
+    f.live.telegram = &telegram;
+    f.live.mesh = &radio;
+    using Dialog = gbx::apps::telegram_communicator::DialogKind;
+    CHECK(tg.AddDialog(1, 0, Dialog::Group, "First").is_ok());
+    CHECK(tg.AddDialog(2, 0, Dialog::Group, "Second").is_ok());
+    CHECK(tg.IngestIncoming(2, "Peer", "Hello").has_value());
+    CHECK(mail.AddMessage({}).is_ok());
+    using namespace gbx::api::mesh_radio;
+    CHECK(mesh.UpsertThread(8, MeshProtocolKind::MeshCore, "First").is_ok());
+    std::array<std::uint8_t, 256> wire{};
+    const auto n = MeshCoreCodec::EncodeDirectWire(9, 8, 1, "Mesh", false, false, wire);
+    CHECK(n && mesh.IngestWireMessage(MeshProtocolKind::MeshCore, {wire.data(), *n}, 1));
+    f.shell.Tick(1000);
+    CHECK(f.shell.NeedsRender(1000));
+    f.Draw();
+    CHECK(f.Header(0, 3) && f.Find(Kind::VoicemailPill));
+    CHECK(f.Row(0) == "Inbox" && f.Row(1) == "Mail (1)" && f.Row(3) == "Mesh (1) · Telegram (1)");
+    CHECK(f.shell.Launcher().TotalUnreadCount() == 3);
+    f.shell.SetHomeMode(ds::e72_ui::E72HomeMode::Personal);
+    f.Draw();
+    CHECK(f.Row(1) == "Telegram (1)" && f.Row(3) == "Mesh (1)");
+    CHECK(tg.SetDialogMuted(2, true).is_ok() && mail.SetRead(1, true).is_ok());
+    CHECK(mesh.SelectThread(1).is_ok());
+    mesh.MarkActiveRead();
+    f.shell.SetHomeMode(ds::e72_ui::E72HomeMode::Business);
+    f.Draw();
+    CHECK(f.Header(0, 0) && !f.Find(Kind::VoicemailPill) && f.Row(1) == "No unread mail");
+    f.VerifyBadgeLimit(tg);
+    f.VerifyWlan();
+    f.VerifyRadio();
+    f.VerifyMenu();
+}
+
 void TestFileManagerLive() noexcept
 {
     using namespace gbx::apps::file_manager;
@@ -149,6 +201,7 @@ void TestPimLive() noexcept
     idx.IndexPimModel(p2);
     std::array<gbx::apps::pocket_pim::GlobalSearchEntry, 4U> hits{};
     CHECK(idx.Query("radio", hits) == 1U);
+    VerifyCalendar(pp);
 }
 
 void TestMapsMediaLive() noexcept
@@ -374,6 +427,7 @@ void TestCommsProfilesGamesLive() noexcept
 
 int main() noexcept
 {
+    TestShellLive();
     TestFileManagerLive();
     TestBooksLive();
     TestPimLive();

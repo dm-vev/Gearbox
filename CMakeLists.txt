@@ -1192,7 +1192,7 @@ if(GEARBOX_TARGET STREQUAL "host")
   add_executable(TestStage4AppsLiveWiring
     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestStage4AppsLiveWiring.cpp"
   )
-  target_link_libraries(TestStage4AppsLiveWiring PRIVATE GbxApplications GbxFoundation)
+  target_link_libraries(TestStage4AppsLiveWiring PRIVATE GbxApplications GbxFoundation GbxHostSystemRuntime)
   add_test(NAME TestStage4AppsLiveWiring COMMAND TestStage4AppsLiveWiring)
 
   add_executable(TestWave3IntegrationSoak

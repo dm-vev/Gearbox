@@ -55,13 +55,15 @@ void PaintStatusHeader(const UiTree& tree, const UiNode& node, Rgb565Canvas& can
     const auto& th = PaletteFor(node.theme);
     const auto ink = R::C565(th.ink);
     R::FillRectAlpha(canvas, node.x, node.y, node.w, 21, R::C565(0xFFFFU), 8);
+    const bool expanded = (node.i2 & kStatusSevenBars) != 0;
     if ((node.flags & kFlagOffline) != 0)
     {
         R::DrawText(canvas, 1, 19, "×", ink, F::Title16, 14);
     }
     else
     {
-        const int ticks = (std::clamp<int>(node.i0, 0, 4) * 7 + 2) / 4;
+        const int ticks = expanded ? std::clamp<int>(node.i0, 0, 7)
+                                   : (std::clamp<int>(node.i0, 0, 4) * 7 + 2) / 4;
         for (int i = 0; i < 7; ++i)
         {
             R::FillRectAlpha(canvas, 2, 19 - i * 3, 5, 2, ink, i < ticks ? 255 : 56);
@@ -70,15 +72,16 @@ void PaintStatusHeader(const UiTree& tree, const UiNode& node, Rgb565Canvas& can
     const auto rightDate = tree.TextOf(node.text1);
     const bool hasBadge = (node.i2 & 0x4FF) != 0;
     R::DrawText(canvas, 32, 17, tree.TextOf(node.text0), ink, F::Title16,
-                rightDate.empty() ? (hasBadge ? 219 : 260) : 130);
-    R::DrawTextRight(canvas, 272, 17, rightDate, ink, F::Date16Light, 139);
+                rightDate.empty() ? (hasBadge ? 219 : 260) : (expanded && hasBadge ? 103 : 130));
+    R::DrawTextRight(canvas, expanded && hasBadge ? 250 : 272, 17, rightDate, ink, F::Date16Light,
+                     expanded && hasBadge ? 113 : 139);
     const auto extras = static_cast<std::uint32_t>(node.i2);
     if ((extras & 0x400U) != 0U)
     {
         R::StrokeRoundRect(canvas, 260, 6, 6, 5, 2, ink);
         R::FillRect(canvas, 259, 10, 8, 7, ink);
     }
-    else if ((extras & 0xFFU) > 0U && rightDate.empty())
+    else if ((extras & 0xFFU) > 0U && (expanded || rightDate.empty()))
     {
         std::array<char, 8U> ubuf{};
         foundation::BufferWriter uw{ubuf};

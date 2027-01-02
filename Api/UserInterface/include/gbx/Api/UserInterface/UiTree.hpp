@@ -99,6 +99,7 @@ struct UiTextSlice
     std::uint16_t length{0U};
 };
 
+inline constexpr std::int32_t kStatusSevenBars = 0x800; // StatusHeader i2, native seven-tick scale.
 // Compact POD scene/widget node stored in a flat zero-heap pool inside UiTree.
 struct UiNode
 {

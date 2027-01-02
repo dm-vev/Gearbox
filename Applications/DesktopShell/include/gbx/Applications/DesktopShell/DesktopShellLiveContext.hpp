@@ -248,6 +248,11 @@ struct DesktopShellLiveContext
     foundation::StaticString<64U> meshStatus{};
     bool meshChanged{false};
     LiveTelemetry telemetry{};
+    bool meshReceiving{};
+    std::int16_t meshRssiDbm{};
+    std::uint64_t meshHeardMs{};
+    // Some Wi-Fi adapters only report association, with a nominal RSSI.
+    bool wifiRssiMeasured{true};
 };
 
 } // namespace gbx::apps::desktop_shell

@@ -7,6 +7,7 @@
 
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 
+#include "DesktopShellChrome.hpp"
 #include <array>
 
 #include "gbx/Api/Graphics/Rgb565Canvas.hpp"
@@ -43,37 +44,6 @@ struct SoftKeySpec
     bool dark{false};
     bool shift{false};
 };
-
-void FormatClock(std::uint8_t hour, std::uint8_t minute, bool ru24h,
-                 std::span<char, 16U> out) noexcept
-{
-    const std::uint8_t h =
-        ru24h ? hour : ((hour % 12U == 0U) ? 12U : static_cast<std::uint8_t>(hour % 12U));
-    foundation::BufferWriter w{out};
-    w.write((ru24h && h < 10U) ? "0" : "")
-        .write_u64(h)
-        .write(minute < 10U ? ":0" : ":")
-        .write_u64(minute);
-    if (!ru24h)
-    {
-        w.write(hour >= 12U ? " pm" : " am");
-    }
-}
-
-std::string_view FormatHomeDate(const LiveWallClockSnapshot& clk, bool ru,
-                                std::span<char, 28U> out) noexcept
-{
-    constexpr std::array<std::string_view, 7U> kEn{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
-    constexpr std::array<std::string_view, 7U> kRu{"Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"};
-    const std::uint8_t day = (clk.day >= 1U && clk.day <= 31U) ? clk.day : 1U;
-    const std::uint8_t mon = (clk.month >= 1U && clk.month <= 12U) ? clk.month : 1U;
-    const std::uint16_t yr = (clk.year >= 2000U) ? clk.year : 2026U;
-    const std::string_view sep = ru ? "." : "/";
-    foundation::BufferWriter w{out};
-    w.write(ru ? kRu[clk.weekday % 7U] : kEn[clk.weekday % 7U]);
-    w.write(day < 10U ? " 0" : " ").write_u64(day).write(sep);
-    return w.write(mon < 10U ? "0" : "").write_u64(mon).write(sep).write_u64(yr).view();
-}
 
 std::int64_t DaysFromCivil(int y, unsigned m, unsigned d) noexcept
 {
@@ -117,7 +87,9 @@ SoftKeySpec ResolveSoftKeys(const DesktopShell& sh, std::string_view clk) noexce
     case ShellViewMode::OobeWizard:
         return {sh.Tr("Next", "Далее"), clk, sh.Tr("Back", "Назад"), true, false};
     case ShellViewMode::HomeGrid:
-        return {sh.Tr("Menu", "Меню"), clk, sh.Tr("Camera", "Камера"), false, true};
+        return {sh.Tr("Menu", "Меню"), clk,
+                sh.LiveContext() ? sh.Tr("Tasks", "Задачи") : sh.Tr("Camera", "Камера"), false,
+                true};
     case ShellViewMode::TaskSwitcher:
         return {sh.Tr("Select", "Выбрать"), "", sh.Tr("Cancel", "Отмена"), true, false};
     case ShellViewMode::MainMenu:
@@ -295,19 +267,12 @@ void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
     UiBuilder b{uiTree, m_e72Theme};
     const NodeId screen = b.BeginScreen();
     std::array<char, 16U> clkBuf{};
-    FormatClock(m_statusBar.m_hour, m_statusBar.m_minute, IsRussian(), clkBuf);
-    const std::string_view clk{clkBuf.data()};
-    const bool flight = (m_profiles.ActiveProfile() == profiles::ProfileId::Airplane);
-    std::array<char, 28U> dateBuf{};
-    const std::string_view rightDate = (m_viewMode == ShellViewMode::HomeGrid)
-                                           ? FormatHomeDate(m_liveClock, IsRussian(), dateBuf)
-                                           : "";
-    const std::int32_t statusExtras =
-        static_cast<std::int32_t>(m_statusBar.m_unreadCount & 0xFFU) |
-        ((m_statusBar.m_wifiMode == api::user_interface::StatusWifiMode::Connected) ? 0x100 : 0) |
-        (m_charging ? 0x200 : 0) | ((m_viewMode == ShellViewMode::LockScreen) ? 0x400 : 0);
-    b.AddStatusHeader(screen, ActiveTitle(), rightDate, "LoRa", flight, flight ? 0U : 4U,
-                      m_batteryPercent, statusExtras);
+    if (m_liveCtx)
+    {
+        SyncStatusBar(m_lastNowMs);
+        RefreshCalendar();
+    }
+    const auto clk = chrome::AddHeader(*this, b, screen, clkBuf);
     const NodeId body = b.AddNode(screen, UiNodeKind::VStack, 0, UiSizeMode::Fill);
     BuildSceneBody(*this, b, body);
     const SoftKeySpec sk = ResolveSoftKeys(*this, clk);

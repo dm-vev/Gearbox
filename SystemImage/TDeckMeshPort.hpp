@@ -115,6 +115,7 @@ public:
         auto& ctrl = ctx.mesh->Controller();
         {
             const auto lock = m_ra.LockRadio();
+            ctx.meshReceiving = m_ra.RadioReady();
             const auto stats = m_daemon.Telemetry(nowMs);
             ctx.airtimeMs = stats.rollingTxAirtimeMs;
             ctx.budgetMs = stats.remainingTxBudgetMs;
@@ -202,9 +203,22 @@ private:
         static_assert(sizeof(Nodes) <= sizeof(m_cache));
         auto* nodes = std::construct_at(reinterpret_cast<Nodes*>(m_cache.data()));
         const auto count = m_daemon.NodeDirectory().Snapshot(*nodes);
+        ctx.meshHeardMs = 0;
+        ctx.meshRssiDbm = 0;
         for (std::size_t i = 0; i < count; ++i)
         {
-            if (!ctrl.UpsertNode((*nodes)[i]).has_value())
+            const auto& node = (*nodes)[i];
+            // MeshDaemon timestamps received frames with monotonic seconds.
+            const auto heard = node.last_heard_utc.unix_seconds;
+            if (node.protocol == m_daemon.ActiveProtocol() && heard >= 0 &&
+                static_cast<std::uint64_t>(heard) <= m_nowMs / 1000U &&
+                static_cast<std::uint64_t>(heard) * 1000U >= ctx.meshHeardMs &&
+                node.last_rssi_dbm > -140 && node.last_rssi_dbm < 0)
+            {
+                ctx.meshHeardMs = static_cast<std::uint64_t>(heard) * 1000U;
+                ctx.meshRssiDbm = node.last_rssi_dbm;
+            }
+            if (!ctrl.UpsertNode(node).has_value())
             {
                 (void)ctx.meshStatus.assign("Node import failed");
             }
