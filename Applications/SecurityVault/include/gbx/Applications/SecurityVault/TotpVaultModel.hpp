@@ -162,6 +162,16 @@ public:
 
     [[nodiscard]] foundation::Expected<std::size_t> AddEntry(const CredentialInput& input,
                                                              std::uint64_t nowMs) noexcept;
+    void SetAutoLockTimeout(std::uint64_t timeoutMs) noexcept { m_autoLockTimeoutMs = timeoutMs; }
+    void RequireRandomNonces() noexcept { m_randomNonces = true; }
+    [[nodiscard]] foundation::Status UpdateEntry(std::size_t index, const CredentialInput& input,
+                                                 std::uint64_t nowMs) noexcept;
+    [[nodiscard]] foundation::Status PeekEntry(std::size_t slotIndex,
+                                               CredentialRecord& outRecord) const noexcept;
+    [[nodiscard]] foundation::Status RekeyInto(TotpVaultModel& next,
+                                               std::span<const std::uint8_t> pin,
+                                               std::span<const std::uint8_t> salt,
+                                               std::uint64_t nowMs) const noexcept;
     [[nodiscard]] foundation::Status ReadEntry(std::size_t slotIndex, CredentialRecord& outRecord,
                                                std::uint64_t nowMs) noexcept;
     [[nodiscard]] foundation::Expected<std::uint32_t>
@@ -248,6 +258,9 @@ private:
         foundation::write_little_endian_u32(out.data() + 8U, static_cast<std::uint32_t>(slotIndex));
     }
 
+    [[nodiscard]] foundation::Status SealSlot(std::size_t idx, const CredentialInput& input,
+                                              std::uint64_t nowMs) noexcept;
+    bool m_randomNonces{false};
     VaultState m_state{VaultState::Uninitialized};
     api::security::Aes256Cipher m_cipher{};
     AuthProfile m_master{};

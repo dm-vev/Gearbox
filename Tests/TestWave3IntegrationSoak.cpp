@@ -7,6 +7,7 @@
 #include <memory>
 #include <span>
 
+#include "SetupEntropy.hpp"
 #include "SyntheticGbxPackage.hpp"
 #include "TDeckBridgeWire.hpp"
 #include "TDeckInputPump.hpp"
@@ -20,9 +21,12 @@
 #include "Wave3SoakMocks.hpp"
 #include "WifiScanFixture.hpp"
 #include "gbx/Api/Storage/OpenOptions.hpp"
+#include "gbx/Applications/BookReader/BookStreamSession.hpp"
 #include "gbx/Applications/Emulators/GameBoyVm.hpp"
 #include "gbx/Applications/MediaPlayer/MediaLiveAudioBinding.hpp"
 #include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
+#include "gbx/Applications/OfflineMaps/GpxTrackBrowser.hpp"
+#include "gbx/Applications/OfflineMaps/MapLiveOverlay.hpp"
 #include "gbx/Applications/Shell/ShellLiveBindings.hpp"
 #include "gbx/Applications/Terminal/TerminalLiveSession.hpp"
 #include "gbx/Bootloader/BootControlBlock.hpp"
@@ -163,11 +167,14 @@ void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
 #include "TDeckBridgeChecks.hpp"
 
 #include "TDeckBridgeActions.hpp"
+#include "TDeckBridgeRecovery.hpp"
 
+#include "TDeckBookMapChecks.hpp"
 #include "TDeckMediaChecks.hpp"
 #include "TDeckMeshChecks.hpp"
 #include "TDeckPeripheralChecks.hpp"
 #include "TDeckShellChecks.hpp"
+#include "TDeckVaultChecks.hpp"
 #include "TDeckWifiChecks.hpp"
 
 void CheckTelemetry(SoakEnv& env, sys::TDeckStorageClock& clock,
@@ -215,6 +222,18 @@ void CheckRefresh(sys::TDeckRuntimeAssembly& assembly, sys::TDeckStorageClock& c
           "lost SD capacity clears independently of internal flash");
     Check(liveCtx.telemetry.boot.confirmed && !liveCtx.telemetry.boot.pending,
           "OTA status refreshed after confirmation");
+}
+
+void CheckHotFrames(SoakEnv& env, sys::TDeckRuntimeAssembly& assembly,
+                    const ui_apps::DesktopShellLiveContext& liveCtx) noexcept
+{
+    const auto reads = env.rtcPort.m_counterReads;
+    for (unsigned now = 502; now < 520; ++now)
+    {
+        assembly.TickCore0(now, false);
+    }
+    Check(env.rtcPort.m_counterReads == reads && liveCtx.telemetry.boot.pending,
+          "hot frames reuse RTC and boot telemetry");
 }
 
 void CheckCartridge(SoakEnv& env, sys::TDeckStorageClock& clock, sys::TDeckLiveServices& svc,
@@ -268,13 +287,19 @@ void CheckCartridge(SoakEnv& env, sys::TDeckStorageClock& clock, sys::TDeckLiveS
     shell.ReturnHome();
 }
 
-#include "TDeckBridgeRecovery.hpp"
-void CheckLiveBridge(sys::TDeckRuntimeAssembly& assembly, cache::Context& liveCtx,
-                     sys::TDeckLiveServices& svc, sys::TDeckStorageClock& clock,
-                     ui_apps::DesktopShell& shell) noexcept
+void CheckRadioStep(SoakEnv& env, sys::TDeckRuntimeAssembly& assembly) noexcept
 {
-    svc.Outbox().Clear();
-    BridgeWire wirePeer{*assembly.BridgeSync()};
+    (void)assembly.StartRadioCore1(env.kernel);
+    const std::uint32_t before = assembly.Core1RadioTicks();
+    env.kernel.RunCore1Step(600ULL);
+    assembly.TickCore0(600ULL);
+    Check(assembly.Core1RadioTicks() == before + 1U, "Core 1 pumped SX1262");
+}
+
+void CheckBridgeSession(BridgeWire& wirePeer, ui_apps::DesktopShell& shell,
+                        ui_apps::DesktopShellLiveContext& liveCtx, sys::TDeckStorageClock& clock,
+                        sys::TDeckLiveServices& svc) noexcept
+{
     CheckBridgeAuth(wirePeer);
     CheckStreamBoundaries(wirePeer);
     CheckBridgePulls(wirePeer, liveCtx);
@@ -285,7 +310,6 @@ void CheckLiveBridge(sys::TDeckRuntimeAssembly& assembly, cache::Context& liveCt
     CheckBridgeFailures(wirePeer, liveCtx, svc);
     VerifyBridgeRecovery(wirePeer, svc, liveCtx);
     VerifyLeaseRecovery();
-    wirePeer.pump.AttachLinkTxCallback(nullptr, nullptr);
 }
 
 void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
@@ -305,19 +329,26 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     sys::TDeckLiveServices svc(env.kernel, clock, *ws);
     auto radio = std::make_unique<hr::Esp32S3WifiBlobBridge>();
     Check(radio->Initialize(hr::BuildDefaultWifiInitConfig()).is_ok(), "Radio init");
-    auto& st = clock.Settings().Store();
-    const auto sc = gbx::environment::settings_broker_service::SettingsScope::System;
+
     ui_apps::DesktopShellLiveContext liveCtx{};
     sys::TDeckRuntimeAssembly assembly{};
     auto ota = SeedTelemetry(env);
     const auto rep = assembly.Initialize(env.kernel, clock, svc, *ws, liveCtx, &env.bootStore);
+    if (!rep.shellBridgeOk || !liveCtx.persistSettings)
+    {
+        Check(false, "Shell bridge must be ready before invoking its callbacks");
+        return assembly.Destroy();
+    }
     CheckTelemetry(env, clock, liveCtx.telemetry);
+    if (!rep.all18Bound)
+        return Check(false, "Assembly must bind all 18 live services before SD checks");
+    CheckSdBooks(clock, liveCtx);
+    CheckSdMaps(clock, liveCtx);
     Check(ota.confirm_active_slot().is_ok() && env.bootStore.CommitOta(ota).is_ok(),
           "persist confirmation after assembly startup");
     Check(assembly.BridgeSync()->HasAuthToken() && rep.psramLayoutOk && rep.bridgeSyncOk &&
-              rep.daemonExecReady && rep.shellBridgeOk && rep.all18Bound &&
-              liveCtx.persistSettings && liveCtx.launchGbxPackage && liveCtx.setUsbMode &&
-              liveCtx.configureBridge &&
+              rep.daemonExecReady && rep.shellBridgeOk && liveCtx.persistSettings &&
+              liveCtx.launchGbxPackage && liveCtx.setUsbMode && liveCtx.configureBridge &&
               assembly.BridgeSync()->EndpointText() == "198.244.165.114:8443" &&
               svc.StartAll(500ULL).daemonsStarted == sys::TDeckLiveServices::kDaemonCount &&
               assembly.DaemonExecutor()->Stats().daemonsRunning == 14U,
@@ -326,6 +357,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     Check(!assembly.WifiLink(), "No STA before blob attachment");
     svc.SetWifiBlobBridge(radio.get());
     assembly.TickCore0(501U);
+    CheckHotFrames(env, assembly, liveCtx);
     Check(assembly.WifiLink() && radio->ConfiguredPassphrase() == snap.wifiPassword.view(),
           "Late STA loads persisted profile");
     shell->BindLiveContext(&liveCtx);
@@ -333,29 +365,29 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     auto pSnap = shell->BuildSettingsSnapshot();
     Check(pSnap.wifiPassword.size() == 64U && pSnap.wifiSsid.size() == 32U,
           "Full-width flash profile remount");
-    (void)pSnap.unlockPin.assign("7391");
+    Check(pSnap.pins.Enroll("7391", {}), "Enroll live device verifier");
     pSnap.oobeCompleted = true;
     auto* p = liveCtx.hostCtx;
     liveCtx.persistSettings(p, pSnap);
-    Check(st.Get(sc, "sys.oobe_done").has_value() && *st.Get(sc, "sys.oobe_done") == "1" &&
-              st.Get(sc, "auth.unlock_pin").has_value() && *st.Get(sc, "auth.unlock_pin") == "7391",
-          "OOBE+PIN");
-    (void)assembly.StartRadioCore1(env.kernel);
-    const std::uint32_t before = assembly.Core1RadioTicks();
-    env.kernel.RunCore1Step(600ULL);
-    assembly.TickCore0(600ULL);
-    Check(assembly.Core1RadioTicks() == before + 1U, "Core 1 pumped SX1262");
+    CheckVerifier(clock, "7391");
+    CheckRadioStep(env, assembly);
     CheckShellIntegration(assembly, *shell, *radio, clock);
     sys::detail::LoadPersistedSettingsIntoShell(clock, *shell, liveCtx, 730U);
     VerifySetup(*shell, liveCtx, svc, assembly);
     VerifySavedSetup(*shell, liveCtx, clock);
+    CheckVerifier(clock, "2468");
     VerifySerial(*shell, svc, sd);
     CheckCartridge(env, clock, svc, *shell);
     VerifyLaunch(assembly, liveCtx, clock);
     VerifyMedia(assembly, liveCtx, clock, *shell);
     VerifyMesh(assembly, liveCtx, svc, *shell);
-    CheckLiveBridge(assembly, liveCtx, svc, clock, *shell);
+    svc.Outbox().Clear();
+    // The refresh tick still uses the wire callback. Keep its owner alive through teardown.
+    BridgeWire wirePeer{*assembly.BridgeSync()};
+    CheckBridgeSession(wirePeer, *shell, liveCtx, clock, svc);
+    VerifyVaultBridge(*shell, liveCtx, svc, clock);
     CheckRefresh(assembly, clock, liveCtx);
+    wirePeer.pump.AttachLinkTxCallback(nullptr, nullptr);
     shell->~DesktopShell();
     assembly.Destroy();
     Check(!liveCtx.mesh && !liveCtx.launchGbxPackage, "Assembly clears bindings");
@@ -364,6 +396,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
 } // namespace
 int main()
 {
+    gbx::tests::SetupEntropy entropy;
     auto env = std::make_unique<SoakEnv>();
     TestBootSequencePsram(*env);
     TestDelayedOtaConfirmation(*env);

@@ -69,12 +69,20 @@ fnd::Status TDeckWifiLinkPump::Start(std::uint64_t nowMs) noexcept
     return fnd::Status::ok();
 }
 
+void TDeckWifiLinkPump::AttachTcpConnection(api::networking::BareMetalTcpConnection* tcp) noexcept
+{
+    m_attachedTcp = tcp;
+}
+fnd::Status TDeckWifiLinkPump::HandleOutboundTcp(std::span<const std::uint8_t> tcpBytes,
+                                                 std::uint64_t nowMs) noexcept
+{
+    return SendIp(m_bridgeSync.ServerIp(), api::networking::IpProtocol::Tcp, tcpBytes, nowMs);
+}
 void TDeckWifiLinkPump::NotifyDisconnect() noexcept
 {
     if (m_shell)
         m_shell->LinkLost();
 }
-
 void TDeckWifiLinkPump::Tick(std::uint64_t nowMs, std::uint64_t utcEpochSeconds,
                              bool clockSynced) noexcept
 {

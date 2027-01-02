@@ -1,17 +1,7 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  Layer 4 — Applications (World1)
- * Module: GbxApplications
- * File:   KdbxCodec.cpp
- *
- * KeePass KDBX 3.x / 4.x outer/inner header parser, ChaCha20 export/import,
- * and KDBX 3.1 AES-KDF + AES-256-CBC + PKCS#7 + hashed blocks + Gzip import.
- */
-
+// Layer: Applications | KDBX interchange and bounded caller-owned workspace
 #include "gbx/Applications/SecurityVault/KdbxCodec.hpp"
 
+#include <algorithm>
 #include <cstring>
 
 #include "../../BookReader/include/gbx/Applications/BookReader/EpubDeflate.hpp"
@@ -245,9 +235,12 @@ Expected<std::size_t> KdbxCodec::ExportVault(const TotpVaultModel& vault,
                                              std::span<const std::uint8_t, kMasterSeedBytes> seed,
                                              std::span<const std::uint8_t, kChaChaNonceBytes> nonce,
                                              std::span<std::uint8_t> out, std::uint64_t nowMs,
-                                             std::uint16_t ver) noexcept
+                                             std::uint16_t ver,
+                                             std::span<std::uint8_t> workspace) noexcept
 {
-    std::array<std::uint8_t, kMaxXmlBytes> xml{};
+    std::array<std::uint8_t, kMaxXmlBytes> local{};
+    auto xml = workspace.empty() ? std::span<std::uint8_t>{local}
+                                 : workspace.first(std::min(workspace.size(), kLiveXmlBytes));
     std::array<std::uint8_t, 32U> ck{}, hk{};
     ScopedMemoryZeroizer gXml{xml}, gCk{ck}, gHk{hk};
     std::size_t xmlLen = 0U;
@@ -287,7 +280,8 @@ Expected<std::size_t> KdbxCodec::ExportVault(const TotpVaultModel& vault,
 
 Expected<KdbxImportReport> KdbxCodec::ImportVault(std::span<const std::uint8_t> bytes,
                                                   std::span<const std::uint8_t> pass,
-                                                  TotpVaultModel& dst, std::uint64_t nowMs) noexcept
+                                                  TotpVaultModel& dst, std::uint64_t nowMs,
+                                                  std::span<std::uint8_t> workspace) noexcept
 {
     const auto mr = (dst.State() == VaultState::Unlocked && !pass.empty())
                         ? InspectHeader(bytes)
@@ -321,12 +315,16 @@ Expected<KdbxImportReport> KdbxCodec::ImportVault(std::span<const std::uint8_t> 
                                           : StatusCode::AuthenticationFailed);
     }
     const std::size_t ctLen = bytes.size() - macOff - 32U;
-    if (ctLen > kMaxXmlBytes || !HmacEngine::VerifyConstantTime(hk, bytes.subspan(macOff, ctLen),
-                                                                bytes.subspan(macOff + ctLen, 32U)))
+    std::array<std::uint8_t, 2U * kMaxXmlBytes> local{};
+    if (workspace.empty())
+        workspace = local;
+    const auto cap = std::min(kLiveXmlBytes, workspace.size() / 2U);
+    if (ctLen > cap || !HmacEngine::VerifyConstantTime(hk, bytes.subspan(macOff, ctLen),
+                                                       bytes.subspan(macOff + ctLen, 32U)))
     {
         return Fail<KdbxImportReport>(StatusCode::AuthenticationFailed);
     }
-    std::array<std::uint8_t, kMaxXmlBytes> dec{}, xml{};
+    auto dec = workspace.first(cap), xml = workspace.subspan(cap, cap);
     ScopedMemoryZeroizer gDec{dec}, gXml{xml};
     kdbx_detail::ApplyChaCha20(ck, m.chachaNonce, bytes.subspan(macOff, ctLen),
                                {dec.data(), ctLen});

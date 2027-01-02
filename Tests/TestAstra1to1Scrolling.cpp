@@ -2,10 +2,6 @@
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
  * Copyright (c) 2026 Gearbox6 Project
  *
- * Layer:  Host Verification Suite
- * Module: TestAstra1to1Scrolling
- * File:   TestAstra1to1Scrolling.cpp
- *
  * Comprehensive host ASan+UBSan verification of Astra 1:1 visual invariants,
  * real scrolling, Back-key popup dismissal, and natural touch drag/tap routing
  * across all 17 DesktopShell applications.
@@ -117,9 +113,9 @@ bool TestMenuFrame0Mail() noexcept
     }
     Key(ShellKey::Back, '\0', 2060ULL);
     Key(ShellKey::Back, '\0', 2070ULL);
-    return Expect(mail1 != mail0 && reader1 != reader0 &&
+    return Expect(mail1 != mail0 && reader1 == reader0 &&
                       g_shell.ViewMode() == ShellViewMode::HomeGrid,
-                  "Mail inbox/reader scroll and clean Back exit");
+                  "Mail inbox scrolls, a short reader stays at the top, and Back exits");
 }
 
 bool TestTelegramMeshScrolling() noexcept
@@ -196,10 +192,12 @@ bool TestAiRssMapsMediaBooks() noexcept
     g_shell.HandleTouchGesture({TouchGestureKind::Tap, 120, 34, 120, 34, 0, 0}, 5310ULL);
     const std::uint32_t afterTap0 = RenderCrc();
     Key(ShellKey::Back, '\0', 5320ULL);
-    const bool library = g_shell.ViewMode() == ShellViewMode::ActiveApp && RenderCrc() == lib0;
-    Key(ShellKey::Back, '\0', 5330ULL);
-    if (!Expect(afterTap0 != lib0 && library && g_shell.ViewMode() == ShellViewMode::HomeGrid,
-                "Music row 0 opens playback, then Back returns to the library and home"))
+    const bool returnedToLibrary =
+        g_shell.ViewMode() == ShellViewMode::ActiveApp && RenderCrc() == lib0;
+    Key(ShellKey::Back, 0, 5330ULL);
+    if (!Expect(afterTap0 != lib0 && returnedToLibrary &&
+                    g_shell.ViewMode() == ShellViewMode::HomeGrid,
+                "Music row opens a track, then Back returns to Library and Home"))
     {
         return false;
     }
@@ -424,12 +422,14 @@ bool TestRealAppsBooksMapsEmuShell() noexcept
     g_shell.OpenApp(ActiveAppId::PocketPim, 8300ULL);
     TypeText("nAva", 8301ULL);
     Key(ShellKey::Enter, '\0', 8305ULL);
-    Key(ShellKey::Enter, '\0', 8310ULL), Key(ShellKey::Char, 'e', 8320ULL);
+    Key(ShellKey::Enter, '\0', 8310ULL);
+    Key(ShellKey::Char, 'e', 8320ULL);
     Key(ShellKey::Char, 'Z', 8330ULL);
     Key(ShellKey::Enter, '\0', 8340ULL);
     g_shell.OpenApp(ActiveAppId::PocketPim, 8350ULL);
     (void)RenderCrc();
-    const bool pimOk = Expect(TreeHasText("AvaZ"), "PIM reloads the edited contact name");
+    const bool pimOk =
+        Expect(pim.cards.writes == 2 && TreeHasText("AvaZ"), "PIM reloads the edited contact name");
     g_shell.BindLiveContext(nullptr), g_shell.ReturnHome();
     return emptyBk && liveBk && mapsOk && fmOk && pimOk;
 }

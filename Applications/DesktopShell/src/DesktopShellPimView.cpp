@@ -136,7 +136,7 @@ void HandlePimInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t n
     }
     if (st->unavailable)
     {
-        if (ev.key == Key::Enter)
+        if (ev.key == Key::Enter || ev.key == Key::Menu)
         {
             Load(sh, *st);
         }

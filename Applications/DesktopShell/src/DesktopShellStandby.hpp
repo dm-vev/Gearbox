@@ -94,6 +94,11 @@ inline std::string_view Network(const DesktopShell& sh, foundation::BufferWriter
     return out.view();
 }
 
+inline bool TelegramRow(const LiveIndicators& data, bool business) noexcept
+{
+    return business && data.telegram && !data.mesh;
+}
+
 inline std::string_view Row(const DesktopShell& sh, const LiveIndicators& data,
                             const LiveAgenda& agenda, bool business, std::size_t index,
                             foundation::BufferWriter& out) noexcept
@@ -127,7 +132,7 @@ inline std::string_view Row(const DesktopShell& sh, const LiveIndicators& data,
         return agenda.next.empty() ? sh.Tr("No more entries today", "Нет событий сегодня")
                                    : agenda.next.view();
     case 3:
-        if (data.mesh || (business && data.telegram))
+        if (data.mesh || TelegramRow(data, business))
         {
             if (data.mesh)
             {

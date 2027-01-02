@@ -150,7 +150,7 @@ public:
     void RefreshLiveStatus(apps::desktop_shell::DesktopShellLiveContext& ctx,
                            std::uint64_t nowMs) noexcept;
 
-    /// @brief Returns VFS-backed encrypted file hooks for `/sd/sys/vault.enc`.
+    /// @brief Returns VFS-backed encrypted file hooks for `/sd/vault/vault.enc`.
     [[nodiscard]] apps::security_vault::VaultFileHooks MakeVaultHooks() noexcept;
 
     [[nodiscard]] bool IsReady() const noexcept

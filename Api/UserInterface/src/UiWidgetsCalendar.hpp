@@ -1,5 +1,6 @@
 // E72 fixed-resolution calendar, contact and search painters.
 #pragma once
+#include "gbx/Api/UserInterface/UiCalendarLayout.hpp"
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 #include "gbx/Foundation/Format.hpp"
 #include <algorithm>
@@ -64,8 +65,8 @@ inline void Agenda(const UiNode& node, const CalendarOverlayData& data, Canvas& 
 inline void Month(const UiNode& node, const CalendarOverlayData& data, Canvas& canvas) noexcept
 {
     const auto ink = R::C565(0);
-    const int first = (data.activeDay + 36 - node.i1) % 7;
-    constexpr int rows[]{43, 72, 102, 131, 160, 190, 219};
+    const int first = calendar_layout::FirstColumn(data.activeDay, node.i1);
+    constexpr auto& rows = calendar_layout::kMonthRows;
     constexpr Text days[]{"M", "T", "W", "T", "F", "S", "S"};
     R::FillRect(canvas, 0, 21, 320, 198, R::C565(0xFFFF));
     R::FillRect(canvas, 132, 21, 44, 198, R::C565(0xDEDB));
@@ -113,11 +114,7 @@ inline void Hours(Canvas& canvas, int top, int start) noexcept
     }
 }
 
-inline int Column(int day, int active) noexcept
-{
-    constexpr int edges[]{38, 66, 93, 121, 150, 178, 206, 233};
-    return edges[day] + (day > active ? 82 : 0);
-}
+using calendar_layout::Column;
 
 inline void Week(Canvas& canvas, const CalendarOverlayData& data) noexcept
 {

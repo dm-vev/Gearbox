@@ -234,7 +234,8 @@ void E72Renderer::DrawGridLabel(Rgb565Canvas& canvas, int cx, int baseline, std:
     }
     if (width <= 76 && scaleQ8 == 256)
     {
-        DrawTextCentered(canvas, cx, baseline, text, color, face, 76, alpha);
+        (void)DrawTextResolved(canvas, cx - width / 2, baseline, text, color, FontIndex(face), 76,
+                               alpha, false);
         return;
     }
     const std::size_t fontIdx = FontIndex(face);
@@ -254,16 +255,19 @@ void E72Renderer::DrawGridLabel(Rgb565Canvas& canvas, int cx, int baseline, std:
         const int x1 = mapX(pen + g->xOffset + g->width);
         const int y0 = mapY(g->yOffset);
         const int y1 = mapY(g->yOffset + g->height);
-        for (int y = y0; y < y1; ++y)
+        const auto clip = canvas.ClipRect();
+        for (int y = std::max<int>(y0, clip.top()); y < std::min<int>(y1, clip.bottom()); ++y)
         {
             const int sy = ((2 * (y - y0) + 1) * g->height) / (2 * (y1 - y0));
-            for (int x = x0; x < x1; ++x)
+            auto row = canvas.MutableRowPixels(static_cast<std::uint16_t>(y));
+            for (int x = std::max<int>(x0, clip.left()); x < std::min<int>(x1, clip.right()); ++x)
             {
                 const int sx = ((2 * (x - x0) + 1) * g->width) / (2 * (x1 - x0));
                 const auto a = Coverage(*g, static_cast<unsigned>(sy * g->width + sx), alpha);
                 if (a != 0U)
                 {
-                    FillRectAlpha(canvas, x, y, 1, 1, color, a);
+                    auto& pixel = row[static_cast<std::size_t>(x)];
+                    pixel = a == 255U ? color.raw() : Blend(C565(pixel), color, a).raw();
                 }
             }
         }

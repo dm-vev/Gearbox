@@ -13,7 +13,7 @@ namespace mail_detail
 using namespace api::user_interface::tree;
 struct InboxState final : MailViewState
 {
-    bool folders{}, sms{}, editingBody{};
+    bool folders{}, sms{}, editingBody{}, oldestFirst{};
     std::uint8_t folderCursor{};
     std::size_t suggestion{};
     std::array<char, 40> number{};
@@ -33,7 +33,7 @@ inline SV GroupDate(std::uint64_t epochDay, std::span<char, 40> buffer) noexcept
         .view();
 }
 
-constexpr SV kFolders[]{"Inbox", "Starred", "Outbox", "Sent"};
+constexpr SV kFolders[]{"Inbox", "Starred", "Drafts", "Sent"};
 struct Matches
 {
     std::array<SV, 3> addresses{};
@@ -110,6 +110,7 @@ inline void AuxiliaryInput(DesktopShell& shell, InboxState& st, const ShellInput
         if (key == ShellKey::Enter)
         {
             st.folderIdx = st.folderCursor;
+            shell.SetActiveDetailOpen(false);
             shell.SetActiveCursor(0);
             st.folders = false;
         }
@@ -118,7 +119,8 @@ inline void AuxiliaryInput(DesktopShell& shell, InboxState& st, const ShellInput
             st.folderCursor = (st.folderCursor + (key == ShellKey::Up ? 3 : 1)) % 4;
         }
     }
-    else if (key == ShellKey::Tab || key == ShellKey::Up || key == ShellKey::Down)
+    else if (key == ShellKey::Enter || key == ShellKey::Tab || key == ShellKey::Up ||
+             key == ShellKey::Down)
     {
         st.editingBody = !st.editingBody;
     }
@@ -168,5 +170,56 @@ inline void FolderMenu(UiBuilder& b, NodeId body, const InboxState& st) noexcept
         b.SetTexts(id, kFolders[i]);
     }
 }
+struct WrappedText
+{
+    std::array<SV, 16> text{};
+    std::size_t count{};
+};
+inline WrappedText ReaderLines(SV txt) noexcept
+{
+    WrappedText result{};
+    std::size_t lc = 0U;
+    for (std::size_t pos = 0U; pos < txt.size() && lc < 16U; ++lc)
+    {
+        std::size_t len = std::min<std::size_t>(40U, txt.size() - pos);
+        const std::size_t sp =
+            (pos + len < txt.size()) ? txt.substr(pos, len).rfind(' ') : SV::npos;
+        len = (sp != SV::npos && sp > 12U) ? sp : len;
+        result.text[lc] = txt.substr(pos, len);
+        pos += len + ((pos + len < txt.size() && txt[pos + len] == ' ') ? 1U : 0U);
+    }
+    result.count = lc;
+    return result;
+}
+inline void BuildReaderNodes(const DesktopShell& sh, const MailMessage& m, std::uint8_t scroll,
+                             UiBuilder& b, NodeId body) noexcept
+{
+    const NodeId hdr = b.AddNode(body, UiNodeKind::Paper, 98, UiSizeMode::Fixed);
+    std::array<char, 40U> dBuf{};
+    AddFormRow(b, hdr, "From:", m.sender.view(), "", false, 58, true, 18);
+    AddFormRow(b, hdr, "To:", m.recipient.view(), "", false, 58, true, 18);
+    AddFormRow(b, hdr,
+               "Date:", live_comms::FormatMailDate(sh, m.timestampMs, seeds::kSeedDayMs, dBuf), "",
+               false, 58, true, 18);
+    AddFormRow(b, hdr, "Subject:", m.subject.view(), "", false, 58, true, 18);
+    const NodeId c = b.AddNode(hdr, UiNodeKind::TextInput, 21, UiSizeMode::Fixed);
+    auto& cn = b.Tree().Node(c);
+    cn.wMode = UiSizeMode::Fixed, cn.fixedW = 166, cn.flags |= kFlagExpanded;
+    b.SetTexts(c, (sh.LiveContext() && sh.LiveContext()->mail)
+                      ? (sh.LiveContext()->bridgeStatus.bridgeConnected ? "Bridge online"
+                                                                        : "Queued offline")
+                      : "relay_log.txt (4 KB)");
+    const NodeId cnt = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
+    b.Tree().Node(cnt).padX = 10, b.Tree().Node(cnt).padY = 6, b.Tree().Node(cnt).gap = 2;
+    const auto lines = ReaderLines(m.snippet.view());
+    for (std::size_t i = scroll; i < lines.count && i < scroll + 5U; ++i)
+    {
+        const NodeId ln = b.AddNode(cnt, UiNodeKind::Label, 15, UiSizeMode::Fixed);
+        b.Tree().Node(ln).flags |= kFlagDarkBg;
+        b.SetTexts(ln, lines.text[i]);
+    }
+    AddAppScrollbar(b, body, 25, 189, 5U, lines.count, scroll);
+}
+
 } // namespace mail_detail
 } // namespace gbx::apps::desktop_shell::views

@@ -17,7 +17,7 @@
 #include <array>
 #include <atomic>
 
-#include "gbx/Api/UserInterface/ClipboardBuffer.hpp"
+#include "gbx/Api/Security/SecureBuffer.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include "gbx/Foundation/Format.hpp"
 
@@ -46,30 +46,24 @@ void ScrubPinField(SecurePinBuffer& pin) noexcept
     pin.Scrub();
 }
 
-[[nodiscard]] bool ConstantTimePinEqual(std::string_view a, std::string_view b) noexcept
-{
-    const std::size_t maxLen = std::max(a.size(), b.size());
-    std::uint8_t diff = static_cast<std::uint8_t>(a.size() ^ b.size());
-    for (std::size_t i = 0U; i < maxLen; ++i)
-    {
-        const auto ca = (i < a.size()) ? static_cast<std::uint8_t>(a[i]) : 0U;
-        const auto cb = (i < b.size()) ? static_cast<std::uint8_t>(b[i]) : 0U;
-        diff = static_cast<std::uint8_t>(diff | static_cast<std::uint8_t>(ca ^ cb));
-    }
-    return diff == 0U;
-}
-
 } // namespace
 
 void DesktopShell::LockScreen(std::uint64_t nowMs) noexcept
 {
     m_modalKind = MenuModalKind::None;
+    if (m_liveCtx && IsOobeActive() && !m_security.pins.configured)
+        return;
+    if (m_activeApp == ActiveAppId::SecurityVault)
+    {
+        DestroyActiveState();
+        m_activeApp = ActiveAppId::None;
+    }
     m_viewMode = ShellViewMode::LockScreen;
     ScrubPinField(m_security.m_lock.m_enteredPin);
     m_security.m_lock.m_keypadFocus = 0U;
     m_security.m_lock.m_lastErrorWrongPin = m_security.m_lock.m_pocketFirstKeySeen = false;
     m_security.m_lock.m_pocketGuardArmed = m_security.m_lock.m_pocketGuardEnabled;
-    api::user_interface::ClipboardBuffer::scrub_zero();
+    ScrubClipboard();
     m_lastNowMs = nowMs;
     m_dirty = true;
     SyncStatusBar(nowMs);
@@ -84,19 +78,6 @@ void DesktopShell::OpenPowerMenu(std::uint64_t nowMs) noexcept
     m_dirty = true;
 }
 
-void DesktopShell::ConfigurePins(std::string_view unlockPin, std::string_view panicPin) noexcept
-{
-    if (unlockPin.size() >= 4U && unlockPin.size() <= 8U)
-    {
-        (void)m_security.m_lock.m_unlockPin.assign(unlockPin);
-    }
-    if (panicPin.size() >= 4U && panicPin.size() <= 8U && panicPin != unlockPin)
-    {
-        (void)m_security.m_lock.m_panicPin.assign(panicPin);
-    }
-    NotifySettingsChanged();
-}
-
 PinAttemptOutcome DesktopShell::SubmitLockPin(std::string_view pin, std::uint64_t nowMs) noexcept
 {
     auto& lk = m_security.m_lock;
@@ -104,13 +85,21 @@ PinAttemptOutcome DesktopShell::SubmitLockPin(std::string_view pin, std::uint64_
     {
         return PinAttemptOutcome::BackoffActive;
     }
-    const bool hasPanic = !lk.m_panicPin.empty();
-    const bool isPanic = hasPanic && ConstantTimePinEqual(pin, lk.m_panicPin.view());
-    const bool isUnlock = ConstantTimePinEqual(pin, lk.m_unlockPin.view());
+    bool isPanic = false;
+    bool isUnlock = false;
+    if (m_liveCtx)
+        isUnlock = m_security.pins.Verify(pin, isPanic);
+    else
+    {
+        isPanic = !lk.m_panicPin.empty() &&
+                  api::security::constant_time_equals_text(pin, lk.m_panicPin.view());
+        isUnlock = !lk.m_unlockPin.empty() &&
+                   api::security::constant_time_equals_text(pin, lk.m_unlockPin.view());
+    }
     if (isPanic)
     {
         ScrubPinField(lk.m_enteredPin);
-        api::user_interface::ClipboardBuffer::scrub_zero();
+        ScrubClipboard();
         lk.m_panicTriggered = true;
         m_dirty = true;
         RequestSystemAction(SystemAction::PanicWipe);
@@ -119,6 +108,7 @@ PinAttemptOutcome DesktopShell::SubmitLockPin(std::string_view pin, std::uint64_
     if (isUnlock)
     {
         ScrubPinField(lk.m_enteredPin);
+        m_security.lastActivityMs = nowMs;
         lk.m_failedAttempts = 0U;
         lk.m_lockoutUntilMs = 0ULL;
         lk.m_lastErrorWrongPin = false;
@@ -133,7 +123,11 @@ PinAttemptOutcome DesktopShell::SubmitLockPin(std::string_view pin, std::uint64_
         ++lk.m_failedAttempts;
     }
     lk.m_lastErrorWrongPin = true;
-    const std::uint32_t delayMs = LockBackoffMsForAttempts(lk.m_failedAttempts);
+    // The device locks down at the configured limit. Only a failed master PIN may erase the vault.
+    const auto limit = m_security.policy.wipeFailures;
+    const std::uint32_t delayMs = limit && lk.m_failedAttempts >= limit
+                                      ? 300000U
+                                      : LockBackoffMsForAttempts(lk.m_failedAttempts);
     lk.m_lockoutUntilMs = (delayMs > 0U) ? (nowMs + delayMs) : 0ULL;
     m_dirty = true;
     return (delayMs > 0U) ? PinAttemptOutcome::BackoffActive : PinAttemptOutcome::WrongPin;
