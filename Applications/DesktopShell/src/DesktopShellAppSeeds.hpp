@@ -156,10 +156,10 @@ inline void BuildFilesPreviewView(UiBuilder& b, NodeId body, SV sizeOnly, SV mod
     AddInfoRow(b, body, "Path", path);
     const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
     auto& pn = b.Tree().Node(paper);
-    pn.padX = 8, pn.padY = 4, pn.gap = 2;
+    pn.padX = 8, pn.padY = 3, pn.gap = 0;
     for (std::size_t i = 0U; i < lineCount && i < lines.size(); ++i)
     {
-        const NodeId ln = b.AddNode(paper, UiNodeKind::Label, 18, UiSizeMode::Fixed);
+        const NodeId ln = b.AddNode(paper, UiNodeKind::Label, 17, UiSizeMode::Fixed);
         b.Tree().Node(ln).font = E72FontFace::Mono14, b.Tree().Node(ln).flags |= kFlagDarkBg;
         b.SetTexts(ln, lines[i].view());
     }

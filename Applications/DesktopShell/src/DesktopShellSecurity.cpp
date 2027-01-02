@@ -236,7 +236,7 @@ void DesktopShell::BuildLockScreenNodes(UiBuilder& b, NodeId body) const noexcep
     }
     else
     {
-        for (std::size_t i = 0U; i < 8U; ++i)
+        for (std::size_t i = 0U; i < SecurePinBuffer::kCapacity; ++i)
         {
             sw.write((i < lk.m_enteredPin.size()) ? "* " : "_ ");
         }

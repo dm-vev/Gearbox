@@ -6,6 +6,7 @@
  * File:   UiWidgetsChrome.cpp
  * Status header, softkey bar, analog clock, bevel box, and scrollbar painters.
  */
+#include "gbx/Api/Graphics/GlyphAtlas.hpp"
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 
 #include <algorithm>
@@ -62,6 +63,8 @@ void PaintStatusHeader(const UiTree& tree, const UiNode& node, Rgb565Canvas& can
     }
     else
     {
+        const auto radio = tree.TextOf(node.text2);
+        graphics::GlyphAtlas::DrawText(canvas, 8, 10, radio == "Wi-Fi" ? "WiFi" : radio, ink);
         const int ticks = expanded ? std::clamp<int>(node.i0, 0, 7)
                                    : (std::clamp<int>(node.i0, 0, 4) * 7 + 2) / 4;
         for (int i = 0; i < 7; ++i)
@@ -72,9 +75,9 @@ void PaintStatusHeader(const UiTree& tree, const UiNode& node, Rgb565Canvas& can
     const auto rightDate = tree.TextOf(node.text1);
     const bool hasBadge = (node.i2 & 0x4FF) != 0;
     R::DrawText(canvas, 32, 17, tree.TextOf(node.text0), ink, F::Title16,
-                rightDate.empty() ? (hasBadge ? 219 : 260) : (expanded && hasBadge ? 103 : 130));
-    R::DrawTextRight(canvas, expanded && hasBadge ? 250 : 272, 17, rightDate, ink, F::Date16Light,
-                     expanded && hasBadge ? 113 : 139);
+                rightDate.empty() ? (hasBadge ? 210 : 260) : (expanded && hasBadge ? 90 : 130));
+    R::DrawTextRight(canvas, expanded && hasBadge ? 244 : 272, 17, rightDate, ink, F::Date16Light,
+                     expanded && hasBadge ? 119 : 139);
     const auto extras = static_cast<std::uint32_t>(node.i2);
     if ((extras & 0x400U) != 0U)
     {
@@ -87,9 +90,9 @@ void PaintStatusHeader(const UiTree& tree, const UiNode& node, Rgb565Canvas& can
         foundation::BufferWriter uw{ubuf};
         const std::uint32_t u = extras & 0xFFU;
         (u > 99U) ? (void)uw.write("99+") : (void)uw.write_u64(u);
-        DrawBevelBox(canvas, 253, 5, 28, 14, 6, R::C565(0xF9A6U), R::C565(0xB882U),
+        DrawBevelBox(canvas, 247, 5, 28, 14, 6, R::C565(0xF9A6U), R::C565(0xB882U),
                      R::C565(0x6041U));
-        R::DrawTextVertCentered(canvas, 267, 5, 14, uw.view(), R::C565(0xFFFFU), F::Small13, 25,
+        R::DrawTextVertCentered(canvas, 261, 5, 14, uw.view(), R::C565(0xFFFFU), F::Small13, 26,
                                 A::Center);
     }
     DrawBatteryWidget(canvas, node.i1, ink);

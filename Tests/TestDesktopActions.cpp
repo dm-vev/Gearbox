@@ -62,6 +62,23 @@ void Home() noexcept
     sh.SetHomeMode(e72_ui::E72HomeMode::Business, now);
     Frame();
 }
+void RssReader() noexcept
+{
+    Open(A::RssReader);
+    sh.HandleInput({K::Enter, 0, true}, ++now);
+    Key(K::Down);
+    const auto* bar = Node(UiNodeKind::Scrollbar);
+    Check(bar && bar->i0 == 7 && bar->i2 == 1, "RSS accepts Down before the first reader frame");
+    for (unsigned i = 0; i < 16; ++i)
+        sh.HandleInput({K::Down, 0, true}, ++now);
+    Frame();
+    bar = Node(UiNodeKind::Scrollbar);
+    Check(bar && bar->i2 > 0 && bar->i2 + bar->i0 == bar->i1, "RSS stops at the last full page");
+    const auto last = bar ? bar->i2 : 0;
+    Key(K::Up);
+    bar = Node(UiNodeKind::Scrollbar);
+    Check(bar && bar->i2 == last - 1, "RSS scrolls back immediately after repeated Down");
+}
 void Destinations() noexcept
 {
     struct Target
@@ -354,6 +371,7 @@ int main()
     ProfileShortcuts();
     VaultControls();
     Console();
+    RssReader();
     Input();
     return failures ? 1 : 0;
 }

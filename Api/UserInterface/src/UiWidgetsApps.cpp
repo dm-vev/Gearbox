@@ -66,8 +66,11 @@ void PaintSettingRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canva
                             F::Title16, pillX - node.x - 18);
     R::FillRoundRect(canvas, pillX, pillY, pillW, 22, 2,
                      sel ? ColorRgb565::from_hex(0x716970) : R::C565(th.value));
-    R::DrawTextVertCentered(canvas, pillX + pillW / 2, pillY, 22, tree.TextOf(node.text1),
-                            R::C565(sel ? 0xFFFF : th.ink), F::Title16, pillW - 10, A::Center);
+    const auto value = tree.TextOf(node.text1);
+    const auto face =
+        node.h <= 42 && R::MeasureText(value, F::Title16) > pillW - 10 ? F::Grid14 : F::Title16;
+    R::DrawTextVertCentered(canvas, pillX + pillW / 2, pillY, 22, value,
+                            R::C565(sel ? 0xFFFF : th.ink), face, pillW - 10, A::Center);
 }
 
 void PaintChatBubble(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
@@ -139,12 +142,16 @@ void PaintChatRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
     {
         return PaintChatCard(tree, node, canvas);
     }
-    R::DrawTextVertCentered(canvas, node.x + 8, node.y + 2, 16, tree.TextOf(node.text0),
-                            R::C565(0xFFFFU), F::Bold14, node.w - 92);
+    const bool selected = (node.flags & kFlagSelected) != 0;
+    if (selected)
+        DrawSelectionCard(canvas, node.x, node.y, node.w, node.h, th);
+    const auto ink = R::C565(selected ? th.selected : th.ink);
+    R::DrawTextVertCentered(canvas, node.x + 8, node.y + 2, 16, tree.TextOf(node.text0), ink,
+                            F::Bold14, node.w - 92);
     R::DrawTextVertCentered(canvas, node.x + node.w - 8, node.y + 2, 16, tree.TextOf(node.text1),
-                            R::C565(th.dots), F::Small13, 78, A::End);
-    R::DrawTextVertCentered(canvas, node.x + 8, node.y + 18, 18, tree.TextOf(node.text2),
-                            R::C565(th.ink), F::Title16, node.w - 16);
+                            R::C565(selected ? th.selected : th.dots), F::Small13, 78, A::End);
+    R::DrawTextVertCentered(canvas, node.x + 8, node.y + 18, 18, tree.TextOf(node.text2), ink,
+                            F::Title16, node.w - 16);
     DrawDottedLine(canvas, node.x + 6, node.x + node.w - 6, node.y + node.h - 1, R::C565(th.dots));
 }
 
@@ -207,7 +214,8 @@ void PaintInputWidget(const UiTree& tree, const UiNode& node, Rgb565Canvas& canv
 void PaintProgressBar(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
 {
     const auto& th = PaletteFor(node.theme);
-    std::int32_t bx = node.x + 8, bw = node.w - 16, by = node.y + (node.h - 12) / 2, bh = 12;
+    std::int32_t bx = node.x + 8, bw = node.w - 16, bh = std::min<int>(node.h, 12),
+                 by = node.y + (node.h - bh) / 2;
     if ((node.flags & kFlagExpanded) != 0U && node.h >= 34)
     {
         DrawBevelBox(canvas, node.x + 4, node.y + 1, node.w - 8, node.h - 2, 4, R::C565(th.metal),
@@ -219,7 +227,8 @@ void PaintProgressBar(const UiTree& tree, const UiNode& node, Rgb565Canvas& canv
         R::DrawTextVertCentered(canvas, node.x + node.w - 12, node.y + 2, 17,
                                 tree.TextOf(node.text1), R::C565(th.ink), F::Small13,
                                 node.w - titleW - 32, A::End);
-        bx = node.x + 12, bw = node.w - 24, by = node.y + node.h - 14, bh = 10;
+        bx = node.x + 12, bw = node.w - 24, by = std::max(node.y + 21, node.y + node.h - 18);
+        bh = std::min<std::int32_t>(11, node.y + node.h - by - 4);
     }
     DrawBevelBox(canvas, bx, by, bw, bh, 3, R::C565(0x3186U), R::C565(0x4A49U), R::C565(0x18E3U));
     const std::int32_t fillW = std::clamp<std::int32_t>(

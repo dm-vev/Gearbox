@@ -48,6 +48,10 @@ std::array<std::pair<E72IconId, std::string_view>, 4U> g_taskEntries{};
            : (app == A::SecurityVault)               ? E72IconId::Security
            : (app == A::Calculator)                  ? E72IconId::Calc
            : (app == A::Clock)                       ? E72IconId::Clock
+           : (app == A::AiAssistant)                 ? E72IconId::Aichat
+           : (app == A::RssReader)                   ? E72IconId::Rss
+           : (app == A::BookReader)                  ? E72IconId::Reader
+           : (app == A::Profiles)                    ? E72IconId::Profiles
                                                      : E72IconId::Games;
 }
 
@@ -151,10 +155,7 @@ void DesktopShell::HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowM
         return;
     }
     if (ev.key == ShellKey::Enter)
-    {
-        ActivateStandby(m_homeMode, nowMs);
-        return;
-    }
+        return ActivateStandby(m_homeMode, nowMs);
     if (ev.key == ShellKey::Char && ev.ascii == ' ')
     {
         m_modalKind = MenuModalKind::MainMenu;
@@ -173,9 +174,7 @@ void DesktopShell::HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowM
 void DesktopShell::RefreshCalendar() noexcept
 {
     if (m_viewMode != ShellViewMode::HomeGrid || m_homeMode == E72HomeMode::Basic)
-    {
         return;
-    }
     auto* port = m_liveCtx->pimPort;
     if (!port || !m_liveClock.synced)
     {

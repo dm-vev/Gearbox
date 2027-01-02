@@ -255,6 +255,9 @@ public:
     [[nodiscard]] bool IsRomLoaded() const noexcept { return m_romLoaded; }
     [[nodiscard]] std::uint32_t StepCount() const noexcept { return m_steps; }
 
+    // Read one native pixel for clipped or scaled display surfaces.
+    [[nodiscard]] std::uint16_t SamplePixel(std::uint16_t x, std::uint16_t y) const noexcept;
+
 private:
     void SetFlag(std::uint8_t m, bool on) noexcept
     {
@@ -323,7 +326,6 @@ private:
     [[nodiscard]] foundation::Status ExecFlow(std::uint8_t op) noexcept;
     [[nodiscard]] foundation::Status ExecMisc(std::uint8_t op) noexcept;
     [[nodiscard]] foundation::Status ExecAluXy(std::uint8_t op) noexcept;
-    [[nodiscard]] std::uint16_t SamplePixel(std::uint16_t x, std::uint16_t y) const noexcept;
 
     std::array<std::uint8_t, kRamBytes> m_ram{};
     std::array<std::uint8_t, kPrgRomBytes> m_prgRom{};

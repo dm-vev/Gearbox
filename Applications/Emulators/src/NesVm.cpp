@@ -226,6 +226,8 @@ Status NesVm::StepInstruction() noexcept
 
 u16 NesVm::SamplePixel(u16 x, u16 y) const noexcept
 {
+    if (x >= kDisplayWidth || y >= kDisplayHeight)
+        return 0U;
     const std::size_t c = x / 8U, r = y / 8U;
     const std::size_t b = ((m_ppuCtrl & 0x10U) != 0U ? 0x1000U : 0U) +
                           static_cast<std::size_t>(m_nametable[r * 32U + c]) * 16U;
