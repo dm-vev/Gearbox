@@ -167,6 +167,7 @@ void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
 #include "TDeckBridgeChecks.hpp"
 
 #include "TDeckBridgeActions.hpp"
+#include "TDeckBridgeRecovery.hpp"
 
 #include "TDeckBookMapChecks.hpp"
 #include "TDeckMediaChecks.hpp"
@@ -307,6 +308,8 @@ void CheckBridgeSession(BridgeWire& wirePeer, ui_apps::DesktopShell& shell,
     CheckAiActions(wirePeer, {shell}, liveCtx);
     CheckBridgeCaches(clock);
     CheckBridgeFailures(wirePeer, liveCtx, svc);
+    VerifyBridgeRecovery(wirePeer, svc, liveCtx);
+    VerifyLeaseRecovery();
 }
 
 void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
@@ -384,6 +387,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     CheckBridgeSession(wirePeer, *shell, liveCtx, clock, svc);
     VerifyVaultBridge(*shell, liveCtx, svc, clock);
     CheckRefresh(assembly, clock, liveCtx);
+    wirePeer.pump.AttachLinkTxCallback(nullptr, nullptr);
     shell->~DesktopShell();
     assembly.Destroy();
     Check(!liveCtx.mesh && !liveCtx.launchGbxPackage, "Assembly clears bindings");

@@ -1,6 +1,8 @@
 // Gearbox6 OS - desktop touch gestures and menu hit testing.
 #include "DesktopShellActions.hpp"
 #include "DesktopShellAppSeeds.hpp"
+#include "DesktopShellMapsState.hpp"
+#include "DesktopShellMediaState.hpp"
 #include "gbx/Api/UserInterface/UiGestureRouter.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include <algorithm>
@@ -50,11 +52,6 @@ constexpr sz FolderSlotCount(E72FolderId f) noexcept
 void SendKey(DesktopShell& sh, SK key, char ch, u64 nowMs) noexcept
 {
     sh.HandleInput(ShellInputEvent{key, ch, true}, nowMs);
-}
-void ActivateRow(DesktopShell& sh, sz row, u64 nowMs) noexcept
-{
-    sh.SetActiveCursor(row);
-    SendKey(sh, SK::Enter, '\0', nowMs);
 }
 void ScrollVertical(DesktopShell& sh, const Ev& g, u64 nowMs) noexcept
 {

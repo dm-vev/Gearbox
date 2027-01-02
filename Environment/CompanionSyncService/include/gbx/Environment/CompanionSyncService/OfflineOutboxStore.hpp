@@ -120,6 +120,21 @@ public:
     [[nodiscard]] foundation::Status
     RestoreCheckpoint(std::span<const std::uint8_t> envelopeBytes) noexcept;
 
+    // A reboot resets the monotonic epoch. Resume with at most one backoff interval.
+    void RebaseRetries(std::uint64_t nowMs) noexcept
+    {
+        for (std::size_t i = 0; i < m_count; ++i)
+        {
+            auto& item = m_entries[(m_head + i) % kCapacity];
+            item.enqueuedAtMs = nowMs;
+            const auto delay = ComputeBackoffMs(item.retryCount);
+            item.nextRetryAtMs = nowMs > UINT64_MAX - delay ? UINT64_MAX : nowMs + delay;
+        }
+    }
+    [[nodiscard]] const OutboxEntry* At(std::size_t i) const noexcept
+    {
+        return i < m_count ? &m_entries[(m_head + i) % kCapacity] : nullptr;
+    }
     void Clear() noexcept;
 
     [[nodiscard]] std::size_t Count() const noexcept { return m_count; }
