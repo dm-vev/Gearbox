@@ -62,11 +62,11 @@ public:
     }
 
     /// Places the GNSS module into backup mode or wakes it via UART1 TX activity.
-    void SetGpsBackupMode(bool backup) noexcept;
+    [[nodiscard]] bool SetGpsBackupMode(bool backup) noexcept;
     /// Sends GT911 sleep over I2C0 or pulses the touch IRQ line to wake it.
     void SetTouchSleep(bool sleep) noexcept;
     /// Transitions the LoRa transceiver over SPI2 into the requested power mode.
-    void ConfigureLoraPowerMode(LoraHardwarePowerMode mode) noexcept;
+    [[nodiscard]] bool ConfigureLoraPowerMode(LoraHardwarePowerMode mode) noexcept;
 
     [[nodiscard]] bool IsGpsInBackup() const noexcept { return m_gpsInBackup; }
     [[nodiscard]] bool IsTouchSleeping() const noexcept { return m_touchSleeping; }
@@ -81,11 +81,11 @@ public:
     }
 
 private:
-    static void InitUart1GnssTx() noexcept;
-    static void WriteUart1Bytes(const u8* data, usize len) noexcept;
-    static void WaitUart1TxIdle() noexcept;
-    static void WaitLoraBusy() noexcept;
-    static void SendLoraSpiCommand(const u8* data, usize len) noexcept;
+    static bool InitUart1GnssTx() noexcept;
+    static bool WriteUart1Bytes(const u8* data, usize len) noexcept;
+    static bool WaitUart1TxIdle() noexcept;
+    static bool WaitLoraBusy() noexcept;
+    static bool SendLoraSpiCommand(const u8* data, usize len) noexcept;
 
     bool m_gpsInBackup{false};
     bool m_touchSleeping{false};

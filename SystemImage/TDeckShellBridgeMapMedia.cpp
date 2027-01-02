@@ -263,16 +263,19 @@ void DestroyMapMediaBridge(ShellBridgeMapMediaState* mm) noexcept
 void RefreshMapMediaBridgeState(ShellBridgeMapMediaState& mm, std::uint64_t nowMs) noexcept
 {
     const auto fixSample = mm.services.Navigation().LatestFix();
-    if (fixSample.has_value() && fixSample->valid)
+    if (fixSample.has_value() && fixSample->valid &&
+        mm.services.Navigation().EvaluateFreshness(nowMs) ==
+            environment::navigation_service::FixFreshness::Fresh)
     {
         api::navigation::GnssFix fix{};
-        fix.quality = api::navigation::FixQuality::Fix3D;
+        fix.quality = fixSample->position.hasAltitude ? api::navigation::FixQuality::Fix3D
+                                                      : api::navigation::FixQuality::Fix2D;
         fix.coordinate.latitude_e7 = fixSample->position.latE7;
         fix.coordinate.longitude_e7 = fixSample->position.lonE7;
         fix.coordinate.altitude_mm = fixSample->position.altMm;
         fix.satellites_used = fixSample->satellitesUsed;
         fix.hdop_hundredths = fixSample->hdopHundredths;
-        mm.maps.IngestGnssFix(fix, nowMs / 1000ULL, false);
+        mm.maps.IngestGnssFix(fix, fixSample->fixTimestampMs / 1000ULL, false);
     }
     mm.media.Refresh();
 }

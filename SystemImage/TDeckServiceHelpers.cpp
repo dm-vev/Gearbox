@@ -120,33 +120,59 @@ void TDeckLiveServices::ScanPackages() noexcept
                                 SystemPsramWorkspace::kLoaderSnapshotBytes - kPkgScratchOffset});
 }
 
+void TDeckLiveServices::ApplyGnssPower(bool backup, std::uint32_t nowMs) noexcept
+{
+    using Profile = hardware::abstract::GnssPowerSaveProfile;
+    const auto target =
+        backup ? Profile::SoftwareBackupStandby : Profile::ContinuousFullPerformance;
+    if (m_gnss.power_save_profile() == target ||
+        (m_gnssRetryMs && static_cast<std::int32_t>(nowMs - m_gnssRetryMs) < 0))
+        return;
+    m_gnssStatus = m_gnss.set_power_save_profile(target);
+    m_gnssRetryMs = m_gnssStatus.is_ok() ? 0 : nowMs + 1000;
+    if (m_gnssStatus.is_ok())
+        m_navigation.ClearFix();
+}
+
 void TDeckLiveServices::PumpGnssClock(std::uint64_t nowMs) noexcept
 {
     const auto pumped = m_gnss.pump_serial_stream();
-    if (!pumped.has_value() || pumped.value() == 0U)
+    if (!pumped.has_value())
+    {
+        m_gnssStatus = pumped.error();
+        return;
+    }
+    if (!m_gnss.PositionUpdated())
     {
         return;
     }
     hardware::abstract::GnssRawFix raw{};
-    if (!m_gnss.poll_latest_fix(raw).is_ok() || !raw.fix_valid || raw.fix_dimension == 0U)
+    if (!m_gnss.poll_latest_fix(raw).is_ok() || !raw.fix_valid || raw.fix_dimension < 2U)
     {
+        m_navigation.ClearFix();
         return;
     }
     environment::navigation_service::GnssFixSample sample{};
     sample.position.latE7 = raw.latitude_e7;
     sample.position.lonE7 = raw.longitude_e7;
     sample.position.altMm = raw.altitude_mm;
-    sample.position.hasAltitude = true;
+    sample.position.hasAltitude = raw.fix_dimension >= 3;
     sample.fixTimestampMs = nowMs;
     sample.hdopHundredths = raw.hdop_hundredths;
     sample.satellitesUsed = raw.satellites_used;
     sample.valid = true;
-    (void)m_navigation.UpdateFix(sample);
-    if (raw.utc_unix_seconds >=
-        environment::settings_broker_service::WallClockManager::kMinValidSyncUnixSec)
+    m_gnssStatus = m_navigation.UpdateFix(sample);
+    if (!m_gnssStatus.is_ok())
+    {
+        return;
+    }
+    if (m_gnss.TimeUpdated() &&
+        raw.utc_unix_seconds >=
+            environment::settings_broker_service::WallClockManager::kMinValidSyncUnixSec)
     {
         const api::system::UtcTimestamp utc{raw.utc_unix_seconds, 0U};
-        (void)m_storageClock.Clock().ApplyGnssSync(utc, false, &m_storageClock.RtcAdapter());
+        m_gnssStatus =
+            m_storageClock.Clock().ApplyGnssSync(utc, false, &m_storageClock.RtcAdapter());
     }
 }
 
