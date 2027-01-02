@@ -6,6 +6,7 @@
  * File:   E72HomeViews.cpp
  * Desktop shell home screen rendering across Business, Personal, and Basic modes.
  */
+#include "DesktopShellMenuDefs.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include "gbx/Foundation/Format.hpp"
@@ -24,56 +25,7 @@ using api::user_interface::tree::UiBuilder;
 using api::user_interface::tree::UiNodeKind;
 using e72_ui::E72HomeMode;
 
-struct StandbyRowSpec
-{
-    E72IconId icon;
-    std::string_view en;
-    std::string_view ru;
-    ActiveAppId app;
-};
-
-struct TaskEntry
-{
-    E72IconId icon;
-    std::string_view label;
-};
-
-constexpr std::array<E72IconId, 6U> kBizShortcuts{
-    E72IconId::Messaging, E72IconId::Clock,    E72IconId::Maps,
-    E72IconId::Notes,     E72IconId::Internet, E72IconId::Profiles,
-};
-
-constexpr std::array<E72IconId, 6U> kPersShortcuts{
-    E72IconId::Music, E72IconId::Messaging, E72IconId::Maps,
-    E72IconId::Games, E72IconId::Telegram,  E72IconId::Profiles,
-};
-
-constexpr std::array<ActiveAppId, 6U> kBizShortcutApps{
-    ActiveAppId::MailClient,  ActiveAppId::PocketPim, ActiveAppId::OfflineMaps,
-    ActiveAppId::FileManager, ActiveAppId::RssReader, ActiveAppId::None,
-};
-
-constexpr std::array<ActiveAppId, 6U> kPersShortcutApps{
-    ActiveAppId::MediaPlayer, ActiveAppId::MailClient,           ActiveAppId::OfflineMaps,
-    ActiveAppId::Emulators,   ActiveAppId::TelegramCommunicator, ActiveAppId::None,
-};
-
-constexpr std::array<StandbyRowSpec, 5U> kBizRows{{
-    {E72IconId::Email, "Set up e-mail", "Настроить почту", ActiveAppId::MailClient},
-    {E72IconId::Messaging, "Google Mail (2)", "Почта (2 новых)", ActiveAppId::MailClient},
-    {E72IconId::Calendar, "No more entries today", "Нет событий сегодня", ActiveAppId::PocketPim},
-    {E72IconId::ChatIcon, "LoRa Mesh / Chat", "LoRa Mesh / Чат", ActiveAppId::MeshCommunicator},
-    {E72IconId::WifiOff, "WLAN scanning off", "Поиск WLAN выкл.", ActiveAppId::Profiles},
-}};
-
-constexpr std::array<StandbyRowSpec, 5U> kPersRows{{
-    {E72IconId::Music, "Music library", "Фонотека", ActiveAppId::MediaPlayer},
-    {E72IconId::Telegram, "Telegram (2)", "Telegram (2 новых)", ActiveAppId::TelegramCommunicator},
-    {E72IconId::Calendar, "No more entries today", "Нет событий сегодня", ActiveAppId::PocketPim},
-    {E72IconId::ChatIcon, "LoRa Mesh", "Сеть LoRa Mesh", ActiveAppId::MeshCommunicator},
-    {E72IconId::WifiOff, "WLAN scanning off", "Поиск WLAN выкл.", ActiveAppId::Profiles},
-}};
-
+using namespace menu_defs;
 std::array<TaskEntry, 4U> g_taskEntries{};
 foundation::StaticString<40U> g_bridgeRowBuf{};
 
@@ -123,9 +75,9 @@ foundation::StaticString<40U> g_bridgeRowBuf{};
 {
     if (focus < 6U)
     {
-        return {static_cast<std::int16_t>(76 + static_cast<std::int32_t>(focus) * 39), 25, 39, 36};
+        return {static_cast<std::int16_t>(76 + static_cast<std::int32_t>(focus) * 39), 24, 39, 35};
     }
-    return {65, static_cast<std::int16_t>(64 + static_cast<std::int32_t>(focus - 6U) * 23), 254,
+    return {65, static_cast<std::int16_t>(62 + static_cast<std::int32_t>(focus - 6U) * 23), 254,
             23};
 }
 
@@ -234,38 +186,48 @@ void DesktopShell::BuildStandbyNodes(UiBuilder& b, NodeId body, E72HomeMode mode
     {
         return;
     }
-    const NodeId clk = b.AddAbsolute(body, UiNodeKind::AnalogClock,
-                                     static_cast<std::int16_t>(3 + offsetX), 28, 58, 57);
-    b.Tree().Node(clk).i0 = m_statusBar.m_hour;
-    b.Tree().Node(clk).i1 = m_statusBar.m_minute;
-
-    const auto& shortcuts = (mode == E72HomeMode::Business) ? kBizShortcuts : kPersShortcuts;
-    for (std::size_t i = 0U; i < 6U; ++i)
+    const auto add = [&](UiNodeKind kind, int x, int y, int w, int h) -> auto&
     {
-        const NodeId sc = b.AddAbsolute(
-            body, UiNodeKind::StandbyShortcut,
-            static_cast<std::int16_t>(76 + static_cast<std::int32_t>(i) * 39 + offsetX), 25, 39,
-            36);
-        auto& sn = b.Tree().Node(sc);
-        sn.icon = shortcuts[i];
-        if (m_standbyFocus == i)
+        return b.Tree().Node(b.AddAbsolute(
+            body, kind, static_cast<std::int16_t>(x + offsetX), static_cast<std::int16_t>(y),
+            static_cast<std::int16_t>(w), static_cast<std::int16_t>(h)));
+    };
+    auto& clk = add(UiNodeKind::AnalogClock, 3, 26, 58, 57);
+    clk.i0 = m_statusBar.m_hour;
+    clk.i1 = m_statusBar.m_minute;
+    const auto& shortcuts = mode == E72HomeMode::Business ? kBizShortcuts : kPersShortcuts;
+    for (int i = 0; i < 6; ++i)
+    {
+        auto& slot = add(UiNodeKind::StandbyShortcut, 76 + 39 * i, 24, 39, 35);
+        slot.icon = shortcuts[i];
+        if (m_standbyFocus == static_cast<std::size_t>(i))
         {
-            sn.flags |= kFlagSelected;
+            slot.flags |= kFlagSelected;
         }
     }
-
-    const NodeId tray = b.AddAbsolute(body, UiNodeKind::Panel,
-                                      static_cast<std::int16_t>(65 + offsetX), 65, 254, 114);
-    b.Tree().Node(tray).alpha = 51U;
-
+    add(UiNodeKind::Panel, 65, 63, 254, 112).alpha =
+        m_e72Theme == E72ThemeId::SilverWhite ? 48 : 51;
+    const auto focus = m_animator.CurrentFocusRect(StandbyFocusRect(m_standbyFocus));
+    add(UiNodeKind::SelectionCard, focus.x, focus.y, focus.w, focus.h);
+    for (int i = 0; i < 6; ++i)
+    {
+        const bool notes = shortcuts[i] == E72IconId::Notes;
+        const int side = notes ? 25 : 29;
+        auto& icon =
+            add(UiNodeKind::Icon, 81 + 39 * i + (notes ? 3 : 0), notes ? 29 : 27, side, side);
+        icon.icon = shortcuts[i];
+        icon.flags |= api::user_interface::tree::kFlagAccent;
+        add(UiNodeKind::DottedDivider, 65, 61 + 23 * i, 255, 1);
+    }
     const auto& rows = (mode == E72HomeMode::Business) ? kBizRows : kPersRows;
     for (std::size_t i = 0U; i < rows.size(); ++i)
     {
         const NodeId r = b.AddAbsolute(
             body, UiNodeKind::StandbyRow, static_cast<std::int16_t>(65 + offsetX),
-            static_cast<std::int16_t>(64 + static_cast<std::int32_t>(i) * 23), 254, 23);
+            static_cast<std::int16_t>(62 + static_cast<std::int32_t>(i) * 23), 254, 23);
         auto& rn = b.Tree().Node(r);
         rn.icon = rows[i].icon;
+        rn.font = api::graphics::e72::E72FontFace::Standby16Light;
         if (m_standbyFocus == (6U + i))
         {
             rn.flags |= kFlagSelected;
@@ -292,12 +254,11 @@ void DesktopShell::BuildStandbyNodes(UiBuilder& b, NodeId body, E72HomeMode mode
         b.SetTexts(r, rowText);
     }
 
-    static_cast<void>(b.AddAbsolute(body, UiNodeKind::VoicemailPill,
-                                    static_cast<std::int16_t>(234 + offsetX), 190, 76, 22));
+    add(UiNodeKind::VoicemailPill, 234, 196, 76, 23);
 }
-
 void DesktopShell::BuildHomeNodes(UiBuilder& b, NodeId body) const noexcept
 {
+    menu_defs::ConfigureHeader(b.Tree());
     const std::int32_t slideX = m_animator.ModeSlideOffsetX();
     if (slideX == 0)
     {

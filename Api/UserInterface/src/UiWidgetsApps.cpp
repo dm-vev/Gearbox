@@ -23,11 +23,6 @@ using A = graphics::e72::E72TextAlign;
 using graphics::e72::E72IconId;
 using graphics::e72::E72IconSize;
 
-inline void DrawPaperclip(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y) noexcept
-{
-    DrawPaperclipGlyph(canvas, x, y);
-}
-
 void DrawSendPlane(Rgb565Canvas& canvas, std::int32_t cx, std::int32_t cy) noexcept
 {
     for (std::int32_t d = 0; d < 16; ++d)
@@ -112,7 +107,7 @@ void PaintMailItemRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canv
                             F::Small13, node.w - (hasAttach ? 68 : 48));
     if (hasAttach)
     {
-        DrawPaperclip(canvas, node.x + node.w - 29, node.y + 18);
+        DrawPaperclipGlyph(canvas, node.x + node.w - 29, node.y + 18);
     }
 }
 
@@ -219,7 +214,7 @@ void PaintInputWidget(const UiTree& tree, const UiNode& node, Rgb565Canvas& canv
     {
         DrawBevelBox(canvas, node.x + 9, node.y + 1, node.w - 10, node.h - 2, 3, R::C565(0xFFFFU),
                      R::C565(0xE71DU), R::C565(0xAD36U));
-        DrawPaperclip(canvas, node.x + 15, node.y + 4);
+        DrawPaperclipGlyph(canvas, node.x + 15, node.y + 4);
         R::DrawTextVertCentered(canvas, node.x + 33, node.y + 1, node.h - 2, val, R::C565(0x1083U),
                                 F::Small13, node.w - 46);
         return;
@@ -312,8 +307,16 @@ void PaintAppNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
         return;
     }
     case UiNodeKind::Icon:
+        if ((node.flags & kFlagAccent) != 0)
+        {
+            return PaintChromeNode(tree, node, canvas);
+        }
         return R::DrawIcon(canvas, node.icon, node.iconSize, node.x, node.y, node.alpha);
     case UiNodeKind::SettingRow:
+        if ((node.flags & kFlagAccent) != 0 && node.h == 60)
+        {
+            return PaintChromeNode(tree, node, canvas);
+        }
         return PaintSettingRow(tree, node, canvas);
     case UiNodeKind::MailGroupHeader:
         R::FillRoundGradV(canvas, node.x, node.y, node.w, node.h - 1, 0, R::C565(0xF79EU),

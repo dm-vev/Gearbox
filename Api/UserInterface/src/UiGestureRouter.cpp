@@ -13,6 +13,7 @@
 #include "gbx/Api/UserInterface/UiGestureRouter.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 
@@ -20,11 +21,6 @@ namespace gbx::api::user_interface::tree
 {
 namespace
 {
-
-[[nodiscard]] std::int32_t AbsI32(std::int32_t v) noexcept
-{
-    return (v < 0) ? -v : v;
-}
 
 [[nodiscard]] std::uint64_t TimeToMs(foundation::MonotonicTime t) noexcept
 {
@@ -89,8 +85,13 @@ std::int8_t UiGestureRouter::ResolveSubIndex(const UiNode& node, std::int16_t lo
     }
     if (node.kind == UiNodeKind::PopupMenu && node.i0 > 0)
     {
-        const std::int32_t row = (localY - 5) / ((node.i0 > 5) ? 21 : 23);
-        return (row >= 0 && row < node.i0) ? static_cast<std::int8_t>(row) : -1;
+        const int pad = node.h == 155 ? 6 : 5;
+        const int pitch = pad == 6 || node.i0 <= 5 ? 23 : 21;
+        const int rows = std::clamp((node.h - 10) / pitch, 1, std::min<int>(node.i0, 6));
+        const int row = (localY - pad) / pitch;
+        return localY >= pad && row < rows
+                   ? static_cast<std::int8_t>(std::max<int>(0, node.i1 - rows + 1) + row)
+                   : -1;
     }
     if (node.kind == UiNodeKind::TaskCarousel && node.i0 > 0 && node.w > 12)
     {
@@ -168,16 +169,16 @@ UiGestureEvent UiGestureRouter::HandleRelease(const input::TouchContact& c, std:
 
     const std::int32_t dx = static_cast<std::int32_t>(c.position.x) - m_origin.x;
     const std::int32_t dy = static_cast<std::int32_t>(c.position.y) - m_origin.y;
-    const std::int32_t adx = AbsI32(dx);
-    const std::int32_t ady = AbsI32(dy);
+    const std::int32_t adx = std::abs(dx);
+    const std::int32_t ady = std::abs(dy);
 
     if (m_state == TouchState::Pressed && adx <= kTapSlopPx && ady <= kTapSlopPx)
     {
         m_state = TouchState::Idle;
         const bool isDouble = m_hasPrevTap && (nowMs >= m_prevTapMs) &&
                               ((nowMs - m_prevTapMs) <= kDoubleTapWindowMs) &&
-                              (AbsI32(c.position.x - m_prevTapPos.x) <= kDoubleTapRadiusPx) &&
-                              (AbsI32(c.position.y - m_prevTapPos.y) <= kDoubleTapRadiusPx);
+                              (std::abs(c.position.x - m_prevTapPos.x) <= kDoubleTapRadiusPx) &&
+                              (std::abs(c.position.y - m_prevTapPos.y) <= kDoubleTapRadiusPx);
         m_hasPrevTap = !isDouble;
         m_prevTapPos = c.position;
         m_prevTapMs = nowMs;
@@ -199,7 +200,7 @@ UiGestureEvent UiGestureRouter::HandleRelease(const input::TouchContact& c, std:
             out.m_kind = UiGestureKind::EdgeSwipeBack;
             return out;
         }
-        if (AbsI32(m_velX) >= kMinInertiaPxPerSec || AbsI32(m_velY) >= kMinInertiaPxPerSec)
+        if (std::abs(m_velX) >= kMinInertiaPxPerSec || std::abs(m_velY) >= kMinInertiaPxPerSec)
         {
             m_coasting = true;
             m_lastInertiaMs = nowMs;
@@ -258,8 +259,8 @@ UiGestureEvent UiGestureRouter::FeedTouch(const input::TouchEvent& touch,
         return HandleRelease(c, nowMs, tree);
     }
 
-    const std::int32_t totalDx = AbsI32(static_cast<std::int32_t>(c.position.x) - m_origin.x);
-    const std::int32_t totalDy = AbsI32(static_cast<std::int32_t>(c.position.y) - m_origin.y);
+    const std::int32_t totalDx = std::abs(static_cast<std::int32_t>(c.position.x) - m_origin.x);
+    const std::int32_t totalDy = std::abs(static_cast<std::int32_t>(c.position.y) - m_origin.y);
     if (m_state == TouchState::Pressed && (totalDx > kTapSlopPx || totalDy > kTapSlopPx))
     {
         m_state = TouchState::Dragging;
@@ -324,7 +325,7 @@ UiGestureEvent UiGestureRouter::Tick(std::uint64_t nowMs, const UiTree& tree) no
     m_velX = (m_velX * 224) / 256;
     m_velY = (m_velY * 224) / 256;
 
-    if (AbsI32(m_velX) < kMinInertiaPxPerSec && AbsI32(m_velY) < kMinInertiaPxPerSec)
+    if (std::abs(m_velX) < kMinInertiaPxPerSec && std::abs(m_velY) < kMinInertiaPxPerSec)
     {
         m_coasting = false;
         m_velX = 0;

@@ -12,7 +12,9 @@
  *   - Freestanding C++20 (-fno-exceptions -fno-rtti); deterministic bounded memory.
  */
 
+#define GBX_DEFINE_E72_FONTS
 #include "gbx/Api/Graphics/E72Renderer.hpp"
+#undef GBX_DEFINE_E72_FONTS
 
 #include <algorithm>
 #include <array>
@@ -23,43 +25,6 @@ namespace
 {
 
 constexpr std::uint16_t kEllipsisCp = 0x2026U;
-constexpr std::uint16_t kMissingGlyphIndex = 0xFFFFU;
-
-using AsciiFontLut = std::array<std::uint16_t, 128U>;
-using AsciiLutTable = std::array<AsciiFontLut, kE72Fonts.size()>;
-
-[[nodiscard]] consteval AsciiLutTable BuildAsciiGlyphLut() noexcept
-{
-    AsciiLutTable table{};
-    for (std::size_t fi = 0U; fi < kE72Fonts.size(); ++fi)
-    {
-        table[fi].fill(kMissingGlyphIndex);
-        const auto& font = kE72Fonts[fi];
-        for (std::size_t g = 0U; g < font.glyphCount; ++g)
-        {
-            const std::size_t idx = static_cast<std::size_t>(font.firstGlyph) + g;
-            const std::uint16_t cp = kE72Glyphs[idx].codepoint;
-            if (cp < 128U)
-            {
-                table[fi][cp] = static_cast<std::uint16_t>(idx);
-            }
-        }
-        const std::uint16_t fallbackIdx = table[fi][static_cast<std::size_t>('?')];
-        if (fallbackIdx != kMissingGlyphIndex)
-        {
-            for (std::size_t cp = 0U; cp < 128U; ++cp)
-            {
-                if (table[fi][cp] == kMissingGlyphIndex)
-                {
-                    table[fi][cp] = fallbackIdx;
-                }
-            }
-        }
-    }
-    return table;
-}
-
-constexpr AsciiLutTable kAsciiGlyphLut = BuildAsciiGlyphLut();
 
 [[nodiscard]] std::size_t FontIndex(E72FontFace face) noexcept
 {
@@ -99,14 +64,19 @@ constexpr AsciiLutTable kAsciiGlyphLut = BuildAsciiGlyphLut();
 
 [[nodiscard]] const E72Glyph* FindGlyph(std::size_t fontIdx, std::uint16_t cp) noexcept
 {
-    if (cp < 128U)
-    {
-        const std::uint16_t idx = kAsciiGlyphLut[fontIdx][cp];
-        return (idx != kMissingGlyphIndex) ? &kE72Glyphs[idx] : nullptr;
-    }
     const E72FontMeta& font = kE72Fonts[fontIdx];
-    std::size_t lo = font.firstGlyph;
-    std::size_t hi = lo + font.glyphCount;
+    const std::size_t base = font.firstGlyph;
+    const std::size_t end = base + font.glyphCount;
+    if (cp >= 32U && cp <= 126U)
+    {
+        const std::size_t direct = base + static_cast<std::size_t>(cp - 32U);
+        if (direct < end && kE72Glyphs[direct].codepoint == cp)
+        {
+            return &kE72Glyphs[direct];
+        }
+    }
+    std::size_t lo = base;
+    std::size_t hi = end;
     while (lo < hi)
     {
         const std::size_t mid = lo + (hi - lo) / 2U;
@@ -124,8 +94,9 @@ constexpr AsciiLutTable kAsciiGlyphLut = BuildAsciiGlyphLut();
             hi = mid;
         }
     }
-    const std::uint16_t fallbackIdx = kAsciiGlyphLut[fontIdx][static_cast<std::size_t>('?')];
-    return (fallbackIdx != kMissingGlyphIndex) ? &kE72Glyphs[fallbackIdx] : nullptr;
+    const std::size_t fallback = base + static_cast<std::size_t>('?' - 32U);
+    return (fallback < end && kE72Glyphs[fallback].codepoint == '?') ? &kE72Glyphs[fallback]
+                                                                     : nullptr;
 }
 
 [[nodiscard]] bool ExceedsWidth(std::string_view utf8, std::size_t fontIdx,
@@ -145,6 +116,14 @@ constexpr AsciiLutTable kAsciiGlyphLut = BuildAsciiGlyphLut();
         }
     }
     return false;
+}
+
+// Masks are packed continuously, low nibble first, including across odd-width rows.
+std::uint8_t Coverage(const E72Glyph& glyph, unsigned index, std::uint8_t alpha) noexcept
+{
+    const auto pair = kE72FontPixels[glyph.dataOffset + index / 2U];
+    const unsigned level = (pair >> ((index & 1U) * 4U)) & 15U;
+    return static_cast<std::uint8_t>((level * alpha + 7U) / 15U);
 }
 
 void DrawGlyphMask(Rgb565Canvas& canvas, std::int32_t dstX, std::int32_t dstY,
@@ -167,38 +146,18 @@ void DrawGlyphMask(Rgb565Canvas& canvas, std::int32_t dstX, std::int32_t dstY,
     {
         return;
     }
-    const std::array<std::uint8_t, 4U> effAlpha{
-        0U,
-        static_cast<std::uint8_t>((85U * static_cast<std::uint32_t>(alpha)) / 255U),
-        static_cast<std::uint8_t>((170U * static_cast<std::uint32_t>(alpha)) / 255U),
-        alpha,
-    };
-    const std::uint16_t rawColor = color.raw();
-    const std::uint32_t colSkipBits = static_cast<std::uint32_t>(x0 - dstX) * 2U;
-    for (std::int32_t py = y0; py < y1; ++py)
+    for (int py = y0; py < y1; ++py)
     {
-        auto rowPx = canvas.MutableRowPixels(static_cast<std::uint16_t>(py));
-        const std::int32_t row = py - dstY;
-        const std::uint32_t rowBitPos = static_cast<std::uint32_t>(row * glyph.width) * 2U;
-        std::uint32_t bitPos = rowBitPos + colSkipBits;
-        for (std::int32_t px = x0; px < x1; ++px)
+        auto row = canvas.MutableRowPixels(static_cast<std::uint16_t>(py));
+        auto offset = static_cast<unsigned>((py - dstY) * glyph.width + x0 - dstX);
+        for (int px = x0; px < x1; ++px)
         {
-            const std::uint8_t byteVal = kE72FontPixels[glyph.dataOffset + (bitPos >> 3U)];
-            const std::uint8_t q = (byteVal >> (bitPos & 6U)) & 0x03U;
-            bitPos += 2U;
-            if (q != 0U)
+            const auto a = Coverage(glyph, offset++, alpha);
+            if (a != 0)
             {
-                const std::uint8_t eff = effAlpha[q];
-                const auto idx = static_cast<std::size_t>(px);
-                if (eff == 255U)
-                {
-                    rowPx[idx] = rawColor;
-                }
-                else if (eff != 0U)
-                {
-                    rowPx[idx] =
-                        E72Renderer::Blend(ColorRgb565::from_raw(rowPx[idx]), color, eff).raw();
-                }
+                auto& pixel = row[static_cast<std::size_t>(px)];
+                pixel = a == 255 ? color.raw()
+                                 : E72Renderer::Blend(E72Renderer::C565(pixel), color, a).raw();
             }
         }
     }
@@ -262,6 +221,54 @@ std::int32_t E72Renderer::MeasureText(std::string_view utf8, E72FontFace face) n
         }
     }
     return width;
+}
+
+void E72Renderer::DrawGridLabel(Rgb565Canvas& canvas, int cx, int baseline, std::string_view text,
+                                ColorRgb565 color, E72FontFace face, int scaleQ8,
+                                std::uint8_t alpha) noexcept
+{
+    const int width = MeasureText(text, face);
+    if (width <= 0 || scaleQ8 <= 0 || alpha == 0U)
+    {
+        return;
+    }
+    if (width <= 76 && scaleQ8 == 256)
+    {
+        DrawTextCentered(canvas, cx, baseline, text, color, face, 76, alpha);
+        return;
+    }
+    const std::size_t fontIdx = FontIndex(face);
+    const int span = (std::min(width, 76) * scaleQ8 + 128) / 256;
+    const auto mapX = [=](int v) { return cx - span / 2 + (v * span + width / 2) / width; };
+    const auto mapY = [=](int v) { return baseline + ((v * scaleQ8 + 128) >> 8); };
+    int pen = 0;
+    std::size_t pos = 0U;
+    while (pos < text.size())
+    {
+        const auto* g = FindGlyph(fontIdx, DecodeUtf8(text, pos));
+        if (g == nullptr)
+        {
+            continue;
+        }
+        const int x0 = mapX(pen + g->xOffset);
+        const int x1 = mapX(pen + g->xOffset + g->width);
+        const int y0 = mapY(g->yOffset);
+        const int y1 = mapY(g->yOffset + g->height);
+        for (int y = y0; y < y1; ++y)
+        {
+            const int sy = ((2 * (y - y0) + 1) * g->height) / (2 * (y1 - y0));
+            for (int x = x0; x < x1; ++x)
+            {
+                const int sx = ((2 * (x - x0) + 1) * g->width) / (2 * (x1 - x0));
+                const auto a = Coverage(*g, static_cast<unsigned>(sy * g->width + sx), alpha);
+                if (a != 0U)
+                {
+                    FillRectAlpha(canvas, x, y, 1, 1, color, a);
+                }
+            }
+        }
+        pen += g->advance;
+    }
 }
 
 std::int32_t E72Renderer::DrawText(Rgb565Canvas& canvas, std::int32_t x, std::int32_t baselineY,

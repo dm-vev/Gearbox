@@ -6,7 +6,7 @@
  * Module: GbxApiUserInterface
  * File:   UiFastRender.cpp
  *
- * Implementation of shift-based RGB565 blitting, external-buffer memcpy
+ * Implementation of fixed-point RGB565 blitting, external-buffer memcpy
  * wallpaper cache with Q16 LUT fallback, and dirty-rect region merging.
  */
 
@@ -30,16 +30,25 @@ constexpr std::uint16_t PackRgb565(std::int32_t r, std::int32_t g, std::int32_t 
     return static_cast<std::uint16_t>(((cr >> 3U) << 11U) | ((cg >> 2U) << 5U) | (cb >> 3U));
 }
 
-constexpr std::int32_t CornerInsetPx(std::int32_t row, std::int32_t h, std::int32_t radius) noexcept
+// The 559 possible x-y phases of sin(2.6*(x-y)), computed once in Flash.
+constexpr auto kBrush = []
 {
-    const std::int32_t dist =
-        (radius <= 0) ? -1 : ((row < radius) ? (radius - 1 - row) : (row - (h - radius)));
-    if (dist < 0)
+    std::array<std::int16_t, 559> lut{};
+    double sn = 0, cs = 1;
+    for (int i = 0; i < 320; ++i)
     {
-        return 0;
+        const auto q = static_cast<std::int16_t>(sn * 10000 + (sn < 0 ? -.5 : .5));
+        lut[239 + i] = q;
+        if (i <= 239)
+        {
+            lut[239 - i] = static_cast<std::int16_t>(-q);
+        }
+        const double old = sn;
+        sn = cs * 0.5155013718214642 - sn * 0.8568887533689473;
+        cs = -cs * 0.8568887533689473 - old * 0.5155013718214642;
     }
-    return (radius == 1) ? 1 : ((dist >= radius - 1) ? 2 : ((dist >= radius - 2) ? 1 : 0));
-}
+    return lut;
+}();
 
 constexpr std::int64_t kDx = 222 - 64;
 constexpr std::int64_t kDy = -43 - 274;
@@ -55,32 +64,7 @@ void FastFillRectAlpha(graphics::Rgb565Canvas& canvas, std::int32_t x, std::int3
                        std::int32_t w, std::int32_t h, graphics::ColorRgb565 color,
                        std::uint8_t alpha) noexcept
 {
-    if (w <= 0 || h <= 0 || alpha == 0U)
-    {
-        return;
-    }
-    if (alpha >= 252U)
-    {
-        canvas.FillRect({static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
-                         static_cast<std::uint16_t>(w), static_cast<std::uint16_t>(h)},
-                        color);
-        return;
-    }
-    const auto clip = canvas.ClipRect();
-    const std::int32_t x0 = std::max<std::int32_t>(x, clip.x);
-    const std::int32_t y0 = std::max<std::int32_t>(y, clip.y);
-    const std::int32_t x1 = std::min<std::int32_t>(x + w, clip.x + clip.width);
-    const std::int32_t y1 = std::min<std::int32_t>(y + h, clip.y + clip.height);
-    const std::uint16_t srcRaw = color.raw();
-    for (std::int32_t py = y0; py < y1; ++py)
-    {
-        auto row = canvas.MutableRowPixels(static_cast<std::uint16_t>(py));
-        for (std::int32_t px = x0; px < x1; ++px)
-        {
-            const auto idx = static_cast<std::size_t>(px);
-            row[idx] = FastBlend565Raw(row[idx], srcRaw, alpha);
-        }
-    }
+    graphics::e72::E72Renderer::FillRectAlpha(canvas, x, y, w, h, color, alpha);
 }
 
 void FastFillRoundGradV(graphics::Rgb565Canvas& canvas, std::int32_t x, std::int32_t y,
@@ -88,21 +72,7 @@ void FastFillRoundGradV(graphics::Rgb565Canvas& canvas, std::int32_t x, std::int
                         graphics::ColorRgb565 top, graphics::ColorRgb565 bottom,
                         std::uint8_t alpha) noexcept
 {
-    if (w <= 0 || h <= 0 || alpha == 0U)
-    {
-        return;
-    }
-    const std::int32_t denom = std::max<std::int32_t>(h - 1, 1);
-    const std::uint32_t stepQ8 = (255U << 8U) / static_cast<std::uint32_t>(denom);
-    std::uint32_t tQ8 = 0U;
-    for (std::int32_t row = 0; row < h; ++row)
-    {
-        const auto t = static_cast<std::uint8_t>(std::min<std::uint32_t>(tQ8 >> 8U, 255U));
-        const std::int32_t ins = CornerInsetPx(row, h, radius);
-        FastFillRectAlpha(canvas, x + ins, y + row, w - 2 * ins, 1, FastBlend565(top, bottom, t),
-                          alpha);
-        tQ8 += stepQ8;
-    }
+    graphics::e72::E72Renderer::FillRoundGradV(canvas, x, y, w, h, radius, top, bottom, alpha);
 }
 
 WallpaperCache& WallpaperCache::Instance() noexcept
@@ -133,16 +103,11 @@ void WallpaperCache::Invalidate() noexcept
 
 void WallpaperCache::RebuildGradientLut(graphics::e72::E72ThemeId themeId) noexcept
 {
-    const auto& th = detail::PaletteFor(themeId);
-    for (std::size_t t = 0U; t <= 256U; ++t)
+    // Keep interpolation weights until after grain is applied in RGB888.
+    for (int i = 0; i <= 256; ++i)
     {
-        const auto ti = static_cast<std::int32_t>(t);
-        const std::int32_t k = (ti <= 184) ? ((ti * 256) / 184) : (((ti - 184) * 256) / 72);
-        const std::uint8_t* a = (ti <= 184) ? th.baseRgb : th.metalRgb;
-        const std::uint8_t* b = (ti <= 184) ? th.metalRgb : th.sheenRgb;
-        m_gradientLut[t] =
-            PackRgb565(a[0] + (((b[0] - a[0]) * k) >> 8), a[1] + (((b[1] - a[1]) * k) >> 8),
-                       a[2] + (((b[2] - a[2]) * k) >> 8));
+        m_gradientLut[i] = static_cast<std::uint16_t>(i <= 184 ? (i * 256 + 92) / 184
+                                                               : ((i - 184) * 256 + 36) / 72);
     }
     m_cachedTheme = themeId;
     m_lutValid = true;
@@ -151,13 +116,19 @@ void WallpaperCache::RebuildGradientLut(graphics::e72::E72ThemeId themeId) noexc
 void WallpaperCache::RenderRowFromLut(std::uint16_t* dstRow, std::int32_t y, std::int32_t x0,
                                       std::int32_t x1) const noexcept
 {
-    std::int32_t tQ16 = kOriginTQ16 + y * kStepYQ16 + x0 * kStepXQ16;
-    for (std::int32_t x = x0; x < x1; ++x)
+    const auto& th = detail::PaletteFor(m_cachedTheme);
+    int t = kOriginTQ16 + y * kStepYQ16 + x0 * kStepXQ16 + (kStepXQ16 + kStepYQ16) / 2;
+    for (int x = x0; x < x1; ++x, t += kStepXQ16)
     {
-        const std::int32_t idx =
-            std::clamp<std::int32_t>((tQ16 >> 16) + (((x ^ y) & 3) - 1), 0, 256);
-        dstRow[static_cast<std::size_t>(x)] = m_gradientLut[static_cast<std::size_t>(idx)];
-        tQ16 += kStepXQ16;
+        const int index = std::clamp((t + 32768) >> 16, 0, 256);
+        const int k = m_gradientLut[index];
+        const auto* a = index <= 184 ? th.baseRgb : th.metalRgb;
+        const auto* b = index <= 184 ? th.metalRgb : th.sheenRgb;
+        const int d = 4200 * ((43 * x + 37 * y + 3 * x * y) % 11 - 5) + kBrush[239 + x - y];
+        const int grain = (d + (d < 0 ? -5000 : 5000)) / 10000;
+        const auto channel = [&](int c)
+        { return ((a[c] * (256 - k) + b[c] * k + 128) >> 8) + grain; };
+        dstRow[x] = PackRgb565(channel(0), channel(1), channel(2));
     }
 }
 
@@ -188,9 +159,9 @@ void WallpaperCache::Blit(graphics::Rgb565Canvas& canvas, graphics::e72::E72Them
     const std::int32_t x0 = std::max<std::int32_t>({dirtyRect.x, clip.x, 0});
     const std::int32_t y0 = std::max<std::int32_t>({dirtyRect.y, clip.y, 0});
     const std::int32_t x1 = std::min<std::int32_t>(
-        {dirtyRect.x + dirtyRect.width, clip.x + clip.width, canvas.Width()});
+        {dirtyRect.x + dirtyRect.width, clip.x + clip.width, canvas.Width(), kWidth});
     const std::int32_t y1 = std::min<std::int32_t>(
-        {dirtyRect.y + dirtyRect.height, clip.y + clip.height, canvas.Height()});
+        {dirtyRect.y + dirtyRect.height, clip.y + clip.height, canvas.Height(), kHeight});
     if (x0 >= x1 || y0 >= y1)
     {
         return;

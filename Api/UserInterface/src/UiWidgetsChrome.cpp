@@ -24,6 +24,8 @@ using graphics::Rgb565Canvas;
 using F = graphics::e72::E72FontFace;
 using R = graphics::e72::E72Renderer;
 using A = graphics::e72::E72TextAlign;
+using graphics::e72::E72IconId;
+using graphics::e72::E72IconSize;
 using graphics::e72::E72ThemePalette;
 
 constexpr std::array<std::int8_t, 16U> kSinQ7{0,  13,  27,  40,  52,  64,  75,  86,
@@ -37,84 +39,39 @@ constexpr std::array<std::int8_t, 16U> kSinQ7{0,  13,  27,  40,  52,  64,  75,  
                                     : ((s <= 45U) ? -kSinQ7[s - 30U] : -kSinQ7[60U - s]));
 }
 
-void DrawWifiArcs(Rgb565Canvas& canvas, std::int32_t cx, std::int32_t cy, ColorRgb565 col) noexcept
+void DrawBatteryWidget(Rgb565Canvas& canvas, int percent, ColorRgb565 ink) noexcept
 {
-    // Exact 3-arc Wi-Fi indicator at x=276..288 aligned with 4-seg battery.
-    static constexpr std::int8_t kArcs[9][4]{{-3, -6, 7, 1}, {-5, -5, 2, 1}, {4, -5, 2, 1},
-                                             {-6, -4, 1, 1}, {6, -4, 1, 1},  {-2, -3, 5, 1},
-                                             {-3, -2, 1, 1}, {3, -2, 1, 1},  {-1, 0, 3, 2}};
-    for (const auto& r : kArcs)
+    R::StrokeRoundRect(canvas, 301, 9, 5, 7, 0, ink);
+    R::FillRect(canvas, 302, 8, 3, 1, ink);
+    const int ticks = (std::clamp(percent, 0, 100) * 7 + 99) / 100;
+    for (int i = 0; i < ticks; ++i)
     {
-        R::FillRect(canvas, cx + r[0], cy + r[1], r[2], r[3], col);
-    }
-}
-
-void DrawBatteryWidget(Rgb565Canvas& canvas, std::int32_t percent, ColorRgb565 border,
-                       bool isLight) noexcept
-{
-    // Exact Astra horizontal 4-segment green Nokia battery icon (x=293..315).
-    R::FillRoundRect(canvas, 293, 6, 20, 10, 1, isLight ? R::C565(0xEF7DU) : R::C565(0x18E3U));
-    R::StrokeRoundRect(canvas, 293, 6, 20, 10, 1, border);
-    R::FillRect(canvas, 313, 8, 2, 6, border);
-    const std::int32_t segs = std::clamp<std::int32_t>((percent * 4 + 50) / 100, 1, 4);
-    const ColorRgb565 fillCol =
-        (percent <= 15) ? R::C565(0xE228U)
-                        : ((percent <= 30) ? R::C565(0xF5C6U)
-                                           : (isLight ? R::C565(0x2D48U) : R::C565(0x6E45U)));
-    for (std::int32_t i = 0; i < 4; ++i)
-    {
-        R::FillRect(canvas, 295 + i * 4, 8, 3, 6, (i < segs) ? fillCol : R::C565(0x31A7U));
+        R::FillRect(canvas, 313, 19 - 3 * i, 5, 2, ink);
     }
 }
 
 void PaintStatusHeader(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
 {
     const auto& th = PaletteFor(node.theme);
-    const ColorRgb565 ink = R::C565(th.ink);
-    // Exact Astra dark metallic bevel (#3A3A3C -> #1C1C1E) with crisp 1px specular sheen.
-    R::FillRoundGradV(canvas, node.x, node.y, node.w, node.h - 1, 0,
-                      th.isLight ? R::C565(0xEF7EU) : R::C565(0x39C7U),
-                      th.isLight ? R::C565(0xCE59U) : R::C565(0x18E3U), th.isLight ? 240U : 232U);
-    R::FillRectAlpha(canvas, node.x, node.y, node.w, 1, R::C565(0xFFFFU), th.isLight ? 160U : 56U);
-    R::FillRectAlpha(canvas, node.x, node.y + node.h - 1, node.w, 1,
-                     th.isLight ? R::C565(0x8410U) : R::C565(0xFFFFU), th.isLight ? 180U : 48U);
-    const bool offline = (node.flags & kFlagOffline) != 0U;
-    std::int32_t titleX = 24;
-    if (offline)
+    const auto ink = R::C565(th.ink);
+    R::FillRectAlpha(canvas, node.x, node.y, node.w, 21, R::C565(0xFFFFU), 8);
+    if ((node.flags & kFlagOffline) != 0)
     {
-        R::DrawLine(canvas, 7, 7, 15, 15, ink, 2);
-        R::DrawLine(canvas, 15, 7, 7, 15, ink, 2);
-        titleX = 26;
+        R::DrawText(canvas, 1, 19, "×", ink, F::Title16, 14);
     }
     else
     {
-        const std::int32_t bars = std::clamp<std::int32_t>(node.i0, 0, 5);
-        for (std::int32_t i = 0; i < 5; ++i)
+        const int ticks = (std::clamp<int>(node.i0, 0, 4) * 7 + 2) / 4;
+        for (int i = 0; i < 7; ++i)
         {
-            const std::int32_t bh = 3 + i * 2;
-            R::FillRectAlpha(canvas, 5 + i * 3, 17 - bh, 2, bh, ink, (i < bars) ? 255U : 78U);
-        }
-        const std::string_view radio = tree.TextOf(node.text2);
-        if (!radio.empty())
-        {
-            R::DrawTextVertCentered(canvas, 23, node.y, node.h, radio,
-                                    th.isLight ? ink : R::C565(0xDEDCU), F::Small13, 34);
-            titleX = 56;
+            R::FillRectAlpha(canvas, 2, 19 - i * 3, 5, 2, ink, i < ticks ? 255 : 56);
         }
     }
-    const std::string_view rightDate = tree.TextOf(node.text1);
-    const std::int32_t maxW = rightDate.empty() ? (272 - titleX) : (175 - titleX);
-    R::DrawTextVertCentered(canvas, titleX, node.y, node.h, tree.TextOf(node.text0), ink,
-                            F::Title16, maxW);
-    if (!rightDate.empty())
-    {
-        R::DrawTextVertCentered(canvas, 286, node.y, node.h, rightDate, ink, F::Title16, 114,
-                                A::End);
-    }
-    else if (!offline)
-    {
-        DrawWifiArcs(canvas, 282, 14, th.isLight ? ink : R::C565(0xE71CU));
-    }
+    const auto rightDate = tree.TextOf(node.text1);
+    const bool hasBadge = (node.i2 & 0x4FF) != 0;
+    R::DrawText(canvas, 32, 17, tree.TextOf(node.text0), ink, F::Title16,
+                rightDate.empty() ? (hasBadge ? 219 : 260) : 130);
+    R::DrawTextRight(canvas, 272, 17, rightDate, ink, F::Date16Light, 139);
     const auto extras = static_cast<std::uint32_t>(node.i2);
     if ((extras & 0x400U) != 0U)
     {
@@ -132,7 +89,7 @@ void PaintStatusHeader(const UiTree& tree, const UiNode& node, Rgb565Canvas& can
         R::DrawTextVertCentered(canvas, 263, 5, 13, uw.view(), R::C565(0xFFFFU), F::Small13, 16,
                                 A::Center);
     }
-    DrawBatteryWidget(canvas, node.i1, th.isLight ? ink : R::C565(0xE73DU), th.isLight);
+    DrawBatteryWidget(canvas, node.i1, ink);
     if ((extras & 0x200U) != 0U)
     {
         R::DrawLine(canvas, 304, 7, 300, 11, R::C565(0xFFE0U), 1);
@@ -146,48 +103,30 @@ void PaintSoftKeyBar(const UiTree& tree, const UiNode& node, Rgb565Canvas& canva
     const auto& th = PaletteFor(node.theme);
     const bool darkBar = (node.flags & kFlagDarkBg) != 0U;
     const ColorRgb565 ink = darkBar ? R::C565(0xFFFFU) : R::C565(th.ink);
-    R::FillRectAlpha(canvas, node.x, node.y, node.w, node.h,
-                     darkBar ? R::C565(0x18E3U) : R::C565(0x0000U),
-                     darkBar ? 255U : (th.isLight ? 24U : 84U));
-    R::FillRectAlpha(canvas, node.x, node.y, node.w, 1,
-                     th.isLight && !darkBar ? R::C565(0x8410U) : R::C565(0x0000U), 120U);
-    R::DrawTextVertCentered(canvas, node.x + 6, node.y, node.h, tree.TextOf(node.text0), ink,
-                            F::Soft16, 108);
-    const std::string_view mid = tree.TextOf(node.text1);
-    if (!mid.empty())
+    if (darkBar)
     {
-        const std::int32_t cx = (node.i0 != 0) ? (node.x + 206) : (node.x + node.w / 2);
-        R::DrawTextVertCentered(canvas, cx, node.y, node.h, mid, ink, F::Time14, 106, A::Center);
+        R::FillRect(canvas, node.x, 219, node.w, 21, R::C565(th.isLight ? 0x18E3U : th.base));
     }
-    R::DrawTextVertCentered(canvas, node.x + node.w - 6, node.y, node.h, tree.TextOf(node.text2),
-                            ink, F::Soft16, 108, A::End);
+    R::DrawText(canvas, 2, 236, tree.TextOf(node.text0), ink, F::Soft16, 121);
+    R::DrawTextCentered(canvas, node.i0 ? 214 : 209, 236, tree.TextOf(node.text1), ink, F::Time14,
+                        68);
+    R::DrawTextRight(canvas, 318, 236, tree.TextOf(node.text2), ink, F::Soft16, 70);
 }
 
 void PaintAnalogClock(const UiNode& node, Rgb565Canvas& canvas) noexcept
 {
     const std::int32_t w = (node.w >= 80) ? node.w : 58;
     const std::int32_t h = (node.h >= 80) ? node.h : 57;
-    // Brushed-silver rounded bevel frame with crisp 12-hour ticks (Astra 12_clock spec).
-    R::FillRoundRect(canvas, node.x, node.y + 2, w, h, 6, R::C565(0x1082U), 136U);
-    DrawBevelBox(canvas, node.x, node.y, w, h, 6, R::C565(0xFFFFU), R::C565(0xAD56U),
-                 R::C565(0x2945U));
-    R::FillRoundGradV(canvas, node.x + 2, node.y + 2, w - 4, h - 4, 4, R::C565(0x4208U),
-                      R::C565(0xAD55U));
-    const std::int32_t midH = (h - 6) / 2;
-    R::FillRoundGradV(canvas, node.x + 3, node.y + 3, w - 6, midH, 3, R::C565(0x8410U),
-                      R::C565(0x528AU));
-    R::FillRoundGradV(canvas, node.x + 3, node.y + 3 + midH, w - 6, (h - 6) - midH, 3,
-                      R::C565(0x39C7U), R::C565(0x528AU));
-    R::FillRoundRect(canvas, node.x + 4, node.y + 4, w - 8, midH - 2, 2, R::C565(0xFFFFU), 32U);
-    const std::int32_t cx = node.x + w / 2, cy = node.y + h / 2, halfSpan = (w - 14) / 2;
+    constexpr R::Stops slate{0xB4AFB5, 0x858189, 0x575359, 0x49454A, 0x3E3A40};
+    R::FillRoundRect(canvas, node.x, node.y, w, h, 4, R::C565(0xFFFFU));
+    R::FillSheen(canvas, node.x + 1, node.y + 1, w - 2, h - 2, 3, slate);
+    const int cx = node.x + w / 2, cy = node.y + h / 2, halfSpan = w / 2 - 5;
     for (std::uint32_t i = 0U; i < 12U; ++i)
     {
         const std::int32_t sx = Sin60Q7(i * 5U), cyv = -Sin60Q7(i * 5U + 15U);
         const std::int32_t maxC = std::max(std::abs(sx), std::abs(cyv));
         const std::int32_t tx = (sx * halfSpan) / maxC, ty = (cyv * halfSpan) / maxC;
         const std::int32_t sz = ((i % 3U) == 0U) ? ((w >= 80) ? 5 : 4) : ((w >= 80) ? 3 : 2);
-        R::FillRectAlpha(canvas, cx + tx - sz / 2, cy + ty - sz / 2 + 1, sz, sz, R::C565(0x18E3U),
-                         140U);
         R::FillRect(canvas, cx + tx - sz / 2, cy + ty - sz / 2, sz, sz, R::C565(0xFFFFU));
     }
     const auto mStep = static_cast<std::uint32_t>(std::max<std::int32_t>(node.i1, 0)) % 60U;
@@ -195,19 +134,20 @@ void PaintAnalogClock(const UiNode& node, Rgb565Canvas& canvas) noexcept
         ((static_cast<std::uint32_t>(std::max<std::int32_t>(node.i0, 0)) % 12U) * 5U +
          mStep / 12U) %
         60U;
-    const std::int32_t hLen = (halfSpan * 56) / 100, mLen = (halfSpan * 84) / 100;
-    const std::int32_t hx = cx + (Sin60Q7(hStep) * hLen) / 127;
-    const std::int32_t hy = cy - (Sin60Q7(hStep + 15U) * hLen) / 127;
-    const std::int32_t mx = cx + (Sin60Q7(mStep) * mLen) / 127;
-    const std::int32_t my = cy - (Sin60Q7(mStep + 15U) * mLen) / 127;
-    R::DrawLine(canvas, cx, cy + 1, hx, hy + 1, R::C565(0x2104U), 4);
-    R::DrawLine(canvas, cx, cy, hx, hy, R::C565(0xFFFFU), 3);
-    R::DrawLine(canvas, cx, cy + 1, mx, my + 1, R::C565(0x2104U), 3);
-    R::DrawLine(canvas, cx, cy, mx, my, R::C565(0xFFFFU), 2);
-    R::FillRoundRect(canvas, cx - 3, cy - 3, 6, 6, 3, R::C565(0xFFFFU));
-    R::FillRect(canvas, cx - 1, cy - 1, 2, 2, R::C565(0x4A49U));
+    const auto offset = [](unsigned step, int length)
+    {
+        const int v = Sin60Q7(step) * length;
+        return (v + (v < 0 ? -63 : 63)) / 127;
+    };
+    const int x = cx - 1;
+    const auto white = R::C565(0xFFFFU);
+    R::DrawLineAA(canvas, x, cy, x + offset(mStep, halfSpan + 1),
+                  cy - offset(mStep + 15, halfSpan + 1), white, 358);
+    R::DrawLineAA(canvas, x - offset(hStep, 4), cy + offset(hStep + 15, 4),
+                  x + offset(hStep, halfSpan / 2), cy - offset(hStep + 15, halfSpan / 2), white,
+                  717);
+    R::FillRoundRect(canvas, x - 1, cy - 1, 3, 3, 1, white);
 }
-
 } // namespace
 
 void DrawPaperclipGlyph(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y) noexcept
@@ -261,27 +201,23 @@ void DrawSelectionCard(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y, std
     {
         return;
     }
-    // Glossy white-to-lavender rounded Symbian selection card with dark rim.
-    R::FillRoundRect(canvas, x, y, w, h, 4, R::C565(theme.rim), alpha);
-    R::FillRoundRect(canvas, x + 1, y + 1, w - 2, h - 2, 3, R::C565(0xFFFFU), alpha);
-    const std::int32_t mid = (h - 4) / 2;
-    R::FillRoundGradV(canvas, x + 2, y + 2, w - 4, mid, 2, R::C565(0xFFFFU), R::C565(0xF7BEU),
-                      alpha);
-    R::FillRoundGradV(canvas, x + 2, y + 2 + mid, w - 4, (h - 4) - mid, 2, R::C565(0xEF5DU),
-                      R::C565(0xDF1CU), alpha);
-    R::FillRectAlpha(canvas, x + 3, y + 2, w - 6, 1, R::C565(0xFFFFU), alpha);
+    constexpr R::Stops pearl{0xFFFFFF, 0xF9F6FC, 0xFFFCFF, 0xF2EEF5, 0xECE8EE};
+    R::StrokeRoundRect(canvas, x, y, w, h, 4, R::C565(theme.rim), alpha);
+    R::StrokeRoundRect(canvas, x + 1, y + 1, w - 2, h - 2, 3, R::C565(theme.inner), alpha);
+    R::FillSheen(canvas, x + 2, y + 2, w - 4, h - 4, 2, pearl, alpha);
 }
 
 void DrawDottedLine(Rgb565Canvas& canvas, std::int32_t x0, std::int32_t x1, std::int32_t y,
                     ColorRgb565 color) noexcept
 {
-    if (y < 0 || y >= canvas.Height())
+    const auto clip = canvas.ClipRect();
+    if (y < clip.y || y >= clip.y + clip.height)
     {
         return;
     }
     auto row = canvas.MutableRowPixels(static_cast<std::uint16_t>(y));
-    const std::int32_t ex = std::min<std::int32_t>(x1, canvas.Width());
-    for (std::int32_t x = std::max<std::int32_t>(x0, 0); x < ex; x += 2)
+    const std::int32_t ex = std::min<std::int32_t>(x1, clip.x + clip.width);
+    for (std::int32_t x = x0 + 2 * ((std::max<int>(0, clip.x - x0) + 1) / 2); x < ex; x += 2)
     {
         row[static_cast<std::size_t>(x)] = color.raw();
     }
@@ -295,19 +231,71 @@ void DrawScrollbar(Rgb565Canvas& canvas, const E72ThemePalette& theme, std::int3
     {
         return;
     }
-    R::FillRoundRect(canvas, x, y, 6, h, 3, R::C565(0x8C51U), 200U);
-    R::StrokeRoundRect(canvas, x, y, 6, h, 3, R::C565(0x3186U), 140U);
-    const std::size_t vis = std::min(visible, total);
-    const std::int32_t th = std::max<std::int32_t>(
-        16, static_cast<std::int32_t>((static_cast<std::size_t>(h - 2) * vis) / total));
-    const std::size_t maxF = (total > vis) ? (total - vis) : 1U;
-    const std::int32_t ty =
-        y + 1 +
-        static_cast<std::int32_t>((static_cast<std::size_t>(std::max<std::int32_t>(h - 2 - th, 0)) *
-                                   std::min(first, maxF)) /
-                                  maxF);
-    DrawBevelBox(canvas, x, ty, 6, th, 3, theme.isLight ? R::C565(0x6B6DU) : R::C565(0xFFFFU),
-                 theme.isLight ? R::C565(0x4208U) : R::C565(0xCE59U), R::C565(0x2104U));
+    R::FillRoundRect(canvas, x, y, 6, h, 3, ColorRgb565::from_hex(0xAAA5AB), 153);
+    const auto vis = std::min(visible, total);
+    const auto travel = std::max<std::size_t>(1, total - vis);
+    const auto thumb = std::clamp<std::size_t>((h * vis + total / 2) / total, 1, h);
+    const auto dy = ((h - thumb) * std::min(first, travel) + travel / 2) / travel;
+    R::FillRoundRect(canvas, x, y + static_cast<int>(dy), 6, static_cast<int>(thumb), 3,
+                     ColorRgb565::from_hex(theme.isLight ? 0x65616B : 0xFFFFFF));
+}
+
+void PaintShortcut(const UiNode& node, Rgb565Canvas& canvas) noexcept
+{
+    if (node.icon != E72IconId::Profiles)
+    {
+        R::DrawIconScaled(canvas, node.icon, E72IconSize::S32, node.x + node.w / 2,
+                          node.y + node.h / 2, static_cast<std::uint16_t>(node.w * 8));
+        return;
+    }
+    const int x = node.x + 4, y = node.y + 4;
+    DrawBevelBox(canvas, x, y, 21, 21, 2, R::C565(0xD75D), R::C565(0x4BD5), R::C565(0));
+    R::FillRect(canvas, x + 2, y + 2, 17, 17, R::C565(0));
+    for (int i = 0; i < 6; ++i)
+    {
+        R::FillRect(canvas, x + 3 + i, y + 10 - i, 1, 2 * i + 1, R::C565(0xFFFF));
+        R::FillRect(canvas, x + 17 - i, y + 10 - i, 1, 2 * i + 1, R::C565(0xFFFF));
+    }
+}
+
+void PaintSetting(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
+{
+    const auto& th = PaletteFor(node.theme);
+    const bool sel = (node.flags & kFlagSelected) != 0;
+    if (sel)
+    {
+        DrawSelectionCard(canvas, node.x, node.y, node.w, node.h, th);
+    }
+    R::DrawText(canvas, node.x + 16, node.y + 25, tree.TextOf(node.text0),
+                R::C565(sel ? th.selected : th.ink), F::Row17, 280);
+    R::FillRoundRect(canvas, node.x + 128, node.y + 34, 175, 21, 2,
+                     sel ? ColorRgb565::from_hex(0x716970) : R::C565(th.value));
+    R::DrawTextCentered(canvas, node.x + 215, node.y + 51, tree.TextOf(node.text1),
+                        R::C565(sel ? 0xFFFF : th.ink), F::Title16, 165);
+}
+
+void PaintStandbyIcon(const UiNode& node, Rgb565Canvas& canvas) noexcept
+{
+    const int x = node.x + 2, y = node.y + 1;
+    const auto white = R::C565(0xFFFF);
+    if (node.icon == E72IconId::Email)
+    {
+        R::FillRoundRect(canvas, x + 1, y + 2, 20, 16, 8, ColorRgb565::from_hex(0x0B2180));
+        R::StrokeRoundRect(canvas, x + 1, y + 2, 20, 16, 8, white);
+        R::DrawTextCentered(canvas, x + 11, y + 15, "@", white, F::Small13, 18);
+    }
+    else if (node.icon == E72IconId::Messaging)
+    {
+        const auto red = ColorRgb565::from_hex(0xDF3018);
+        R::FillRoundRect(canvas, x + 1, y + 3, 18, 14, 1, white);
+        R::StrokeRoundRect(canvas, x + 1, y + 3, 18, 14, 1, red);
+        R::DrawLineAA(canvas, x + 3, y + 5, x + 10, y + 12, red, 512);
+        R::DrawLineAA(canvas, x + 10, y + 12, x + 17, y + 5, red, 512);
+    }
+    else
+    {
+        R::DrawIconScaled(canvas, node.icon, E72IconSize::S24, x + 10, y + 10, 213);
+    }
 }
 
 void PaintChromeNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
@@ -315,6 +303,17 @@ void PaintChromeNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canva
     const auto& th = PaletteFor(node.theme);
     switch (node.kind)
     {
+    case UiNodeKind::Icon:
+        return PaintShortcut(node, canvas);
+    case UiNodeKind::SettingRow:
+        return PaintSetting(tree, node, canvas);
+    case UiNodeKind::StandbyRow:
+        PaintStandbyIcon(node, canvas);
+        R::DrawText(canvas, node.x + 26, node.y + 18, tree.TextOf(node.text0),
+                    R::C565((node.flags & kFlagSelected) ? th.selected : th.ink), node.font, 226);
+        return;
+    case UiNodeKind::StandbyShortcut:
+        return R::FillRoundRect(canvas, node.x + 1, node.y + 1, 37, 33, 2, R::C565(th.slot));
     case UiNodeKind::StatusHeader:
         return PaintStatusHeader(tree, node, canvas);
     case UiNodeKind::SoftKeyBar:

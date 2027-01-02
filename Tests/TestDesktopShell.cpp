@@ -12,6 +12,7 @@
 #include <span>
 #include <string_view>
 
+#include "E72VisualChecks.hpp"
 #include "gbx/Api/Graphics/Rgb565Canvas.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Applications/Emulators/Chip8Vm.hpp"
@@ -434,10 +435,9 @@ bool TestChip8VaultSmoke() noexcept
 
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
-    static_cast<void>(
-        std::fprintf(stdout, "sizeof(DesktopShell) = %zu bytes\n", sizeof(DesktopShell)));
+    e72_visual::Run(argc == 2 ? argv[1] : nullptr);
     if (!TestHomeThemesLocale() || !TestUniversalSearch() || !TestHomeHotkeysTasksMenu() ||
         !TestShellFastboot() || !TestProfilesFiles() || !TestGamesRoguelike() ||
         !TestAllFourEmulators() || !TestChip8VaultSmoke() || !TestMeshLiveController())

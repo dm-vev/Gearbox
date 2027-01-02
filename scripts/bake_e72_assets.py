@@ -1,563 +1,348 @@
 #!/usr/bin/env python3
-"""Bake byte-exact Nokia E72 (Symbian S60v3 FP2) assets from design/mockups.html.
-
-Generates zero-heap freestanding C++20 constexpr headers in Api/Graphics/include/gbx/Api/Graphics/:
-  - E72ThemesData.hpp  (exact 3-theme RGB565 palettes + wallpaper gradient RGB)
-  - E72IconsData.hpp   (RGBA palette + byte-RLE icons: 44x44, 32x32, 16x16)
-  - E72FontsData.hpp   (2-bit AA Codex-Astra-matched DejaVu Sans Condensed/Mono, EN+RU, capHeight)
-
-Usage:
-  /home/tikhon/.local/share/hyprland-mint/profile/bin/python3 scripts/bake_e72_assets.py
+"""Bake E72 icons and fonts only. Requires Pillow 13, DejaVu 2.37 and Node with
+@napi-rs/canvas 0.1.80. Set E72_FONT_DIR to the directory containing the TTFs.
 """
-
-from __future__ import annotations
-
 import json
 import os
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
-
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
-MOCKUPS_HTML = ROOT / "design" / "mockups.html"
-SPEC_JSON = ROOT / "design" / "e72_theme_spec.json"
-OUT_DIR = ROOT / "Api" / "Graphics" / "include" / "gbx" / "Api" / "Graphics"
-
-SKIA_NODE_PATH = (
-    "/home/tikhon/.cache/codex-runtimes/codex-primary-runtime/"
-    "dependencies/node/node_modules/@oai/artifact-tool/node_modules/skia-canvas"
-)
-FONT_REG = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-FONT_MONO = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
-
-MAIN_MENU_ICONS = [
-    "calendar", "contacts", "mesh", "log", "telegram", "internet",
-    "messaging", "media", "aichat", "store", "office", "email",
-    "control_panel", "terminal", "help", "games", "files", "notes",
-    "reader", "rss", "security", "profiles", "clock", "maps",
-    "music", "calc", "folder",
-]
-SMALL_ICONS = [
-    "calendar", "contacts", "mesh", "log", "telegram", "internet",
-    "messaging", "media", "aichat", "store", "office", "email",
-    "control_panel", "terminal", "help", "games", "files", "notes",
-    "reader", "rss", "security", "profiles", "clock", "maps",
-    "music", "swirl_badge", "voicemail_pill", "wifi_off", "chat_icon",
-    "search_glass", "folder", "calc",
-]
+MOCKUPS_HTML = ROOT / "design/mockups.html"
+OUT_DIR = ROOT / "Api/Graphics/include/gbx/Api/Graphics"
+FONTS = Path(os.getenv("E72_FONT_DIR", "/usr/share/fonts/truetype/dejavu"))
+SIZES = [44, 32, 24, 16, 22]
 
 
-def rgb888_to_565(r: int, g: int, b: int) -> int:
-    return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
-
-
-def export_icons_via_node(tmp_dir: Path, icon_ids: list[str], sizes: list[int]) -> None:
-    node_bin = os.path.expanduser("~/.nvm/versions/node/v22.20.0/bin/node")
-    if not os.path.exists(node_bin):
-        node_bin = "node"
-
+def export_icons(tmp_dir, icon_ids, sizes):
     js = f"""
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const {{Canvas, Path2D}} = require({json.dumps(SKIA_NODE_PATH)});
+const {{Canvas, Path2D, GlobalFonts}} = require('@napi-rs/canvas');
+for (const face of ['DejaVuSansCondensed', 'DejaVuSansCondensed-Bold']) {{
+  if (!GlobalFonts.registerFromPath(path.join({json.dumps(str(FONTS))},face+'.ttf'),'Arial'))
+    throw new Error('Missing icon font '+face);
+}}
 const html = fs.readFileSync({json.dumps(str(MOCKUPS_HTML))}, 'utf8');
 const script = html.split('<script>')[1].split('</script>')[0];
 const mkEl = () => {{
   const c = new Canvas(320, 240);
-  c.gpu = false;
   c.addEventListener = () => {{}};
   c.classList = {{add(){{}}, remove(){{}}, toggle(){{}}}};
   c.style = {{setProperty(){{}}}};
-  c.add = () => {{}};
-  c.append = () => {{}};
-  c.prepend = () => {{}};
-  c.appendChild = () => {{}};
-  c.replaceChildren = () => {{}};
-  c.setAttribute = () => {{}};
+  for(const name of ['add','append','prepend','appendChild','replaceChildren','setAttribute'])
+    c[name] = () => {{}};
   c.getAttribute = () => null;
-  c.textContent = '';
-  c.innerHTML = '';
-  c.value = '';
-  c.checked = false;
-  c.dataset = {{}};
-  c.lang = 'en';
+  Object.assign(c, {{textContent:'', innerHTML:'', value:'', checked:false, dataset:{{}}}});
   c.querySelectorAll = () => [];
-  c.querySelector = () => mkEl();
+  c.querySelector = mkEl;
   return c;
 }};
 const elMap = new Map();
 const doc = {{
-  createElement: () => mkEl(),
+  createElement: mkEl,
   getElementById(id) {{ if (!elMap.has(id)) elMap.set(id, mkEl()); return elMap.get(id); }},
-  querySelector: () => mkEl(),
+  querySelector: mkEl,
   querySelectorAll: () => [],
   addEventListener() {{}},
-  body: mkEl(),
-  documentElement: mkEl(),
+  body: mkEl(), documentElement: mkEl(),
 }};
 const sandbox = {{
-  console, Math, JSON, Map, Set, Array, Object, Number, String, Boolean, RegExp, Date, Error, RangeError, TypeError,
-  Uint8Array, Uint8ClampedArray, Uint16Array, Uint32Array, Int32Array, Float32Array,
-  parseInt, parseFloat, isNaN, isFinite,
-  document: doc,
+  console, document: doc, Path2D,
   Option: function(){{}},
-  Path2D,
   performance: {{now: () => 0}},
   requestAnimationFrame: () => 0,
   cancelAnimationFrame: () => {{}},
   addEventListener: () => {{}},
   devicePixelRatio: 1,
 }};
-sandbox.window = sandbox;
-sandbox.globalThis = sandbox;
+sandbox.window = sandbox.globalThis = sandbox;
 vm.runInNewContext(script, sandbox, {{filename: 'mockups.html'}});
 const outDir = {json.dumps(str(tmp_dir))};
-const icons = {json.dumps(icon_ids)};
-const sizes = {json.dumps(sizes)};
-for (const id of icons) {{
-  for (const sz of sizes) {{
+for (const id of {json.dumps(icon_ids)}) {{
+  for (const sz of {json.dumps(sizes)}) {{
+    if (sz===22 && id!=="voicemail_pill") continue;
     const c = sandbox.renderE72Icon(id, sz);
-    fs.writeFileSync(path.join(outDir, `${{id}}_${{sz}}.png`), c.toBufferSync('png'));
+    fs.writeFileSync(path.join(outDir, `${{id}}_${{sz}}.png`), c.toBuffer('image/png'));
   }}
 }}
 """
-    subprocess.run([node_bin, "-e", js], check=True)
+    subprocess.run(["node", "-e", js], check=True)
 
 
-def get_pixels(img: Image.Image) -> list:
-    fn = getattr(img, "get_flattened_data", None)
-    return list(fn()) if fn is not None else list(img.getdata())
-
-
-def quantize_and_rle(img: Image.Image, max_colors: int = 47) -> tuple[list[tuple[int, int]], bytes]:
-    rgba = img.convert("RGBA")
-    w, h = rgba.size
-    pixels = get_pixels(rgba)
-
-    clean_rgba = []
-    has_opaque = False
-    for r, g, b, a in pixels:
-        if a < 20:
-            clean_rgba.append((0, 0, 0, 0))
-        else:
-            aa = 255 if a >= 235 else a
-            clean_rgba.append((r, g, b, aa))
-            has_opaque = True
-
-    if not has_opaque:
-        return [], b""
-
-    q_img = Image.new("RGBA", (w, h))
-    q_img.putdata(clean_rgba)
-    pal_img = q_img.quantize(colors=max_colors, method=Image.Quantize.FASTOCTREE, dither=0)
-    pal_raw = pal_img.getpalette("RGBA") or []
-    idx_data = get_pixels(pal_img)
-
-    remap: dict[int, int] = {}
-    palette: list[tuple[int, int]] = []
-    color_to_idx: dict[tuple[int, int], int] = {}
-    out_indices: list[int] = []
-
-    for p_i, orig_px in zip(idx_data, clean_rgba):
-        if orig_px[3] == 0:
-            out_indices.append(0)
-            continue
-        if p_i not in remap:
-            base = p_i * 4
-            r, g, b, a = pal_raw[base], pal_raw[base + 1], pal_raw[base + 2], pal_raw[base + 3]
-            if a < 20:
-                remap[p_i] = 0
-            else:
-                aa = 255 if a >= 235 else (a & 0xF0) | (a >> 4)
-                key = (rgb888_to_565(r, g, b), aa)
-                if key not in color_to_idx:
-                    if len(palette) >= 254:
-                        best_k = min(
-                            range(len(palette)),
-                            key=lambda k: abs((palette[k][0] >> 11) - (key[0] >> 11)) * 2
-                            + abs(((palette[k][0] >> 5) & 63) - ((key[0] >> 5) & 63))
-                            + abs((palette[k][0] & 31) - (key[0] & 31)) * 2
-                            + abs(palette[k][1] - key[1]) // 8,
-                        )
-                        color_to_idx[key] = best_k + 1
-                    else:
-                        palette.append(key)
-                        color_to_idx[key] = len(palette)
-                remap[p_i] = color_to_idx[key]
-        out_indices.append(remap[p_i])
-
+def encode(indices):
     stream = bytearray()
-    n = len(out_indices)
     i = 0
+    n = len(indices)
     while i < n:
-        v = out_indices[i]
-        if v == 0:
-            run = 1
-            while i + run < n and out_indices[i + run] == 0 and run < 64:
-                run += 1
-            stream.append(run - 1)
+        v = indices[i]
+        run = 1
+        while run < 64 and i + run < n and indices[i + run] == v:
+            run += 1
+        if not v or run >= 3:
+            stream.append((64 if v else 0) + run - 1)
+            if v:
+                stream.append(v)
             i += run
         else:
-            run = 1
-            while i + run < n and out_indices[i + run] == v and run < 64:
-                run += 1
-            if run >= 3:
-                stream.append(0x40 | (run - 1))
-                stream.append(v)
-                i += run
-            else:
-                lit_start = i
-                lit_len = 0
-                while i + lit_len < n and lit_len < 64:
-                    cur = out_indices[i + lit_len]
-                    if cur == 0:
-                        break
-                    if (
-                        i + lit_len + 2 < n
-                        and out_indices[i + lit_len + 1] == cur
-                        and out_indices[i + lit_len + 2] == cur
-                    ):
-                        break
-                    lit_len += 1
-                if lit_len == 0:
-                    lit_len = 1
-                stream.append(0x80 | (lit_len - 1))
-                stream.extend(out_indices[lit_start : lit_start + lit_len])
-                i += lit_len
-
-    return palette, bytes(stream)
+            start = i
+            while i < n and i - start < 64 and indices[i]:
+                if i+2 < n and indices[i] == indices[i+1] == indices[i+2]:
+                    break
+                i += 1
+            stream.append(128 + i - start - 1)
+            stream.extend(indices[start:i])
+    return stream
 
 
-def enum_name(icon_id: str) -> str:
-    return "".join(part.capitalize() for part in icon_id.split("_"))
+def sprite(img, limit):
+    # Cluster in premultiplied space. Recover straight RGB from the original
+    # alpha-weighted samples so transparent pixels never darken edge colors.
+    pixels = img.convert("RGBA")
+    premul = Image.frombytes("RGBA", img.size, pixels.convert("RGBa").tobytes())
+    bins = premul.quantize(limit, Image.Quantize.FASTOCTREE, dither=0)
+    groups = {}
+    indices = []
+    for k, (r, g, b, a) in zip(bins.get_flattened_data(), pixels.get_flattened_data()):
+        if not a:
+            indices.append(0)
+            continue
+        group = groups.setdefault(k, [len(groups)+1, 0, 0, 0, 0, 0])
+        indices.append(group[0])
+        for c, value in enumerate((r*a, g*a, b*a, a, 1), 1):
+            group[c] += value
+    palette = []
+    for _, rr, gg, bb, total, count in groups.values():
+        r, g, b = (round(c/total) for c in (rr, gg, bb))
+        rgb = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
+        palette.append(f"{{0x{rgb:04X}U,{round(total/count)}U}}")
+    return palette, encode(indices)
 
 
-def write_themes_header(spec: dict) -> int:
-    themes = spec["themes"]
-    theme_order = ["zodium_graphite", "topaz_brown", "silver_white"]
-    lines = [
-        "#pragma once",
-        "",
-        "#include <array>",
-        "#include <cstdint>",
-        "",
-        "// Generated by scripts/bake_e72_assets.py from design/e72_theme_spec.json.",
-        "// Do NOT edit manually.",
-        "",
-        "namespace gbx::api::graphics::e72",
-        "{",
-        "",
-        "enum class E72ThemeId : std::uint8_t",
-        "{",
-        "    ZodiumGraphite = 0U,",
-        "    TopazBrown = 1U,",
-        "    SilverWhite = 2U,",
-        "    Count = 3U,",
-        "};",
-        "",
-        "struct E72ThemePalette",
-        "{",
-        "    std::uint16_t base;",
-        "    std::uint16_t metal;",
-        "    std::uint16_t sheen;",
-        "    std::uint16_t ink;",
-        "    std::uint16_t dots;",
-        "    std::uint16_t rim;",
-        "    std::uint16_t slot;",
-        "    std::uint16_t value;",
-        "    std::uint16_t accent;",
-        "    std::uint16_t top;",
-        "    std::uint16_t bottom;",
-        "    std::uint16_t selected;",
-        "    std::uint16_t inner;",
-        "    std::uint16_t paper;",
-        "    std::uint16_t popup;",
-        "    std::uint8_t baseRgb[3];",
-        "    std::uint8_t metalRgb[3];",
-        "    std::uint8_t sheenRgb[3];",
-        "    bool isLight;",
-        "};",
-        "",
-        "inline constexpr std::array<E72ThemePalette, 3U> kE72Themes{{",
-    ]
-    for tid in theme_order:
-        t = themes[tid]
-        r8 = t["rgb888"]
-        r16 = t["rgb565"]
-        def rgb_arr(h: str) -> str:
-            h = h.lstrip("#")
-            return f"{{{int(h[0:2],16)}U, {int(h[2:4],16)}U, {int(h[4:6],16)}U}}"
-        keys = [
-            "base", "metal", "sheen", "ink", "dots", "rim", "slot", "value",
-            "accent", "top", "bottom", "selected", "inner", "paper", "popup",
-        ]
-        vals = ", ".join(f"{r16[k]}U" for k in keys)
-        lines.append("    {")
-        lines.append(f"        {vals},")
-        lines.append(f"        {rgb_arr(r8['base'])}, {rgb_arr(r8['metal'])}, {rgb_arr(r8['sheen'])},")
-        lines.append(f"        {'true' if tid == 'silver_white' else 'false'},")
-        lines.append("    },")
-    lines += ["}};", "", "} // namespace gbx::api::graphics::e72", ""]
-    (OUT_DIR / "E72ThemesData.hpp").write_text("\n".join(lines), encoding="utf-8")
-    return 3 * (15 * 2 + 10)
+def table(name, data, kind="std::uint8_t", stride=512):
+    kind = f"std::array<{kind}, {len(data)}U> {name}"
+    # Parse large initializers only in their owning renderer translation unit.
+    flag = "GBX_DEFINE_E72_ICONS" if name.startswith("kE72Icon") else "GBX_DEFINE_E72_FONTS"
+    rows = [f"extern constinit const {kind};", f"#ifdef {flag}", f"constinit const {kind}{{{{"]
+    for start in range(0, len(data), stride):
+        rows.append("    " + ",".join(map(str, data[start:start+stride])) + ",")
+    return "\n".join(rows + ["}};", "#endif", ""])
 
 
-def write_icons_header(tmp_dir: Path, spec: dict) -> tuple[int, int]:
-    all_ids: list[str] = list(spec["icons"])
-    pal_pool: list[tuple[int, int]] = []
-    rle_pool = bytearray()
-    entries = []
-
-    def add_variant(icon_id: str, size: int, max_colors: int) -> tuple[int, int, int, int]:
-        src = tmp_dir / f"{icon_id}_{size}.png"
-        if not src.exists():
-            return (0, 0, 0, 0)
-        pal, rle = quantize_and_rle(Image.open(src), max_colors=max_colors)
-        p_off = len(pal_pool)
-        pal_pool.extend(pal)
-        r_off = len(rle_pool)
-        rle_pool.extend(rle)
-        return (p_off, len(pal), r_off, len(rle))
-
-    for icon_id in all_ids:
-        v44 = add_variant(icon_id, 44, 48) if icon_id in MAIN_MENU_ICONS else (0, 0, 0, 0)
-        v32 = add_variant(icon_id, 32, 40) if icon_id in SMALL_ICONS else (0, 0, 0, 0)
-        v24 = add_variant(icon_id, 24, 32) if icon_id in SMALL_ICONS else (0, 0, 0, 0)
-        v16 = add_variant(icon_id, 16, 28) if icon_id in SMALL_ICONS else (0, 0, 0, 0)
-        entries.append((icon_id, v44, v32, v24, v16))
-
-    lines = [
-        "#pragma once",
-        "",
-        "#include <array>",
-        "#include <cstdint>",
-        "",
-        "// Generated by scripts/bake_e72_assets.py from design/mockups.html.",
-        "// Byte-exact RGBA palette + RLE sprites (44x44, 32x32, 24x24, 16x16). Do NOT edit manually.",
-        "",
-        "namespace gbx::api::graphics::e72",
-        "{",
-        "",
-        "enum class E72IconId : std::uint8_t",
-        "{",
-    ]
-    for idx, icon_id in enumerate(all_ids):
-        lines.append(f"    {enum_name(icon_id)} = {idx}U,")
-    lines += [
-        f"    Count = {len(all_ids)}U,",
-        "};",
-        "",
-        "struct E72PaletteColor",
-        "{",
-        "    std::uint16_t rgb565;",
-        "    std::uint8_t alpha;",
-        "};",
-        "",
-        "struct E72SpriteSlice",
-        "{",
-        "    std::uint16_t paletteOffset;",
-        "    std::uint8_t paletteCount;",
-        "    std::uint8_t size;",
-        "    std::uint32_t dataOffset;",
-        "    std::uint16_t dataLength;",
-        "};",
-        "",
-        "struct E72IconRecord",
-        "{",
-        "    E72SpriteSlice s44;",
-        "    E72SpriteSlice s32;",
-        "    E72SpriteSlice s24;",
-        "    E72SpriteSlice s16;",
-        "};",
-        "",
-        f"inline constexpr std::array<E72PaletteColor, {len(pal_pool)}U> kE72IconPalette{{{{",
-    ]
-    for i in range(0, len(pal_pool), 6):
-        lines.append("    " + ", ".join(f"{{0x{c:04X}U, 0x{a:02X}U}}" for c, a in pal_pool[i : i + 6]) + ",")
-    lines += ["}};", "", f"inline constexpr std::array<std::uint8_t, {len(rle_pool)}U> kE72IconRle{{{{"]
-    for i in range(0, len(rle_pool), 16):
-        lines.append("    " + ", ".join(f"0x{b:02X}U" for b in rle_pool[i : i + 16]) + ",")
-    lines += ["}};", "", f"inline constexpr std::array<E72IconRecord, {len(entries)}U> kE72Icons{{{{"]
-    for icon_id, v44, v32, v24, v16 in entries:
-        def fmt_sl(v: tuple[int, int, int, int], sz: int) -> str:
-            return f"{{{v[0]}U, {v[1]}U, {sz}U, {v[2]}U, {v[3]}U}}"
-        lines.append(
-            f"    {{{fmt_sl(v44, 44)}, {fmt_sl(v32, 32)}, {fmt_sl(v24, 24)}, {fmt_sl(v16, 16)}}}, // {icon_id}"
-        )
-    lines += ["}};", "", "} // namespace gbx::api::graphics::e72", ""]
-    (OUT_DIR / "E72IconsData.hpp").write_text("\n".join(lines), encoding="utf-8")
-    return len(pal_pool) * 4, len(rle_pool)
+def record(*fields):
+    return "{" + ",".join(map(str, fields)) + "}"
 
 
-def build_charset() -> list[int]:
-    cps = list(range(0x20, 0x7F))
-    cps.extend(range(0x0410, 0x0450))
-    cps.extend([0x0401, 0x0451])
-    for ch in "·•×°…↑↓→←±—–▸▾«»№©−":
-        cp = ord(ch)
-        if cp not in cps:
-            cps.append(cp)
-    return sorted(set(cps))
+def icons(tmp_dir, ids):
+    palette, stream, entries = [], bytearray(), []
+    for name in ids:
+        slices = []
+        for size, colors in zip(SIZES, (48, 40, 32, 28, 32)):
+            if ((size == 22 and name != "voicemail_pill") or
+                (size == 44 and name in ("swirl_badge","voicemail_pill","wifi_off","chat_icon","search_glass"))):
+                slices.append(record(0, 0, size, 0, 0))
+                continue
+            pal, blob = sprite(Image.open(tmp_dir / f"{name}_{size}.png"), colors)
+            slices.append(record(len(palette), len(pal), size, len(stream), len(blob)))
+            palette.extend(pal)
+            stream.extend(blob)
+        entries.append(record(*slices))
+    enum_ids = [s.title().replace("_","") for s in ids]
+    for index, name in enumerate(enum_ids):
+        assert f"{name} = {index}U," in ICON_HEADER
+    text = ICON_HEADER + table("kE72IconPalette", palette, "E72PaletteColor", 48)
+    text += table("kE72IconRle", stream) + table("kE72Icons", entries, "E72IconRecord", 1)
+    return text, len(palette)*4 + len(stream) + 12*len(SIZES)*len(entries)
 
 
-def write_fonts_header() -> int:
-    charset = build_charset()
-    # Exact Codex Astra design/e72_theme_spec.json proportions:
-    # (name, font_path, px_size, scale_x)
-    faces = [
-        ("Title16", FONT_REG, 16, 0.83),
-        ("Row17", FONT_REG, 17, 0.90),
-        ("Soft16", FONT_REG, 16, 0.79),
-        ("Time14", FONT_REG, 14, 0.88),
-        ("Grid14", FONT_REG, 14, 0.74),
-        ("Bold14", FONT_BOLD, 14, 0.68),
-        ("Small13", FONT_REG, 13, 0.86),
-        ("Mono14", FONT_MONO, 13, 1.00),
-    ]
-    all_bitmap = bytearray()
-    glyph_records = []
-    face_records = []
-
-    for face_name, font_path, px_size, scale_x in faces:
-        font = ImageFont.truetype(font_path, px_size)
+def fonts():
+    charset = sorted(set(range(32,127)) | set(range(0x410,0x450)) |
+                     set(map(ord, "Ёё·•×°…↑↓→←±—–▸▾«»№©−")))
+    regular = "DejaVuSansCondensed"
+    light = "DejaVuSans-ExtraLight"
+    faces = [(regular,16), (regular,17), (regular,16), (regular,14), (regular,14),
+             (regular+"-Bold",14), (regular,13), ("DejaVuSansMono",14), (light,16), (light,16)]
+    pixels, glyphs, metadata = bytearray(), [], []
+    offsets = {}
+    fallback = ImageFont.truetype(FONTS / (regular+".ttf"), 16)
+    for face, size in faces:
+        font = ImageFont.truetype(FONTS / (face+".ttf"), size)
         asc, desc = font.getmetrics()
-        line_h = int(asc + desc)
-        h_bbox = font.getbbox("H")
-        cap_h = max(6, int(h_bbox[3] - h_bbox[1])) if h_bbox else int(round(px_size * 0.72))
-        base_y = int(h_bbox[3]) if h_bbox else asc
-        g_start = len(glyph_records)
-
+        cap = -font.getbbox("H", anchor="ls")[1]
+        metadata.append(record(asc+desc, asc, cap, 0, len(glyphs), len(charset)))
         for cp in charset:
             ch = chr(cp)
-            raw_adv = max(1.0, float(font.getlength(ch)))
-            adv = max(1, int(round(raw_adv * scale_x)))
-            bbox = font.getbbox(ch)
-            if bbox is None:
-                glyph_records.append((cp, 0, 0, 0, 0, adv, 0))
-                continue
-            bx0, by0, bx1, by1 = bbox
-            raw_w = max(0, bx1 - bx0)
-            raw_h = max(0, by1 - by0)
-            if raw_w == 0 or raw_h == 0:
-                glyph_records.append((cp, 0, 0, 0, 0, adv, 0))
-                continue
-            # Render at exact vertical size, then condense horizontally via LANCZOS to match Astra.
-            canvas = Image.new("L", (raw_w, raw_h), 0)
-            ImageDraw.Draw(canvas).text((-bx0, -by0), ch, fill=255, font=font)
-            if abs(scale_x - 1.0) > 0.01:
-                gw = max(1, int(round(raw_w * scale_x)))
-                canvas = canvas.resize((gw, raw_h), Image.Resampling.LANCZOS)
-            else:
-                gw = raw_w
-            xo = int(round(bx0 * scale_x))
-            # yOffset is relative to the BASELINE (negative = above baseline)!
-            yo = int(by0 - base_y)
-            px = get_pixels(canvas)
-            off = len(all_bitmap)
-            acc = 0
-            shift = 0
-            for val in px:
-                if val < 36:
-                    q = 0
-                elif val < 108:
-                    q = 1
-                elif val < 185:
-                    q = 2
-                else:
-                    q = 3
-                acc |= q << shift
-                shift += 2
-                if shift == 8:
-                    all_bitmap.append(acc)
-                    acc = 0
-                    shift = 0
-            if shift != 0:
-                all_bitmap.append(acc)
-            glyph_records.append((cp, xo, yo, gw, raw_h, adv, off))
-        face_records.append((face_name, line_h, base_y, cap_h, g_start, len(glyph_records) - g_start))
-
-    lines = [
-        "#pragma once",
-        "",
-        "#include <array>",
-        "#include <cstdint>",
-        "",
-        "// Generated by scripts/bake_e72_assets.py (2-bit AA DejaVu Sans, exact Codex Astra scaleX).",
-        "// glyph.yOffset is relative to baseline (negative = above baseline). Do NOT edit manually.",
-        "",
-        "namespace gbx::api::graphics::e72",
-        "{",
-        "",
-        "enum class E72FontFace : std::uint8_t",
-        "{",
-    ]
-    for idx, (name, *_) in enumerate(face_records):
-        lines.append(f"    {name} = {idx}U,")
-    lines += [
-        f"    Count = {len(face_records)}U,",
-        "};",
-        "",
-        "struct E72Glyph",
-        "{",
-        "    std::uint16_t codepoint;",
-        "    std::int8_t xOffset;",
-        "    std::int8_t yOffset;",
-        "    std::uint8_t width;",
-        "    std::uint8_t height;",
-        "    std::uint8_t advance;",
-        "    std::uint8_t reserved;",
-        "    std::uint32_t dataOffset;",
-        "};",
-        "",
-        "struct E72FontMeta",
-        "{",
-        "    std::uint8_t lineHeight;",
-        "    std::uint8_t ascent;",
-        "    std::uint8_t capHeight;",
-        "    std::uint8_t reserved;",
-        "    std::uint16_t firstGlyph;",
-        "    std::uint16_t glyphCount;",
-        "};",
-        "",
-        f"inline constexpr std::array<std::uint8_t, {len(all_bitmap)}U> kE72FontPixels{{{{",
-    ]
-    for i in range(0, len(all_bitmap), 16):
-        lines.append("    " + ", ".join(f"0x{b:02X}U" for b in all_bitmap[i : i + 16]) + ",")
-    lines += ["}};", "", f"inline constexpr std::array<E72Glyph, {len(glyph_records)}U> kE72Glyphs{{{{"]
-    for cp, xo, yo, gw, gh, adv, off in glyph_records:
-        lines.append(f"    {{0x{cp:04X}U, {xo}, {yo}, {gw}U, {gh}U, {adv}U, 0U, {off}U}},")
-    lines += ["}};", "", f"inline constexpr std::array<E72FontMeta, {len(face_records)}U> kE72Fonts{{{{"]
-    for name, lh, asc, ch, gs, gc in face_records:
-        lines.append(f"    {{{lh}U, {asc}U, {ch}U, 0U, {gs}U, {gc}U}}, // {name}")
-    lines += ["}};", "", "} // namespace gbx::api::graphics::e72", ""]
-    (OUT_DIR / "E72FontsData.hpp").write_text("\n".join(lines), encoding="utf-8")
-    return len(all_bitmap) + len(glyph_records) * 12 + len(face_records) * 8
+            ft = fallback if face == light and ch in "•▸▾" else font
+            x, y, right, bottom = ft.getbbox(ch, anchor="ls")
+            advance = max(1, round(ft.getlength(ch)))
+            canvas = Image.new("L", (right-x, bottom-y))
+            ImageDraw.Draw(canvas).text((-x, -y), ch, font=ft, anchor="ls", fill=255)
+            box = canvas.getbbox() or (0,0,0,0)
+            crop = canvas.crop(box)
+            q = [(v+8)//17 for v in crop.get_flattened_data()] + [0]
+            blob = bytes(q[i] | q[i+1] << 4 for i in range(0,len(q)-1,2))
+            if blob not in offsets:
+                offsets[blob] = len(pixels)
+                pixels.extend(blob)
+            glyphs.append(record(cp, x+box[0], y+box[1], *crop.size, advance, 0, offsets[blob]))
+    text = FONT_HEADER + table("kE72FontPixels", pixels)
+    text += table("kE72Glyphs", glyphs, "E72Glyph", 16)
+    text += table("kE72Fonts", metadata, "E72FontMeta", 1)
+    return text, len(pixels) + len(glyphs)*12 + len(metadata)*8
 
 
-def main() -> int:
-    spec = json.loads(SPEC_JSON.read_text(encoding="utf-8"))
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="gbx_e72_bake_") as tmp:
-        tmp_dir = Path(tmp)
-        export_icons_via_node(tmp_dir, list(spec["icons"]), [44, 32, 24, 16])
-        theme_bytes = write_themes_header(spec)
-        pal_bytes, rle_bytes = write_icons_header(tmp_dir, spec)
-    font_bytes = write_fonts_header()
-    total = theme_bytes + pal_bytes + rle_bytes + font_bytes
-    print(f"E72ThemesData.hpp : {theme_bytes:6d} B")
-    print(f"E72IconsData.hpp  : {pal_bytes + rle_bytes:6d} B (pal={pal_bytes} B + rle={rle_bytes} B)")
-    print(f"E72FontsData.hpp  : {font_bytes:6d} B")
-    print(f"TOTAL DROM EST    : {total:6d} B ({total / 1024:.1f} KiB / 256 KiB limit)")
+ICON_HEADER = """/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 2 — World1 Public API
+ * Module: GbxApiGraphics
+ * File:   E72IconsData.hpp
+ * Frozen pre-rasterised monochrome and RGB565 UI icon tables (generated asset).
+ */
+#pragma once
+
+#include <array>
+#include <cstdint>
+
+// Generated by scripts/bake_e72_assets.py from design/mockups.html.
+// Byte-exact RGBA palette + RLE sprites (44/32/24/22/16 px). Do NOT edit manually.
+
+namespace gbx::api::graphics::e72
+{
+
+enum class E72IconId : std::uint8_t
+{
+    Calendar = 0U,
+    Contacts = 1U,
+    Log = 2U,
+    Mesh = 3U,
+    Internet = 4U,
+    Telegram = 5U,
+    Messaging = 6U,
+    Media = 7U,
+    Store = 8U,
+    Aichat = 9U,
+    Office = 10U,
+    Email = 11U,
+    ControlPanel = 12U,
+    Help = 13U,
+    Terminal = 14U,
+    Games = 15U,
+    Files = 16U,
+    Notes = 17U,
+    Reader = 18U,
+    Rss = 19U,
+    Security = 20U,
+    Profiles = 21U,
+    Clock = 22U,
+    Maps = 23U,
+    Music = 24U,
+    SwirlBadge = 25U,
+    VoicemailPill = 26U,
+    WifiOff = 27U,
+    ChatIcon = 28U,
+    SearchGlass = 29U,
+    Folder = 30U,
+    Calc = 31U,
+    Count = 32U,
+};
+
+struct E72PaletteColor
+{
+    std::uint16_t rgb565;
+    std::uint8_t alpha;
+};
+
+struct E72SpriteSlice
+{
+    std::uint16_t paletteOffset;
+    std::uint8_t paletteCount;
+    std::uint8_t size;
+    std::uint32_t dataOffset;
+    std::uint16_t dataLength;
+};
+
+struct E72IconRecord
+{
+    E72SpriteSlice s44, s32, s24, s16, s22;
+};
+
+"""
+FONT_HEADER = """/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 2 — World1 Public API
+ * Module: GbxApiGraphics
+ * File:   E72FontsData.hpp
+ * Frozen pre-rasterised bitmap font glyph tables (generated asset data).
+ */
+#pragma once
+
+#include <array>
+#include <cstdint>
+
+// Generated by scripts/bake_e72_assets.py (4-bit AA DejaVu Sans Condensed / ExtraLight / Mono).
+// glyph.yOffset is relative to baseline (negative = above baseline). Do NOT edit manually.
+
+namespace gbx::api::graphics::e72
+{
+
+enum class E72FontFace : std::uint8_t
+{
+    Title16 = 0U,
+    Row17 = 1U,
+    Soft16 = 2U,
+    Time14 = 3U,
+    Grid14 = 4U,
+    Bold14 = 5U,
+    Small13 = 6U,
+    Mono14 = 7U,
+    Standby16Light = 8U,
+    Date16Light = 9U,
+    Count = 10U,
+};
+
+struct E72Glyph
+{
+    std::uint16_t codepoint;
+    std::int8_t xOffset;
+    std::int8_t yOffset;
+    std::uint8_t width;
+    std::uint8_t height;
+    std::uint8_t advance;
+    std::uint8_t reserved;
+    std::uint32_t dataOffset;
+};
+
+struct E72FontMeta
+{
+    std::uint8_t lineHeight;
+    std::uint8_t ascent;
+    std::uint8_t capHeight;
+    std::uint8_t reserved;
+    std::uint16_t firstGlyph;
+    std::uint16_t glyphCount;
+};
+
+"""
+
+
+def main():
+    ids = json.loads((ROOT / "design/e72_theme_spec.json").read_text())["icons"]
+    with tempfile.TemporaryDirectory(prefix="gbx_e72_") as folder:
+        export_icons(Path(folder), ids, SIZES)
+        sprites, icon_bytes = icons(Path(folder), ids)
+    glyphs, font_bytes = fonts()
+    total = icon_bytes + font_bytes + 120
+    print(f"Fonts {font_bytes} B, icons {icon_bytes} B, total with themes {total} B")
     if total > 180 * 1024:
-        print("WARNING: total generated DROM exceeds 180 KiB target!", file=sys.stderr)
-        return 1
-    return 0
+        raise SystemExit("E72 asset budget exceeded")
+    for name, data in (("Icons", sprites), ("Fonts", glyphs)):
+        (OUT_DIR / f"E72{name}Data.hpp").write_text(data+"} // namespace gbx::api::graphics::e72\n")
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
