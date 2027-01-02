@@ -49,6 +49,7 @@ struct Ack
     std::uint64_t count{UINT64_MAX};
     std::uint64_t remote{};
     bool ok{};
+    std::uint64_t cursor{};
     Text client{}, error{};
     std::uint64_t next{UINT64_MAX};
     bool receipt{}, mailUid{};
@@ -58,6 +59,7 @@ class Inbox
 {
 public:
     virtual ~Inbox() noexcept = default;
+    virtual void OutboxRestored() noexcept = 0;
     virtual std::uint64_t Cursor(Type type) const noexcept = 0;
     virtual std::uint64_t Position(Type type) const noexcept = 0;
     virtual void Report(Text message) noexcept = 0;

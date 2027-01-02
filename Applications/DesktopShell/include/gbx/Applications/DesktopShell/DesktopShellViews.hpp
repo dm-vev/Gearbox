@@ -1,11 +1,3 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   DesktopShellViews.hpp
- * Shared UiTree builders, scratch buffer, and view dispatch declarations.
- */
 #pragma once
 
 #include <algorithm>

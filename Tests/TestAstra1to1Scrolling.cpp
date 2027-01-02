@@ -421,15 +421,15 @@ bool TestRealAppsBooksMapsEmuShell() noexcept
     const bool fmOk = Expect(TreeHasText("RealFileLine1") && !TreeHasText("Bridge Share"),
                              "FileManager previews real VFS file without Bridge Share");
     g_shell.OpenApp(ActiveAppId::PocketPim, 8300ULL);
-    TypeText("nAva", 8301ULL);
+    TypeText("nJo", 8301ULL); // New contact in the empty address book.
     Key(ShellKey::Enter, '\0', 8305ULL);
     Key(ShellKey::Enter, '\0', 8310ULL);
-    TypeText("eZ", 8320ULL);
+    TypeText("ey", 8320ULL);
     Key(ShellKey::Enter, '\0', 8340ULL);
     g_shell.OpenApp(ActiveAppId::PocketPim, 8350ULL);
     (void)RenderCrc();
-    const bool pimOk = Expect(TreeHasText("AvaZ") && pim.cards.writes == 2U &&
-                                  pim.cards.data.find("FN:AvaZ") != std::string_view::npos,
+    const bool pimOk = Expect(TreeHasText("Joy") && pim.cards.writes == 2U &&
+                                  pim.cards.data.find("FN:Joy") != std::string_view::npos,
                               "Contact edit persists in the vCard and reloads in PocketPim");
     g_shell.BindLiveContext(nullptr), g_shell.ReturnHome();
     return emptyBk && liveBk && mapsOk && fmOk && pimOk;

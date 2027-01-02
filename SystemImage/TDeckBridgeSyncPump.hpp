@@ -1,24 +1,3 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  System Image — LilyGO T-Deck Plus Integration
- * Module: gbx_tdeck_os
- * File:   TDeckBridgeSyncPump.hpp
- *
- * Live public CompanionBridge TLS 1.3 sync pump targeting
- * `198.244.165.114:8443` with strict SPKI SHA-256 certificate pinning
- * (`bumA5xc88ldT1YzRsq77G6ILU42HMmck4cZs6/KBfKo=`).
- *
- * Wires `BareMetalNetif`, `BareMetalTcpConnection`, `TlsPinValidator`,
- * `Tls13Handshake`, `BurstSyncFsm`, and `OfflineOutboxStore` for Telegram,
- * Mail, RSS, and AI sync backends without hardcoding any user auth tokens.
- *
- * Invariants:
- *   - Zero dynamic allocation; TCP RX ring & TLS framing live in PSRAM scratch.
- *   - User bearer tokens are configured strictly at runtime via `ConfigureEndpoint()`.
- */
-
 #pragma once
 
 #include <array>
@@ -104,10 +83,11 @@ public:
                                                               bool synced = false) noexcept;
 
     void BindOutbox(bridge::svc::ISyncFileStore& disk, bridge::Buffer buffer) noexcept;
-    [[nodiscard]] foundation::Status QueueTelegramReply(std::int64_t dialogId,
-                                                        std::int64_t messageId,
-                                                        std::string_view textUtf8,
-                                                        std::uint64_t nowMs) noexcept;
+    [[nodiscard]] foundation::Status
+    QueueTelegramReply(std::int64_t dialogId, std::int64_t messageId, std::string_view textUtf8,
+                       std::uint64_t nowMs, std::uint64_t reply = 0) noexcept;
+    [[nodiscard]] bool CancelMail(std::uint32_t id) noexcept;
+    void RequestSync() noexcept { m_mailRefresh = true; }
 
     [[nodiscard]] foundation::Status QueueMailDraft(std::uint32_t queueId,
                                                     std::string_view recipient,
@@ -259,6 +239,7 @@ private:
     std::uint64_t m_repeatAt{};
     unsigned m_repeats{};
     bool m_prioritizeFlush{};
+    bool m_mailRefresh{};
     std::uint64_t m_nowMs{};
     std::uint64_t m_retryAt{};
     unsigned m_pull{};

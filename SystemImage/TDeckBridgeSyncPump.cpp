@@ -230,8 +230,12 @@ fnd::Status TDeckBridgeSyncPump::SendPull(std::uint64_t nowMs) noexcept
                                                                          TxFrame(), q.after),
                     nowMs);
     }
+    // Honor a manual refresh between requests, leaving the current burst deadline intact.
+    if (m_mailRefresh)
+        m_pull = 1;
     if (m_pull == 1)
     {
+        m_mailRefresh = false;
         q = {"mail_pull_digests", Type::MailDigest, m_nextSeqId++};
         q.cursor = m_inbox->Cursor(q.data);
         return Send(bridge::BuildControl(q, {}, TxFrame()), nowMs);

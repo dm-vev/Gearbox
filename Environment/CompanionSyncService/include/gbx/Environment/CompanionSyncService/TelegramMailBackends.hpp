@@ -67,7 +67,8 @@ public:
     // Enqueues a Telegram send as a CBOR control payload into OfflineOutboxStore for burst flush.
     [[nodiscard]] static foundation::Expected<std::uint64_t>
     QueueOfflineSend(OfflineOutboxStore& outbox, std::uint64_t dialogId, std::string_view text,
-                     std::string_view clientMsgId, std::uint64_t nowMs) noexcept;
+                     std::string_view clientMsgId, std::uint64_t nowMs,
+                     std::uint64_t reply = 0) noexcept;
 };
 
 struct MailAccountConfig
