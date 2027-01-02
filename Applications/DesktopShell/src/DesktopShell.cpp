@@ -7,6 +7,7 @@
 
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 
+#include "DesktopShellStatus.hpp"
 #include <algorithm>
 #include <array>
 
@@ -18,10 +19,16 @@ static_assert(sizeof(ShellPowerTelemetry) == 12U, "ShellPowerTelemetry must be e
 DesktopShell::DesktopShell() noexcept
     : m_theme(ThemePalette::ObsidianNight())
 {
-    static_cast<void>(m_launcher.SetUnreadCount("gbx.mesh", 0U));
-    static_cast<void>(m_launcher.SetUnreadCount("gbx.telegram", 3U));
-    static_cast<void>(m_launcher.SetUnreadCount("gbx.mail", 2U));
-    SyncStatusBar(0ULL);
+    BindLiveContext(nullptr);
+}
+void DesktopShell::BindLiveContext(DesktopShellLiveContext* ctx) noexcept
+{
+    m_liveCtx = ctx;
+    m_agenda = {};
+    m_indicators = {};
+    indicators::ResetTasks(*this, m_recentApps);
+    SyncStatusBar(m_lastNowMs);
+    MarkDirty();
 }
 DesktopShell::~DesktopShell() noexcept
 {
@@ -79,20 +86,6 @@ std::string_view DesktopShell::ActiveTitle() const noexcept
     return fallback;
 }
 
-void DesktopShell::RecordRecentApp(ActiveAppId appId) noexcept
-{
-    std::array<ActiveAppId, 4U> next{appId, m_recentApps[0], m_recentApps[1], m_recentApps[2]};
-    std::size_t out = 1U;
-    for (const ActiveAppId prev : m_recentApps)
-    {
-        if (prev != appId && out < 4U)
-        {
-            next[out++] = prev;
-        }
-    }
-    m_recentApps = next;
-}
-
 void DesktopShell::OpenApp(ActiveAppId appId, std::uint64_t nowMs) noexcept
 {
     if (appId == ActiveAppId::None)
@@ -100,7 +93,10 @@ void DesktopShell::OpenApp(ActiveAppId appId, std::uint64_t nowMs) noexcept
         return;
     }
     m_modalKind = MenuModalKind::None;
-    RecordRecentApp(appId);
+    if (!m_liveCtx)
+    {
+        indicators::RecordRecentApp(m_recentApps, appId);
+    }
     DestroyActiveState();
     m_activeApp = appId;
     m_activeCursor = 0U;
@@ -135,6 +131,7 @@ void DesktopShell::ReturnHome() noexcept
 {
     DestroyActiveState();
     m_activeApp = ActiveAppId::None;
+    m_agenda = {};
     m_modalKind = MenuModalKind::None;
     m_activeFolder = e72_ui::E72FolderId::Root;
     m_viewMode = ShellViewMode::HomeGrid;
@@ -191,10 +188,11 @@ void DesktopShell::SetLiveWallClock(const LiveWallClockSnapshot& c) noexcept
 void DesktopShell::SetBatteryState(std::uint8_t percent, bool charging) noexcept
 {
     const std::uint8_t clamped = (percent <= 100U) ? percent : 100U;
-    if (clamped == m_batteryPercent && charging == m_charging)
+    if (m_batteryKnown && clamped == m_batteryPercent && charging == m_charging)
     {
         return;
     }
+    m_batteryKnown = true;
     m_batteryPercent = clamped;
     m_charging = charging;
     SyncStatusBar(m_lastNowMs);
@@ -215,24 +213,24 @@ void DesktopShell::SetPowerTelemetry(const ShellPowerTelemetry& telemetry) noexc
 void DesktopShell::SyncStatusBar(std::uint64_t nowMs) noexcept
 {
     const auto& pol = m_profiles.ActivePolicy();
-    m_statusBar.m_radioMode = pol.loraRxEnabled ? api::user_interface::StatusRadioMode::MeshCore
-                                                : api::user_interface::StatusRadioMode::Off;
-    m_statusBar.m_rssiBars = pol.loraRxEnabled ? 4U : 0U;
-    const bool wifiOn =
-        (m_liveCtx != nullptr) ? m_liveCtx->bridgeStatus.wifiConnected : pol.wifiAutoSyncEnabled;
-    m_statusBar.m_wifiMode = wifiOn ? api::user_interface::StatusWifiMode::Connected
-                                    : api::user_interface::StatusWifiMode::Sleeping;
-    m_statusBar.m_unreadCount = 5U;
-    m_statusBar.m_outboxCount = (m_liveCtx != nullptr)
-                                    ? static_cast<std::uint8_t>(std::min<std::uint16_t>(
-                                          m_liveCtx->bridgeStatus.pendingOutbox, 255U))
-                                    : 2U;
-    const std::uint64_t totalMin = (nowMs / 60000ULL) + (18ULL * 60ULL + 3ULL);
-    m_statusBar.m_hour = m_liveClock.synced ? m_liveClock.hour
-                                            : static_cast<std::uint8_t>((totalMin / 60ULL) % 24ULL);
+    if (m_liveCtx)
+    {
+        indicators::SyncLive(*this, m_statusBar, m_indicators, m_recentApps, nowMs);
+        if (m_recentApps[m_taskCursor] == ActiveAppId::None)
+        {
+            m_taskCursor = 0;
+        }
+    }
+    else
+    {
+        indicators::DemoStatus(*this, m_statusBar);
+    }
+    const auto minutes = m_liveCtx ? 0ULL : nowMs / 60000ULL + (18ULL * 60ULL + 3ULL);
+    m_statusBar.m_hour =
+        m_liveClock.synced ? m_liveClock.hour : static_cast<std::uint8_t>(minutes / 60 % 24);
     m_statusBar.m_minute =
-        m_liveClock.synced ? m_liveClock.minute : static_cast<std::uint8_t>(totalMin % 60ULL);
-    m_statusBar.m_batteryPercent = m_batteryPercent;
+        m_liveClock.synced ? m_liveClock.minute : static_cast<std::uint8_t>(minutes % 60);
+    m_statusBar.m_batteryPercent = m_liveCtx && !m_batteryKnown ? 0U : m_batteryPercent;
     m_statusBar.m_charging = m_charging;
     m_statusBar.m_lowWarning = (!m_charging && m_batteryPercent <= 15U);
     static_cast<void>(m_statusBar.m_localeBadge.assign(IsRussian() ? "RU" : "EN"));

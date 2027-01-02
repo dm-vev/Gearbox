@@ -201,7 +201,8 @@ namespace
 {
 
 void AppendMenuListNodes(UiBuilder& b, NodeId body, std::span<const MenuSlot> slots,
-                         std::size_t cursor, std::uint16_t swirlDeg, bool ru) noexcept
+                         const auto& running, std::size_t cursor, std::uint16_t swirlDeg,
+                         bool ru) noexcept
 {
     const std::size_t n = slots.size();
     constexpr std::size_t kVisible = 5U;
@@ -219,7 +220,7 @@ void AppendMenuListNodes(UiBuilder& b, NodeId body, std::span<const MenuSlot> sl
         rn.i1 = 3; // E72 menu layout, distinct from app rows and avatars.
         rn.angleDeg = swirlDeg;
         rn.flags |= (idx == cursor ? kFlagSelected : kFlagNone) |
-                    (slots[idx].running ? kFlagActive : kFlagNone);
+                    (running(slots[idx]) ? kFlagActive : kFlagNone);
         b.SetTexts(r, ru ? slots[idx].ru : slots[idx].en);
     }
     const NodeId sb = b.AddAbsolute(body, UiNodeKind::Scrollbar, 311, 27, 6, 183);
@@ -269,10 +270,30 @@ void DesktopShell::BuildMainMenuNodes(UiBuilder& b, NodeId body) const noexcept
         return AppendSettings(*this, b, body);
     }
     const auto slots = SlotsForFolder(m_activeFolder);
+    const auto running = [&](const MenuSlot& slot)
+    {
+        if (!m_liveCtx)
+        {
+            return slot.running;
+        }
+        const auto active = [&](const MenuSlot& entry)
+        {
+            return entry.app != ActiveAppId::None &&
+                   std::find(m_recentApps.begin(), m_recentApps.end(), entry.app) !=
+                       m_recentApps.end();
+        };
+        if (slot.app != ActiveAppId::None || slot.folder == E72FolderId::Root)
+        {
+            return active(slot);
+        }
+        const auto children = SlotsForFolder(slot.folder);
+        return std::any_of(children.begin(), children.end(), active);
+    };
     const auto n = slots.size();
     if (m_menuStyle == E72MenuStyle::List)
     {
-        AppendMenuListNodes(b, body, slots, m_homeCursor, m_animator.SwirlAngleDeg(), IsRussian());
+        AppendMenuListNodes(b, body, slots, running, m_homeCursor, m_animator.SwirlAngleDeg(),
+                            IsRussian());
         return;
     }
 
@@ -310,7 +331,7 @@ void DesktopShell::BuildMainMenuNodes(UiBuilder& b, NodeId body) const noexcept
         mn.i1 = slots[i].dy;
         mn.flags |= static_cast<std::uint8_t>(
             ((i == m_homeCursor) ? (kFlagSelected | kFlagAccent) : kFlagNone) |
-            (slots[i].running ? kFlagActive : kFlagNone));
+            (running(slots[i]) ? kFlagActive : kFlagNone));
         b.SetTexts(item, Tr(slots[i].en, slots[i].ru));
     }
 }

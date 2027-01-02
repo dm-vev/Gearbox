@@ -26,7 +26,7 @@
 #include "gbx/Api/UserInterface/UiLayoutEngine.hpp"
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 #include "gbx/Api/UserInterface/UiTree.hpp"
-#include "gbx/Applications/DesktopShell/DesktopShellLiveContext.hpp"
+#include "gbx/Applications/DesktopShell/DesktopShellIndicators.hpp"
 #include "gbx/Applications/DesktopShell/E72Animator.hpp"
 #include "gbx/Applications/DesktopShell/E72State.hpp"
 #include "gbx/Applications/DesktopShell/ShellSecurityState.hpp"
@@ -80,11 +80,7 @@ public:
             m_systemActionFn(m_systemActionCtx, action);
         }
     }
-    void BindLiveContext(DesktopShellLiveContext* ctx) noexcept
-    {
-        m_liveCtx = ctx;
-        m_dirty = true;
-    }
+    void BindLiveContext(DesktopShellLiveContext* ctx) noexcept;
     [[nodiscard]] DesktopShellLiveContext* LiveContext() noexcept { return m_liveCtx; }
     [[nodiscard]] const DesktopShellLiveContext* LiveContext() const noexcept { return m_liveCtx; }
     void SetLiveWallClock(const LiveWallClockSnapshot& clock) noexcept;
@@ -288,7 +284,7 @@ private:
     void StepTouchGestures(std::uint64_t nowMs) noexcept;
     void ApplyTouchGesture(const api::user_interface::tree::UiGestureEvent& gest,
                            std::uint64_t nowMs) noexcept;
-    void RecordRecentApp(ActiveAppId appId) noexcept;
+    void RefreshCalendar() noexcept;
     void ActivateMenuSlot(std::size_t index, std::uint64_t nowMs) noexcept;
     void BuildStandbyNodes(UiBuilder& b, NodeId body, e72_ui::E72HomeMode mode,
                            std::int32_t offsetX) const noexcept;
@@ -310,15 +306,14 @@ private:
     e72_ui::E72MenuStyle m_menuStyle{e72_ui::E72MenuStyle::Grid};
     e72_ui::E72FolderId m_activeFolder{e72_ui::E72FolderId::Root};
     MenuModalKind m_modalKind{MenuModalKind::None};
-    std::array<ActiveAppId, 4U> m_recentApps{ActiveAppId::TelegramCommunicator,
-                                             ActiveAppId::OfflineMaps, ActiveAppId::PocketPim,
-                                             ActiveAppId::Shell};
+    std::array<ActiveAppId, 4U> m_recentApps{};
     std::size_t m_activeCursor{0U};
     std::uint8_t m_activeSubTab{0U};
     std::uint8_t m_activeEmulatorCore{0U};
     bool m_activeDetailOpen{false};
     std::uint8_t m_batteryPercent{82U};
     bool m_charging{false};
+    bool m_batteryKnown{};
     bool m_dirty{true};
     bool m_hasFullFrameRendered{false};
     api::user_interface::tree::UiDirtyTracker m_dirtyTracker{};
@@ -334,6 +329,8 @@ private:
     SystemActionFn m_systemActionFn{nullptr};
     void* m_systemActionCtx{nullptr};
     DesktopShellLiveContext* m_liveCtx{nullptr};
+    LiveIndicators m_indicators{};
+    LiveAgenda m_agenda{};
     LiveWallClockSnapshot m_liveClock{};
     LiveGnssSnapshot m_liveGnss{};
     ActiveDestroyFn m_activeStorageUsed{nullptr};

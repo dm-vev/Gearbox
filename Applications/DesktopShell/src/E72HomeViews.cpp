@@ -7,6 +7,7 @@
  * Desktop shell home screen rendering across Business, Personal, and Basic modes.
  */
 #include "DesktopShellMenuDefs.hpp"
+#include "DesktopShellStandby.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include "gbx/Foundation/Format.hpp"
@@ -27,7 +28,6 @@ using e72_ui::E72HomeMode;
 
 using namespace menu_defs;
 std::array<TaskEntry, 4U> g_taskEntries{};
-foundation::StaticString<40U> g_bridgeRowBuf{};
 
 [[nodiscard]] E72IconId TaskIconForApp(ActiveAppId app) noexcept
 {
@@ -179,6 +179,33 @@ void DesktopShell::HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowM
     }
 }
 
+void DesktopShell::RefreshCalendar() noexcept
+{
+    if (m_viewMode != ShellViewMode::HomeGrid || m_homeMode == E72HomeMode::Basic)
+    {
+        return;
+    }
+    auto* port = m_liveCtx->pimPort;
+    if (!port || !m_liveClock.synced)
+    {
+        m_agenda = {};
+        return;
+    }
+    const auto day = m_liveClock.year * 10000U + m_liveClock.month * 100U + m_liveClock.day;
+    const auto minute = static_cast<std::uint16_t>(m_liveClock.hour * 60U + m_liveClock.minute);
+    if (m_agenda.source == port && m_agenda.day == day && m_agenda.minute == minute)
+    {
+        return;
+    }
+    if (m_activeApp == ActiveAppId::None && !m_activeStorageUsed)
+    {
+        m_agenda = {port, day, minute};
+        auto* scratch = EmplaceActiveState<standby::CalendarScratch>();
+        standby::LoadAgenda(m_agenda, m_liveClock, *port, *scratch);
+        DestroyActiveState();
+    }
+}
+
 void DesktopShell::BuildStandbyNodes(UiBuilder& b, NodeId body, E72HomeMode mode,
                                      std::int32_t offsetX) const noexcept
 {
@@ -192,9 +219,12 @@ void DesktopShell::BuildStandbyNodes(UiBuilder& b, NodeId body, E72HomeMode mode
             body, kind, static_cast<std::int16_t>(x + offsetX), static_cast<std::int16_t>(y),
             static_cast<std::int16_t>(w), static_cast<std::int16_t>(h)));
     };
-    auto& clk = add(UiNodeKind::AnalogClock, 3, 26, 58, 57);
-    clk.i0 = m_statusBar.m_hour;
-    clk.i1 = m_statusBar.m_minute;
+    if (!m_liveCtx || m_liveClock.synced)
+    {
+        auto& clk = add(UiNodeKind::AnalogClock, 3, 26, 58, 57);
+        clk.i0 = m_statusBar.m_hour;
+        clk.i1 = m_statusBar.m_minute;
+    }
     const auto& shortcuts = mode == E72HomeMode::Business ? kBizShortcuts : kPersShortcuts;
     for (int i = 0; i < 6; ++i)
     {
@@ -232,29 +262,22 @@ void DesktopShell::BuildStandbyNodes(UiBuilder& b, NodeId body, E72HomeMode mode
         {
             rn.flags |= kFlagSelected;
         }
-        std::string_view rowText = Tr(rows[i].en, rows[i].ru);
-        if (i == 4U && m_liveCtx != nullptr)
+        if (m_liveCtx && i == 4U && ActiveProfile() != ProfileId::Airplane &&
+            (m_indicators.bridgeOnline ||
+             m_statusBar.m_wifiMode == api::user_interface::StatusWifiMode::Connected))
         {
-            const auto& bs = m_liveCtx->bridgeStatus;
-            if (bs.bridgeConnected || bs.wifiConnected)
-            {
-                rn.icon = E72IconId::Internet;
-                std::array<char, 40U> bb{};
-                foundation::BufferWriter bw{bb};
-                bw.write(bs.bridgeConnected ? Tr("Bridge online", "Bridge онлайн")
-                                            : Tr("Wi-Fi connected", "Wi-Fi подключен"));
-                if (bs.pendingOutbox > 0U)
-                {
-                    bw.write(" (").write_u64(bs.pendingOutbox).write(")");
-                }
-                (void)g_bridgeRowBuf.assign(bw.view());
-                rowText = g_bridgeRowBuf.view();
-            }
+            rn.icon = E72IconId::Internet;
         }
-        b.SetTexts(r, rowText);
+        std::array<char, 96U> text{};
+        foundation::BufferWriter writer{text};
+        b.SetTexts(r, m_liveCtx ? standby::Row(*this, m_indicators, m_agenda,
+                                               mode == E72HomeMode::Business, i, writer)
+                                : Tr(rows[i].en, rows[i].ru));
     }
-
-    add(UiNodeKind::VoicemailPill, 234, 196, 76, 23);
+    if (!m_liveCtx || m_statusBar.m_unreadCount)
+    {
+        add(UiNodeKind::VoicemailPill, 234, 196, 76, 23);
+    }
 }
 void DesktopShell::BuildHomeNodes(UiBuilder& b, NodeId body) const noexcept
 {
@@ -273,14 +296,16 @@ void DesktopShell::BuildHomeNodes(UiBuilder& b, NodeId body) const noexcept
 
 void DesktopShell::BuildTaskSwitcherNodes(UiBuilder& b, NodeId screen) const noexcept
 {
-    for (std::size_t i = 0U; i < 4U; ++i)
+    const auto count = std::count_if(m_recentApps.begin(), m_recentApps.end(),
+                                     [](auto app) { return app != ActiveAppId::None; });
+    for (std::size_t i = 0U; i < static_cast<std::size_t>(count); ++i)
     {
         g_taskEntries[i] = {TaskIconForApp(m_recentApps[i]),
                             TaskLabelForApp(m_recentApps[i], IsRussian())};
     }
     const NodeId tc = b.AddAbsolute(screen, UiNodeKind::TaskCarousel, 22, 58, 276, 120);
     auto& tn = b.Tree().Node(tc);
-    tn.i0 = 4;
+    tn.i0 = static_cast<std::int32_t>(count);
     tn.i1 = static_cast<std::int32_t>(m_taskCursor);
     tn.userData = g_taskEntries.data();
     if (IsRussian())
@@ -298,7 +323,11 @@ void DesktopShell::HandleTaskInput(const ShellInputEvent& ev, std::uint64_t nowM
         return;
     case ShellKey::Left:
     case ShellKey::Right:
-        m_taskCursor = (m_taskCursor + ((ev.key == ShellKey::Left) ? 3U : 1U)) % 4U;
+        do
+        {
+            m_taskCursor = (m_taskCursor + ((ev.key == ShellKey::Left) ? 3U : 1U)) % 4U;
+        } while (m_recentApps[0] != ActiveAppId::None &&
+                 m_recentApps[m_taskCursor] == ActiveAppId::None);
         return;
     case ShellKey::Enter:
         OpenApp(m_recentApps[m_taskCursor], nowMs);

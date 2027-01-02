@@ -29,9 +29,11 @@ inline void ConfigureHeader(api::user_interface::tree::UiTree& tree) noexcept
         if (node.kind == UiNodeKind::StatusHeader)
         {
             node.fixedH = 23;
-            node.text2 = {};
-            // Reserve badges for app screens. Preserve the charging indication.
-            node.i2 &= 0x200;
+            if ((node.i2 & kStatusSevenBars) == 0)
+            {
+                node.text2 = {};
+                node.i2 &= 0x200;
+            }
             break;
         }
     }
