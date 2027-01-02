@@ -12,6 +12,7 @@
 
 #include "DesktopShellMailLayout.hpp"
 #include "DesktopShellPimLayout.hpp"
+#include "DesktopShellReaderLines.hpp"
 #include "DesktopShellSeeds.hpp"
 #include "gbx/Applications/MailClient/MailInboxModel.hpp"
 
@@ -76,22 +77,17 @@ void BuildReaderNodes(const DesktopShell& sh, const MailMessage& m, std::uint8_t
                       : "relay_log.txt (4 KB)");
     const NodeId cnt = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
     b.Tree().Node(cnt).padX = 10, b.Tree().Node(cnt).padY = 6, b.Tree().Node(cnt).gap = 2;
-    const SV txt = m.snippet.view();
-    std::size_t lc = 0U, shown = 0U;
-    for (std::size_t pos = 0U; pos < txt.size() && lc < 16U; ++lc)
+    const ReaderLines page{m.snippet.view(), 300};
+    // Allow a line at a time, but never scroll the last line off screen.
+    const auto first = std::min<std::size_t>(scroll, page.MaxScroll(1));
+    for (auto i = first; i < page.count && i < first + 5; ++i)
     {
-        std::size_t len = std::min<std::size_t>(40U, txt.size() - pos);
-        const std::size_t sp =
-            (pos + len < txt.size()) ? txt.substr(pos, len).rfind(' ') : SV::npos;
-        len = (sp != SV::npos && sp > 12U) ? sp : len;
-        if (lc >= scroll && shown < 5U)
-        {
-            const NodeId ln = b.AddNode(cnt, UiNodeKind::Label, 15, UiSizeMode::Fixed);
-            b.Tree().Node(ln).flags |= kFlagDarkBg, b.SetTexts(ln, txt.substr(pos, len)), ++shown;
-        }
-        pos += len + ((pos + len < txt.size() && txt[pos + len] == ' ') ? 1U : 0U);
+        const NodeId ln = b.AddNode(cnt, UiNodeKind::Label, 16, UiSizeMode::Fixed);
+        b.Tree().Node(ln).flags |= kFlagDarkBg;
+        b.SetTexts(ln, page.lines[i]);
     }
-    AddAppScrollbar(b, body, 25, 189, 5U, lc, scroll);
+    AddAppScrollbar(b, body, 25, 189, std::min<std::size_t>(5U, page.count - first), page.count,
+                    first);
 }
 
 void BuildInboxNodes(const DesktopShell& shell, const MailViewState& st, UiBuilder& b, NodeId body,
@@ -216,9 +212,7 @@ void HandleMailInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
 {
     auto* st = shell.ActiveStateAs<InboxState>();
     if (!st)
-    {
         return;
-    }
     std::array<std::uint32_t, MailInboxModel::kMaxMessages> ids{};
     const std::size_t n = CollectMailIds(*st, ids);
     const std::uint32_t id = n ? ids[std::min(shell.ActiveCursor(), n - 1U)] : 0U;
@@ -272,7 +266,9 @@ void HandleMailInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     }
     else if (shell.ActiveDetailOpen())
     {
-        (k == ShellKey::Down && st->readerScroll < 4U) ? static_cast<void>(++st->readerScroll)
+        (k == ShellKey::Down && cur &&
+         st->readerScroll < ReaderLines{cur->snippet.view(), 300}.MaxScroll(1))
+            ? static_cast<void>(++st->readerScroll)
         : (k == ShellKey::Up && st->readerScroll > 0U) ? static_cast<void>(--st->readerScroll)
                                                        : static_cast<void>(0);
     }
@@ -325,8 +321,7 @@ void BuildMailNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
     }
     if (st->live && !sh.LiveContext()->commsStatus.empty())
     {
-        const auto status = b.AddAbsolute(body, UiNodeKind::Paper, 0, 197, 311, 22);
-        AddFormRow(b, status, "", sh.LiveContext()->commsStatus.view(), "", false, 0, true, 22);
+        b.SetTexts(b.Tree().Node(b.Tree().Root()).firstChild, sh.LiveContext()->commsStatus.view());
     }
     if (st->folders)
     {

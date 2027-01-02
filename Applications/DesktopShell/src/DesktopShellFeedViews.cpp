@@ -142,7 +142,7 @@ void BuildAiChat(const DesktopShell& sh, const AiViewState& st, UiBuilder& b, No
                 .view();
         const NodeId lbl = b.AddNode(strip, UiNodeKind::Label, 0, UiSizeMode::Fill);
         auto& ln = b.Tree().Node(lbl);
-        ln.font = E72FontFace::Small13, ln.customColor = 0xEF5DU, b.SetTexts(lbl, txt);
+        ln.font = E72FontFace::Small13, b.SetTexts(lbl, txt);
     }
     const NodeId feed = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
     b.Tree().Node(feed).wMode = UiSizeMode::Fixed, b.Tree().Node(feed).fixedW = 312;

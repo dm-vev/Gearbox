@@ -94,7 +94,7 @@ void DesktopShell::BuildModalNodes(UiBuilder& b, NodeId screen) const noexcept
                                                       : Tr("Theme: Silver", "Тема: Серебро")),
         ThemeEffectsEnabled() ? Tr("Effects: On", "Эффекты: Вкл")
                               : Tr("Effects: Off", "Эффекты: Выкл"),
-        IsRussian() ? std::string_view{"Language: RU"} : std::string_view{"Language: EN"},
+        IsRussian() ? std::string_view{"Язык: RU"} : std::string_view{"Language: EN"},
     }};
     const std::int32_t py = 55 + m_animator.PopupOffsetY();
     const NodeId pop =
@@ -158,7 +158,8 @@ void DesktopShell::BuildSearchNodes(UiBuilder& b, NodeId body) const noexcept
     pn.gap = 2;
     std::array<launcher::SearchResult, launcher::LauncherModel::kCatalogSize> hits{};
     const std::size_t n = m_launcher.Search(m_searchQuery.view(), hits);
-    for (std::size_t i = 0U; i < std::min<std::size_t>(n, 6U); ++i)
+    const auto first = m_searchCursor >= 6U ? m_searchCursor - 5U : 0U;
+    for (std::size_t i = first; i < std::min<std::size_t>(n, first + 6U); ++i)
     {
         const NodeId r = b.AddNode(paper, UiNodeKind::ListRow, 24, UiSizeMode::Fixed);
         auto& rn = b.Tree().Node(r);

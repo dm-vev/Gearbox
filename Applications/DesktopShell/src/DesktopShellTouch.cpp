@@ -185,7 +185,8 @@ struct TouchDispatch
                                  : static_cast<void>(0);
         }
         (IsTap(g.kind) && InRect(g.x, g.y, 0, 28, 319, 183))
-            ? (sh.m_searchCursor = static_cast<sz>((g.y - 28) / 26),
+            ? (sh.m_searchCursor = (sh.m_searchCursor >= 6U ? sh.m_searchCursor - 5U : 0U) +
+                                   static_cast<sz>((g.y - 28) / 26),
                SendKey(sh, SK::Enter, '\0', nowMs))
             : ScrollVertical(sh, g, nowMs);
     }

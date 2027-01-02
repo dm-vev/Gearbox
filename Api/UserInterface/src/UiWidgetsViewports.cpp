@@ -151,7 +151,8 @@ void PaintTerminalPane(const UiNode& node, Rgb565Canvas& canvas) noexcept
     }
     const bool scaled = (node.flags & kFlagAccent) != 0U;
     const std::uint8_t scale = node.i1 == 2 ? 2U : 1U;
-    const std::int32_t lineH = scaled ? 10 * scale : ((node.h >= 150) ? 18 : 15);
+    const auto fit = count ? (node.h - 18) / static_cast<int>(count) : 18;
+    const std::int32_t lineH = scaled ? 10 * scale : std::clamp(fit, 14, 18);
     for (std::size_t i = 0U; i < count; ++i)
     {
         const std::int32_t ly = node.y + 10 + static_cast<std::int32_t>(i) * lineH;

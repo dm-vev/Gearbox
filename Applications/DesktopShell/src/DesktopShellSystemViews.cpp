@@ -80,43 +80,15 @@ void SeedDefaultDirectory(FilesViewState& st) noexcept
             slot.isDir = s.isDir;
     }
 }
-void DrawFilesBackdrop(const void* ctx, api::graphics::Rgb565Canvas& canvas, std::int32_t x,
-                       std::int32_t y, std::int32_t w, std::int32_t h) noexcept
-{
-    using R = api::graphics::e72::E72Renderer;
-    const auto selRow = static_cast<std::int32_t>(reinterpret_cast<std::uintptr_t>(ctx));
-    R::FillRoundGradV(canvas, x, y, w, h, 0, R::C565(0x528AU), R::C565(0x4228U)),
-        R::FillRect(canvas, x, y, w, 20, R::C565(0x5ACBU)),
-        R::FillRect(canvas, x, y + 19, w, 1, R::C565(0x3186U));
-    if (selRow >= 0 && selRow < 5)
-    {
-        const std::int32_t ry = y + 22 + selRow * 32;
-        R::FillRoundGradV(canvas, x + 4, ry, w - 14, 30, 3, R::C565(0x6B4DU), R::C565(0x4A69U)),
-            R::StrokeRoundRect(canvas, x + 4, ry, w - 14, 30, 3, R::C565(0x9CF3U));
-    }
-}
-std::array<PixelViewportCallback, 5U> g_fileBgs{{
-    {DrawFilesBackdrop, reinterpret_cast<const void*>(0U)},
-    {DrawFilesBackdrop, reinterpret_cast<const void*>(1U)},
-    {DrawFilesBackdrop, reinterpret_cast<const void*>(2U)},
-    {DrawFilesBackdrop, reinterpret_cast<const void*>(3U)},
-    {DrawFilesBackdrop, reinterpret_cast<const void*>(4U)},
-}};
-
 void BuildDirectoryBrowser(const DesktopShell& shell, const FilesViewState& st, UiBuilder& b,
                            NodeId body) noexcept
 {
     auto& sc = SharedScratch();
     const std::size_t total = st.itemCount,
                       sel = total ? std::min(shell.ActiveCursor(), total - 1U) : 0U;
-    constexpr std::size_t kVisible = 5U;
+    const std::size_t kVisible = st.renaming ? 4U : 5U;
     const std::size_t top = (sel >= kVisible) ? (sel - kVisible + 1U) : 0U;
-    const std::size_t visSel =
-        (total > 0U && sel >= top) ? std::min<std::size_t>(sel - top, 4U) : 0U;
-    const NodeId ov = b.AddNode(body, UiNodeKind::Overlay, 0, UiSizeMode::Fill);
-    const NodeId bg = b.AddNode(ov, UiNodeKind::PixelViewport, 0, UiSizeMode::Fill);
-    b.Tree().Node(bg).flags |= kFlagAccent, b.Tree().Node(bg).userData = &g_fileBgs[visSel];
-    const NodeId fg = b.AddNode(ov, UiNodeKind::VStack, 0, UiSizeMode::Fill);
+    const NodeId fg = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
     std::array<char, 20U> cntBuf{};
     (void)sc.labels[7U].assign(foundation::BufferWriter{cntBuf}
                                    .write("< ")
@@ -130,11 +102,11 @@ void BuildDirectoryBrowser(const DesktopShell& shell, const FilesViewState& st, 
     const auto* vfs = shell.LiveContext() ? shell.LiveContext()->files : nullptr;
     const NodeId pl = b.AddNode(hdr, UiNodeKind::Label, 20, UiSizeMode::Fixed),
                  cl = b.AddNode(hdr, UiNodeKind::Label, 20, UiSizeMode::Fixed);
-    b.Tree().Node(pl).font = E72FontFace::Bold14, b.Tree().Node(pl).customColor = 0xFFFFU,
+    b.Tree().Node(pl).font = E72FontFace::Bold14,
     b.SetTexts(pl, vfs ? vfs->CurrentPath() : kDrives[st.driveIdx % kDrives.size()].path);
     auto& cn = b.Tree().Node(cl);
     cn.wMode = UiSizeMode::Fixed, cn.fixedW = 78, cn.font = E72FontFace::Title16,
-    cn.align = E72TextAlign::End, cn.customColor = 0xFFFFU, b.SetTexts(cl, sc.labels[7U].view());
+    cn.align = E72TextAlign::End, b.SetTexts(cl, sc.labels[7U].view());
     const NodeId list = b.AddNode(fg, UiNodeKind::VStack, 0, UiSizeMode::Fill);
     for (std::size_t row = 0U; row < kVisible && (top + row) < total; ++row)
     {
@@ -142,13 +114,17 @@ void BuildDirectoryBrowser(const DesktopShell& shell, const FilesViewState& st, 
         const NodeId r = b.AddNode(list, UiNodeKind::ListRow, 32, UiSizeMode::Fixed);
         auto& rn = b.Tree().Node(r);
         rn.icon = item.isDir ? E72IconId::Folder : E72IconId::Files, rn.iconSize = E72IconSize::S24,
-        rn.font = E72FontFace::Title16, rn.i0 = 1, rn.i1 = 1,
+        rn.font = E72FontFace::Title16, rn.i0 = 1, rn.i1 = 1;
+        if (top + row == sel)
+            rn.flags |= kFlagSelected;
         b.SetTexts(r, item.name.view(), item.sizeDate.view());
     }
     st.renaming
         ? AddSymbianInput(b, body, {st.renameBuf.data(), st.renameLen}, "Rename to...", true)
         : void();
-    (total > kVisible) ? AddAppScrollbar(b, body, 46, 162, kVisible, total, top) : void();
+    (total > kVisible) ? AddAppScrollbar(b, body, 46, static_cast<std::int16_t>(32 * kVisible),
+                                         kVisible, total, top)
+                       : void();
 }
 
 void BuildFilePreview(const DesktopShell& shell, const FilesViewState& st, UiBuilder& b,

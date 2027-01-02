@@ -1,11 +1,9 @@
 // Gearbox6 OS | UserInterface | Map viewport, route and compass.
+#include "gbx/Api/Graphics/E72OsmSampleData.hpp"
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
-
+#include "gbx/Foundation/Format.hpp"
 #include <algorithm>
 #include <array>
-
-#include "gbx/Api/Graphics/E72OsmSampleData.hpp"
-#include "gbx/Foundation/Format.hpp"
 
 namespace gbx::api::user_interface::tree::detail
 {
@@ -136,11 +134,11 @@ void PaintMapPins(const UiNode& node, const MapOverlayData* overlay, Rgb565Canva
             R::FillRoundRect(canvas, px - 2, py - 13, 4, 4, 2, R::C565(0xFFFFU));
         if (!pin.label.empty())
         {
-            const std::int32_t lw =
-                std::min<std::int32_t>(54, R::MeasureText(pin.label, F::Small13) + 8);
-            DrawBevelBox(canvas, px + 9, py - 18, lw, 14, 2, R::C565(0xFE66U), R::C565(0xED20U),
+            const int lw = std::min<std::int32_t>(54, R::MeasureText(pin.label, F::Small13) + 8);
+            const int labelX = px + 9 + lw <= node.x + node.w - 17 ? px + 9 : px - 9 - lw;
+            DrawBevelBox(canvas, labelX, py - 18, lw, 14, 2, R::C565(0xFE66U), R::C565(0xED20U),
                          R::C565(0x2104U));
-            R::DrawTextVertCentered(canvas, px + 13, py - 18, 14, pin.label, R::C565(0x0000U),
+            R::DrawTextVertCentered(canvas, labelX + 4, py - 18, 14, pin.label, R::C565(0x0000U),
                                     F::Small13, lw - 6);
         }
     }

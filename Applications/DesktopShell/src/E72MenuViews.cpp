@@ -116,8 +116,9 @@ void DesktopShell::ActivateMenuSlot(std::size_t index, std::uint64_t nowMs) noex
             return;
         const bool officeSub =
             (m_activeFolder == E72FolderId::Office && (index == 1U || index == 5U));
-        m_activeSubTab =
-            (m_activeFolder == E72FolderId::Root && index == 0U) ? 3U : (officeSub ? 1U : 0U);
+        m_activeSubTab = (m_activeFolder == E72FolderId::Root && index == 0U)
+                             ? 3U
+                             : (officeSub ? (index == 5U ? 2U : 1U) : 0U);
         return;
     }
     if (slot.folder != E72FolderId::Root)

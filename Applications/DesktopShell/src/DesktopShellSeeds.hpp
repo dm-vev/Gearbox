@@ -249,7 +249,11 @@ inline void FillPreviewLines(std::span<foundation::StaticString<46U>> dst, std::
     {
         const std::size_t nl = text.find('\n', pos);
         const std::size_t end = (nl == SV::npos) ? text.size() : nl;
-        const std::size_t take = std::min<std::size_t>(end - pos, 44U);
+        const auto line = text.substr(pos, end - pos);
+        const auto take =
+            line.empty()
+                ? 0U
+                : std::max<std::size_t>(1U, foundation::utf8::safe_prefix_length(line, 38U));
         (void)dst[outCount++].assign(text.substr(pos, take));
         pos += take + ((nl != SV::npos && pos + take == nl) ? 1U : 0U);
     }

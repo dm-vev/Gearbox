@@ -165,18 +165,19 @@ void DrawNowPlayingFooter(Rgb565Canvas& canvas, std::int32_t x, std::int32_t cy,
 
 void DrawNowPlayingDeck(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
 {
+    const auto& palette = PaletteFor(node.theme);
     DrawAlbumArt(canvas, node.x + 13, node.y + 9);
     R::DrawTextVertCentered(canvas, node.x + 116, node.y + 12, 22, tree.TextOf(node.text0),
-                            R::C565(0xFFFFU), F::Row17, node.w - 124);
+                            R::C565(palette.ink), F::Row17, node.w - 124);
     R::DrawTextVertCentered(canvas, node.x + 116, node.y + 36, 18, tree.TextOf(node.text1),
-                            R::C565(0xFFFFU), F::Title16, node.w - 124);
+                            R::C565(palette.ink), F::Title16, node.w - 124);
     const std::string_view meta = tree.TextOf(node.text2);
     const std::size_t sep = meta.find('|');
     const std::string_view album = (sep != std::string_view::npos) ? meta.substr(0U, sep) : meta;
     const std::string_view codec = (sep != std::string_view::npos) ? meta.substr(sep + 1U) : "";
-    R::DrawTextVertCentered(canvas, node.x + 116, node.y + 56, 18, album, R::C565(0xE71CU),
+    R::DrawTextVertCentered(canvas, node.x + 116, node.y + 56, 18, album, R::C565(palette.dots),
                             F::Title16, node.w - 124);
-    R::DrawTextVertCentered(canvas, node.x + 116, node.y + 79, 16, codec, R::C565(0xE71CU),
+    R::DrawTextVertCentered(canvas, node.x + 116, node.y + 79, 16, codec, R::C565(palette.dots),
                             F::Small13, node.w - 124);
     const auto packed = static_cast<std::uint32_t>(std::max<std::int32_t>(node.i2, 0));
     const auto progress = static_cast<std::uint32_t>(node.i1);
@@ -188,11 +189,11 @@ void DrawNowPlayingDeck(const UiTree& tree, const UiNode& node, Rgb565Canvas& ca
                   static_cast<unsigned>(durSec % 60U));
     const std::int32_t barY = node.y + 114;
     R::DrawTextVertCentered(canvas, node.x + 10, barY - 2, 16,
-                            tree.TextOf(node.text1).empty() ? "--:--" : t0.data(), R::C565(0xFFFFU),
-                            F::Small13, 42);
+                            tree.TextOf(node.text1).empty() ? "--:--" : t0.data(),
+                            R::C565(palette.ink), F::Small13, 42);
     R::DrawTextVertCentered(canvas, node.x + node.w - 10, barY - 2, 16,
-                            tree.TextOf(node.text1).empty() ? "--:--" : t1.data(), R::C565(0xFFFFU),
-                            F::Small13, 42, A::End);
+                            tree.TextOf(node.text1).empty() ? "--:--" : t1.data(),
+                            R::C565(palette.ink), F::Small13, 42, A::End);
     DrawBevelBox(canvas, node.x + 53, barY, 214, 13, 6, R::C565(0x2104U), R::C565(0xBDD8U),
                  R::C565(0x18C4U));
     R::FillRoundRect(canvas, node.x + 55, barY + 2, 210, 9, 4, R::C565(0x31A7U));
@@ -242,11 +243,11 @@ void DrawE72Converter(const UiTree& tree, const UiNode& node, Rgb565Canvas& c) n
         sel ? (R::FillRect(c, node.x + 1, ry - 1, 309, 31, R::C565(0x9CD3U)),
                R::StrokeRoundRect(c, node.x + 1, ry - 1, 309, 31, 0, R::C565(0xFFFFU)))
             : void();
-        R::DrawTextVertCentered(c, node.x + 76, ry, 29,
-                                (i == 2 && !sel) ? "Amount" : kL[static_cast<std::size_t>(i)],
-                                sel ? R::C565(0x0000U) : R::C565(0xD69AU), F::Title16, 72, A::End);
+        R::DrawTextVertCentered(
+            c, node.x + 76, ry, 29, (i == 2 && !sel) ? "Amount" : kL[static_cast<std::size_t>(i)],
+            R::C565(sel ? 0 : PaletteFor(node.theme).dots), F::Title16, 72, A::End);
         R::DrawTextVertCentered(c, node.x + 86, ry, 29, val,
-                                sel ? R::C565(0x0000U) : R::C565(0xFFFFU), F::Row17, 218);
+                                R::C565(sel ? 0 : PaletteFor(node.theme).ink), F::Row17, 218);
     }
     R::FillRoundRect(c, node.x + 313, node.y + 3, 5, 181, 2, R::C565(0xFFFFU));
 }

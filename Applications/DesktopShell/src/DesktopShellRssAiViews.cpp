@@ -6,6 +6,7 @@
  * File:   DesktopShellRssAiViews.cpp
  * RSS reader feed badges, unread dots, article scroll, and offline options.
  */
+#include "DesktopShellReaderLines.hpp"
 #include <algorithm>
 #include <array>
 #include <numeric>
@@ -63,6 +64,12 @@ void AddRow(UiBuilder& b, NodeId p, std::int16_t h, E72FontFace f, U8 fl, I32 pi
     }
 }
 
+ReaderLines ArticleLines(const RssViewState& st, const auto& article) noexcept
+{
+    const auto seed = SeedOf(st, article.articleId);
+    return {seed < kArts.size() ? kArts[seed].body : article.snippet.view(), 290};
+}
+
 void BuildRssReader(const RssViewState& st, UiBuilder& b, NodeId body,
                     const RssArticle& art) noexcept
 {
@@ -82,22 +89,14 @@ void BuildRssReader(const RssViewState& st, UiBuilder& b, NodeId body,
            E72FontFace::Small13, 0x52AAU, E72TextAlign::End, 92);
     auto& rn = b.Tree().Node(b.AddNode(col, UiNodeKind::Panel, 1, UiSizeMode::Fixed));
     rn.flags |= kFlagDarkBg, rn.alpha = 56U;
-    const SV text = (si < kArts.size()) ? kArts[si].body : art.snippet.view();
-    std::size_t lc = 0U;
-    for (std::size_t p = 0U; p < text.size() && lc < 16U; ++lc)
+    const auto page = ArticleLines(st, art);
+    const auto first = std::min<std::size_t>(st.readerScroll, page.MaxScroll(7));
+    for (auto i = first; i < page.count && i < first + 7; ++i)
     {
-        const std::size_t nl = text.find('\n', p), seg = (nl == SV::npos) ? text.size() : nl;
-        const std::size_t e = std::min(p + 38U, seg);
-        const SV ln = text.substr(p, e - p);
-        if (lc >= st.readerScroll && lc < st.readerScroll + 7U)
-        {
-            AddLbl(b, col, ln.empty() ? 6 : 18, ln, E72FontFace::Title16);
-        }
-        p = e + ((e == seg && nl != SV::npos) ? 1U : 0U);
+        const auto line = page.lines[i];
+        AddLbl(b, col, line.empty() ? 6 : 18, line, E72FontFace::Title16);
     }
-    auto& sb = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 26, 6, 188));
-    sb.i0 = 7, sb.i1 = std::max<I32>(static_cast<I32>(lc), 7),
-    sb.i2 = static_cast<I32>(std::min(st.readerScroll, lc));
+    AddAppScrollbar(b, body, 26, 188, 7, page.count, first);
 }
 void BuildRssList(const DesktopShell& sh, const RssViewState& st, UiBuilder& b, NodeId body,
                   std::span<const std::uint32_t> ids, std::size_t n) noexcept
@@ -107,6 +106,8 @@ void BuildRssList(const DesktopShell& sh, const RssViewState& st, UiBuilder& b, 
     const std::size_t vis = isFeeds ? 5U : 4U, first = (cur >= vis) ? (cur - vis + 1U) : 0U;
     if (isFeeds)
     {
+        if (n == 0)
+            return AddInfoRow(b, body, sh.Tr("No feeds", "Нет лент"), "");
         for (std::size_t i = first; i < std::min(n, first + 5U); ++i)
         {
             const auto* f = st.Store().FindFeed(st.FeedId(i));
@@ -245,6 +246,7 @@ void HandleRssAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t
         (void)st->Store().SetRead(ids[cur], true);
         st->Save(sh);
     }
+    const auto* a = (st->tabIdx != 1U && n > 0U) ? st->Store().FindArticle(ids[cur]) : nullptr;
     if (opt || k == K::Back || sh.ActiveDetailOpen())
     {
         const std::size_t sc = st->readerScroll;
@@ -255,12 +257,13 @@ void HandleRssAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t
                    : (st->filterFeedId != 0U
                           ? static_cast<void>(st->filterFeedId = 0U, sh.SetActiveCursor(0U))
                           : sh.ReturnHome()))
-        : (k == K::Up && sc)         ? static_cast<void>(--st->readerScroll)
-        : (k == K::Down && sc < 12U) ? static_cast<void>(++st->readerScroll)
-                                     : static_cast<void>(0);
+        : (k == K::Up && sc) ? static_cast<void>(--st->readerScroll)
+        : (k == K::Down && a && sc < ArticleLines(*st, *a).MaxScroll(7))
+            ? static_cast<void>(++st->readerScroll)
+            : static_cast<void>(0);
         return;
     }
-    const auto* a = (st->tabIdx != 1U && n > 0U) ? st->Store().FindArticle(ids[cur]) : nullptr;
+
     (k == K::Left || k == K::Right || k == K::Tab)
         ? static_cast<void>(st->tabIdx =
                                 static_cast<U8>((st->tabIdx + (k == K::Left ? 2U : 1U)) % 3U),
@@ -289,11 +292,12 @@ void BuildRssNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
     }
     if (!st->notice.empty())
     {
-        AddLbl(b, body, 18, st->notice, E72FontFace::Small13);
+        b.SetTexts(b.Tree().Node(b.Tree().Root()).firstChild, st->notice);
     }
     if (st->editing)
     {
-        AddLbl(b, body, 24, "RSS or Atom feed URL", E72FontFace::Title16);
+        b.SetTexts(b.AddNode(body, UiNodeKind::Label, 24, UiSizeMode::Fixed),
+                   sh.Tr("RSS or Atom feed URL", "Адрес RSS или Atom"));
         AddSymbianInput(b, body, {st->url.data(), st->len}, "https://", true);
         return;
     }
