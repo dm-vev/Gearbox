@@ -353,11 +353,11 @@ bool TestTouchKeypadTabStripScrub() noexcept
     const std::uint32_t tgTab0 = RenderCrc();
     SendTap(270, 34, 51110ULL);
     const std::uint32_t tgTab2 = RenderCrc();
-    g_shell.OpenApp(ActiveAppId::MailClient, 51200ULL);
-    const std::uint32_t mailTab0 = RenderCrc();
+    g_shell.OpenApp(ActiveAppId::MeshCommunicator, 51200ULL);
+    const std::uint32_t meshTab0 = RenderCrc();
     SendTap(200, 34, 51210ULL);
-    return Expect(vaultTab2 && tgTab2 != tgTab0 && RenderCrc() != mailTab0,
-                  "TabStrip touch tap switches tabs in SecurityVault, Telegram, Mail");
+    return Expect(vaultTab2 && tgTab2 != tgTab0 && RenderCrc() != meshTab0,
+                  "TabStrip touch tap switches tabs in SecurityVault, Telegram, Mesh");
 }
 
 bool TestLockScreenBackoffPanic() noexcept
