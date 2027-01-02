@@ -10,6 +10,7 @@
  * isolated per-process AppPsramArena instances with LRU victim selection.
  */
 #include "gbx/Kernel/MemoryManagement/PsramPoolManager.hpp"
+#include <cstring>
 
 namespace gbx::kernel::memory
 {
@@ -131,10 +132,10 @@ std::size_t PsramPoolManager::FindLruVictim(GbxProcessId protectedOwnerId) const
     return victim;
 }
 
-foundation::Expected<AppPsramArena*> PsramPoolManager::AllocateProcessArena(GbxProcessId ownerId,
-                                                                            std::size_t quotaBytes,
-                                                                            std::uint64_t nowTick,
-                                                                            bool pinned) noexcept
+foundation::Expected<AppPsramArena*>
+PsramPoolManager::AllocateProcessArena(GbxProcessId ownerId, std::size_t quotaBytes,
+                                       std::uint64_t nowTick, bool pinned,
+                                       std::size_t imageBytes) noexcept
 {
     if (!m_initialized)
     {
@@ -148,7 +149,11 @@ foundation::Expected<AppPsramArena*> PsramPoolManager::AllocateProcessArena(GbxP
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::AlreadyExists});
     }
-    const std::size_t neededPages = PagesForBytes(quotaBytes);
+    // Keep the TLSF allocator and its metadata outside image pages.
+    if (imageBytes % kPageSizeBytes || imageBytes > kPsramWindowBytes ||
+        quotaBytes > kPsramWindowBytes - imageBytes)
+        return foundation::Status{foundation::StatusCode::QuotaExceeded};
+    const std::size_t neededPages = PagesForBytes(quotaBytes + imageBytes);
     const std::uint16_t startPage = FindContiguousRun(neededPages);
     if (startPage >= m_totalPages)
     {
@@ -171,7 +176,8 @@ foundation::Expected<AppPsramArena*> PsramPoolManager::AllocateProcessArena(GbxP
 
     std::uint8_t* ptr = m_backingBase + (static_cast<std::size_t>(startPage) * kPageSizeBytes);
     const std::size_t backedBytes = neededPages * kPageSizeBytes;
-    const auto arenaRes = m_arenaManager.CreateArena(ownerId, ptr, backedBytes, quotaBytes);
+    const auto arenaRes =
+        m_arenaManager.CreateArena(ownerId, ptr + imageBytes, backedBytes - imageBytes, quotaBytes);
     if (!arenaRes.has_value())
     {
         return foundation::unexpected(arenaRes.error());
@@ -197,6 +203,13 @@ foundation::Status PsramPoolManager::ReleaseProcessArena(GbxProcessId ownerId,
     if (lease.active)
     {
         (void)m_arenaManager.DestroyArena(ownerId, zeroizeBacking);
+        if (zeroizeBacking)
+        {
+            const auto prefix =
+                lease.byteSize - PagesForBytes(lease.hardQuotaBytes) * kPageSizeBytes;
+            if (prefix)
+                std::memset(lease.basePointer, 0, prefix);
+        }
         SetPageRun(lease.firstPage, lease.pageCount, false);
     }
     lease = PsramAllocationLease{};

@@ -18,6 +18,7 @@
 #include "TDeckRuntimeAssembly.hpp"
 #include "TDeckStorageClock.hpp"
 #include "Wave3SoakMocks.hpp"
+#include "gbx/Api/Storage/OpenOptions.hpp"
 #include "gbx/Applications/MediaPlayer/MediaLiveAudioBinding.hpp"
 #include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
 #include "gbx/Applications/Terminal/TerminalLiveSession.hpp"

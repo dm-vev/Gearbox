@@ -32,6 +32,7 @@
 #include "TDeckKernelRuntime.hpp"
 #include "TDeckLiveServices.hpp"
 #include "TDeckStorageClock.hpp"
+#include "TDeckWorld1.hpp"
 #include "gbx/Environment/InitSupervisor/LiveDaemonSupervisor.hpp"
 #include "gbx/Foundation/Expected.hpp"
 #include "gbx/Foundation/StaticString.hpp"
@@ -151,7 +152,8 @@ public:
     static constexpr std::size_t kDaemonCount = 14U;
     static constexpr std::size_t kMaxAppSlots = kernel::loader::GbxImageLoader::kMaxLoadedApps;
     static constexpr std::uint32_t kDefaultHeartbeatTimeoutMs = 5000U;
-    static constexpr std::size_t kManifestScratchBytes = 512U;
+    static constexpr std::size_t kManifestScratchBytes =
+        kernel::loader::GbxImageLoader::kManifestScratchBytes;
     static constexpr std::size_t kMinFreePsramPagesBeforeEvict = 2U;
 
     TDeckDaemonExecutor(TDeckKernelRuntime& kernel, TDeckStorageClock& storageClock,
@@ -160,6 +162,12 @@ public:
     TDeckDaemonExecutor(const TDeckDaemonExecutor&) = delete;
     TDeckDaemonExecutor& operator=(const TDeckDaemonExecutor&) = delete;
 
+    ~TDeckDaemonExecutor() noexcept;
+    void BindProductionServices() noexcept;
+    [[nodiscard]] bool HasSyscallBackend() const noexcept
+    {
+        return m_syscallBackend.invoke != nullptr;
+    }
     void SetInImageHooks(const InImageServiceHooks& hooks) noexcept { m_inImageHooks = hooks; }
     void SetSyscallBackend(const World1SyscallBackend& backend) noexcept
     {
@@ -205,6 +213,9 @@ private:
         TDeckDaemonExecutor* executor{nullptr};
         kernel::core::WorldCallGate callGate{};
         kernel::core::CallerContext caller{};
+        World1Session* session{};
+        bool launching{};
+        bool suspended{};
     };
 
     struct DaemonSlot
@@ -229,6 +240,10 @@ private:
         foundation::StaticString<31U> appId{};
     };
 
+    static GbxStatus DispatchWorld1(void*, const GbxSystemCallFrame*, std::uintptr_t*,
+                                    std::uintptr_t*) noexcept;
+    void Retire(GbxProcessId pid) noexcept;
+    void Exit(GbxProcessId pid) noexcept;
     static GbxStatus HookSlotSyscall(void* ctx, const GbxSystemCallFrame* frame,
                                      std::uintptr_t* outValue0, std::uintptr_t* outValue1) noexcept;
     [[nodiscard]] static foundation::Expected<std::size_t>
@@ -261,6 +276,8 @@ private:
     std::span<std::uint8_t> m_loaderScratch{};
     InImageServiceHooks m_inImageHooks{};
     World1SyscallBackend m_syscallBackend{};
+    static constexpr GbxProcessId kRuntimeOwner = 2U;
+    TDeckWorld1* m_world{};
     kernel::loader::AppLaunchFn m_appTrampoline{nullptr};
     std::array<DaemonSlot, kDaemonCount> m_daemons{};
     std::array<World1AppSlot, kMaxAppSlots> m_apps{};

@@ -63,6 +63,9 @@ namespace syscall_op
 {
 
 inline constexpr std::uint32_t kHandleClose = 0x0001U;
+inline constexpr std::uint32_t kHandleDuplicate = 2U;
+inline constexpr std::uint32_t kHandleInfo = 3U;
+inline constexpr std::uint32_t kHandleReplace = 14U;
 inline constexpr std::uint32_t kClockRead = 0x0004U;
 inline constexpr std::uint32_t kSystemInfo = 0x0008U;
 

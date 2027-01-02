@@ -48,6 +48,8 @@ namespace
         {
             return false;
         }
+        if (acc > (UINT64_MAX - digit) / (isHex ? 16U : 10U))
+            return false;
         acc = isHex ? ((acc << 4U) | digit) : (acc * 10ULL + digit);
     }
     outValue = acc;
@@ -154,6 +156,11 @@ bool GbxImageLoader::ExtractJsonU64(std::string_view json, std::string_view key,
 foundation::Expected<ParsedAppManifest>
 GbxImageLoader::ParseManifestJson(std::string_view jsonText) noexcept
 {
+    jsonText = foundation::AsciiText::TrimWhitespace(jsonText);
+    constexpr auto malformed = foundation::Status{foundation::StatusCode::MalformedPayload};
+    if (!jsonText.starts_with('{') || !jsonText.ends_with('}') ||
+        jsonText.find('\0') != std::string_view::npos)
+        return malformed;
     ParsedAppManifest manifest{};
     std::string_view idVal{};
     if (!ExtractJsonString(jsonText, "\"id\"", idVal) &&
@@ -167,27 +174,35 @@ GbxImageLoader::ParseManifestJson(std::string_view jsonText) noexcept
         return foundation::unexpected(foundation::Status{foundation::StatusCode::MalformedPayload});
     }
     std::uint64_t value = 0ULL;
-    if (ExtractJsonU64(jsonText, "\"psram_quota_bytes\"", value))
+    if (jsonText.find("\"psram_quota_bytes\"") != std::string_view::npos)
     {
+        if (!ExtractJsonU64(jsonText, "\"psram_quota_bytes\"", value) || value > UINT32_MAX)
+            return malformed;
         manifest.psramQuotaBytes = static_cast<std::uint32_t>(value);
     }
     if (ExtractJsonU64(jsonText, "\"main_thread_stack_bytes\"", value) ||
         ExtractJsonU64(jsonText, "\"stack_bytes\"", value))
     {
+        if (value > UINT32_MAX)
+            return malformed;
         manifest.stackBytes = static_cast<std::uint32_t>(value);
     }
     std::uint8_t capTokens = 0U;
     if (ParseCapabilitiesArray(jsonText, capTokens))
     {
         manifest.capabilityTokenCount = capTokens;
-        manifest.capabilities = GBX_CAP_VFS_READ | GBX_CAP_VFS_WRITE |
-                                GBX_CAP_IPC_ENDPOINT_CONNECT | GBX_CAP_MEMORY_MAP_EXECUTABLE |
-                                ((capTokens > 0U) ? GBX_CAP_USER_SERVICE_MASK : GBX_CAP_NONE);
+        // Service names belong to World1. The binary profile carries the resolved rules.
+        manifest.capabilities =
+            GBX_CAP_VFS_READ | GBX_CAP_IPC_ENDPOINT_CONNECT | GBX_CAP_MEMORY_MAP_EXECUTABLE;
+        if (jsonText.find("\"read_write\"") != std::string_view::npos)
+            manifest.capabilities |= GBX_CAP_VFS_WRITE;
     }
     else if (ExtractJsonU64(jsonText, "\"capabilities\"", value))
     {
         manifest.capabilities = static_cast<GbxCapabilityMask>(value);
     }
+    else if (jsonText.find("\"capabilities\"") != std::string_view::npos)
+        return malformed;
     std::string_view xipVal{};
     if (ExtractJsonString(jsonText, "\"xip\"", xipVal) && xipVal == "flash")
     {

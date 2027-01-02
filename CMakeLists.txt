@@ -314,6 +314,7 @@ target_link_libraries(GbxKernelMemory PUBLIC
 )
 
 add_library(GbxKernelProcess STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/src/HandleTable.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/src/RunQueue.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/src/TicklessTimerQueue.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/src/PriorityInheritanceLock.cpp"
@@ -332,6 +333,7 @@ target_link_libraries(GbxKernelProcess PUBLIC
 )
 
 add_library(GbxKernelImageLoader STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ImageLoader/src/ElfRelocations.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ImageLoader/src/ElfSegmentValidator.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ImageLoader/src/PackageVerifier.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ImageLoader/src/GbxImageLoader.cpp"
@@ -391,6 +393,8 @@ target_link_libraries(GbxKernelVfs PUBLIC
 )
 
 add_library(GbxKernelCore STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Core/src/WorldCallTable.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/src/SystemCallDispatcher.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Core/src/MinidumpCodec.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Core/src/MinidumpWriter.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Core/src/DualCoreWatchdog.cpp"
@@ -1147,6 +1151,11 @@ if(GEARBOX_TARGET STREQUAL "host")
     )
   endif()
 
+  add_executable(TestWorld1Packages Tests/TestWorld1Packages.cpp)
+  target_link_libraries(TestWorld1Packages PRIVATE GbxKernelImageLoader)
+  file(GLOB _world1_manifests CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Applications/*/manifest.json")
+  add_test(NAME TestWorld1Packages COMMAND TestWorld1Packages ${_world1_manifests})
+
   add_executable(TestStage2GbxLoaderMmu
     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestStage2GbxLoaderMmu.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Applications/World1Entry/GbxWorld1Entry.cpp"
@@ -1217,6 +1226,11 @@ if(GEARBOX_TARGET STREQUAL "host")
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutorApps.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutorIo.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1Files.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1Messages.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1Sync.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1Lifecycle.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringup.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringupExtMem.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PowerControlEsp32S3.cpp"
@@ -1347,6 +1361,11 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutorApps.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutorIo.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1Files.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1Messages.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1Sync.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1Lifecycle.cpp"
   )
   target_include_directories(gbx_tdeck_os.elf PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage"
@@ -1377,6 +1396,10 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
   # Isolated PIC support objects compiled solely into standalone World1 .gbx apps
   # (never linked into gbx_tdeck_os.elf, preserving 0 B kernel DRAM/Flash overhead).
   add_library(GbxWorld1Support OBJECT
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/System/src/SystemRuntime.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/System/src/World1Descriptors.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Ipc/src/IpcRuntime.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Storage/src/StorageRuntime.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Applications/World1Entry/GbxWorld1Runtime.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/Foundation/src/PlatformFoundationRuntime.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/Foundation/src/Crc32.cpp"
@@ -1403,7 +1426,6 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
     "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/HmacEngine.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/Sha1Engine.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Api/Security/src/Sha256Engine.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Api/Storage/src/StorageRuntime.cpp"
   )
   target_include_directories(GbxWorld1SecurityStorage PRIVATE ${_gbx_world1_inc_dirs})
   target_compile_definitions(GbxWorld1SecurityStorage PRIVATE GEARBOX_TARGET_ESP32S3=1)
@@ -1451,7 +1473,15 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
         "${CMAKE_CURRENT_SOURCE_DIR}/Applications/${app_dir}/include"
       LIBS ${ARGN} gcc
     )
-    list(APPEND GBX_ESP32S3_APP_BINS "$<TARGET_FILE:${target_name}.gbx>")
+    set(_package "${CMAKE_CURRENT_BINARY_DIR}/${target_name}.gbx")
+    set(_manifest "${CMAKE_CURRENT_SOURCE_DIR}/Applications/${app_dir}/manifest.json")
+    set(_packer "${CMAKE_CURRENT_SOURCE_DIR}/tools/PackGbx.py")
+    add_custom_command(OUTPUT "${_package}"
+      COMMAND "${CMAKE_OBJCOPY}" --strip-debug "$<TARGET_FILE:${target_name}.gbx.elf>" "${_package}.stripped"
+      COMMAND "${Python3_EXECUTABLE}" "${_packer}" "${_package}.stripped" "${_manifest}" "${_package}"
+      DEPENDS "${target_name}.gbx.elf" "${_packer}" "${_manifest}"
+      BYPRODUCTS "${_package}.stripped" VERBATIM)
+    list(APPEND GBX_ESP32S3_APP_BINS "${_package}")
     set(GBX_ESP32S3_APP_BINS "${GBX_ESP32S3_APP_BINS}" PARENT_SCOPE)
   endfunction()
 

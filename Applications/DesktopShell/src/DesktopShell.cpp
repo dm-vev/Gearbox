@@ -115,7 +115,8 @@ void DesktopShell::OpenCatalogApp(std::string_view appId, std::uint64_t nowMs) n
 {
     if (!appId.empty() && m_liveCtx != nullptr && m_liveCtx->launchGbxPackage != nullptr)
     {
-        static_cast<void>(m_liveCtx->launchGbxPackage(m_liveCtx->hostCtx, appId));
+        if (m_liveCtx->launchGbxPackage(m_liveCtx->hostCtx, appId))
+            return;
     }
     for (const auto& entry : views::kApps)
     {

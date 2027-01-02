@@ -10,7 +10,6 @@
  * mapTileCache (RadioAudio + DaemonExec + WifiLink), PID 1 arena (ShellBridge + 18).
  * Core 0 (32 KiB) runs audio decode; Core 1 (8 KiB) runs SX1262 LoRa + WDT.
  */
-
 #pragma once
 
 #include <atomic>
@@ -109,9 +108,10 @@ public:
             std::span{psram.loaderSnapshotScratch}.subspan(Wave5PsramLayout::kLoaderTailOffset);
         m_daemonExec = new (tiles + Wave5PsramLayout::kDaemonExecOffset)
             TDeckDaemonExecutor(kernel, storageClock, services, loaderTail);
+        m_daemonExec->BindProductionServices();
         m_daemonExec->SetAppCapabilityCeiling(GBX_CAP_VFS_READ);
         services.SetDaemonIpcCallbacks(m_daemonExec->MakeSupervisorCallbacks());
-        rep.daemonExecReady = true;
+        rep.daemonExecReady = m_daemonExec->HasSyscallBackend();
         rep.psramLayoutOk = AllocateShellBridge(kernel, storageClock, services, psram);
         m_wifiLinkSlot = tiles + Wave5PsramLayout::kWifiLinkOffset;
         EnsureWifiLinkAttached(0ULL);

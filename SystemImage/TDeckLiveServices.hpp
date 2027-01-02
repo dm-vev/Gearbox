@@ -105,6 +105,10 @@ public:
                                   void* ctx) noexcept;
 
     /// @brief Attaches external daemon lifecycle callbacks (e.g. `TDeckDaemonExecutor`).
+    [[nodiscard]] environment::init_supervisor::DaemonIpcCallbacks BuiltInServices() noexcept
+    {
+        return {this, &HookStartDaemon, &HookStopDaemon, &HookPollHeartbeat};
+    }
     void SetDaemonIpcCallbacks(const environment::init_supervisor::DaemonIpcCallbacks& cb) noexcept
     {
         m_daemonCallbacks = cb;
