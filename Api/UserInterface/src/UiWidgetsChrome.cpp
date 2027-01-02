@@ -19,7 +19,6 @@ namespace gbx::api::user_interface::tree::detail
 {
 namespace
 {
-
 using graphics::ColorRgb565;
 using graphics::Rgb565Canvas;
 using F = graphics::e72::E72FontFace;
@@ -46,15 +45,12 @@ void DrawBatteryWidget(Rgb565Canvas& canvas, int percent, ColorRgb565 ink) noexc
     R::FillRect(canvas, 302, 8, 3, 1, ink);
     const int ticks = (std::clamp(percent, 0, 100) * 7 + 99) / 100;
     for (int i = 0; i < ticks; ++i)
-    {
         R::FillRect(canvas, 313, 19 - 3 * i, 5, 2, ink);
-    }
 }
 
 void PaintStatusHeader(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
 {
-    const auto& th = PaletteFor(node.theme);
-    const auto ink = R::C565(th.ink);
+    const auto ink = R::C565(PaletteFor(node.theme).ink);
     R::FillRectAlpha(canvas, node.x, node.y, node.w, 21, R::C565(0xFFFFU), 8);
     const bool expanded = (node.i2 & kStatusSevenBars) != 0;
     if ((node.flags & kFlagOffline) != 0)
@@ -74,8 +70,12 @@ void PaintStatusHeader(const UiTree& tree, const UiNode& node, Rgb565Canvas& can
     }
     const auto rightDate = tree.TextOf(node.text1);
     const bool hasBadge = (node.i2 & 0x4FF) != 0;
-    R::DrawText(canvas, 32, 17, tree.TextOf(node.text0), ink, F::Title16,
-                rightDate.empty() ? (hasBadge ? 210 : 260) : (expanded && hasBadge ? 90 : 130));
+    const bool withIcon = (node.flags & kFlagAccent) != 0;
+    const int titleX = withIcon ? 52 : 32;
+    if (withIcon)
+        R::DrawIcon(canvas, node.icon, E72IconSize::S16, 32, 2);
+    const int end = rightDate.empty() ? (hasBadge ? 242 : 292) : (expanded && hasBadge ? 122 : 162);
+    R::DrawText(canvas, titleX, 17, tree.TextOf(node.text0), ink, F::Title16, end - titleX);
     R::DrawTextRight(canvas, expanded && hasBadge ? 244 : 272, 17, rightDate, ink, F::Date16Light,
                      expanded && hasBadge ? 119 : 139);
     const auto extras = static_cast<std::uint32_t>(node.i2);

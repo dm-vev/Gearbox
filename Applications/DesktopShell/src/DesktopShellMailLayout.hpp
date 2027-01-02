@@ -183,12 +183,12 @@ inline void BuildReaderNodes(const DesktopShell& sh, const MailMessage& m, std::
 {
     const NodeId hdr = b.AddNode(body, UiNodeKind::Paper, 98, UiSizeMode::Fixed);
     std::array<char, 40U> dBuf{};
-    AddFormRow(b, hdr, "From:", m.sender.view(), "", false, 58, true, 18);
-    AddFormRow(b, hdr, "To:", m.recipient.view(), "", false, 58, true, 18);
+    AddFormRow(b, hdr, "From:", m.sender.view(), "", false, 58, true, 19);
+    AddFormRow(b, hdr, "To:", m.recipient.view(), "", false, 58, true, 19);
     AddFormRow(b, hdr,
                "Date:", live_comms::FormatMailDate(sh, m.timestampMs, seeds::kSeedDayMs, dBuf), "",
-               false, 58, true, 18);
-    AddFormRow(b, hdr, "Subject:", m.subject.view(), "", false, 58, true, 18);
+               false, 58, true, 19);
+    AddFormRow(b, hdr, "Subject:", m.subject.view(), "", false, 58, true, 19);
     const NodeId c = b.AddNode(hdr, UiNodeKind::TextInput, 21, UiSizeMode::Fixed);
     auto& cn = b.Tree().Node(c);
     cn.wMode = UiSizeMode::Fixed, cn.fixedW = 166, cn.flags |= kFlagExpanded;
@@ -197,12 +197,12 @@ inline void BuildReaderNodes(const DesktopShell& sh, const MailMessage& m, std::
                                                                         : "Queued offline")
                       : "relay_log.txt (4 KB)");
     const NodeId cnt = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
-    b.Tree().Node(cnt).padX = 10, b.Tree().Node(cnt).padY = 6, b.Tree().Node(cnt).gap = 2;
+    b.Tree().Node(cnt).padX = 10, b.Tree().Node(cnt).padY = 2;
     const auto page = MailLines(m);
     const auto first = std::min<std::size_t>(scroll, page.MaxScroll(kMailPageRows));
     for (auto i = first; i < page.count && i < first + kMailPageRows; ++i)
     {
-        const NodeId ln = b.AddNode(cnt, UiNodeKind::Label, 16, UiSizeMode::Fixed);
+        const NodeId ln = b.AddNode(cnt, UiNodeKind::Label, 19, UiSizeMode::Fixed);
         b.Tree().Node(ln).flags |= kFlagDarkBg;
         b.SetTexts(ln, page.lines[i]);
     }

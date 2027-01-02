@@ -78,7 +78,7 @@ void BuildRssReader(const RssViewState& st, UiBuilder& b, NodeId body,
     const NodeId col = b.AddNode(b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill),
                                  UiNodeKind::VStack, 0, UiSizeMode::Fill);
     auto& cn = b.Tree().Node(col);
-    cn.wMode = UiSizeMode::Fixed, cn.fixedW = 310, cn.padX = 10, cn.padY = 6, cn.gap = 2;
+    cn.wMode = UiSizeMode::Fixed, cn.fixedW = 310, cn.padX = 10, cn.padY = 3, cn.gap = 1;
     AddLbl(b, col, 22, art.title.view(), E72FontFace::Bold14);
     const NodeId meta = b.AddNode(col, UiNodeKind::HStack, 16, UiSizeMode::Fixed);
     const auto* feed = st.Store().FindFeed(art.feedId);
@@ -96,7 +96,7 @@ void BuildRssReader(const RssViewState& st, UiBuilder& b, NodeId body,
     for (auto i = first; i < page.count && i < first + kArticlePageRows; ++i)
     {
         const auto line = page.lines[i];
-        AddLbl(b, col, line.empty() ? 6 : 18, line, E72FontFace::Title16);
+        AddLbl(b, col, line.empty() ? 6 : 19, line, E72FontFace::Title16);
     }
     AddAppScrollbar(b, body, 26, 188, kArticlePageRows, page.count, first);
 }

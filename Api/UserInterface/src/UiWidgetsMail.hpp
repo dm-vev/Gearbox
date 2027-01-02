@@ -28,7 +28,7 @@ inline void Filter(const UiTree& tree, const UiNode& node, Canvas& canvas) noexc
         return;
     }
     R::FillRoundGradV(canvas, 0, 21, 320, 27, 0, R::C565(0x5ACA), R::C565(0x2124));
-    R::DrawIcon(canvas, E72IconId::Email, E72IconSize::S22, 1, 23);
+    R::DrawIcon(canvas, E72IconId::Email, E72IconSize::S24, 0, 22);
     for (int x : {25, 165})
     {
         DrawBevelBox(canvas, x, 24, 130, 20, 2, R::C565(0xFFFF), R::C565(0xFFDF), ink);
@@ -175,18 +175,15 @@ inline void Editor(const UiTree& tree, const UiNode& node, Canvas& canvas) noexc
     }
     else if (node.i0 == 3)
     {
-        WriteLines(canvas, value, 3, 182, 306, 2, ink, selected);
+        WriteLines(canvas, value, 3, node.y + 20, 306, 2, ink, selected);
     }
     else
     {
-        if (node.i0 == 0)
-        {
-            R::FillRect(canvas, 0, 21, 312, 166, R::C565(0xEF5D));
-        }
+        R::FillRect(canvas, node.x, node.y, node.w, node.h, R::C565(0xEF5D));
         R::DrawText(canvas, 2, node.y + 18, tree.TextOf(node.text1), ink, F::Title16, 290);
-        DrawBevelBox(canvas, 35, node.y + 23, 257, 26, 1, R::C565(0xFFFF), R::C565(0xFFDF),
+        DrawBevelBox(canvas, 35, node.y + 23, 257, node.h - 23, 1, R::C565(0xFFFF), R::C565(0xFFDF),
                      selected ? ink : R::C565(0xCE59));
-        WriteLines(canvas, value, 37, node.y + 43, 252, 1, ink, selected);
+        WriteLines(canvas, value, 37, node.y + 41, 252, 1, ink, selected);
     }
 }
 } // namespace gbx::api::user_interface::tree::detail::mail

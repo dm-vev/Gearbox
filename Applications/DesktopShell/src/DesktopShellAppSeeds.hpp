@@ -134,7 +134,7 @@ inline void BuildFilesRootsView(const DesktopShell& shell, UiBuilder& b, NodeId 
         auto& bn = b.Tree().Node(bar);
         bn.flags |= static_cast<std::uint8_t>(kFlagExpanded) |
                     (i == 1U ? static_cast<std::uint8_t>(kFlagAccent) : 0U) |
-                    ((i == sel) ? static_cast<std::uint8_t>(kFlagActive) : 0U);
+                    ((i == sel) ? static_cast<std::uint8_t>(kFlagSelected) : 0U);
         bn.i0 = usage.totalBytes && usage.usedBytes <= usage.totalBytes
                     ? static_cast<std::int32_t>(usage.usedBytes * 100U / usage.totalBytes)
                     : 0;

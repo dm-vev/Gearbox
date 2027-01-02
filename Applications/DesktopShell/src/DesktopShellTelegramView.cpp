@@ -232,6 +232,14 @@ void BuildSearch(const DesktopShell& sh, const TelegramViewState& st, UiBuilder&
     const SV q{st.searchQuery.data(), st.searchLen};
     std::array<tg::SearchMatch, tg::TelegramChatController::kMaxMessages> hits{};
     const std::size_t n = Search(st, hits);
+    if (!n)
+    {
+        const auto empty = b.AddNode(paper, UiNodeKind::Label, 40, UiSizeMode::Fixed);
+        b.Tree().Node(empty).flags |= kFlagDarkBg;
+        b.Tree().Node(empty).align = E72TextAlign::Center;
+        b.SetTexts(empty, q.empty() ? sh.Tr("Enter a search term", "Введите запрос")
+                                    : sh.Tr("No matches", "Ничего не найдено"));
+    }
     const std::size_t cur = n ? std::min(sh.ActiveCursor(), n - 1U) : 0U;
     const std::size_t first = (cur >= 3U) ? (cur - 2U) : 0U;
     for (std::size_t r = 0U; r < 3U && (first + r) < n; ++r)

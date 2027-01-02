@@ -30,9 +30,9 @@ inline void BuildLiveMesh(const DesktopShell& sh, const MeshChatController& mesh
                           NodeId body) noexcept
 {
     const auto& ctx = *sh.LiveContext();
-    AddInfoRow(
-        b, body, mesh.ActiveProtocol() == MeshProtocolKind::MeshCore ? "MeshCore" : "Meshtastic",
-        ctx.meshStatus.empty() ? "Up/down selects peer" : ctx.meshStatus.view(), false, true);
+    AddInfoRow(b, body,
+               mesh.ActiveProtocol() == MeshProtocolKind::MeshCore ? "MeshCore" : "Meshtastic",
+               ctx.meshStatus.empty() ? "Up/down selects peer" : ctx.meshStatus.view());
     const auto selected = mesh.SelectedThreadIndex();
     const auto first = selected > 1U ? selected - 1U : 0U;
     for (auto i = first; i < mesh.ThreadCount() && i < first + 3U; ++i)

@@ -11,14 +11,20 @@ using namespace api::user_interface::tree;
 using Model = pocket_pim::PimNotebookModel;
 using Text = std::string_view;
 
-inline void Frame(UiBuilder& b, NodeId body, Text title) noexcept
+inline void Frame(UiBuilder& b, NodeId body, Text title, E72IconId icon = E72IconId::Count) noexcept
 {
     auto& tree = b.Tree();
     const auto header = tree.Node(tree.Root()).firstChild;
     if (header != kInvalidNode && tree.Node(header).kind == UiNodeKind::StatusHeader)
     {
-        tree.Node(header).fixedH = 21;
-        tree.Node(header).text0 = tree.InternText(title);
+        auto& status = tree.Node(header);
+        status.fixedH = 21;
+        status.text0 = tree.InternText(title);
+        if (icon != E72IconId::Count)
+        {
+            status.flags |= kFlagAccent;
+            status.icon = icon;
+        }
         tree.Node(body).fixedH = 198;
         tree.Node(body).hMode = UiSizeMode::Fixed;
     }

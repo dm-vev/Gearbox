@@ -126,7 +126,7 @@ void BuildInboxNodes(const DesktopShell& shell, const InboxState& st, UiBuilder&
         b.Tree().Node(e).align = E72TextAlign::Center;
         b.SetTexts(e, shell.IsRussian() ? "Нет писем" : "No messages");
     }
-    auto& bar = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 313, 49, 5, 169));
+    auto& bar = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 313, 49, 6, 169));
     bar.i0 = static_cast<int>(i - first);
     bar.i1 = static_cast<int>(ids.size());
     bar.i2 = static_cast<int>(first);
@@ -275,15 +275,14 @@ void BuildMailNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
     {
         return;
     }
-    pim_layout::Frame(b, body,
-                      st->sms ? (sh.IsRussian() ? "      Сообщение" : "      Message")
-                      : st->composeOpen ? (sh.IsRussian() ? "Новое письмо" : "New e-mail")
-                                        : (sh.IsRussian() ? "Почта" : "E-mail"));
     if (st->sms)
     {
+        pim_layout::Frame(b, body, sh.Tr("Message", "Сообщение"), E72IconId::Messaging);
         return BuildSmsNodes(b, body, {st->number.data(), st->numberSize},
                              {st->message.data(), st->messageSize}, st->editingBody);
     }
+    pim_layout::Frame(
+        b, body, st->composeOpen ? sh.Tr("New e-mail", "Новое письмо") : sh.Tr("E-mail", "Почта"));
     if (st->composeOpen)
     {
         BuildCompose(*st, b, body);

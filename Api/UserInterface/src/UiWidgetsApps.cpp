@@ -218,15 +218,19 @@ void PaintProgressBar(const UiTree& tree, const UiNode& node, Rgb565Canvas& canv
                  by = node.y + (node.h - bh) / 2;
     if ((node.flags & kFlagExpanded) != 0U && node.h >= 34)
     {
-        DrawBevelBox(canvas, node.x + 4, node.y + 1, node.w - 8, node.h - 2, 4, R::C565(th.metal),
-                     R::C565(th.base), R::C565(th.rim));
+        const bool selected = (node.flags & kFlagSelected) != 0U;
+        if (selected)
+            DrawSelectionCard(canvas, node.x, node.y, node.w, node.h, th);
+        else
+            DrawBevelBox(canvas, node.x + 4, node.y + 1, node.w - 8, node.h - 2, 4,
+                         R::C565(th.metal), R::C565(th.base), R::C565(th.rim));
+        const auto ink = R::C565(selected ? th.selected : th.ink);
         const auto title = tree.TextOf(node.text0);
         const int titleW = std::min<int>(R::MeasureText(title, F::Bold14), node.w / 2 - 8);
-        R::DrawTextVertCentered(canvas, node.x + 12, node.y + 2, 17, title, R::C565(th.ink),
-                                F::Bold14, titleW);
+        R::DrawTextVertCentered(canvas, node.x + 12, node.y + 2, 17, title, ink, F::Bold14, titleW);
         R::DrawTextVertCentered(canvas, node.x + node.w - 12, node.y + 2, 17,
-                                tree.TextOf(node.text1), R::C565(th.ink), F::Small13,
-                                node.w - titleW - 32, A::End);
+                                tree.TextOf(node.text1), ink, F::Small13, node.w - titleW - 32,
+                                A::End);
         bx = node.x + 12, bw = node.w - 24, by = std::max(node.y + 21, node.y + node.h - 18);
         bh = std::min<std::int32_t>(11, node.y + node.h - by - 4);
     }
@@ -272,18 +276,18 @@ void PaintAppNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
             (node.customColor != 0U)
                 ? R::C565(node.customColor)
                 : ((node.flags & kFlagDarkBg) != 0U ? R::C565(0x0000U) : R::C565(th.ink));
-        const std::int32_t ax = (node.align == A::Center)
-                                    ? (node.x + node.w / 2)
-                                    : ((node.align == A::End) ? (node.x + node.w) : node.x);
-        const std::string_view txt = tree.TextOf(node.text0);
-        if (txt.find("Online") != std::string_view::npos && node.x <= 24)
+        const int inset = (node.flags & kFlagActive) ? 10 : 0;
+        if (inset)
         {
-            R::FillRoundRect(canvas, node.x - 10, node.y + node.h / 2 - 4, 8, 8, 4,
-                             R::C565(0x76E6U));
-            R::StrokeRoundRect(canvas, node.x - 10, node.y + node.h / 2 - 4, 8, 8, 4,
-                               R::C565(0x1941U));
+            R::FillRoundRect(canvas, node.x, node.y + node.h / 2 - 4, 8, 8, 4, R::C565(0x76E6U));
+            R::StrokeRoundRect(canvas, node.x, node.y + node.h / 2 - 4, 8, 8, 4, R::C565(0x1941U));
         }
-        R::DrawTextVertCentered(canvas, ax, node.y, node.h, txt, col, node.font, node.w, node.align,
+        const int width = node.w - inset;
+        if (width <= 0)
+            return;
+        const int offset = node.align == A::Center ? width / 2 : (node.align == A::End ? width : 0);
+        R::DrawTextVertCentered(canvas, node.x + inset + offset, node.y, node.h,
+                                tree.TextOf(node.text0), col, node.font, width, node.align,
                                 node.alpha);
         return;
     }

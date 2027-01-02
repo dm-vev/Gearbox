@@ -125,7 +125,7 @@ void BuildAiChat(const DesktopShell& sh, const AiViewState& st, UiBuilder& b, No
     if (const NodeId strip = b.AddNode(body, UiNodeKind::Panel, 20, UiSizeMode::Fixed);
         strip != kInvalidNode)
     {
-        b.Tree().Node(strip).alpha = 96U, b.Tree().Node(strip).padX = 12;
+        b.Tree().Node(strip).alpha = 96U;
         const bool isLive = (sh.LiveContext() && sh.LiveContext()->ai);
         const auto* ctx = sh.LiveContext();
         std::array<char, 64U> sb{};
@@ -133,17 +133,19 @@ void BuildAiChat(const DesktopShell& sh, const AiViewState& st, UiBuilder& b, No
                                   (st.notice.empty() || st.notice.starts_with("Queued"))
                               ? ctx->commsStatus.view()
                               : st.notice;
+        const bool online = isLive ? ctx->bridgeStatus.bridgeConnected : st.Model().IsOnline();
+        b.Tree().Node(strip).padX = online ? 2 : 12;
         const SV txt =
             foundation::BufferWriter{sb}
                 .write(isLive ? ctx->bridgeStatus.endpoint.view() : kAiPresets[st.presetIdx].name)
-                .write((isLive ? ctx->bridgeStatus.bridgeConnected : st.Model().IsOnline())
-                           ? " · Online"
-                           : " · Offline")
+                .write(online ? " · Online" : " · Offline")
                 .write(notice.empty() ? "" : " · ")
                 .write(notice)
                 .view();
         const NodeId lbl = b.AddNode(strip, UiNodeKind::Label, 0, UiSizeMode::Fill);
         auto& ln = b.Tree().Node(lbl);
+        if (online)
+            ln.flags |= kFlagActive;
         ln.font = E72FontFace::Small13, b.SetTexts(lbl, txt);
     }
     const NodeId feed = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
