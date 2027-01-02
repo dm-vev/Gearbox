@@ -62,6 +62,7 @@ fnd::Status TDeckWifiLinkPump::Start(std::uint64_t nowMs) noexcept
     m_tlsFlightLen = 0U;
     m_lastRetryMs = 0ULL;
     m_lastNowMs = nowMs;
+    m_nextStartMs = nowMs + 10000ULL;
     m_bridgeSync.AttachLinkTxCallback(&TDeckWifiLinkPump::OnBridgeLinkTx, this);
     m_phase = m_radio.IsStaConnected() ? WifiLinkPhase::DhcpDiscover : WifiLinkPhase::Associating;
     return fnd::Status::ok();
@@ -77,11 +78,10 @@ void TDeckWifiLinkPump::Tick(std::uint64_t nowMs, std::uint64_t utcEpochSeconds,
     }
     if (!m_radio.IsStaConnected())
     {
-        if (m_phase != WifiLinkPhase::Associating)
+        if (m_phase != WifiLinkPhase::Associating || nowMs >= m_nextStartMs)
         {
-            m_bridgeSync.UpdateWifiLink(false, 0, kZeroIp, kZeroIp);
-            m_hasGatewayMac = false;
-            m_phase = WifiLinkPhase::Associating;
+            Stop();
+            m_nextStartMs = nowMs + kDhcpRetryMs;
         }
         return;
     }

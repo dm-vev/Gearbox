@@ -7,6 +7,7 @@
 #include <memory>
 #include <span>
 
+#include "SyntheticGbxPackage.hpp"
 #include "TDeckInputPump.hpp"
 #include "TDeckKernelRuntime.hpp"
 #include "TDeckLiveServices.hpp"
@@ -16,12 +17,16 @@
 #include "TDeckRuntimeAssembly.hpp"
 #include "TDeckStorageClock.hpp"
 #include "Wave3SoakMocks.hpp"
+#include "gbx/Applications/MediaPlayer/MediaLiveAudioBinding.hpp"
+#include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
+#include "gbx/Applications/Terminal/TerminalLiveSession.hpp"
 #include "gbx/Bootloader/BootControlBlock.hpp"
 #include "gbx/Bootloader/Esp32S3/BatteryAdcEsp32S3.hpp"
 #include "gbx/Bootloader/Esp32S3/FlashStorage.hpp"
 #include "gbx/Bootloader/Esp32S3/PowerControlEsp32S3.hpp"
 #include "gbx/Bootloader/Esp32S3/SocBringup.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3FlashBlockDevice.hpp"
+#include "gbx/Kernel/Abi/Core/SystemCallGate.h"
 #include "gbx/Kernel/VirtualFileSystem/Fat32FileSystem.hpp"
 
 #if !defined(__XTENSA__)
@@ -316,98 +321,30 @@ void TestWave5UsbPowerImePersistence(SoakEnv& env) noexcept
     shell->~DesktopShell();
 }
 
-void InjectEth(hr::Esp32S3WifiBlobBridge& r, net::EtherType t,
-               std::span<const std::uint8_t> pl) noexcept
-{
-    std::array<std::uint8_t, 512U> eth{};
-    const auto n = net::BareMetalNetif::EncodeEthernetFrame(kMeMac, kGwMac, t, pl, eth);
-    Check(n.has_value() && r.InjectRxFrameForTest({eth.data(), *n}), "Injected ETH");
-}
-void InjectIpv4(hr::Esp32S3WifiBlobBridge& r, net::IpProtocol proto, net::Ipv4Address src,
-                net::Ipv4Address dst, std::span<const std::uint8_t> l4) noexcept
-{
-    net::Ipv4Header ih{};
-    ih.protocol = proto;
-    ih.srcIp = src;
-    ih.dstIp = dst;
-    std::array<std::uint8_t, 440U> ip{};
-    const auto n = net::BareMetalNetif::EncodeIpv4Packet(ih, l4, ip);
-    Check(n.has_value(), "Encoded IPv4");
-    InjectEth(r, net::EtherType::Ipv4, {ip.data(), *n});
-}
-void InjectDhcp(hr::Esp32S3WifiBlobBridge& r, std::uint32_t xid, std::uint8_t type) noexcept
-{
-    std::array<std::uint8_t, 280U> bp{2U, 1U, 6U};
-    fnd::write_big_endian_u32(bp.data() + 4U, xid);
-    std::memcpy(bp.data() + 16U, kLanIp.octets().data(), 4U);
-    std::memcpy(bp.data() + 28U, r.StaMac().data(), 6U);
-    const std::uint8_t opts[32]{99U,  130U, 83U, 99U, 53U,  1U,   type, 1U, 4U, 255U, 255U,
-                                255U, 0U,   3U,  4U,  192U, 168U, 1U,   1U, 6U, 4U,   1U,
-                                1U,   1U,   1U,  54U, 4U,   192U, 168U, 1U, 1U, 255U};
-    std::memcpy(bp.data() + 236U, opts, 32U);
-    std::array<std::uint8_t, 360U> udp{};
-    const net::Ipv4Address bcast{255U, 255U, 255U, 255U};
-    const auto n =
-        net::BareMetalNetif::EncodeUdp(kLanGw, bcast, {67U, 68U, {bp.data(), 268U}}, udp);
-    InjectIpv4(r, net::IpProtocol::Udp, kLanGw, bcast, {udp.data(), *n});
-}
-void VerifyWifiLinkEndToEnd(sys::TDeckRuntimeAssembly& a, hr::Esp32S3WifiBlobBridge& r) noexcept
-{
-    auto* lnk = a.WifiLink();
-    Check(lnk != nullptr && lnk->Phase() != sys::WifiLinkPhase::Idle, "WifiLink armed");
-    r.MarkStaConnected(true, -52);
-    a.TickCore0(610ULL);
-    std::array<std::uint8_t, 1536U> tx{};
-    Check(r.PopLoopbackTxForTest(tx) > 240U && lnk->Phase() == sys::WifiLinkPhase::DhcpDiscover,
-          "DHCP DISCOVER TX");
-    const std::uint32_t xid = fnd::read_big_endian_u32(tx.data() + 46U);
-    InjectDhcp(r, xid, net::BareMetalDhcpClient::kMsgOffer);
-    a.TickCore0(620ULL);
-    Check(r.PopLoopbackTxForTest(tx) > 240U && lnk->Phase() == sys::WifiLinkPhase::DhcpRequest,
-          "DHCP REQUEST TX");
-    InjectDhcp(r, xid, net::BareMetalDhcpClient::kMsgAck);
-    a.TickCore0(630ULL);
-    Check(lnk->IsDhcpBound() && lnk->Phase() == sys::WifiLinkPhase::ResolvingGateway &&
-              lnk->ArpRequestsSent() >= 1U && r.PopLoopbackTxForTest(tx) == 42U,
-          "DHCP Bound + ARP req TX");
-    std::array<std::uint8_t, 28U> aw{};
-    const net::ArpPacket rep{net::ArpPacket::kOpReply, kGwMac, kLanGw, kMeMac, kLanIp};
-    InjectEth(r, net::EtherType::Arp, {aw.data(), *net::BareMetalNetif::EncodeArp(rep, aw)});
-    a.TickCore0(640ULL);
-    Check(lnk->HasGatewayMac() && lnk->Phase() == sys::WifiLinkPhase::Ready &&
-              a.BridgeSync()->IsWifiConnected() &&
-              a.BridgeSync()->QueueAiPrompt(1U, 0U, "ping", 650ULL).is_ok(),
-          "WifiLink Ready + AI queued");
-    a.TickCore0(660ULL);
-    Check(r.PopLoopbackTxForTest(tx) >= 54U && tx[12] == 0x08U && tx[13] == 0x00U && tx[23] == 6U,
-          "L2 TCP SYN TX");
-    const net::TcpSegment sa{8443U, fnd::read_big_endian_u16(tx.data() + 34U), 0x2222U,
-                             fnd::read_big_endian_u32(tx.data() + 38U) + 1U,
-                             net::TcpFlags::kSyn | net::TcpFlags::kAck};
-    std::array<std::uint8_t, 20U> sw{};
-    InjectIpv4(r, net::IpProtocol::Tcp, kSrvIp, kLanIp,
-               {sw.data(), *net::BareMetalTcpConnection::EncodeSegment(kSrvIp, kLanIp, sa, sw)});
-    a.TickCore0(670ULL);
-    Check(lnk->TcpSegmentsForwarded() == 1U && r.PopLoopbackTxForTest(tx) >= 54U &&
-              a.BridgeSync()->Tcp().State() == net::TcpState::Established,
-          "L2 TCP SYN-ACK -> Established + ACK TX");
-}
+#include "TDeckMeshChecks.hpp"
+#include "TDeckPeripheralChecks.hpp"
+#include "TDeckWifiChecks.hpp"
 
 void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
 {
     auto* ws = sys::detail::ResolveSystemPsramWorkspace();
-    sys::TDeckLiveServices svc(env.kernel, env.storageClock, *ws);
+    tw::MockSdDevice sd{true};
+    sys::TDeckStorageClock clock(env.rawFlash);
+    ui_apps::DesktopShellLiveContext temp{};
+    auto snap = SyntheticWifi();
+    Check(sys::detail::SavePersistedSettingsSnapshot(env.storageClock, temp, snap),
+          "Save Wi-Fi to flash");
+    Check(vfs::Fat32FileSystem::FormatVolume(sd, "GBXSD", 1U).is_ok() &&
+              clock.MountAll({&env.norPort, &env.rtcPort, &sd, {}, nullptr, true}).sdMounted,
+          "Remount flash and FAT");
+    sys::TDeckLiveServices svc(env.kernel, clock, *ws);
     auto radio = std::make_unique<hr::Esp32S3WifiBlobBridge>();
     Check(radio->Initialize(hr::BuildDefaultWifiInitConfig()).is_ok(), "Radio init");
-    svc.SetWifiBlobBridge(radio.get());
-    auto& st = env.storageClock.Settings().Store();
+    auto& st = clock.Settings().Store();
     const auto sc = gbx::environment::settings_broker_service::SettingsScope::System;
-    Check(st.Set(sc, "wifi.ssid", "GearboxTest").is_ok() &&
-              st.Set(sc, "wifi.password", "TestPass123!").is_ok(),
-          "Wi-Fi creds");
     ui_apps::DesktopShellLiveContext liveCtx{};
     sys::TDeckRuntimeAssembly assembly{};
-    const auto rep = assembly.Initialize(env.kernel, env.storageClock, svc, *ws, liveCtx);
+    const auto rep = assembly.Initialize(env.kernel, clock, svc, *ws, liveCtx);
     Check(rep.psramLayoutOk && rep.bridgeSyncOk && rep.daemonExecReady && rep.shellBridgeOk &&
               rep.all18Bound && liveCtx.persistSettings && liveCtx.launchGbxPackage &&
               liveCtx.setUsbMode && liveCtx.configureBridge &&
@@ -415,7 +352,17 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
               svc.StartAll(500ULL).daemonsStarted == sys::TDeckLiveServices::kDaemonCount &&
               assembly.DaemonExecutor()->Stats().daemonsRunning == 14U,
           "Assembly 18 bindings + 14 daemons + 198.244.165.114:8443");
-    ui_apps::LiveSettingsSnapshot pSnap{};
+    auto* shell = new (ws->shellStorage.data()) ui_apps::DesktopShell();
+    Check(!assembly.WifiLink(), "No STA before blob attachment");
+    svc.SetWifiBlobBridge(radio.get());
+    assembly.TickCore0(501U);
+    Check(assembly.WifiLink() && radio->ConfiguredPassphrase() == snap.wifiPassword.view(),
+          "Late STA loads persisted profile");
+    shell->BindLiveContext(&liveCtx);
+    sys::detail::LoadPersistedSettingsIntoShell(clock, *shell, liveCtx, 500U);
+    auto pSnap = shell->BuildSettingsSnapshot();
+    Check(pSnap.wifiPassword.size() == 64U && pSnap.wifiSsid.size() == 32U,
+          "Full-width flash profile remount");
     (void)pSnap.unlockPin.assign("7391");
     pSnap.oobeCompleted = true;
     auto* p = liveCtx.hostCtx;
@@ -429,7 +376,16 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     assembly.TickCore0(600ULL);
     Check(assembly.Core1RadioTicks() == before + 1U, "Core 1 pumped SX1262");
     VerifyWifiLinkEndToEnd(assembly, *radio);
+    VerifyReconnect(assembly, liveCtx, *radio, clock);
+    sys::detail::LoadPersistedSettingsIntoShell(clock, *shell, liveCtx, 730U);
+    VerifySetup(*shell, liveCtx, svc, assembly);
+    VerifySerial(*shell, svc, sd);
+    VerifyLaunch(assembly, liveCtx, clock);
+    VerifyAudio(assembly, liveCtx, clock);
+    VerifyMesh(assembly, liveCtx, svc, *shell);
+    shell->~DesktopShell();
     assembly.Destroy();
+    Check(!liveCtx.mesh && !liveCtx.launchGbxPackage, "Assembly clears bindings");
     env.kernel.RunCore1Step(700ULL);
 }
 } // namespace

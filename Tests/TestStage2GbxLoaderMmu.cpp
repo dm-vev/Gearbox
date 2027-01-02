@@ -28,6 +28,8 @@
 #include "gbx/Kernel/ImageLoader/PackageVerifier.hpp"
 #include "gbx/Kernel/MemoryManagement/PsramPoolManager.hpp"
 
+#include "SyntheticGbxPackage.hpp"
+
 extern "C"
 {
     // Verifies MMU/PMS, WCL, PSRAM LRU, loader, call gate, and live daemons.
@@ -186,53 +188,6 @@ void TestPsramPoolLru()
     assert(!pool.ResumeProcessFromSd(11U, 600ULL, cb, scratch).has_value());
 }
 
-std::size_t BuildValidGbxPackage(std::span<std::uint8_t> outBuf)
-{
-    constexpr std::size_t kElfSize = 0x2200U;
-    std::array<std::uint8_t, kElfSize> elf{};
-    GbxElf32Header eh{};
-    std::memcpy(eh.ident,
-                "\x7f"
-                "ELF\x01\x01\x01",
-                7U);
-    eh.type = GBX_ELF_TYPE_DYN;
-    eh.machine = GBX_ELF_MACHINE_XTENSA;
-    eh.version = 1U;
-    eh.entry = 0x1020U;
-    eh.phoff = eh.ehsize = sizeof(eh);
-    eh.phentsize = sizeof(GbxElf32ProgramHeader);
-    eh.phnum = 2U;
-    const GbxElf32ProgramHeader phText{
-        GBX_ELF_PT_LOAD, 0x1000U, 0x1000U, 0x1000U, 0x100U, 0x100U, GBX_ELF_PF_R | GBX_ELF_PF_X,
-        0x1000U};
-    const GbxElf32ProgramHeader phData{
-        GBX_ELF_PT_LOAD, 0x2000U, 0x2000U, 0x2000U, 0x80U, 0x100U, GBX_ELF_PF_R | GBX_ELF_PF_W,
-        0x1000U};
-    std::memcpy(elf.data(), &eh, sizeof(eh));
-    std::memcpy(elf.data() + eh.phoff, &phText, sizeof(phText));
-    std::memcpy(elf.data() + eh.phoff + sizeof(phText), &phData, sizeof(phData));
-    GbxPackageHeader pkg{};
-    pkg.magic = GBX_PACKAGE_MAGIC;
-    pkg.format_version = GBX_PACKAGE_FORMAT_VERSION;
-    pkg.target_elf_machine = GBX_ELF_MACHINE_XTENSA;
-    pkg.min_kernel_abi =
-        GbxAbiVersion{GBX_ABI_VERSION_MAJOR, GBX_ABI_VERSION_MINOR, GBX_ABI_VERSION_PATCH, 0U};
-    pkg.content_hash64 = 0xCAFEBABEULL;
-    pkg.elf_offset = static_cast<std::uint32_t>(sizeof(GbxPackageHeader));
-    pkg.elf_size = static_cast<std::uint32_t>(kElfSize);
-    pkg.manifest.struct_size = sizeof(GbxExecutableImageManifest);
-    std::memcpy(pkg.manifest.image_identifier, "notes", 6U);
-    pkg.manifest.main_stack_bytes = 8192U;
-    pkg.manifest.user_heap_quota_bytes = 65536U;
-    pkg.manifest.capabilities.struct_size = sizeof(GbxCapabilityProfile);
-    pkg.manifest.capabilities.mask = GBX_CAP_VFS_READ | GBX_CAP_IPC_ENDPOINT_CONNECT;
-    pkg.payload_crc32 = Crc32::Compute(elf);
-    pkg.header_crc32 = PackageVerifier::ComputeHeaderCrc32(pkg);
-    std::memcpy(outBuf.data(), &pkg, sizeof(pkg));
-    std::memcpy(outBuf.data() + sizeof(pkg), elf.data(), kElfSize);
-    return sizeof(pkg) + kElfSize;
-}
-
 GbxStatus CountSyscall(void* c, const GbxSystemCallFrame*, std::uintptr_t* o0,
                        std::uintptr_t*) noexcept
 {
@@ -290,7 +245,7 @@ void TestGbxLoaderCallGate()
     static std::array<std::uint8_t, 4U * 65536U> psramBuf{};
     static std::array<std::uint8_t, 16384U> pkgBuf{};
     static std::array<char, 256U> manBuf{};
-    const auto pkgSize = BuildValidGbxPackage(pkgBuf);
+    const auto pkgSize = gbx::test_wave3::BuildValidGbxPackage(pkgBuf);
     const std::string_view kManifest =
         R"({"id":"notes","psram_quota_bytes":131072,"stack_bytes":8192,"capabilities":0xffffffff})";
     ArenaManager arenas{};

@@ -35,12 +35,11 @@ inline constexpr std::size_t kMaxNodes = 4U;
 inline constexpr std::size_t kRadioCount = 4U;
 
 inline constexpr std::array<SV, 7U> kMeshOpts{
-    "Broadcast ping", "Traceroute node", "Switch channel", "Node details",
-    "Channel QR",     "Duty stats",      "Radio settings",
+    "Ping peer",  "Route probe (receipt)", "Switch channel", "Node details", "Delivery status",
+    "Duty stats", "Radio settings",
 };
-inline constexpr std::array<SV, 4U> kRegions{"EU868", "US915", "ANZ", "JP920"};
-inline constexpr std::array<SV, 3U> kPresets{"LongFast SF11", "MedFast SF9", "ShortFast SF7"};
-inline constexpr std::array<SV, 3U> kTxPowers{"22 dBm", "17 dBm", "14 dBm"};
+inline constexpr std::array<SV, 6U> kRegions{"EU868",       "US915",  "AS923",
+                                             "Unsupported", "ANZ915", "RU868"};
 
 struct MeshFeedLine
 {
@@ -52,9 +51,7 @@ struct MeshFeedLine
 struct MeshUiOverlayState
 {
     std::uint8_t channelTab{0U};
-    std::uint8_t regionIdx{0U};
-    std::uint8_t presetIdx{0U};
-    std::uint8_t txPowerIdx{0U};
+    bool radioFailed{false};
     std::uint32_t dutyPermille{4U};
     bool optionsOpen{false};
     std::size_t optionsCursor{2U};
@@ -67,6 +64,13 @@ struct MeshViewState
 {
     MeshChatController mesh{};
     MeshUiOverlayState ui{};
+    MeshChatController* live{nullptr};
+    mutable std::array<NodeRecord, MeshNodeDirectory::kCapacity> nodes{};
+    [[nodiscard]] MeshChatController& Controller() noexcept { return live ? *live : mesh; }
+    [[nodiscard]] const MeshChatController& Controller() const noexcept
+    {
+        return live ? *live : mesh;
+    }
 };
 
 inline void PushFeed(MeshUiOverlayState& ui, SV hdr, SV tm, SV msg) noexcept

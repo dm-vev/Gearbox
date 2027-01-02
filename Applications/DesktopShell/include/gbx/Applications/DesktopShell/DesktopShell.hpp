@@ -103,6 +103,11 @@ public:
     void ApplyPersistedSettings(const LiveSettingsSnapshot& snapshot) noexcept;
     [[nodiscard]] LiveSettingsSnapshot BuildSettingsSnapshot() const noexcept;
     void NotifySettingsChanged() noexcept;
+    void SaveRadioRegion(std::uint8_t region) noexcept
+    {
+        m_security.m_oobe.m_loraRegion = static_cast<LoraRegionId>(region);
+        NotifySettingsChanged();
+    }
 
     void HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
     void HandleTouchGesture(const api::input::TouchGestureEvent& gesture,

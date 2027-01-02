@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 
+#include "DesktopShellWifiSetup.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include "gbx/Foundation/Format.hpp"
 
@@ -27,16 +28,11 @@ using namespace api::graphics::e72;
 using namespace api::user_interface::tree;
 
 constexpr std::uint8_t kOobeStepCount = 6U;
-constexpr std::array<std::string_view, 3U> kWifiChoices{
-    "FieldNet-2.4G",
-    "HomeMesh-WPA3",
-    "Skip (Offline)",
-};
-constexpr std::array<std::string_view, 4U> kLoraChoices{
-    "EU868 (868 MHz)",
-    "US915 (915 MHz)",
-    "AS923 (923 MHz)",
-    "RU864 (864 MHz)",
+constexpr std::array<LoraRegionId, 5U> kRegionIds{LoraRegionId::Eu868, LoraRegionId::Us915,
+                                                  LoraRegionId::As923, LoraRegionId::Anz915,
+                                                  LoraRegionId::Ru868};
+constexpr std::array<std::string_view, 5U> kLoraChoices{
+    "EU868 (868 MHz)", "US915 (915 MHz)", "AS923 (923 MHz)", "ANZ915 (915 MHz)", "RU868 (868 MHz)",
 };
 constexpr std::array<std::string_view, 6U> kTzChoices{
     "UTC+3 Moscow",   "UTC+0 London", "UTC+1 Berlin",
@@ -58,45 +54,26 @@ constexpr std::array<std::int16_t, 6U> kTzOffsets{180, 0, 60, -300, 540, 0};
 
 std::size_t OptionCountForStep(OobeStep step) noexcept
 {
-    switch (step)
-    {
-    case OobeStep::Language:
-        return 2U;
-    case OobeStep::Wifi:
-        return kWifiChoices.size();
-    case OobeStep::Bridge:
-    case OobeStep::Pin:
-        return 2U;
-    case OobeStep::LoraRegion:
-        return kLoraChoices.size();
-    case OobeStep::Timezone:
-        return kTzChoices.size();
-    }
-    return 1U;
+    return step == OobeStep::LoraRegion ? kLoraChoices.size()
+           : step == OobeStep::Timezone ? kTzChoices.size()
+                                        : 2U;
 }
 
-template <std::size_t Cap>
-bool AppendOrBackspace(foundation::StaticString<Cap>& field, const ShellInputEvent& ev,
-                       bool digitsOnly) noexcept
+bool ApplySetupRegion(DesktopShell& shell, OobeConfig& ob) noexcept
 {
-    if (ev.key == ShellKey::Backspace && !field.empty())
+    const auto id = kRegionIds[ob.m_cursor];
+    if (auto* ctx = shell.LiveContext(); ctx && ctx->configureRadio)
     {
-        return (void)field.assign(field.view().substr(0U, field.size() - 1U)), true;
+        auto cfg = ctx->radio;
+        cfg.region = static_cast<std::uint8_t>(id);
+        if (!ctx->configureRadio(ctx->hostCtx, cfg))
+        {
+            (void)ctx->meshStatus.assign("Radio busy or unavailable");
+            return false;
+        }
+        ctx->meshStatus.clear();
     }
-    if (ev.key == ShellKey::Backspace)
-    {
-        return true;
-    }
-    if (ev.key != ShellKey::Char)
-    {
-        return false;
-    }
-    const bool ok =
-        digitsOnly ? (ev.ascii >= '0' && ev.ascii <= '9') : (ev.ascii >= 32 && ev.ascii <= 126);
-    if (ok && field.size() < Cap)
-    {
-        (void)field.append_char(ev.ascii);
-    }
+    ob.m_loraRegion = id;
     return true;
 }
 
@@ -109,11 +86,10 @@ void CommitOobeStep(DesktopShell& shell, OobeConfig& ob, OobeStep step,
         ob.m_russianLocale = (ob.m_cursor == 1U);
         shell.SetLocale(ob.m_russianLocale ? DesktopShell::Locale::Russian
                                            : DesktopShell::Locale::English);
-        shell.NotifySettingsChanged();
         break;
     case OobeStep::Wifi:
-        (void)ob.m_wifiSsid.assign(kWifiChoices[ob.m_cursor % kWifiChoices.size()]);
-        shell.NotifySettingsChanged();
+        ob.m_wifiSsid = ob.m_ssidDraft;
+        ob.m_wifiPassword = ob.m_keyDraft;
         break;
     case OobeStep::Bridge:
         if (ob.m_cursor == 1U)
@@ -135,28 +111,53 @@ void CommitOobeStep(DesktopShell& shell, OobeConfig& ob, OobeStep step,
                                            ob.m_bridgeToken.view());
             }
         }
-        shell.NotifySettingsChanged();
         break;
     case OobeStep::Pin:
         if (ob.m_pin.size() >= 4U)
         {
-            shell.ConfigurePins(ob.m_pin.view(), shell.Security().m_lock.m_panicPin.view());
+            const auto panic = shell.Security().m_lock.m_panicPin;
+            shell.ConfigurePins(ob.m_pin.view(), panic.view());
         }
         break;
     case OobeStep::LoraRegion:
-        ob.m_loraRegion = static_cast<LoraRegionId>(ob.m_cursor % kLoraChoices.size());
-        shell.NotifySettingsChanged();
+        if (!ApplySetupRegion(shell, ob))
+        {
+            return;
+        }
         break;
     case OobeStep::Timezone:
         ob.m_timezone = static_cast<TimezoneId>(ob.m_cursor % kTzChoices.size());
         ob.m_completed = true;
         shell.NotifySettingsChanged();
+        if (shell.LiveContext() && !shell.LiveContext()->settingsSaved)
+        {
+            ob.m_completed = false;
+            return;
+        }
         shell.ReturnHome();
         shell.SyncStatusBar(nowMs);
         return;
     }
+    if (step != OobeStep::Pin)
+    {
+        shell.NotifySettingsChanged();
+    }
+    if (shell.LiveContext() && !shell.LiveContext()->settingsSaved)
+    {
+        return;
+    }
     ++ob.m_step;
     ob.m_cursor = 0U;
+    if (step == OobeStep::Language)
+    {
+        setup::ResetDraft(ob);
+    }
+    if (step == OobeStep::Pin)
+    {
+        const auto it = std::find(kRegionIds.begin(), kRegionIds.end(), ob.m_loraRegion);
+        ob.m_cursor =
+            it == kRegionIds.end() ? 0U : static_cast<std::uint8_t>(it - kRegionIds.begin());
+    }
 }
 
 void BuildOobeListStep(UiBuilder& b, NodeId paper, std::span<const std::string_view> list,
@@ -201,7 +202,7 @@ void DesktopShell::ApplyPersistedSettings(const LiveSettingsSnapshot& s) noexcep
     (void)ob.m_bridgeToken.assign(s.bridgeToken.view());
     (void)ob.m_wifiSsid.assign(s.wifiSsid.view());
     (void)ob.m_wifiPassword.assign(s.wifiPassword.view());
-    ob.m_loraRegion = static_cast<LoraRegionId>((s.loraRegion < 4U) ? s.loraRegion : 0U);
+    ob.m_loraRegion = static_cast<LoraRegionId>((s.loraRegion <= 5U) ? s.loraRegion : 0U);
     ob.m_timezone = TzFromOffset(s.tzOffsetMinutes);
     m_liveClock.tzOffsetMinutes = s.tzOffsetMinutes;
     ob.m_completed = s.oobeCompleted;
@@ -238,12 +239,27 @@ void DesktopShell::HandleOobeInput(const ShellInputEvent& ev, std::uint64_t nowM
         {
             --ob.m_step;
             ob.m_cursor = 0U;
+            if (step == OobeStep::Bridge || step == OobeStep::Wifi)
+            {
+                setup::ResetDraft(ob);
+                if (step == OobeStep::Wifi)
+                {
+                    ob.m_cursor = ob.m_russianLocale ? 1U : 0U;
+                }
+            }
         }
         return;
     }
-    if ((step == OobeStep::Wifi && AppendOrBackspace(ob.m_wifiPassword, ev, false)) ||
-        (step == OobeStep::Bridge && AppendOrBackspace(ob.m_bridgeToken, ev, false)) ||
-        (step == OobeStep::Pin && AppendOrBackspace(ob.m_pin, ev, true)))
+    if (step == OobeStep::Wifi)
+    {
+        if (setup::HandleWifi(*this, ob, ev))
+        {
+            CommitOobeStep(*this, ob, step, nowMs);
+        }
+        return;
+    }
+    if ((step == OobeStep::Bridge && setup::AppendOrBackspace(ob.m_bridgeToken, ev, false)) ||
+        (step == OobeStep::Pin && setup::AppendOrBackspace(ob.m_pin, ev, true)))
     {
         return;
     }
@@ -283,7 +299,7 @@ void DesktopShell::BuildOobeNodes(UiBuilder& b, NodeId body) const noexcept
     tr.Node(prog).flags |= kFlagExpanded;
     tr.Node(prog).i0 = static_cast<std::int32_t>(ob.m_step + 1U);
     tr.Node(prog).i1 = kOobeStepCount;
-    b.SetTexts(prog, sw.view(), Tr("First-Boot Wizard", "Первый запуск"));
+    b.SetTexts(prog, sw.view(), setup::Caption(*this, step));
 
     const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
     tr.Node(paper).padX = 4;
@@ -297,9 +313,7 @@ void DesktopShell::BuildOobeNodes(UiBuilder& b, NodeId body) const noexcept
     }
     else if (step == OobeStep::Wifi)
     {
-        BuildOobeListStep(b, paper, kWifiChoices, ob.m_cursor),
-            views::AddSymbianInput(b, paper, ob.m_wifiPassword.view(),
-                                   Tr("Wi-Fi password...", "Пароль Wi-Fi..."), true);
+        setup::BuildWifi(*this, ob, b, paper);
     }
     else if (step == OobeStep::Bridge)
     {

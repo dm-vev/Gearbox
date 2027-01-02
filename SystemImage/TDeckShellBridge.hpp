@@ -39,6 +39,8 @@
 namespace gbx::system_image
 {
 
+class TDeckDaemonExecutor;
+class TDeckWifiLinkPump;
 struct ShellBridgeCoreState;
 struct ShellBridgeCommsState;
 struct ShellBridgeSystemState;
@@ -52,10 +54,15 @@ struct ShellBridgeDeps
     TDeckRadioAudioPump& radioAudio;
     TDeckBridgeSyncPump& bridgeSync;
     SystemPsramWorkspace& psramWorkspace;
+    TDeckDaemonExecutor* executor{nullptr};
+    TDeckWifiLinkPump* wifi{nullptr};
+    apps::desktop_shell::DesktopShellLiveContext* context{nullptr};
 };
 
 namespace detail
 {
+[[nodiscard]] foundation::Expected<std::size_t>
+ReadByteFile(TDeckStorageClock& sc, std::string_view path, std::span<std::uint8_t> out) noexcept;
 [[nodiscard]] std::size_t CoreBridgeRequiredBytes() noexcept;
 [[nodiscard]] std::size_t SystemBridgeRequiredBytes() noexcept;
 [[nodiscard]] std::size_t CommsBridgeRequiredBytes() noexcept;
@@ -78,6 +85,9 @@ void PopulateMapMediaBridgeContext(ShellBridgeMapMediaState& mm,
                                    apps::desktop_shell::DesktopShellLiveContext& ctx) noexcept;
 void DestroyCoreBridge(ShellBridgeCoreState* core) noexcept;
 void DestroySystemBridge(ShellBridgeSystemState* sys) noexcept;
+void RefreshCommsBridge(ShellBridgeCommsState& comms,
+                        apps::desktop_shell::DesktopShellLiveContext& ctx,
+                        std::uint64_t nowMs) noexcept;
 void DestroyCommsBridge(ShellBridgeCommsState* comms) noexcept;
 void DestroyMapMediaBridge(ShellBridgeMapMediaState* mm) noexcept;
 void RefreshSystemBridgeState(ShellBridgeSystemState& sys, std::uint64_t nowMs) noexcept;
@@ -122,6 +132,13 @@ public:
                            TDeckLiveServices& services, TDeckRadioAudioPump& radioAudio,
                            TDeckBridgeSyncPump& bridgeSync,
                            SystemPsramWorkspace& psramWorkspace) noexcept;
+
+    void StartRadio() noexcept;
+    void BindRuntime(TDeckDaemonExecutor* executor, TDeckWifiLinkPump* wifi) noexcept
+    {
+        m_deps.executor = executor;
+        m_deps.wifi = wifi;
+    }
 
     /// @brief Populates ALL 18 binding pointers and callbacks on `ctx`.
     void PopulateContext(apps::desktop_shell::DesktopShellLiveContext& ctx) noexcept;

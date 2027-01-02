@@ -116,6 +116,10 @@ fnd::Status TDeckBridgeSyncPump::Initialize() noexcept
 fnd::Status TDeckBridgeSyncPump::ConfigureEndpoint(std::string_view hostPort,
                                                    std::string_view authToken) noexcept
 {
+    if (hostPort == m_endpointText.view() && authToken == m_authToken.view())
+    {
+        return fnd::Status::ok();
+    }
     std::string_view hostPart = hostPort;
     std::uint16_t port = kDefaultPort;
     if (const std::size_t colon = hostPort.rfind(':'); colon != std::string_view::npos)
@@ -144,11 +148,7 @@ fnd::Status TDeckBridgeSyncPump::ConfigureEndpoint(std::string_view hostPort,
     {
         m_authToken.clear();
     }
-    m_bridgeConnected = false;
-    m_tcpConnecting = false;
-    m_inFlightEntryId = 0ULL;
-    m_tlsRecord.Wipe();
-    m_tlsHandshake.Wipe();
+    ResetTransport();
     return fnd::Status::ok();
 }
 
@@ -160,11 +160,8 @@ void TDeckBridgeSyncPump::UpdateWifiLink(bool connected, std::int8_t rssiDbm,
     m_wifiRssiDbm = rssiDbm;
     if (!connected)
     {
-        m_bridgeConnected = false;
-        m_tcpConnecting = false;
-        m_inFlightEntryId = 0ULL;
-        m_tlsRecord.Wipe();
-        m_tlsHandshake.Wipe();
+        ResetTransport();
+        m_netif = net::BareMetalNetif{};
         return;
     }
     net::NetifConfig cfg = m_netif.Config();

@@ -1,0 +1,132 @@
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellRadio.hpp
+ *
+ * Live mesh thread previews and validated radio controls.
+ */
+#pragma once
+
+#include "DesktopShellMeshState.hpp"
+#include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
+#include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
+#include "gbx/Foundation/Format.hpp"
+
+namespace gbx::apps::desktop_shell::views::mesh_detail
+{
+using namespace api::user_interface::tree;
+inline void BuildLiveMesh(const DesktopShell& sh, const MeshChatController& mesh, UiBuilder& b,
+                          NodeId body) noexcept
+{
+    const auto& ctx = *sh.LiveContext();
+    AddInfoRow(
+        b, body, mesh.ActiveProtocol() == MeshProtocolKind::MeshCore ? "MeshCore" : "Meshtastic",
+        ctx.meshStatus.empty() ? "Up/down selects peer" : ctx.meshStatus.view(), false, true);
+    const auto selected = mesh.SelectedThreadIndex();
+    const auto first = selected > 1U ? selected - 1U : 0U;
+    for (auto i = first; i < mesh.ThreadCount() && i < first + 3U; ++i)
+    {
+        const auto& th = *mesh.ThreadAt(i);
+        const auto c = b.AddNode(body, UiNodeKind::ChatMessage, 42, UiSizeMode::Fixed);
+        b.Tree().Node(c).flags |= i == selected ? kFlagSelected : kFlagNone;
+        b.SetTexts(c, th.title.view(),
+                   th.parked        ? "Parked"
+                   : th.unreadCount ? "New"
+                                    : "",
+                   th.lastPreview.view());
+    }
+    const auto* thread = mesh.ActiveThread();
+    AddSymbianInput(b, body, thread ? thread->draftUtf8.view() : "", "LoRa message...", true);
+}
+
+inline bool StepRadio(DesktopShell& shell, std::size_t index) noexcept
+{
+    auto* ctx = shell.LiveContext();
+    if (!ctx || !ctx->mesh || !ctx->configureRadio)
+    {
+        return false;
+    }
+    auto next = ctx->radio;
+    using P = ModemPresetKind;
+    const bool mc = ctx->mesh->Controller().ActiveProtocol() == MeshProtocolKind::MeshCore;
+    if (index == 1U)
+    {
+        next.region = next.region == 2U ? 4U : static_cast<std::uint8_t>((next.region + 1U) % 6U);
+        if (mc)
+        {
+            next.preset = P::MeshCoreStandard;
+        }
+    }
+    else if (index == 2U)
+    {
+        if (mc)
+        {
+            next.preset = next.preset == P::MeshCoreStandard
+                              ? (next.region == 0U ? P::MeshCoreEuNarrow : P::MeshCoreUsNarrow)
+                              : P::MeshCoreStandard;
+        }
+        else
+        {
+            next.preset = next.preset == P::LongFast     ? P::MediumFast
+                          : next.preset == P::MediumFast ? P::ShortFast
+                          : next.preset == P::ShortFast  ? P::LongSlow
+                                                         : P::LongFast;
+        }
+    }
+    else
+    {
+        next.powerDbm = next.powerDbm <= 14 ? 22 : next.powerDbm > 17 ? 17 : 14;
+    }
+    if (!ctx->configureRadio(ctx->hostCtx, next))
+    {
+        return false;
+    }
+    shell.SaveRadioRegion(next.region);
+    return ctx->settingsSaved;
+}
+
+inline void BuildRadioTab(const DesktopShell& shell, const MeshViewState& st, UiBuilder& b,
+                          NodeId body) noexcept
+{
+    const auto* ctx = shell.LiveContext();
+    const auto cfg = ctx ? ctx->radio : LiveRadioSettings{};
+    const auto mod = modulation_for_preset(cfg.preset);
+    std::array<char, 32U> preset{}, power{}, duty{};
+    const std::array<std::pair<SV, SV>, 4U> rows{
+        {{"Protocol", st.Controller().ActiveProtocol() == MeshProtocolKind::MeshCore
+                          ? "MeshCore"
+                          : "Meshtastic"},
+         {"Region", kRegions[cfg.region % kRegions.size()]},
+         {"Preset", foundation::BufferWriter{preset}
+                        .write("SF")
+                        .write_u64(mod.spreading_factor)
+                        .write(" / ")
+                        .write_u64(mod.bandwidth_hz)
+                        .write(" Hz")
+                        .view()},
+         {"TX Power",
+          foundation::BufferWriter{power}.write_i64(cfg.powerDbm).write(" dBm").view()}}};
+    for (std::size_t i = 0U; i < rows.size(); ++i)
+    {
+        const NodeId r = b.AddAbsolute(body, UiNodeKind::SettingRow, 0,
+                                       static_cast<std::int16_t>(24 + i * 38U), 310, 38);
+        b.Tree().Node(r).flags |= i == shell.ActiveCursor() ? kFlagSelected : kFlagNone;
+        b.SetTexts(r, rows[i].first, rows[i].second);
+    }
+    const auto bar = b.AddAbsolute(body, UiNodeKind::ProgressBar, 0, 178, 320, 36);
+    auto& node = b.Tree().Node(bar);
+    node.flags |= kFlagExpanded;
+    node.i0 = ctx ? static_cast<std::int32_t>(ctx->airtimeMs) : 0;
+    node.i1 = ctx ? static_cast<std::int32_t>(ctx->budgetMs + ctx->airtimeMs) : 1;
+    b.SetTexts(bar, st.ui.radioFailed ? "Radio change failed" : "Hourly TX",
+               ctx ? foundation::BufferWriter{duty}
+                         .write_u64(ctx->airtimeMs)
+                         .write(" / ")
+                         .write_u64(ctx->budgetMs + ctx->airtimeMs)
+                         .write(" ms")
+                         .view()
+                   : "Offline");
+}
+} // namespace gbx::apps::desktop_shell::views::mesh_detail

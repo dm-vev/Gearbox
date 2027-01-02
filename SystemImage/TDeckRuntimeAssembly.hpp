@@ -32,13 +32,11 @@
 namespace gbx::system_image
 {
 
-/// @brief Aligns a byte offset upward to 32-byte cache line boundaries.
 [[nodiscard]] constexpr std::size_t AlignPsram32(std::size_t v) noexcept
 {
     return (v + 31U) & ~static_cast<std::size_t>(31U);
 }
 
-/// @brief Byte layout constants for disjoint PSRAM placement of Wave 5 modules.
 struct Wave5PsramLayout
 {
     static constexpr std::size_t kBridgeScratchOffset = 48U * 1024U;
@@ -73,7 +71,6 @@ static_assert(Wave5PsramLayout::kMapTileUsedEnd <= SystemPsramWorkspace::kMapTil
 static_assert(Wave5PsramLayout::kLoaderTailOffset < SystemPsramWorkspace::kLoaderSnapshotBytes,
               "Loader tail offset exceeds loaderSnapshotScratch");
 
-/// @brief Health summary produced by `TDeckRuntimeAssembly::Initialize()`.
 struct RuntimeAssemblyReport
 {
     bool psramLayoutOk{false};
@@ -86,7 +83,6 @@ struct RuntimeAssemblyReport
     std::size_t shellBridgeBytes{0U};
 };
 
-/// @brief Wires all Wave 5 live modules cleanly into `SystemPsramWorkspace`.
 class TDeckRuntimeAssembly
 {
 public:
@@ -95,8 +91,6 @@ public:
     TDeckRuntimeAssembly(const TDeckRuntimeAssembly&) = delete;
     TDeckRuntimeAssembly& operator=(const TDeckRuntimeAssembly&) = delete;
 
-    /// @brief Placement-creates RadioAudio, BridgeSync, DaemonExecutor, and ShellBridge.
-    /// @note Call BEFORE `services.StartAll()` so `TDeckDaemonExecutor` backs all 14 daemons.
     [[nodiscard]] RuntimeAssemblyReport
     Initialize(TDeckKernelRuntime& kernel, TDeckStorageClock& storageClock,
                TDeckLiveServices& services, SystemPsramWorkspace& psram,
@@ -113,24 +107,25 @@ public:
             TDeckRadioAudioPump(storageClock, services, psram, m_audioIn, m_i2sRxDmaArena);
         m_bridgeSync =
             new (margin + Wave5PsramLayout::kBridgeSyncOffset) TDeckBridgeSyncPump(services);
-        const auto loaderTail = std::span<std::uint8_t>(
-            psram.loaderSnapshotScratch.data() + Wave5PsramLayout::kLoaderTailOffset,
-            SystemPsramWorkspace::kLoaderSnapshotBytes - Wave5PsramLayout::kLoaderTailOffset);
+        auto loaderTail =
+            std::span{psram.loaderSnapshotScratch}.subspan(Wave5PsramLayout::kLoaderTailOffset);
         m_daemonExec = new (tiles + Wave5PsramLayout::kDaemonExecOffset)
             TDeckDaemonExecutor(kernel, storageClock, services, loaderTail);
+        m_daemonExec->SetAppCapabilityCeiling(GBX_CAP_VFS_READ);
         services.SetDaemonIpcCallbacks(m_daemonExec->MakeSupervisorCallbacks());
         rep.daemonExecReady = true;
-        const auto bridgeScratch = std::span<std::uint8_t>(
-            psram.audioStreamScratch.data() + Wave5PsramLayout::kBridgeScratchOffset,
-            TDeckBridgeSyncPump::kMinPsramScratchBytes);
+        auto bridgeScratch =
+            std::span{psram.audioStreamScratch}.subspan(Wave5PsramLayout::kBridgeScratchOffset);
         rep.bridgeSyncOk = m_bridgeSync->BindPsramScratch(bridgeScratch).is_ok() &&
                            m_bridgeSync->Initialize().is_ok();
         m_wifiLinkSlot = tiles + Wave5PsramLayout::kWifiLinkOffset;
         EnsureWifiLinkAttached(0ULL);
-        if (rep.bridgeSyncOk && !liveCtx.bridgeStatus.endpoint.empty() &&
-            liveCtx.bridgeStatus.endpoint.view() != TDeckBridgeSyncPump::kDefaultHostPort)
+        const auto token = storageClock.Settings().Store().Get(
+            environment::settings_broker_service::SettingsScope::System, "bridge.token");
+        if (rep.bridgeSyncOk && !liveCtx.bridgeStatus.endpoint.empty())
         {
-            (void)m_bridgeSync->ConfigureEndpoint(liveCtx.bridgeStatus.endpoint.view(), {});
+            (void)m_bridgeSync->ConfigureEndpoint(liveCtx.bridgeStatus.endpoint.view(),
+                                                  token.has_value() ? *token : std::string_view{});
         }
         rep.reservedMarginUsedBytes = Wave5PsramLayout::kBridgeSyncEnd;
         rep.mapTileCacheUsedBytes = Wave5PsramLayout::kMapTileUsedEnd;
@@ -139,6 +134,7 @@ public:
         rep.shellBridgeOk = (m_shellBridge != nullptr) && m_shellBridge->IsReady();
         if (rep.shellBridgeOk)
         {
+            m_shellBridge->BindRuntime(m_daemonExec, m_wifiLink);
             m_shellBridge->PopulateContext(liveCtx);
             rep.all18Bound = AreAll18BindingsNonNull(liveCtx);
         }
@@ -146,8 +142,6 @@ public:
         return rep;
     }
 
-    /// @brief Initializes SX1262 LoRa + I2S1 RX and attaches Core 1 radio worker callback.
-    /// @note Must run AFTER `services.StartAll()` and `storageClock.MountAll()`.
     [[nodiscard]] bool StartRadioCore1(TDeckKernelRuntime& kernel) noexcept
     {
         if (m_radioAudio == nullptr || m_services == nullptr)
@@ -155,6 +149,10 @@ public:
             return false;
         }
         const bool ok = m_radioAudio->Initialize().is_ok();
+        if (m_shellBridge)
+        {
+            m_shellBridge->StartRadio();
+        }
         m_services->SetExternalMeshPump(true);
         m_kernel = &kernel;
         m_core1Ready.store(true, std::memory_order_release);
@@ -162,7 +160,6 @@ public:
         return ok;
     }
 
-    /// @brief Core 0 tick: audio decode/mix/record (32 KiB stack!), bridge sync, daemons, UI.
     void TickCore0(std::uint64_t nowMs) noexcept
     {
         if (m_radioAudio != nullptr)
@@ -193,7 +190,6 @@ public:
         }
     }
 
-    /// @brief Returns true if every one of the 18 live app bindings is populated.
     [[nodiscard]] static bool
     AreAll18BindingsNonNull(const apps::desktop_shell::DesktopShellLiveContext& c) noexcept
     {
@@ -218,6 +214,10 @@ public:
             foundation::PlatformSyncHooks::cpu_pause();
         }
         m_radioBusy.clear(std::memory_order_release);
+        if (m_liveCtx && m_liveCtx->hostCtx == m_shellBridge)
+        {
+            *m_liveCtx = {};
+        }
         DestroyPtr(m_shellBridge);
         if (m_psramPool != nullptr)
         {
@@ -229,6 +229,8 @@ public:
         if (m_services != nullptr)
         {
             m_services->SetExternalWifiPump(false);
+            m_services->SetExternalMeshPump(false);
+            m_services->SetDaemonIpcCallbacks({});
         }
         DestroyPtr(m_daemonExec);
         DestroyPtr(m_bridgeSync);
@@ -273,15 +275,15 @@ private:
             m_wifiLink = new (m_wifiLinkSlot)
                 TDeckWifiLinkPump(*m_services->WifiBlobBridge(), *m_bridgeSync);
             m_services->SetExternalWifiPump(true);
+            (void)m_wifiLink->LoadFromSettings(m_storageClock->Settings());
+            if (m_shellBridge)
+            {
+                m_shellBridge->BindRuntime(m_daemonExec, m_wifiLink);
+            }
         }
-        if (m_wifiLink->Phase() == WifiLinkPhase::Idle &&
-            m_wifiLink->LoadFromSettings(m_storageClock->Settings().Store()))
-        {
-            static_cast<void>(m_wifiLink->Start(nowMs));
-        }
+        m_wifiLink->StartIfDue(nowMs);
     }
 
-    /// @brief Places `TDeckShellBridge` in a pinned 128 KiB PSRAM arena (PID 1).
     [[nodiscard]] bool AllocateShellBridge(TDeckKernelRuntime& kernel,
                                            TDeckStorageClock& storageClock,
                                            TDeckLiveServices& services,
@@ -307,7 +309,6 @@ private:
         return m_shellBridge != nullptr;
     }
 
-    /// @brief Stack-light Core 1 callback (NO MP3 decode — 8 KiB Core 1 stack!).
     static void Core1WorkCallback(std::uint64_t nowMs, void* ctx) noexcept
     {
         auto* self = static_cast<TDeckRuntimeAssembly*>(ctx);
@@ -324,7 +325,6 @@ private:
         }
     }
 
-    // Internal-DRAM I2S1 RX driver & DMA ping-pong arena (NEVER placed in external PSRAM).
     alignas(16)
         std::array<std::uint8_t,
                    hardware::realizations::Esp32S3I2sConfig::kTotalDmaArenaBytes> m_i2sRxDmaArena{};

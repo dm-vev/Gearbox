@@ -11,6 +11,7 @@
  * (SX1262 LoRa), and `VfsRouter` caches.
  */
 
+#include "TDeckMeshPort.hpp"
 #include "TDeckShellBridge.hpp"
 
 #include <new>
@@ -34,14 +35,6 @@ constexpr std::size_t AlignUp16(std::size_t n) noexcept
     return (n + 15U) & ~static_cast<std::size_t>(15U);
 }
 
-[[nodiscard]] fnd::Expected<std::size_t> ReadCacheFile(TDeckStorageClock& sc, std::string_view path,
-                                                       std::span<std::uint8_t> out) noexcept
-{
-    std::size_t n = 0U;
-    const auto st = detail::ReadVfsFileHelper(sc, path, out, n);
-    return st.is_ok() ? fnd::Expected<std::size_t>{n} : fnd::unexpected(st);
-}
-
 class BridgeTelegramPort final : public apps::telegram_communicator::ITelegramLivePort
 {
 public:
@@ -63,7 +56,7 @@ public:
     fnd::Expected<std::size_t> ReadCache(std::string_view p,
                                          std::span<std::uint8_t> o) noexcept override
     {
-        return ReadCacheFile(m_sc, p, o);
+        return detail::ReadByteFile(m_sc, p, o);
     }
     bool HasMediaCache(std::uint64_t fileId) const noexcept override
     {
@@ -98,56 +91,12 @@ public:
     fnd::Expected<std::size_t> ReadCache(std::string_view p,
                                          std::span<std::uint8_t> o) noexcept override
     {
-        return ReadCacheFile(m_sc, p, o);
+        return detail::ReadByteFile(m_sc, p, o);
     }
 
 private:
     TDeckStorageClock& m_sc;
     TDeckBridgeSyncPump& m_bridge;
-};
-
-class RadioMeshPort final : public apps::mesh_communicator::IMeshLivePort
-{
-public:
-    RadioMeshPort(TDeckStorageClock& sc, TDeckLiveServices& svc, TDeckRadioAudioPump& ra) noexcept
-        : m_sc(sc)
-        , m_svc(svc)
-        , m_ra(ra)
-    {
-    }
-    fnd::Status TransmitWire(api::mesh_radio::MeshProtocolKind proto,
-                             std::span<const std::uint8_t> wireBytes) noexcept override
-    {
-        const std::uint64_t nowMs = m_sc.RtcAdapter().ReadMonotonicRtcUs() / 1000ULL;
-        const std::string_view text{reinterpret_cast<const char*>(wireBytes.data()),
-                                    wireBytes.size()};
-        const auto q =
-            m_svc.Mesh().QueueDirectTextForProtocol(proto, 0xFFFFFFFFU, text, false, 3U, nowMs);
-        return q.has_value() ? fnd::Status::ok() : q.error();
-    }
-    fnd::Status NotifyProtocolSwitch(api::mesh_radio::MeshProtocolKind nextProto) noexcept override
-    {
-        return m_ra.SwitchMeshProtocol(nextProto, m_sc.RtcAdapter().ReadMonotonicRtcUs() / 1000ULL);
-    }
-    fnd::Status WriteCache(std::string_view p, std::span<const std::uint8_t> d) noexcept override
-    {
-        return detail::WriteVfsFileHelper(m_sc, p, d);
-    }
-    fnd::Expected<std::size_t> ReadCache(std::string_view p,
-                                         std::span<std::uint8_t> o) noexcept override
-    {
-        return ReadCacheFile(m_sc, p, o);
-    }
-    fnd::Status QueueOutbox(api::mesh_radio::MeshProtocolKind /*proto*/,
-                            std::span<const std::uint8_t> wireBytes) noexcept override
-    {
-        return detail::WriteVfsFileHelper(m_sc, "/sd/outbox/mesh_pending.bin", wireBytes);
-    }
-
-private:
-    TDeckStorageClock& m_sc;
-    TDeckLiveServices& m_svc;
-    TDeckRadioAudioPump& m_ra;
 };
 
 class BridgeRssPort final : public apps::rss_reader::IRssLivePort
@@ -169,7 +118,7 @@ public:
     fnd::Expected<std::size_t> ReadCache(std::string_view p,
                                          std::span<std::uint8_t> o) noexcept override
     {
-        return ReadCacheFile(m_sc, p, o);
+        return detail::ReadByteFile(m_sc, p, o);
     }
 
 private:
@@ -203,7 +152,7 @@ public:
     fnd::Expected<std::size_t> ReadCache(std::string_view p,
                                          std::span<std::uint8_t> o) noexcept override
     {
-        return ReadCacheFile(m_sc, p, o);
+        return detail::ReadByteFile(m_sc, p, o);
     }
 
 private:
@@ -217,7 +166,7 @@ struct ShellBridgeCommsState
 {
     BridgeTelegramPort telegramPort;
     BridgeMailPort mailPort;
-    RadioMeshPort meshPort;
+    detail::RadioMeshPort meshPort;
     BridgeRssPort rssPort;
     BridgeAiPort aiPort;
 
@@ -236,7 +185,7 @@ struct ShellBridgeCommsState
     explicit ShellBridgeCommsState(ShellBridgeDeps& d) noexcept
         : telegramPort(d.storageClock, d.bridgeSync)
         , mailPort(d.storageClock, d.bridgeSync)
-        , meshPort(d.storageClock, d.services, d.radioAudio)
+        , meshPort(d)
         , rssPort(d.storageClock, d.bridgeSync)
         , aiPort(d.storageClock, d.bridgeSync)
         , telegram(telegramCtrl, telegramPort)
@@ -270,8 +219,15 @@ void PopulateCommsBridgeContext(ShellBridgeCommsState& comms,
     ctx.telegram = &comms.telegram;
     ctx.mail = &comms.mail;
     ctx.mesh = &comms.mesh;
+    comms.meshPort.Start(comms.mesh);
     ctx.rss = &comms.rss;
     ctx.ai = &comms.ai;
+}
+
+void RefreshCommsBridge(ShellBridgeCommsState& comms, ds::DesktopShellLiveContext& ctx,
+                        std::uint64_t nowMs) noexcept
+{
+    comms.meshPort.Refresh(ctx, nowMs);
 }
 
 void DestroyCommsBridge(ShellBridgeCommsState* comms) noexcept

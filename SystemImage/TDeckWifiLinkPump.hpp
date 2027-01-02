@@ -13,7 +13,7 @@
  *
  * Invariants:
  *   - Zero dynamic allocation; all Ethernet/IP/UDP/TCP scratch buffers live inline.
- *   - Reads SSID/password from runtime `ConfigureWifi()` or `SettingsStore`.
+ *   - Reads SSID/password from runtime `ConfigureWifi()` or the selected persistent Wi-Fi profile.
  */
 
 #pragma once
@@ -28,7 +28,7 @@
 #include "gbx/Api/Networking/BareMetalDhcpDns.hpp"
 #include "gbx/Api/Networking/BareMetalNetif.hpp"
 #include "gbx/Api/Networking/BareMetalTcpEngine.hpp"
-#include "gbx/Environment/SettingsBrokerService/SettingsStore.hpp"
+#include "gbx/Environment/SettingsBrokerService/PersistentSettingsRepository.hpp"
 #include "gbx/Foundation/StaticString.hpp"
 #include "gbx/Foundation/Status.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3WifiBlobOsiV9.hpp"
@@ -70,27 +70,63 @@ public:
         {
             return foundation::StatusCode::InvalidArgument;
         }
-        return (m_ssid.assign(ssid) && m_passphrase.assign(passphrase))
-                   ? foundation::Status::ok()
-                   : foundation::Status{foundation::StatusCode::BufferTooSmall};
+        foundation::StaticString<32U> name{};
+        foundation::StaticString<64U> key{};
+        if (!name.assign(ssid) || !key.assign(passphrase))
+        {
+            return foundation::StatusCode::InvalidArgument;
+        }
+        m_ssid = name;
+        m_passphrase = key;
+        return foundation::Status::ok();
     }
 
-    /// @brief Loads `wifi.ssid` and `wifi.password` keys from `SettingsStore`.
-    [[nodiscard]] bool
-    LoadFromSettings(const environment::settings_broker_service::SettingsStore& store) noexcept
+    /// @brief Resolve the selected SSID exclusively through its persistent profile.
+    [[nodiscard]] bool LoadFromSettings(
+        const environment::settings_broker_service::PersistentSettingsRepository& repo) noexcept
     {
-        using environment::settings_broker_service::SettingsScope;
-        const auto ssid = store.Get(SettingsScope::System, "wifi.ssid");
-        if (!ssid.has_value() || ssid.value().empty())
+        using namespace environment::settings_broker_service;
+        const auto ssid = repo.Store().Get(SettingsScope::System, "wifi.ssid");
+        if (!ssid.has_value() || ssid->empty())
+        {
+            if (!m_ssid.empty())
+            {
+                Stop();
+                m_ssid.clear();
+                m_passphrase.clear();
+            }
+            return false;
+        }
+        const auto* profile = repo.FindWifiProfile(*ssid);
+        if (!profile || (profile->security == WifiSecurityMode::Open) != profile->secret.empty())
         {
             return false;
         }
-        const auto pw = store.Get(SettingsScope::System, "wifi.password");
-        return ConfigureWifi(ssid.value(), pw.has_value() ? pw.value() : std::string_view{})
-            .is_ok();
+        if (*ssid == m_ssid.view() && profile->secret.view() == m_passphrase.view())
+        {
+            return true;
+        }
+        if (!ConfigureWifi(*ssid, profile->secret.view()).is_ok())
+        {
+            return false;
+        }
+        if (m_phase != WifiLinkPhase::Idle)
+        {
+            Stop();
+        }
+        m_nextStartMs = 0U;
+        return true;
     }
 
-    /// @brief Initiates Wi-Fi STA association and attaches L2 TX callback to `TDeckBridgeSyncPump`.
+    void StartIfDue(std::uint64_t nowMs) noexcept
+    {
+        if (m_phase == WifiLinkPhase::Idle && !m_ssid.empty() && nowMs >= m_nextStartMs)
+        {
+            m_nextStartMs = nowMs + kDhcpRetryMs;
+            (void)Start(nowMs);
+        }
+    }
+
     [[nodiscard]] foundation::Status Start(std::uint64_t nowMs) noexcept;
 
     /// @brief Disconnects STA and resets DHCP/ARP/link state cleanly.
@@ -248,6 +284,7 @@ private:
     std::array<std::uint8_t, 512U> m_dhcpScratch{};
     std::array<std::uint8_t, 4096U> m_tlsFlightBuf{};
     std::size_t m_tlsFlightLen{0U};
+    std::uint64_t m_nextStartMs{0U};
     std::uint64_t m_lastRetryMs{0ULL};
     std::uint64_t m_lastNowMs{0ULL};
     std::uint16_t m_ipId{1U};

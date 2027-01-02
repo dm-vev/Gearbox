@@ -46,8 +46,8 @@ constexpr std::array<MenuSlot, 12U> kRootMenu{{
     {E72IconId::Email, "Email", "Почта", ActiveAppId::MailClient, E72FolderId::Root, false, 0, 2},
     {E72IconId::ControlPanel, "Ctrl. panel", "Пан. упр.", ActiveAppId::None,
      E72FolderId::ControlPanel, false, -1, 2},
-    {E72IconId::Terminal, "Terminal", "Терминал", ActiveAppId::Shell, E72FolderId::Root, false, -2,
-     2},
+    {E72IconId::Terminal, "Terminal", "Терминал", ActiveAppId::Terminal, E72FolderId::Root, false,
+     -2, 2},
     {E72IconId::Games, "Applications", "Приложения", ActiveAppId::None, E72FolderId::Games, true,
      -2, 3},
 }};

@@ -11,6 +11,7 @@
  * live RMS VU meter).
  */
 
+#include "TDeckAudioProbe.hpp"
 #include "TDeckShellBridge.hpp"
 
 #include <algorithm>
@@ -182,13 +183,18 @@ public:
             }
             if (e.type != GBX_NODE_DIRECTORY)
             {
-                auto& f = out[count++];
+                auto& file = out[count];
                 const std::string_view name{e.name, e.name_length};
-                (void)f.title.assign(name);
-                (void)f.path.assign(dir);
-                (void)f.path.append_char('/');
-                (void)f.path.append(name);
-                f.durationMs = 0U;
+                if (file.path.assign(dir) && (dir.ends_with('/') || file.path.append_char('/')) &&
+                    file.path.append(name))
+                {
+                    file.durationMs = m_ra.AudioDurationMs(file.path.view());
+                    if (file.durationMs)
+                    {
+                        (void)file.title.assign(name);
+                        ++count;
+                    }
+                }
             }
             cookie = e.next_cookie;
         }
@@ -225,6 +231,27 @@ private:
 };
 
 } // namespace
+
+std::uint32_t TDeckRadioAudioPump::AudioDurationMs(std::string_view path) noexcept
+{
+    const auto codec = DetectCodec(path);
+    const auto caller = VfsStorageFileAdapter::SystemCaller();
+    const auto stat = m_storageClock.Vfs().Stat(path, caller);
+    if (!stat.has_value() || codec == ActiveAudioCodec::None)
+    {
+        return 0U;
+    }
+    const auto fd = m_storageClock.Vfs().Open(path, GBX_OPEN_READ, caller);
+    if (!fd.has_value())
+    {
+        return 0U;
+    }
+    environment::audio_mixer_service::FlacDecoder metadata{};
+    detail::AudioProbe probe(m_storageClock, *fd, stat->sizeBytes, m_encoded);
+    const bool valid = probe.Parse(codec, 0U, metadata, true);
+    (void)m_storageClock.Vfs().Close(*fd, caller.processId);
+    return valid ? probe.DurationMs() : 0U;
+}
 
 struct ShellBridgeMapMediaState
 {

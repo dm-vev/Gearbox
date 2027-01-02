@@ -33,7 +33,9 @@ enum class LoraRegionId : std::uint8_t
     Eu868 = 0U,
     Us915 = 1U,
     As923 = 2U,
-    Ru864 = 3U,
+    Ru864 = 3U, // Legacy, unsupported.
+    Anz915 = 4U,
+    Ru868 = 5U,
 };
 
 enum class TimezoneId : std::uint8_t
@@ -146,8 +148,8 @@ struct OobeConfig
 {
     bool m_completed{true};
     bool m_russianLocale{false};
-    foundation::StaticString<31U> m_wifiSsid{"FieldNet-2.4G"};
-    foundation::StaticString<31U> m_wifiPassword{};
+    foundation::StaticString<32U> m_wifiSsid{};
+    foundation::StaticString<64U> m_wifiPassword{};
     foundation::StaticString<47U> m_bridgeHost{kDefaultBridgeHost};
     foundation::StaticString<47U> m_bridgeSpkiPin{kDefaultBridgeSpkiPin};
     foundation::StaticString<15U> m_bridgeToken{};
@@ -157,6 +159,9 @@ struct OobeConfig
     std::uint8_t m_step{0U};
     std::uint8_t m_cursor{0U};
     bool m_editingText{false};
+    foundation::StaticString<32U> m_ssidDraft{};
+    foundation::StaticString<64U> m_keyDraft{};
+    bool m_wifiInvalid{false};
 };
 
 struct ShellSecurityBundle

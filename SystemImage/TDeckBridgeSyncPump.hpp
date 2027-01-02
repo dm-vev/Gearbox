@@ -154,6 +154,20 @@ public:
     [[nodiscard]] api::networking::BareMetalTcpConnection& Tcp() noexcept { return m_tcp; }
 
 private:
+    void ResetTransport() noexcept
+    {
+        m_tcp = api::networking::BareMetalTcpConnection{};
+        if (m_psramScratch.size() >= kTcpRxRingBytes)
+        {
+            m_tcp.AttachRxBuffer(m_psramScratch.first(kTcpRxRingBytes));
+        }
+        m_syncFsm.Reset(0ULL);
+        m_bridgeConnected = false;
+        m_tcpConnecting = false;
+        m_inFlightEntryId = 0ULL;
+        m_tlsRecord.Wipe();
+        m_tlsHandshake.Wipe();
+    }
     [[nodiscard]] foundation::Status
     EnqueueTaggedPayload(environment::companion_sync_service::OutboxEntryKind kind,
                          std::uint32_t tagA, std::uint32_t tagB, std::string_view text,

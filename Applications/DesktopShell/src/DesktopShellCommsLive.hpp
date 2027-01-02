@@ -35,14 +35,12 @@ namespace gbx::apps::desktop_shell::views::live_comms
 
 using SV = std::string_view;
 
-inline constexpr std::size_t kMeshEnvBytes = 11264U;
 inline constexpr std::size_t kTgCkptBytes =
     foundation::CheckpointHeader::kEncodedBytes +
     telegram_detail::tg::TelegramChatController::kMaxCheckpointPayloadBytes;
 struct MeshLiveBox
 {
     mesh_detail::MeshViewState state{};
-    std::array<std::uint8_t, kMeshEnvBytes> env{}, scratch{};
 };
 struct TelegramLiveBox
 {
@@ -134,21 +132,7 @@ inline void DispatchTelegramOutgoing(DesktopShell& sh, telegram_detail::Telegram
     {
         return false;
     }
-    SyncCheckpoint(
-        box.env, mesh_detail::MeshChatController::kCheckpointMagic,
-        [&](std::span<std::uint8_t> b) noexcept { (void)ctx->mesh->LoadState(b); },
-        [&](std::span<std::uint8_t> b) noexcept { (void)ctx->mesh->SaveState(b, box.scratch); },
-        [&](std::span<const std::uint8_t> e) noexcept
-        { (void)box.state.mesh.RestoreCheckpoint(e); });
-    box.state.ui.feedCount = 0U;
-    for (std::size_t i = 0U; i < box.state.mesh.ThreadCount() && i < box.state.ui.feed.size(); ++i)
-    {
-        if (const auto* th = box.state.mesh.ThreadAt(i); th != nullptr)
-        {
-            mesh_detail::PushFeed(box.state.ui, th->title.view(),
-                                  th->unreadCount > 0U ? "NEW" : "RX", th->lastPreview.view());
-        }
-    }
+    box.state.live = &ctx->mesh->Controller();
     return true;
 }
 
@@ -156,11 +140,26 @@ inline void ToggleMeshProtocol(DesktopShell& sh, mesh_detail::MeshChatController
 {
     if (auto* ctx = sh.LiveContext(); ctx != nullptr && ctx->mesh != nullptr)
     {
-        if (const auto next = ctx->mesh->SwitchProtocol();
-            next.has_value() && mesh.ActiveProtocol() != next.value())
+        if (!ctx->mesh->SwitchProtocol().has_value())
         {
-            (void)mesh.HotSwitchProtocol();
+            (void)ctx->meshStatus.assign("Radio switch failed");
+            return;
         }
+        ctx->radio.preset = mesh.ActiveProtocol() == api::mesh_radio::MeshProtocolKind::MeshCore
+                                ? api::mesh_radio::ModemPresetKind::MeshCoreStandard
+                                : api::mesh_radio::ModemPresetKind::LongFast;
+        if (const auto* th = mesh.ActiveThread(); th && th->parked)
+        {
+            for (std::size_t i = 0U; i < mesh.ThreadCount(); ++i)
+            {
+                if (!mesh.ThreadAt(i)->parked)
+                {
+                    (void)mesh.SelectThread(i);
+                    break;
+                }
+            }
+        }
+        sh.NotifySettingsChanged();
         return;
     }
     (void)mesh.HotSwitchProtocol();
@@ -169,7 +168,7 @@ inline void ToggleMeshProtocol(DesktopShell& sh, mesh_detail::MeshChatController
 inline void DispatchMeshTx(DesktopShell& sh, MeshLiveBox& box, SV text,
                            std::uint64_t nowMs) noexcept
 {
-    auto& mesh = box.state.mesh;
+    auto& mesh = box.state.Controller();
     auto& ui = box.state.ui;
     std::array<std::uint8_t, 256U> wire{};
     std::array<char, 12U> tBuf{};
@@ -180,19 +179,19 @@ inline void DispatchMeshTx(DesktopShell& sh, MeshLiveBox& box, SV text,
     if (isLive)
     {
         const std::uint32_t prevQ = ctx->mesh->OutboxQueuedCount();
-        if (ctx->mesh->ComposeTransmit(text, wire, nowMs).has_value())
+        const auto sent = ctx->mesh->ComposeTransmit(text, wire, nowMs);
+        if (sent.has_value())
         {
-            mesh.MarkActiveRead();
-            mesh_detail::PushFeed(ui, "YOU · TX OK", tm, text);
-            ui.dutyPermille = std::min<std::uint32_t>(ui.dutyPermille + 1U, 10U);
+            (void)ctx->meshStatus.assign("Pending #");
+            (void)ctx->meshStatus.append_unsigned(sent->packetId);
+            (void)ctx->meshStatus.append(" to ");
+            (void)ctx->meshStatus.append_unsigned(mesh.ActiveThread()->peerNode32);
         }
         else
         {
-            const SV hdr =
-                (ctx->mesh->OutboxQueuedCount() > prevQ) ? "YOU · Outbox" : "ERR · TX Failed";
-            mesh_detail::PushFeed(ui, hdr, tm, text);
+            (void)ctx->meshStatus.assign(ctx->mesh->OutboxQueuedCount() > prevQ ? "Saved offline"
+                                                                                : "TX failed");
         }
-        (void)ctx->mesh->SaveState(box.env, box.scratch);
         return;
     }
     if (mesh.ComposeWireMessage(text, wire, nowMs).has_value())
