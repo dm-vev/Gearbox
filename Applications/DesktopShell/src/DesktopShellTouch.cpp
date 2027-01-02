@@ -9,6 +9,8 @@
 #include <array>
 #include <cstdlib>
 
+#include "DesktopShellMapsState.hpp"
+#include "DesktopShellMediaState.hpp"
 #include "DesktopShellMenuDefs.hpp"
 
 namespace gbx::apps::desktop_shell

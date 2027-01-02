@@ -50,7 +50,13 @@ public:
 
         m_hw.LogLine("=== Gearbox6 Kernel Stub Booted ===");
 
-        m_flash.Init();
+        if (!m_flash.Init().is_ok())
+        {
+            m_hw.PowerOff();
+            for (;;)
+            {
+            }
+        }
         m_display.Init();
         m_input.Init(false);
 
@@ -58,7 +64,10 @@ public:
         const bool otaValid = m_store.LoadOta(ota);
         bool confirmed = false;
 
-        if (otaValid && ota.confirm_active_slot().is_ok())
+        if (otaValid &&
+            ota.slots[static_cast<usize>(ota.active_slot)].health_state ==
+                BootSlotHealthState::PendingVerify &&
+            ota.confirm_active_slot().is_ok())
         {
             confirmed = m_store.CommitOta(ota).is_ok();
         }
@@ -84,6 +93,7 @@ public:
             }
             else if (tb.click)
             {
+                waitRelease = true;
                 RequestFastbootReboot();
             }
 
@@ -122,15 +132,10 @@ private:
     {
         m_hw.LogLine("[KernelStub] Trackball click -> requesting Fastboot...");
 
-        BootControlBlock bcb{};
-        if (!m_store.LoadControlBlock(bcb))
-        {
-            bcb = BootMetadataStore::DefaultControlBlock();
-        }
-        bcb.request_mode = BootRequestMode::Fastboot;
-        if (!m_store.CommitControlBlock(bcb).is_ok())
+        if (!m_store.RequestBootMode(BootRequestMode::Fastboot).is_ok())
         {
             m_hw.LogLine("[KernelStub] Warning: failed to persist Fastboot request");
+            return;
         }
         m_hw.Reboot();
     }

@@ -39,6 +39,8 @@ void TestControlBlockEventLog()
     BootMetadataStore store(g_flash);
 
     BootControlBlock bcb = BootMetadataStore::DefaultControlBlock();
+    CHECK(store.RequestBootMode(BootRequestMode::Fastboot).code() == StatusCode::CheckpointCorrupt);
+    CHECK(g_flash.EraseCount() == 0);
     CHECK(sizeof(BootControlBlock) == 128);
     CHECK(bcb.VerifyIntegrity());
     CHECK(store.CommitControlBlock(bcb).is_ok());
@@ -55,8 +57,7 @@ void TestControlBlockEventLog()
     CHECK(recovered.sequence_number == 2);
 
     // Commit newer sequence -> highest valid sequence wins.
-    recovered.request_mode = BootRequestMode::Fastboot;
-    CHECK(store.CommitControlBlock(recovered).is_ok());
+    CHECK(store.RequestBootMode(BootRequestMode::Fastboot).is_ok());
     BootControlBlock latest{};
     CHECK(store.LoadControlBlock(latest));
     CHECK(latest.sequence_number == 3);
@@ -136,6 +137,42 @@ void TestBootDecisionRollback()
     CHECK(store.CommitOta(emptyMeta).is_ok());
     BootDecision dr = selector.SelectTarget(idleTb, 0);
     CHECK(dr.target == BootSlotId::Recovery && dr.reason == BootDecisionReason::NoBootableSlot);
+}
+
+void TestInterruptedBoot()
+{
+    g_flash.Reset();
+    BootMetadataStore store(g_flash);
+    BootSelector selector(g_flash);
+    auto meta = BootMetadataStore::DefaultOta();
+    meta.slots[0].health_state = BootSlotHealthState::PendingVerify;
+    meta.slots[0].image_size_bytes = 64;
+    meta.slots[0].remaining_boot_attempts = 1;
+    CHECK(store.CommitOta(meta).is_ok());
+    g_flash.FailNextErase();
+    CHECK(selector.SelectTarget({}, 1).target == BootSlotId::Recovery);
+    CHECK(store.LoadOta(meta) && meta.slots[0].remaining_boot_attempts == 1);
+    g_flash.CorruptByte(kOtaMetaPrimaryOffset);
+    g_flash.CorruptNextWrite();
+    CHECK(selector.SelectTarget({}, 1).reason == BootDecisionReason::PersistenceFailure);
+    CHECK(store.LoadOta(meta) && meta.slots[0].remaining_boot_attempts == 1);
+    CHECK(selector.SelectTarget({}, 1).target == BootSlotId::SlotA);
+    CHECK(store.LoadOta(meta) && !meta.slots[0].remaining_boot_attempts);
+    meta.slots[1].health_state = BootSlotHealthState::PendingVerify;
+    meta.slots[1].remaining_boot_attempts = 3;
+    meta.slots[1].image_size_bytes = 64;
+    CHECK(store.CommitOta(meta).is_ok());
+    CHECK(selector.SelectTarget({}, 1).target == BootSlotId::Recovery);
+    CHECK(store.LoadOta(meta) && !meta.confirm_active_slot().is_ok());
+    meta.active_slot = BootSlotId::Recovery;
+    CHECK(!store.CommitOta(meta).is_ok());
+    auto bcb = BootMetadataStore::DefaultControlBlock();
+    bcb.request_mode = BootRequestMode::FactoryReset;
+    CHECK(store.CommitControlBlock(bcb).is_ok());
+    g_flash.FailNextWrite();
+    const auto decision = selector.SelectTarget({}, 1);
+    CHECK(!decision.control_block_valid && !decision.factory_reset_requested);
+    CHECK(store.LoadControlBlock(bcb) && bcb.request_mode == BootRequestMode::FactoryReset);
 }
 
 void TestSha256Vectors()
@@ -387,6 +424,7 @@ int main()
 {
     TestControlBlockEventLog();
     TestBootDecisionRollback();
+    TestInterruptedBoot();
     TestSha256Vectors();
     TestLockdownPolicy();
     TestRecoveryMenu();

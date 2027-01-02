@@ -80,8 +80,7 @@ public:
 private:
     void SetSense(u8 key, u8 asc, u8 ascq) noexcept;
     void FinishCommand(u8 cswStatus, u32 residue) noexcept;
-    void HandleRead10(const u8* cdb) noexcept;
-    void HandleWrite10(const u8* cdb) noexcept;
+    void HandleBlockTransfer(const u8* cdb) noexcept;
     void HandleInquiry(const u8* cdb) noexcept;
     void HandleRequestSense(const u8* cdb) noexcept;
     void HandleReadCapacity10() noexcept;
