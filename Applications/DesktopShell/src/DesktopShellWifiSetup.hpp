@@ -165,7 +165,7 @@ inline std::string_view Caption(const DesktopShell& shell, OobeStep step) noexce
     {
         if (step == OobeStep::Pin)
         {
-            return "Use distinct 4-8 digit PINs";
+            return shell.Tr("Different PINs (4-8)", "Разные PIN (4-8)");
         }
         if (step == OobeStep::Timezone)
         {

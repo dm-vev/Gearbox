@@ -100,6 +100,8 @@ void ShowText(const State& st, Kind kind, UiBuilder& b, NodeId body) noexcept
         auto& rn = b.Tree().Node(row);
         rn.font = E72FontFace::Row17;
         rn.i0 = rn.i1 = 1;
+        rn.icon = task ? api::graphics::e72::E72IconId::Log : api::graphics::e72::E72IconId::Notes;
+        rn.iconSize = api::graphics::e72::E72IconSize::S24;
         rn.flags |= i == cur ? kFlagSelected : kFlagDarkBg;
         const auto t = st.model.GetTaskAt(i);
         const auto n = st.model.GetNoteAt(i);

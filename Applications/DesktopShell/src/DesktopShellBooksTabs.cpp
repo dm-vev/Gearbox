@@ -100,7 +100,7 @@ void BuildLibraryNodes(const DesktopShell& shell, const BooksViewState& st, UiBu
                        NodeId body) noexcept
 {
     AddTabStrip(b, body, {"Library", "Paper", "Sepia", "Chapters"}, kTabLibrary);
-    AddBookLabel(b, body, 16, E72FontFace::Small13, 0xDEDBU,
+    AddBookLabel(b, body, 16, E72FontFace::Small13, 0U,
                  st.notice.empty() ? "SD:/books/  " : st.notice, 0, E72TextAlign::End);
     const auto* lib = shell.LiveContext() ? shell.LiveContext()->books : nullptr;
     const std::size_t count = lib ? lib->BookCount() : (st.liveMode ? 0U : kBooks.size());
@@ -138,7 +138,7 @@ void BuildLibraryNodes(const DesktopShell& shell, const BooksViewState& st, UiBu
                                     : "");
         b.SetTexts(row, e ? e->filename.view() : "", sc.labels[v].view(), e ? e->path.view() : "");
     }
-    AddAppScrollbar(b, body, 46, 168, vis, lib ? count : 12U, first);
+    AddAppScrollbar(b, body, 62, 152, vis, lib ? count : 12U, first);
 }
 
 void BuildReadingTabNodes(const BooksViewState& st, UiBuilder& b, NodeId body) noexcept

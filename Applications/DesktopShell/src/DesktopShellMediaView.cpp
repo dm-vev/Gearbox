@@ -152,7 +152,7 @@ void BuildMediaNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
     {
         using Code = foundation::StatusCode;
         const auto error = st->error.code();
-        const auto node = b.AddAbsolute(body, UiNodeKind::Label, 10, 2, 300, 20);
+        const auto node = b.Tree().Node(b.Tree().Root()).firstChild;
         if (node != kInvalidNode)
             b.SetTexts(node, error == Code::NoSpaceLeft     ? "Insufficient SD space"
                              : error == Code::Busy          ? "Stop recording first"
@@ -189,23 +189,23 @@ void DrawE72CalcScreen(const void* raw, api::graphics::Rgb565Canvas& c, i32, i32
         R::DrawTextVertCentered(c, 248, kY[r], 22, vl, blk, F::Row17, 210, TA::End);
         !eq ? R::FillRect(c, 13, r ? 104 : 58, 238, 1, R::C565(0x7126U)) : void();
     }
-    static constexpr sv kSym[10]{"+", "=", "-", "v", "x", "%", "/", "x2", "+-", "C"};
+    static constexpr sv kSym[10]{"+", "=", "−", "", "×", "%", "/", "x2", "±", "C"};
     for (sz i = 0U, foc = st->foc % 10U; i < 10U; ++i)
     {
         const i32 bx = (i & 1U) ? 291 : 264, by = 37 + i32(i >> 1U) * 24;
-        const bool dim = false;
         i == foc ? (R::FillRoundRect(c, bx - 4, by - 4, 26, 22, 2, R::C565(0xEF7DU)),
                     R::StrokeRoundRect(c, bx - 4, by - 4, 26, 22, 2, w))
                  : void();
-        R::FillRoundGradV(c, bx, by, 18, 14, 1, R::C565(dim ? 0x8410U : 0xFFFFU),
-                          R::C565(dim ? 0x528AU : 0xAD55U));
+        R::FillRoundGradV(c, bx, by, 18, 14, 1, w, R::C565(0xAD55U));
         R::StrokeRoundRect(c, bx, by, 18, 14, 1, R::C565(0x3186U));
-        const auto ink = R::C565(dim ? 0x3186U : 0U);
-        i == 3U
-            ? (R::DrawLine(c, bx + 4, by + 8, bx + 7, by + 11, ink, 1),
-               R::DrawLine(c, bx + 7, by + 11, bx + 10, by + 4, ink, 1),
-               R::FillRect(c, bx + 10, by + 4, 5, 1, ink))
-            : R::DrawTextVertCentered(c, bx + 9, by, 14, kSym[i], ink, F::Small13, 16, TA::Center);
+        if (i == 3U)
+        {
+            R::DrawLine(c, bx + 4, by + 8, bx + 7, by + 11, blk, 1);
+            R::DrawLine(c, bx + 7, by + 11, bx + 10, by + 4, blk, 1);
+            R::FillRect(c, bx + 10, by + 4, 5, 1, blk);
+        }
+        else
+            R::DrawTextVertCentered(c, bx + 9, by, 14, kSym[i], blk, F::Small13, 16, TA::Center);
     }
     R::FillRect(c, 4, 164, 312, 42, R::C565(0x6B4DU)), R::StrokeRoundRect(c, 4, 164, 312, 42, 0, w);
     R::FillRect(c, 26, 182, 11, 2, w), R::FillRect(c, 26, 187, 11, 2, w);
@@ -213,7 +213,9 @@ void DrawE72CalcScreen(const void* raw, api::graphics::Rgb565Canvas& c, i32, i32
     constexpr std::int8_t kS[7][4]{{2, 0, 9, 2},  {11, 2, 2, 8}, {11, 12, 2, 8}, {2, 20, 9, 2},
                                    {0, 12, 2, 8}, {0, 2, 2, 8},  {2, 10, 9, 2}};
     std::array<char, 28U> rb{};
-    const sv res = st->err ? "ERR" : seeds::FmtFixSeed(st->res, rb, false);
+    if (st->err)
+        return R::DrawTextRight(c, 306, 191, "ERR", w, F::Row17, 90);
+    const sv res = seeds::FmtFixSeed(st->res, rb, false);
     for (sz i = res.size(), dx = 307U; i > 0U; --i)
     {
         const char ch = res[i - 1U];
