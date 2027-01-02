@@ -58,15 +58,11 @@ void ExecMeshOption(DesktopShell& shell, MeshLiveBox& box, std::uint64_t nowMs) 
     auto& ui = st.ui;
     const std::size_t p = ui.optionsCursor;
     ui.optionsOpen = false;
-    if (p == 0U || p == 1U || p == 4U)
+    if (p == 4U)
+        return ShowDelivery(shell, st);
+    if (p == 0U || p == 1U)
     {
-        if (st.live && p == 1)
-        {
-            shell.SetActiveSubTab(kTabNodes);
-            shell.SetActiveCursor(0);
-            return;
-        }
-        if (st.live && p != 4U)
+        if (st.live)
         {
             const auto* th = mesh.ActiveThread();
             if (!th || th->parked || th->peerNode32 == kBroadcastNodeNumber32)
@@ -76,11 +72,11 @@ void ExecMeshOption(DesktopShell& shell, MeshLiveBox& box, std::uint64_t nowMs) 
             else
             {
                 const auto draft = th->draftUtf8;
-                live_comms::DispatchMeshTx(shell, box, "PING", nowMs);
+                live_comms::DispatchMeshTx(shell, box, p == 0U ? "PING" : "TRACE", nowMs);
                 (void)mesh.SetThreadDraft(mesh.SelectedThreadIndex(), draft.view());
             }
         }
-        else if (!st.live)
+        else
         {
             PushFeed(ui, "Radio", "", "No live radio");
         }

@@ -198,7 +198,8 @@ void HandleRssAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t
     }
     if (st->editing)
     {
-        return EditSubscription(sh, *st, ev);
+        return EditSubscription(
+            sh, *st, ev.key == ShellKey::Menu ? ShellInputEvent{ShellKey::Enter, 0, true} : ev);
     }
     st->notice = {};
     const K k = ev.key;
@@ -221,6 +222,7 @@ void HandleRssAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t
         if (k == K::Enter && (st->optCursor == 1 || st->optCursor == 3 || st->optCursor == 6))
         {
             st->Save(sh);
+            sh.SetActiveCursor(0);
         }
         return;
     }
@@ -239,9 +241,9 @@ void HandleRssAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t
                    : (st->filterFeedId != 0U
                           ? static_cast<void>(st->filterFeedId = 0U, sh.SetActiveCursor(0U))
                           : sh.ReturnHome()))
-        : (k == K::Up && sc)                            ? static_cast<void>(--st->readerScroll)
-        : (k == K::Down && sc < 0U + st->ReaderLimit()) ? static_cast<void>(++st->readerScroll)
-                                                        : static_cast<void>(0);
+        : (k == K::Up && sc)                   ? static_cast<void>(--st->readerScroll)
+        : (k == K::Down && sc < st->maxScroll) ? static_cast<void>(++st->readerScroll)
+                                               : static_cast<void>(0);
         return;
     }
     const auto* a = (st->tabIdx != 1U && n > 0U) ? st->Store().FindArticle(ids[cur]) : nullptr;
@@ -250,11 +252,11 @@ void HandleRssAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t
                                 static_cast<U8>((st->tabIdx + (k == K::Left ? 2U : 1U)) % 3U),
                             st->filterFeedId = 0U, sh.SetActiveCursor(0U))
     : (k == K::Enter && n > 0U)
-        ? (st->tabIdx == 1U
-               ? static_cast<void>(st->filterFeedId = st->FeedId(cur), st->tabIdx = 0U,
-                                   sh.SetActiveCursor(0U))
-               : static_cast<void>(st->opened = ids[cur], st->link = false, st->readerScroll = 0U,
-                                   sh.SetActiveDetailOpen(true)))
+        ? (st->tabIdx == 1U ? static_cast<void>(st->filterFeedId = st->FeedId(cur), st->tabIdx = 0U,
+                                                sh.SetActiveCursor(0U))
+                            : static_cast<void>(st->opened = ids[cur], st->link = false,
+                                                st->readerScroll = st->maxScroll = 0U,
+                                                sh.SetActiveDetailOpen(true)))
     : (k == K::Char && a && (ev.ascii == 's' || ev.ascii == 'S'))
         ? static_cast<void>((void)st->Store().SetSaved(a->articleId, !a->IsSaved()), st->Save(sh))
         : StepCursor(sh, k, n);
@@ -301,7 +303,8 @@ void BuildRssNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
     {
         auto opts = kRssOpts;
         opts[1] = "Save / unsave";
-        opts[2] = "View link";
+        if (st->live && st->tabIdx != 1U && n)
+            opts[2] = "View link";
         opts[6] = st->tabIdx == 2   ? "Unsave"
                   : st->tabIdx == 1 ? "Remove feed"
                                     : "Delete local article";

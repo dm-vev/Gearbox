@@ -28,7 +28,7 @@ namespace tg = telegram_communicator;
 inline constexpr std::size_t kPageRows = 4U;
 
 inline constexpr std::array<std::string_view, 7U> kTgOptions{
-    "Reply", "Forward", "Voice note", "Attach from SD", "Mute chat", "Contact info", "Delete chat",
+    "Open chat", "Search", "Previous chat", "Next chat", "Toggle mute", "Toggle pin", "Clear draft",
 };
 
 struct TelegramViewState
@@ -40,6 +40,8 @@ struct TelegramViewState
     const tg::TelegramChatController& Controller() const noexcept { return live ? *live : local; }
     std::uint8_t tab{0U};
     std::uint8_t searchTab{0U};
+    std::size_t listCursor{}, searchCursor{};
+    bool fromSearch{};
     bool inThread{false};
     bool searchMode{false};
     std::int64_t reply{}, scope{};

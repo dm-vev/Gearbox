@@ -767,6 +767,9 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellDamage.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellSecurity.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellOobe.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellActions.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellCommsTime.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellCalcInput.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTouch.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTouchUi.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellBooksTabs.cpp"
@@ -1085,6 +1088,10 @@ if(GEARBOX_TARGET STREQUAL "host")
     add_test(NAME ${pim_test} COMMAND ${pim_test})
   endforeach()
 
+  add_executable(TestDesktopActions "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestDesktopActions.cpp")
+  target_link_libraries(TestDesktopActions PRIVATE GbxApiInput GbxApplications GbxHostSystemRuntime)
+  add_test(NAME TestDesktopActions COMMAND TestDesktopActions)
+
   add_executable(TestTouchGestures "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestTouchGestures.cpp")
   target_link_libraries(TestTouchGestures PRIVATE GbxApiInput GbxApplications GbxHostSystemRuntime)
   add_test(NAME TestTouchGestures COMMAND TestTouchGestures)
@@ -1187,6 +1194,10 @@ if(GEARBOX_TARGET STREQUAL "host")
   )
   add_test(NAME TestStage1StorageClock COMMAND TestStage1StorageClock)
 
+  add_executable(TestPeripheralRecovery "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestPeripheralRecovery.cpp")
+  target_link_libraries(TestPeripheralRecovery PRIVATE GbxHardwareRealizations GbxEnvironment GbxFoundation)
+  add_test(NAME TestPeripheralRecovery COMMAND TestPeripheralRecovery)
+
   add_executable(TestStage4Peripherals
     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestStage4Peripherals.cpp"
   )
@@ -1278,6 +1289,7 @@ if(GEARBOX_TARGET STREQUAL "host")
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckServiceHelpers.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckPowerSupervisor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckRadioAudioPump.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckRadioService.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckAudioCodecPump.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckAudioTags.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckVoiceCapture.cpp"
@@ -1419,6 +1431,7 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckServiceHelpers.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckPowerSupervisor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckRadioAudioPump.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckRadioService.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckAudioCodecPump.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckAudioTags.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckVoiceCapture.cpp"

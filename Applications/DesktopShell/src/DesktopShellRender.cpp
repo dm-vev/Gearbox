@@ -5,7 +5,9 @@
  * File:   DesktopShellRender.cpp — UiTree construction & dirty-rect RGB565 rendering.
  */
 
+#include "DesktopShellActions.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
+#include "gbx/Applications/Shell/ShellLiveBindings.hpp"
 
 #include "DesktopShellAvailability.hpp"
 #include "DesktopShellChrome.hpp"
@@ -89,15 +91,14 @@ SoftKeySpec ResolveSoftKeys(const DesktopShell& sh, std::string_view clk) noexce
     case ShellViewMode::OobeWizard:
         return {sh.Tr("Next", "Далее"), clk, sh.Tr("Back", "Назад"), true, false};
     case ShellViewMode::HomeGrid:
-        return {sh.Tr("Menu", "Меню"), clk,
-                sh.LiveContext() ? sh.Tr("Tasks", "Задачи") : sh.Tr("Camera", "Камера"), false,
-                true};
+        return {sh.Tr("Menu", "Меню"), clk, sh.Tr("Tasks", "Задачи"), false, true};
     case ShellViewMode::TaskSwitcher:
         return {sh.Tr("Select", "Выбрать"), "", sh.Tr("Cancel", "Отмена"), true, false};
     case ShellViewMode::MainMenu:
     case ShellViewMode::UniversalSearch:
-        return {sh.Tr("Options", "Функции"), clk, sh.Tr("Exit", "Выйти"),
-                sh.ViewMode() == ShellViewMode::UniversalSearch,
+        return {sh.ViewMode() == ShellViewMode::UniversalSearch ? sh.Tr("Open", "Открыть")
+                                                                : sh.Tr("Options", "Функции"),
+                clk, sh.Tr("Exit", "Выйти"), sh.ViewMode() == ShellViewMode::UniversalSearch,
                 sh.ViewMode() == ShellViewMode::MainMenu};
     default:
     {
@@ -106,7 +107,7 @@ SoftKeySpec ResolveSoftKeys(const DesktopShell& sh, std::string_view clk) noexce
             return {sh.Tr("Select", "Выбрать"), clk, sh.Tr("Back", "Назад"), false, false};
         const bool dark = (app == ActiveAppId::MailClient || app == ActiveAppId::PocketPim ||
                            app == ActiveAppId::BookReader || app == ActiveAppId::RssReader);
-        return {sh.Tr("Options", "Функции"), clk, sh.Tr("Back", "Назад"), dark, false};
+        return {views::LeftAction(sh), clk, sh.Tr("Back", "Назад"), dark, false};
     }
     }
 }

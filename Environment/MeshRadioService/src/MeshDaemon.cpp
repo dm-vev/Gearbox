@@ -203,11 +203,13 @@ MeshDaemon::QueueDirectTextForProtocol(mr::MeshProtocolKind protocol, std::uint3
                                    ? mr::make_mesh_radio_status(mr::MeshRadioError::PayloadTooLarge)
                                    : fnd::Status{fnd::StatusCode::InvalidArgument});
     }
-    const auto air = mr::calculate_packet_airtime_milliseconds(m_modulation, utf8Text.size() + 20U);
     if (recipientNode32 == mr::kBroadcastNodeNumber32)
         wantAck = false;
+    if (protocol == mr::MeshProtocolKind::Meshtastic &&
+        hopLimit > mr::MeshtasticCodec::kMaxHopField)
+        return fnd::unexpected(fnd::Status{fnd::StatusCode::InvalidArgument});
     MeshQueuedTx item{
-        protocol, m_nextPacketId++, recipientNode32, hopLimit, wantAck, false, 0U, air, nowMs, {}};
+        protocol, m_nextPacketId++, recipientNode32, hopLimit, wantAck, false, 0U, nowMs, {}};
     if (!item.utf8Text.assign(utf8Text))
     {
         return fnd::unexpected(fnd::Status{fnd::StatusCode::BufferTooSmall});
@@ -219,7 +221,6 @@ MeshDaemon::QueueDirectTextForProtocol(mr::MeshProtocolKind protocol, std::uint3
     {
         return fnd::unexpected(fnd::Status{fnd::StatusCode::QueueFull});
     }
-
     if (wantAck)
     {
         if (const auto st =
@@ -256,39 +257,41 @@ fnd::Status MeshDaemon::EncodeTxBytes(const MeshQueuedTx& tx, std::span<std::uin
     return fnd::Status::ok();
 }
 
-fnd::Status MeshDaemon::TransmitFrame(const MeshQueuedTx& tx, std::uint64_t nowMs) noexcept
+fnd::Status MeshDaemon::TransmitFrame(const MeshQueuedTx& tx, std::uint64_t nowMs,
+                                      MeshTxSink sink) noexcept
 {
     const fnd::MonotonicTime monoNow{nowMs * 1000000ULL};
-    if (!tx.isAck && !m_airtimeTracker.can_transmit(tx.estimatedAirtimeMs, monoNow))
-    {
-        return mr::make_mesh_radio_status(mr::MeshRadioError::DutyCycleExhausted);
-    }
     std::array<std::uint8_t, mr::MeshCoreCodec::kMaxFrameBytes> wire{};
     std::size_t wireLen = 0U;
     if (const auto st = EncodeTxBytes(tx, wire, wireLen); !st.is_ok())
     {
         return st;
     }
-    if (const auto st =
-            m_airtimeTracker.record_transmission(tx.estimatedAirtimeMs, monoNow, tx.isAck);
-        !st.is_ok())
+    const auto air = mr::calculate_packet_airtime_milliseconds(m_modulation, wireLen);
+    if (!air || !m_airtimeTracker.can_transmit(air, monoNow))
+        return mr::make_mesh_radio_status(mr::MeshRadioError::DutyCycleExhausted);
+    const std::span<const std::uint8_t> payload{wire.data(), wireLen};
+    if (sink.send)
     {
-        return st;
-    }
-    if (m_pipe != nullptr)
-    {
-        if (const auto st = m_pipe->Transmit(m_pipeEndpointId, CurrentRfParams(),
-                                             std::span<const std::uint8_t>{wire.data(), wireLen});
-            !st.is_ok())
-        {
+        if (const auto st = sink.send(sink.context, payload, air, nowMs); !st.is_ok())
             return st;
-        }
     }
+    else if (m_pipe)
+    {
+        if (const auto st = m_pipe->Transmit(m_pipeEndpointId, CurrentRfParams(), payload);
+            !st.is_ok())
+            return st;
+    }
+    else
+        return fnd::StatusCode::DeviceOffline;
+    // Admission and commit use the same timestamp under the caller's radio lock.
+    if (auto st = m_airtimeTracker.record_transmission(air, monoNow); !st.is_ok())
+        return st;
     ++m_txFramesSent;
     return fnd::Status::ok();
 }
 
-fnd::Status MeshDaemon::ProcessNextTx(std::uint64_t nowMs) noexcept
+fnd::Status MeshDaemon::ProcessNextTx(std::uint64_t nowMs, MeshTxSink sink) noexcept
 {
     fnd::Status deferredStatus = fnd::Status::ok();
     for (std::size_t i = 0U; i < m_txCount; ++i)
@@ -308,8 +311,10 @@ fnd::Status MeshDaemon::ProcessNextTx(std::uint64_t nowMs) noexcept
             ++m_cadBackoffCount;
             continue;
         }
-        if (const auto st = TransmitFrame(tx, nowMs); !st.is_ok())
+        if (const auto st = TransmitFrame(tx, nowMs, sink); !st.is_ok())
         {
+            if (sink.send)
+                return st;
             if (deferredStatus.is_ok())
             {
                 deferredStatus = st;

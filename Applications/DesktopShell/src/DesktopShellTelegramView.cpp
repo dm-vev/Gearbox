@@ -43,7 +43,7 @@ constexpr std::array<DialogSeed, 5U> kDialogSeeds{{
     {105LL, 1U, tg::DialogKind::Group, "Base Camp"},
 }};
 
-constexpr std::array<MessageSeed, 11U> kMessageSeeds{{
+constexpr std::array<MessageSeed, 9U> kMessageSeeds{{
     {101LL, true, "", "Checking ridge antenna."},
     {101LL, false, "Alexey", "Copy, battery at 86%."},
     {101LL, true, "", "Can you hear me?"},
@@ -51,8 +51,6 @@ constexpr std::array<MessageSeed, 11U> kMessageSeeds{{
     {101LL, true, "", "It is now. Try channel 3."},
     {101LL, false, "Alexey", "Loud and clear!"},
     {102LL, false, "Mira", "Mira: Meet at the north gate."},
-    {103LL, false, "Nina", "I left the relay at the cabin."},
-    {103LL, false, "Nina", "I sent you the route."},
     {104LL, false, "Telegram", "New sign-in on your laptop."},
     {105LL, false, "Ops", "Weather window clear till 18:00."},
 }};
@@ -311,11 +309,9 @@ void BuildTelegramNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexc
         if (st->optionsOpen)
         {
             auto opts = kTgOptions;
-            opts[2] = "Search in chat";
-            opts[3] = "Search all chats";
-            opts[4] = "Mute / unmute";
-            opts[5] = "Pin / unpin";
-            opts[6] = "Delete local chat";
+            if (st->inThread)
+                opts = {"Reply",       "Forward",    "Search in chat",   "Search all chats",
+                        "Toggle mute", "Toggle pin", "Delete local chat"};
             AddPopupOverlay(b, body, opts, st->optionsCursor, 4, 163);
         }
     }

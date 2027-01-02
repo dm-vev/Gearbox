@@ -197,7 +197,8 @@ inline void WipeFlashSecrets(TDeckStorageClock& sc,
 }
 
 /// @brief Pushes live wall-clock date/time and GNSS fix from OS services into `DesktopShell`.
-inline void PushLiveClockGnss(TDeckStorageClock& sc, TDeckLiveServices& services,
+inline void PushLiveClockGnss(std::uint64_t nowMs, TDeckStorageClock& sc,
+                              TDeckLiveServices& services,
                               apps::desktop_shell::DesktopShell& shell) noexcept
 {
     const auto utc = sc.NowUtc();
@@ -216,7 +217,10 @@ inline void PushLiveClockGnss(TDeckStorageClock& sc, TDeckLiveServices& services
     wc.synced = (sc.Clock().SyncSource() != api::system::TimeSyncSource::Unsynced);
     shell.SetLiveWallClock(wc);
     apps::desktop_shell::LiveGnssSnapshot gnss{};
-    if (const auto fix = services.Navigation().LatestFix(); fix.has_value() && fix.value().valid)
+    if (const auto fix = services.Navigation().LatestFix();
+        fix.has_value() && fix.value().valid &&
+        services.Navigation().EvaluateFreshness(nowMs) ==
+            environment::navigation_service::FixFreshness::Fresh)
     {
         gnss.latMicroDeg = fix.value().position.latE7 / 10;
         gnss.lonMicroDeg = fix.value().position.lonE7 / 10;

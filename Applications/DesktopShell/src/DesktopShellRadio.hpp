@@ -9,6 +9,7 @@
  */
 #pragma once
 
+#include "DesktopShellCommsLive.hpp"
 #include "DesktopShellMeshState.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
@@ -17,6 +18,15 @@
 namespace gbx::apps::desktop_shell::views::mesh_detail
 {
 using namespace api::user_interface::tree;
+inline void ShowDelivery(DesktopShell& shell, MeshViewState& st) noexcept
+{
+    shell.SetActiveSubTab(kTabChats);
+    if (!st.live)
+        return PushFeed(st.ui, "Delivery", "", "No live radio");
+    auto& status = shell.LiveContext()->meshStatus;
+    (void)status.assign("Queued: ");
+    (void)status.append_unsigned(shell.LiveContext()->mesh->OutboxQueuedCount());
+}
 inline void BuildLiveMesh(const DesktopShell& sh, const MeshChatController& mesh, UiBuilder& b,
                           NodeId body) noexcept
 {
@@ -34,6 +44,7 @@ inline void BuildLiveMesh(const DesktopShell& sh, const MeshChatController& mesh
     {
         const auto& th = *mesh.ThreadAt(i);
         const auto c = b.AddNode(body, UiNodeKind::ChatMessage, 35, UiSizeMode::Fixed);
+        b.Tree().Node(c).i2 = static_cast<int>(i);
         b.Tree().Node(c).flags |= i == selected ? kFlagSelected : kFlagNone;
         b.SetTexts(c, th.title.view(),
                    th.parked        ? "Parked"
@@ -66,13 +77,17 @@ inline void NodeInput(DesktopShell& sh, MeshViewState& st, ShellKey key) noexcep
     const auto n = mesh.SnapshotFilteredNodes(st.nodes);
     if (!n)
         return;
-    if (key != ShellKey::Enter || !st.live)
-        return StepCursor(sh, key, n);
-    const auto& node = st.nodes[std::min(sh.ActiveCursor(), n - 1)];
-    auto& ctx = *sh.LiveContext();
-    if (node.protocol != mesh.ActiveProtocol())
+    if (key != ShellKey::Enter)
     {
-        (void)ctx.meshStatus.assign("Switch radio protocol");
+        StepCursor(sh, key, n);
+        live_comms::StepMeshNodeCursor(sh, key);
+        return;
+    }
+    const auto& node = st.nodes[std::min(sh.ActiveCursor(), n - 1)];
+    auto* ctx = sh.LiveContext();
+    if (st.live && node.protocol != mesh.ActiveProtocol())
+    {
+        (void)ctx->meshStatus.assign("Switch radio protocol");
         return;
     }
     const auto peer = node.identity.node_number_32().raw();
@@ -82,7 +97,8 @@ inline void NodeInput(DesktopShell& sh, MeshViewState& st, ShellKey key) noexcep
                            : node.short_name.view();
     if (!mesh.UpsertThread(peer, node.protocol, title).is_ok())
     {
-        (void)ctx.meshStatus.assign("Cannot open direct chat");
+        if (st.live)
+            (void)ctx->meshStatus.assign("Cannot open direct chat");
         return;
     }
     for (std::size_t i = 0; i < mesh.ThreadCount(); ++i)
@@ -90,10 +106,16 @@ inline void NodeInput(DesktopShell& sh, MeshViewState& st, ShellKey key) noexcep
         const auto* row = mesh.ThreadAt(i);
         if (row->peerNode32 != peer || row->protocol != node.protocol)
             continue;
-        (void)mesh.SelectThread(i);
-        mesh.MarkActiveRead();
-        ctx.mesh->Changed();
-        ctx.meshStatus.clear();
+        if (!mesh.SelectThread(i).is_ok())
+            return;
+        st.ui.channelTab = 2;
+        sh.SetActiveCursor(i);
+        if (st.live)
+        {
+            mesh.MarkActiveRead();
+            ctx->mesh->Changed();
+            ctx->meshStatus.clear();
+        }
         sh.SetActiveSubTab(kTabChats);
         return;
     }

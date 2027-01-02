@@ -185,7 +185,7 @@ void HandleGameInput(DesktopShell& shell, const ShellInputEvent& ev) noexcept
     auto* g = &session->engine;
     session->changed = true;
     const K k = ev.key;
-    if (k == K::Char && (ev.ascii | 32) == 'p')
+    if (k == K::Menu || (k == K::Char && (ev.ascii | 32) == 'p'))
     {
         g->TogglePause();
         return FlushGameSession(shell);
@@ -217,7 +217,7 @@ void HandleRoguelikeInput(DesktopShell& shell, const ShellInputEvent& ev) noexce
         return;
     }
     const K k = ev.key;
-    if (k == K::Enter)
+    if (k == K::Enter || k == K::Menu)
     {
         (!d->IsGameOver() && d->PlayerX() == d->StairsX() && d->PlayerY() == d->StairsY())
             ? (void)d->DescendStairs()

@@ -1,14 +1,8 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   DesktopShellTouch.cpp
- */
-#include "DesktopShellAppSeeds.hpp"
-#include "DesktopShellEmulatorSession.hpp"
+// Gearbox6 OS - desktop touch gestures and menu hit testing.
+#include "DesktopShellActions.hpp"
 #include "DesktopShellMapsState.hpp"
 #include "DesktopShellMediaState.hpp"
+#include "gbx/Api/UserInterface/UiGestureRouter.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include <algorithm>
 #include <array>
@@ -54,22 +48,9 @@ constexpr sz FolderSlotCount(E72FolderId f) noexcept
            : f == E72FolderId::Games      ? 3U
                                           : 12U;
 }
-[[nodiscard]] constexpr u8 SubTabCount(ActiveAppId a) noexcept
-{
-    return (a == ActiveAppId::Clock || a == ActiveAppId::Profiles || a == ActiveAppId::PocketPim)
-               ? 4U
-               : (a == ActiveAppId::SecurityVault ? 3U : 0U);
-}
 void SendKey(DesktopShell& sh, SK key, char ch, u64 nowMs) noexcept
 {
     sh.HandleInput(ShellInputEvent{key, ch, true}, nowMs);
-}
-void ActivateRow(DesktopShell& sh, sz row, u64 nowMs) noexcept
-{
-    if (sh.CurrentApp() == ActiveAppId::Emulators && sh.LiveContext() && sh.ActiveSubTab() == 1U)
-        row += views::BrowserStart(sh.ActiveCursor());
-    sh.SetActiveCursor(row);
-    SendKey(sh, SK::Enter, '\0', nowMs);
 }
 void ScrollVertical(DesktopShell& sh, const Ev& g, u64 nowMs) noexcept
 {
@@ -88,26 +69,44 @@ struct TouchDispatch
 {
     static void SoftKey(DesktopShell& sh, i32 x, u64 nowMs) noexcept
     {
-        if (x < 106 || x > 214)
-        {
-            const bool sel = (sh.m_modalKind != MenuModalKind::None) ||
-                             (sh.m_viewMode == ShellViewMode::TaskSwitcher);
-            return SendKey(sh, (x > 214) ? SK::Back : (sel ? SK::Enter : SK::Menu), '\0', nowMs);
-        }
-        const bool closeSw = (sh.m_modalKind == MenuModalKind::None) &&
-                             (sh.m_viewMode == ShellViewMode::TaskSwitcher);
-        sh.m_modalKind = MenuModalKind::None;
-        sh.m_taskCursor = 0U;
-        sh.m_viewMode = closeSw ? ShellViewMode::HomeGrid : ShellViewMode::TaskSwitcher;
+        const bool modal = sh.m_modalKind != MenuModalKind::None;
+        const bool tasks = sh.m_viewMode == ShellViewMode::TaskSwitcher;
+        if (x < 106 || x >= 213)
+            return SendKey(sh, x >= 213 ? SK::Back : (modal || tasks ? SK::Enter : SK::Menu), 0,
+                           nowMs);
+        if (modal)
+            return;
+        if (tasks)
+            return sh.ReturnHome();
+        sh.m_taskCursor = 0;
+        sh.m_viewMode = ShellViewMode::TaskSwitcher;
     }
 
     static void Modal(DesktopShell& sh, const Ev& g, u64 nowMs) noexcept
     {
-        (g.kind == K::EdgeSwipeRight || (IsTap(g.kind) && !InRect(g.x, g.y, 76, 55, 272, 209)))
-            ? SendKey(sh, SK::Back, '\0', nowMs)
-            : (IsTap(g.kind) ? (sh.m_modalCursor = ClampSz((g.y - 61) / 23, 5),
-                                SendKey(sh, SK::Enter, '\0', nowMs))
-                             : ScrollVertical(sh, g, nowMs));
+        if (g.kind == K::EdgeSwipeRight)
+            return SendKey(sh, SK::Back, 0, nowMs);
+        if (!IsTap(g.kind))
+            return ScrollVertical(sh, g, nowMs);
+        const auto& tree = DesktopShell::LastUiTree();
+        const auto hit = api::user_interface::tree::UiGestureRouter::HitTestTree(tree, g.x, g.y);
+        if (hit.m_kind == api::user_interface::tree::UiNodeKind::PopupMenu &&
+            tree.Node(hit.m_nodeId).h == 155)
+        {
+            if (hit.m_subIndex >= 0)
+            {
+                sh.m_modalCursor = static_cast<sz>(hit.m_subIndex);
+                SendKey(sh, SK::Enter, 0, nowMs);
+            }
+            return;
+        }
+        // A keyboard event can open the menu before the next frame.
+        if (!sh.m_hasFullFrameRendered && InRect(g.x, g.y, 80, 61, 257, 198))
+        {
+            sh.m_modalCursor = static_cast<sz>((g.y - 61) / 23);
+            return SendKey(sh, SK::Enter, 0, nowMs);
+        }
+        SendKey(sh, SK::Back, 0, nowMs);
     }
 
     static void Home(DesktopShell& sh, const Ev& g, u64 nowMs) noexcept
@@ -118,16 +117,31 @@ struct TouchDispatch
             {
                 return sh.OpenMainMenu(nowMs);
             }
-            if (InRect(g.x, g.y, 3, 26, 60, 82) || InRect(g.x, g.y, 234, 196, 309, 218))
+            const i32 offset = sh.m_animator.ModeSlideOffsetX();
+            i32 x = g.x - offset;
+            auto mode = sh.m_homeMode;
+            if (x < 0 || x >= 320)
             {
-                return sh.OpenApp((g.x <= 61) ? ActiveAppId::Clock : ActiveAppId::MailClient,
+                x = (x + 320) % 320;
+                mode =
+                    mode == E72HomeMode::Business ? E72HomeMode::Personal : E72HomeMode::Business;
+            }
+            if ((!sh.m_liveCtx || sh.m_liveClock.synced) && InRect(x, g.y, 3, 26, 60, 82))
+                return sh.OpenApp(ActiveAppId::Clock, nowMs);
+            if ((!sh.m_liveCtx || sh.m_statusBar.m_unreadCount) &&
+                InRect(x, g.y, 234, 196, 309, 218))
+            {
+                const auto& counts = sh.m_indicators;
+                return sh.OpenApp(!sh.m_liveCtx || counts.mail ? ActiveAppId::MailClient
+                                  : counts.telegram            ? ActiveAppId::TelegramCommunicator
+                                                               : ActiveAppId::MeshCommunicator,
                                   nowMs);
             }
-            if (InRect(g.x, g.y, 76, 24, 309, 58) || InRect(g.x, g.y, 65, 62, 318, 176))
+            if (InRect(x, g.y, 76, 24, 309, 58) || InRect(x, g.y, 65, 62, 318, 176))
             {
                 sh.m_standbyFocus =
-                    (g.y <= 61) ? ClampSz((g.x - 76) / 39, 5) : (6U + ClampSz((g.y - 62) / 23, 4));
-                SendKey(sh, SK::Enter, '\0', nowMs);
+                    g.y <= 58 ? ClampSz((x - 76) / 39, 5) : 6U + ClampSz((g.y - 62) / 23, 4);
+                sh.ActivateStandby(mode, nowMs);
             }
             return;
         }
@@ -149,6 +163,31 @@ struct TouchDispatch
             const sz count = FolderSlotCount(sh.m_activeFolder);
             const bool settings = sh.m_activeFolder == E72FolderId::ControlPanel;
             const bool grid = !settings && sh.m_menuStyle == E72MenuStyle::Grid;
+            if (settings && (g.y == 87 || g.y == 148))
+                return;
+            if (grid && sh.m_animator.MenuProgressQ8() != 256 && sh.m_hasFullFrameRendered)
+            {
+                const auto& tree = DesktopShell::LastUiTree();
+                sz slot = 0;
+                for (sz i = 0; i < tree.NodeCount(); ++i)
+                {
+                    const auto& node = tree.Node(static_cast<DesktopShell::NodeId>(i));
+                    if (node.kind != api::user_interface::tree::UiNodeKind::MenuGridItem)
+                        continue;
+                    if (node.alpha &&
+                        InRect(g.x, g.y, node.x, node.y, node.x + node.w - 1, node.y + node.h - 1))
+                        sh.m_homeCursor = slot;
+                    ++slot;
+                }
+                const auto hit =
+                    api::user_interface::tree::UiGestureRouter::HitTestTree(tree, g.x, g.y);
+                if (slot == count &&
+                    hit.m_kind == api::user_interface::tree::UiNodeKind::MenuGridItem &&
+                    tree.Node(hit.m_nodeId).alpha)
+                    return sh.ActivateMenuSlot(sh.m_homeCursor, nowMs);
+                if (slot == count)
+                    return;
+            }
             const sz last = settings ? 2 : 4;
             const sz first = std::max(sh.m_homeCursor, last) - last;
             const sz idx = grid && InRect(g.x, g.y, 0, 24, 319, 209)
@@ -164,7 +203,7 @@ struct TouchDispatch
             return;
         }
         (g.kind == K::EdgeSwipeUp)                            ? sh.ReturnHome()
-        : (g.kind == K::SwipeLeft || g.kind == K::SwipeRight) ? sh.ToggleMenuStyle()
+        : (g.kind == K::SwipeLeft || g.kind == K::SwipeRight) ? SendKey(sh, SK::Tab, 0, nowMs)
         : (g.kind == K::EdgeSwipeRight || g.kind == K::LongPress)
             ? SendKey(sh, (g.kind == K::LongPress) ? SK::Menu : SK::Back, '\0', nowMs)
             : ScrollVertical(sh, g, nowMs);
@@ -178,39 +217,34 @@ struct TouchDispatch
         }
         if (sh.m_viewMode == ShellViewMode::TaskSwitcher)
         {
-            return IsTap(g.kind) ? (InRect(g.x, g.y, 22, 58, 298, 178)
-                                        ? (sh.m_taskCursor = ClampSz((g.x - 22) / 69, 3),
-                                           sh.OpenApp(sh.m_recentApps[sh.m_taskCursor], nowMs))
-                                        : sh.ReturnHome())
-                                 : static_cast<void>(0);
+            if (g.kind == K::SwipeLeft || g.kind == K::SwipeRight)
+                return SendKey(sh, g.kind == K::SwipeLeft ? SK::Right : SK::Left, 0, nowMs);
+            if (!IsTap(g.kind))
+                return;
+            if (!InRect(g.x, g.y, 22, 58, 297, 177))
+                return SendKey(sh, SK::Back, 0, nowMs);
+            if (!InRect(g.x, g.y, 28, 87, 291, 168) || (g.x - 28) % 66 >= 64)
+                return;
+            const auto idx = static_cast<sz>((g.x - 28) / 66);
+            if (sh.m_recentApps[idx] != ActiveAppId::None)
+            {
+                sh.m_taskCursor = idx;
+                SendKey(sh, SK::Enter, 0, nowMs);
+            }
+            return;
         }
-        (IsTap(g.kind) && InRect(g.x, g.y, 0, 28, 319, 183))
-            ? (sh.m_searchCursor = static_cast<sz>((g.y - 28) / 26),
-               SendKey(sh, SK::Enter, '\0', nowMs))
-            : ScrollVertical(sh, g, nowMs);
-    }
-
-    static bool Calc(DesktopShell& sh, const Ev& g, u64 nowMs) noexcept
-    {
         if (!IsTap(g.kind))
+            return ScrollVertical(sh, g, nowMs);
+        if (!InRect(g.x, g.y, 4, 28, 315, 181) || (g.y - 28) % 26 >= 24)
+            return;
+        const auto row = (sh.m_searchCursor > 5U ? sh.m_searchCursor - 5U : 0U) +
+                         static_cast<sz>((g.y - 28) / 26);
+        std::array<launcher::SearchResult, launcher::LauncherModel::kCatalogSize> hits{};
+        if (row < sh.m_launcher.Search(sh.m_searchQuery.view(), hits))
         {
-            return false;
+            sh.m_searchCursor = row;
+            SendKey(sh, SK::Enter, 0, nowMs);
         }
-        if ((sh.m_activeSubTab % 3U) == 0U && InRect(g.x, g.y, 4, 96, 319, 215))
-        {
-            const sz k = ClampSz((g.y - 96) / 29, 3) * 4U + ClampSz((g.x - 4) / 63, 3);
-            SendKey(sh, SK::Char,
-                    (g.x >= 256) ? ((g.y < 152) ? 'C' : '=') : views::app_seeds::kCalcPadKeys[k],
-                    nowMs);
-        }
-        return (sh.m_activeSubTab % 3U) == 0U ||
-               (InRect(g.x, g.y, 0, 22, 319, 45) &&
-                (sh.SetActiveSubTab(static_cast<u8>(ClampSz((g.x * 3) / 320, 2))), true));
-    }
-
-    static bool Media(DesktopShell& sh, const Ev& g, u64 nowMs) noexcept
-    {
-        return views::media_detail::MediaTouch(sh, g, nowMs);
     }
 
     static bool Maps(DesktopShell& sh, const Ev& g, u64 nowMs) noexcept
@@ -256,20 +290,11 @@ struct TouchDispatch
                        : SendKey(sh, (g.kind == K::EdgeSwipeRight) ? SK::Back : SK::Menu, '\0',
                                  nowMs);
         }
-        if ((sh.m_activeApp == ActiveAppId::Calculator && Calc(sh, g, nowMs)) ||
-            (sh.m_activeApp == ActiveAppId::MediaPlayer && Media(sh, g, nowMs)) ||
+        if ((sh.m_activeApp == ActiveAppId::Calculator && views::CalculatorTap(sh, g, nowMs)) ||
+            (sh.m_activeApp == ActiveAppId::MediaPlayer &&
+             views::media_detail::MediaTouch(sh, g, nowMs)) ||
             (sh.m_activeApp == ActiveAppId::OfflineMaps && Maps(sh, g, nowMs)))
         {
-            return;
-        }
-        if (IsTap(g.kind) && InRect(g.x, g.y, 0, 22, 319, 215))
-        {
-            const u8 tabs = SubTabCount(sh.m_activeApp);
-            (g.y > 45) ? ActivateRow(sh, static_cast<sz>((g.y - 46) / 28), nowMs)
-            : (tabs > 0)
-                ? (sh.SetActiveSubTab(static_cast<u8>(ClampSz((g.x * tabs) / 320, tabs - 1))),
-                   sh.SetActiveCursor(0U))
-                : SendKey(sh, SK::Tab, '\0', nowMs);
             return;
         }
         (g.kind == K::SwipeLeft || g.kind == K::SwipeRight) ? SendKey(sh, SK::Tab, '\0', nowMs)
@@ -279,7 +304,7 @@ struct TouchDispatch
 
 void DesktopShell::HandleTouchGesture(const Ev& g, u64 nowMs) noexcept
 {
-    if (g.kind == K::None)
+    if (g.kind == K::None || (IsTap(g.kind) && !InRect(g.x, g.y, 0, 0, 319, 239)))
     {
         return;
     }
@@ -288,9 +313,12 @@ void DesktopShell::HandleTouchGesture(const Ev& g, u64 nowMs) noexcept
     if (!HandleTreeTouchOverlay(g, nowMs))
     {
         const auto vm = m_viewMode;
-        (IsTap(g.kind) && g.y >= 216 &&
-         !(vm == ShellViewMode::HomeGrid && m_modalKind == MenuModalKind::None &&
-           InRect(g.x, g.y, 234, 196, 309, 218)))
+        const auto x = (g.x - m_animator.ModeSlideOffsetX() + 320) % 320;
+        const bool pill = vm == ShellViewMode::HomeGrid && m_modalKind == MenuModalKind::None &&
+                          m_homeMode != E72HomeMode::Basic &&
+                          (!m_liveCtx || m_statusBar.m_unreadCount) &&
+                          InRect(x, g.y, 234, 196, 309, 218);
+        (IsTap(g.kind) && g.y >= views::SoftKeyTop(*this) && !pill)
             ? TouchDispatch::SoftKey(*this, g.x, nowMs)
         : (m_modalKind != MenuModalKind::None) ? TouchDispatch::Modal(*this, g, nowMs)
         : (vm == ShellViewMode::HomeGrid)      ? TouchDispatch::Home(*this, g, nowMs)

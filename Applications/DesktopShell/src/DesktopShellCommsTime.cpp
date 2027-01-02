@@ -1,10 +1,9 @@
-// Gearbox6 OS — timestamp presentation for communication views.
-#pragma once
+// Gearbox6 OS - display timestamps for mail and messages.
+#include "DesktopShellCommsLive.hpp"
 #include "gbx/Api/System/TimeZone.hpp"
 namespace gbx::apps::desktop_shell::views::live_comms
 {
-
-inline SV FormatClockHm(const LiveWallClockSnapshot& clk, std::span<char, 12U> out) noexcept
+SV FormatClockHm(const LiveWallClockSnapshot& clk, std::span<char, 12U> out) noexcept
 {
     const std::uint64_t h = clk.hour % 24U;
     const std::uint64_t m = clk.minute % 60U;
@@ -15,7 +14,7 @@ inline SV FormatClockHm(const LiveWallClockSnapshot& clk, std::span<char, 12U> o
         .view();
 }
 
-inline SV FormatClockDateHm(const LiveWallClockSnapshot& clk, std::span<char, 40U> out) noexcept
+SV FormatClockDateHm(const LiveWallClockSnapshot& clk, std::span<char, 40U> out) noexcept
 {
     const std::uint64_t h = clk.hour % 24U;
     const std::uint64_t m = clk.minute % 60U;
@@ -32,7 +31,7 @@ inline SV FormatClockDateHm(const LiveWallClockSnapshot& clk, std::span<char, 40
         .view();
 }
 
-inline SV FormatTime12h(std::uint32_t mins, std::span<char, 16U> out) noexcept
+SV FormatTime12h(std::uint32_t mins, std::span<char, 16U> out) noexcept
 {
     const std::uint32_t h = (mins / 60U) % 24U;
     const std::uint32_t m = mins % 60U;
@@ -44,8 +43,8 @@ inline SV FormatTime12h(std::uint32_t mins, std::span<char, 16U> out) noexcept
         .view();
 }
 
-inline SV FormatMailDate(const DesktopShell& sh, std::uint64_t tsMs, std::uint64_t dayMs,
-                         std::span<char, 40U> out) noexcept
+SV FormatMailDate(const DesktopShell& sh, std::uint64_t tsMs, std::uint64_t dayMs,
+                  std::span<char, 40U> out) noexcept
 {
     if (sh.LiveContext())
     {
@@ -74,7 +73,7 @@ inline SV FormatMailDate(const DesktopShell& sh, std::uint64_t tsMs, std::uint64
         .view();
 }
 
-inline void StepMeshNodeCursor(DesktopShell& sh, ShellKey k) noexcept
+void StepMeshNodeCursor(DesktopShell& sh, ShellKey k) noexcept
 {
     if (auto* ctx = sh.LiveContext();
         ctx != nullptr && ctx->mesh != nullptr && (k == ShellKey::Up || k == ShellKey::Down))

@@ -37,8 +37,8 @@ void MeshDaemon::AcceptIncomingText(mr::MeshProtocolKind proto, std::uint32_t se
     rec.last_heard_utc = api::system::UtcTimestamp{static_cast<std::int64_t>(nowMs / 1000ULL)};
     rec.last_rssi_dbm = frame.rssiDbm;
     rec.last_snr_quarter_db = frame.snrQuarterDb;
-    MeshReceivedText msg{proto, pktId,   sender, frame.rssiDbm, frame.snrQuarterDb,
-                         hops,  wantAck, {},     broadcast};
+    MeshReceivedText msg{proto, pktId,   sender, broadcast, frame.rssiDbm, frame.snrQuarterDb,
+                         hops,  wantAck, {}};
     if (!msg.utf8Text.assign(text))
     {
         return;
@@ -49,8 +49,7 @@ void MeshDaemon::AcceptIncomingText(mr::MeshProtocolKind proto, std::uint32_t se
     // Queue an immediate ACK only for unicast frames requesting confirmation.
     if (wantAck && m_txCount < kMaxTxQueue)
     {
-        m_txQueue[m_txCount++] =
-            MeshQueuedTx{proto, pktId, sender, 3U, false, true, 0U, 20U, nowMs, {}};
+        m_txQueue[m_txCount++] = MeshQueuedTx{proto, pktId, sender, 3U, false, true, 0U, nowMs, {}};
     }
 }
 
@@ -99,7 +98,7 @@ void MeshDaemon::HandleMeshtasticRx(const PipeRxFrame& frame, std::uint64_t nowM
     {
         return;
     }
-    if (port == mr::MeshtasticCodec::kPortRoutingAck)
+    if (port == mr::MeshtasticCodec::kPortRoutingAck && pkt.toNode == m_localNodeNum)
     {
         if (const auto rcpt = m_ackTracker.Acknowledge(
                 mr::PacketId{pkt.packetId}, mr::NodeIdentity::from_node_number32(pkt.fromNode),
@@ -138,7 +137,7 @@ void MeshDaemon::ProcessRxQueue(std::uint64_t nowMs) noexcept
     }
 }
 
-fnd::Status MeshDaemon::Pump(std::uint64_t nowMs) noexcept
+fnd::Status MeshDaemon::Pump(std::uint64_t nowMs, MeshTxSink sink) noexcept
 {
     if (const auto st = CheckCapability(); !st.is_ok())
     {
@@ -157,7 +156,7 @@ fnd::Status MeshDaemon::Pump(std::uint64_t nowMs) noexcept
             PushRing(m_receipts, m_receiptHead, m_receiptCount, rcpt);
         }
     }
-    const auto txSt = ProcessNextTx(nowMs);
+    const auto txSt = ProcessNextTx(nowMs, sink);
     ProcessRxQueue(nowMs);
     return txSt;
 }

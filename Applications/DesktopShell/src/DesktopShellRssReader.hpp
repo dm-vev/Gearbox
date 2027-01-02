@@ -70,6 +70,7 @@ inline void BuildRssReader(const RssViewState& st, UiBuilder& b, NodeId body,
         }
         p = e + ((e == seg && nl != SV::npos) ? 1U : 0U);
     }
+    st.maxScroll = lc > 7U ? lc - 7U : 0U;
     auto& sb = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 26, 6, 188));
     sb.i0 = 7, sb.i1 = std::max<std::int32_t>(static_cast<std::int32_t>(lc), 7),
     sb.i2 = static_cast<std::int32_t>(std::min(st.readerScroll, lc));

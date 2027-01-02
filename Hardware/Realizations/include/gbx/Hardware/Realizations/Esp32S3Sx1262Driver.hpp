@@ -59,6 +59,8 @@ enum class Sx1262RadioState : std::uint8_t
     Tx = 4U,
     Rx = 5U,
     Fault = 6U,
+    DutyCycle = 7U,
+    Cad = 8U,
 };
 
 enum class Sx1262PacketType : std::uint8_t
@@ -170,7 +172,7 @@ public:
     static constexpr std::int8_t kMaxTxPowerDbm = 22;
     static constexpr std::uint32_t kMaxTimeoutSteps = 0x00FFFFFFU;
     static constexpr std::size_t kMaxPayloadBytes = 255U;
-    static constexpr std::uint32_t kDefaultBusyTimeoutPolls = 10'000U;
+    static constexpr std::uint32_t kDefaultBusyTimeoutPolls = 2'000U;
     static constexpr std::uint32_t kBusyPollDelayUs = 10U;
 
     explicit Esp32S3Sx1262Driver(

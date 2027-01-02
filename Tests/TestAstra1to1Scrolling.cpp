@@ -113,9 +113,9 @@ bool TestMenuFrame0Mail() noexcept
     }
     Key(ShellKey::Back, '\0', 2060ULL);
     Key(ShellKey::Back, '\0', 2070ULL);
-    return Expect(mail1 != mail0 && reader1 != reader0 &&
+    return Expect(mail1 != mail0 && reader1 == reader0 &&
                       g_shell.ViewMode() == ShellViewMode::HomeGrid,
-                  "Mail inbox/reader scroll and clean Back exit");
+                  "Mail inbox scrolls, a short reader stays at the top, and Back exits");
 }
 
 bool TestTelegramMeshScrolling() noexcept
@@ -192,14 +192,12 @@ bool TestAiRssMapsMediaBooks() noexcept
     g_shell.HandleTouchGesture({TouchGestureKind::Tap, 120, 34, 120, 34, 0, 0}, 5310ULL);
     const std::uint32_t afterTap0 = RenderCrc();
     Key(ShellKey::Back, '\0', 5320ULL);
-    if (!Expect(afterTap0 != lib0 && g_shell.ViewMode() == ShellViewMode::ActiveApp &&
-                    RenderCrc() == lib0,
-                "Music Library row 0 tap opens playback and Back restores the library"))
-    {
-        return false;
-    }
-    Key(ShellKey::Back, '\0', 5330ULL);
-    if (!Expect(g_shell.ViewMode() == ShellViewMode::HomeGrid, "Back exits the Music Library"))
+    const bool returnedToLibrary =
+        g_shell.ViewMode() == ShellViewMode::ActiveApp && RenderCrc() == lib0;
+    Key(ShellKey::Back, 0, 5330ULL);
+    if (!Expect(afterTap0 != lib0 && returnedToLibrary &&
+                    g_shell.ViewMode() == ShellViewMode::HomeGrid,
+                "Music row opens a track, then Back returns to Library and Home"))
     {
         return false;
     }
@@ -429,7 +427,8 @@ bool TestRealAppsBooksMapsEmuShell() noexcept
     Key(ShellKey::Enter, '\0', 8340ULL);
     g_shell.OpenApp(ActiveAppId::PocketPim, 8350ULL);
     (void)RenderCrc();
-    const bool pimOk = Expect(TreeHasText("Joy"), "PIM retains the edited name after reopening");
+    const bool pimOk = Expect(pim.cards.writes == 2 && TreeHasText("Joy"),
+                              "PIM retains the edited name after reopening");
     g_shell.BindLiveContext(nullptr), g_shell.ReturnHome();
     return emptyBk && liveBk && mapsOk && fmOk && pimOk;
 }

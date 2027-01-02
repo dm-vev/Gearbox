@@ -20,12 +20,15 @@ Esp32S3Sx1262Transceiver::Esp32S3Sx1262Transceiver(ISx1262Bus& bus,
                                                    std::uint32_t busyTimeoutPolls) noexcept
     : m_bus(bus)
     , m_driver(bus, busyTimeoutPolls)
-    , m_busyTimeoutPolls(busyTimeoutPolls)
+    , m_busyTimeoutPolls(busyTimeoutPolls ? busyTimeoutPolls
+                                          : Esp32S3Sx1262Driver::kDefaultBusyTimeoutPolls)
 {
 }
 
 fnd::Status Esp32S3Sx1262Transceiver::Initialize(const Sx1262RfProfile& profile) noexcept
 {
+    m_initialized = false;
+    m_coldSleep = false;
     if (const auto st = m_driver.HardwareReset(); !st.is_ok())
     {
         return st;
@@ -52,7 +55,7 @@ fnd::Status Esp32S3Sx1262Transceiver::Initialize(const Sx1262RfProfile& profile)
 
 fnd::Status Esp32S3Sx1262Transceiver::ApplyRfProfile(const Sx1262RfProfile& profile) noexcept
 {
-    if (const auto st = m_driver.SetStandby(Sx1262StandbyMode::Rc); !st.is_ok())
+    if (const auto st = Standby(); !st.is_ok())
     {
         return st;
     }
@@ -118,30 +121,50 @@ fnd::Status Esp32S3Sx1262Transceiver::ApplyRfProfile(const Sx1262RfProfile& prof
     return fnd::StatusCode::Ok;
 }
 
-fnd::Status Esp32S3Sx1262Transceiver::StartRxContinuous() noexcept
+fnd::Status Esp32S3Sx1262Transceiver::Standby() noexcept
+{
+    if (m_coldSleep)
+        return Initialize(m_profile);
+    if (State() == Sx1262RadioState::Sleep || State() == Sx1262RadioState::DutyCycle)
+    {
+        // NSS falling wakes the radio. BUSY may stay high until that edge.
+        constexpr std::array<std::uint8_t, 2> wake{0xC0, 0};
+        std::array<std::uint8_t, 2> reply{};
+        if (auto st = m_bus.Transfer(wake, reply); !st.is_ok())
+            return st;
+    }
+    return m_driver.SetStandby(Sx1262StandbyMode::Rc);
+}
+
+fnd::Status Esp32S3Sx1262Transceiver::PrepareReceive() noexcept
 {
     if (!m_initialized)
-    {
         return fnd::StatusCode::InvalidState;
-    }
-    if (const auto st = m_driver.ClearIrqStatus(Sx1262IrqBits::kAll); !st.is_ok())
-    {
+    if (const auto st = Standby(); !st.is_ok())
         return st;
-    }
+    const Sx1262PacketConfig pkt{m_profile.preambleLength, false, 255, m_profile.crcEnabled,
+                                 m_profile.invertIq};
+    if (const auto st = m_driver.SetPacketParams(pkt); !st.is_ok())
+        return st;
+    return m_driver.ClearIrqStatus(Sx1262IrqBits::kAll);
+}
+
+fnd::Status Esp32S3Sx1262Transceiver::StartRxContinuous(bool boosted) noexcept
+{
+    if (auto st = PrepareReceive(); !st.is_ok())
+        return st;
+    if (auto st = m_driver.SetRxGain(boosted); !st.is_ok())
+        return st;
     return m_driver.SetRx(kRxContinuousTimeout);
 }
 
 fnd::Status Esp32S3Sx1262Transceiver::StartRxDutyCycle(std::uint32_t rxSteps,
                                                        std::uint32_t sleepSteps) noexcept
 {
-    if (!m_initialized)
-    {
-        return fnd::StatusCode::InvalidState;
-    }
-    if (const auto st = m_driver.ClearIrqStatus(Sx1262IrqBits::kAll); !st.is_ok())
-    {
+    if (auto st = PrepareReceive(); !st.is_ok())
         return st;
-    }
+    if (auto st = m_driver.SetRxGain(false); !st.is_ok())
+        return st;
     return m_driver.SetRxDutyCycle(rxSteps, sleepSteps);
 }
 
@@ -152,7 +175,7 @@ fnd::Status Esp32S3Sx1262Transceiver::StartCad(std::uint8_t symbolNum, std::uint
     {
         return fnd::StatusCode::InvalidState;
     }
-    if (const auto st = m_driver.SetStandby(Sx1262StandbyMode::Rc); !st.is_ok())
+    if (const auto st = Standby(); !st.is_ok())
     {
         return st;
     }
@@ -178,7 +201,7 @@ fnd::Status Esp32S3Sx1262Transceiver::TransmitFrame(std::span<const std::uint8_t
     {
         return fnd::StatusCode::MessageTooLarge;
     }
-    if (const auto st = m_driver.SetStandby(Sx1262StandbyMode::Rc); !st.is_ok())
+    if (const auto st = Standby(); !st.is_ok())
     {
         return st;
     }
@@ -228,11 +251,6 @@ Esp32S3Sx1262Transceiver::PollDio1Irq(std::span<std::uint8_t> rxPayloadBuffer,
     {
         return ev;
     }
-    if (const auto clr = m_driver.ClearIrqStatus(ev.rawIrqFlags); !clr.is_ok())
-    {
-        return fnd::unexpected(clr);
-    }
-
     ev.txDone = (ev.rawIrqFlags & Sx1262IrqBits::kTxDone) != 0U;
     ev.rxDone = (ev.rawIrqFlags & Sx1262IrqBits::kRxDone) != 0U;
     ev.cadDone = (ev.rawIrqFlags & Sx1262IrqBits::kCadDone) != 0U;
@@ -240,11 +258,6 @@ Esp32S3Sx1262Transceiver::PollDio1Irq(std::span<std::uint8_t> rxPayloadBuffer,
     ev.crcError = (ev.rawIrqFlags & Sx1262IrqBits::kCrcError) != 0U;
     ev.headerError = (ev.rawIrqFlags & Sx1262IrqBits::kHeaderError) != 0U;
     ev.timeout = (ev.rawIrqFlags & Sx1262IrqBits::kTimeout) != 0U;
-    if (ev.cadDetected)
-    {
-        ++m_cadBusyCount;
-    }
-
     if (ev.rxDone && !ev.crcError && !ev.headerError)
     {
         const auto bufSt = m_driver.GetRxBufferStatus();
@@ -268,8 +281,12 @@ Esp32S3Sx1262Transceiver::PollDio1Irq(std::span<std::uint8_t> rxPayloadBuffer,
         }
         ev.rxBytes = bufSt->payloadLength;
         ev.packetStatus = *pktSt;
-        ++m_rxCount;
     }
+    // Leave DIO1 pending if any RX transaction failed, so the next poll can retry.
+    if (const auto st = m_driver.ClearIrqStatus(ev.rawIrqFlags); !st.is_ok())
+        return fnd::unexpected(st);
+    m_rxCount += ev.rxBytes != 0;
+    m_cadBusyCount += ev.cadDetected;
     return ev;
 }
 
@@ -279,7 +296,15 @@ fnd::Status Esp32S3Sx1262Transceiver::EnterSleep(bool warmStart) noexcept
     {
         return fnd::StatusCode::InvalidState;
     }
-    return m_driver.SetSleep(warmStart ? 0x04U : 0x00U);
+    if (auto st = Standby(); !st.is_ok())
+        return st;
+    const auto st = m_driver.SetSleep(warmStart ? 0x04U : 0x00U);
+    if (st.is_ok())
+    {
+        m_coldSleep = !warmStart;
+        m_bus.DelayUs(500);
+    }
+    return st;
 }
 
 } // namespace gbx::hardware::realizations

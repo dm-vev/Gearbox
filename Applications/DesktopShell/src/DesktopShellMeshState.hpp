@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <string_view>
 
+#include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Applications/MeshCommunicator/MeshChatController.hpp"
 #include "gbx/Foundation/StaticString.hpp"
 
@@ -35,8 +36,8 @@ inline constexpr std::size_t kMaxNodes = 4U;
 inline constexpr std::size_t kRadioCount = 4U;
 
 inline constexpr std::array<SV, 7U> kMeshOpts{
-    "Send PING text", "New direct chat", "Next chat",      "Node list",
-    "Last TX status", "Duty stats",      "Radio settings",
+    "Send PING text",  "Route probe (TRACE)", "Next chat",      "Choose peer",
+    "Delivery status", "Duty stats",          "Radio settings",
 };
 inline constexpr std::array<SV, 6U> kRegions{"EU868",       "US915",  "AS923",
                                              "Unsupported", "ANZ915", "RU868"};

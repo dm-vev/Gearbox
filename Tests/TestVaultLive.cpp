@@ -244,6 +244,10 @@ void TestEntries()
 {
     Memory m;
     m.Create();
+    m.Press(Key::Menu);
+    CHECK(m.State().mode == Mode::Editor && !m.State().draft.editing);
+    m.Press(Key::Back);
+    CHECK(m.State().mode == Mode::List && !m.State().count);
     m.Add();
     m.Open();
     m.Submit("4682");
@@ -253,6 +257,10 @@ void TestEntries()
     clock.synced = true;
     clock.utcEpochSeconds = 1800000000;
     m.sh.SetLiveWallClock(clock);
+    m.Press();
+    CHECK(m.sh.ActiveSubTab() == 1 && Clip::empty());
+    m.Press(Key::Menu);
+    CHECK(m.sh.ActiveSubTab() == 0 && Clip::empty());
     m.Type("c");
     CredentialRecord rec{};
     CHECK(m.State().vault.PeekEntry(0, rec).is_ok());

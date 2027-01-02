@@ -228,5 +228,3 @@ inline void ExecMailAction(DesktopShell& sh, mail_client::MailInboxModel& model,
 }
 
 } // namespace gbx::apps::desktop_shell::views::live_comms
-
-#include "DesktopShellCommsClock.hpp"

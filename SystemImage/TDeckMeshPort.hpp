@@ -120,6 +120,12 @@ public:
                 [&]() noexcept
                 {
                     ctx.meshReceiving = m_ra.RadioReady();
+                    if (m_errors != m_ra.RadioErrors())
+                    {
+                        m_errors = m_ra.RadioErrors();
+                        (void)ctx.meshStatus.assign("Radio timeout or I/O error");
+                        ctx.meshChanged = true;
+                    }
                     const auto stats = m_daemon.Telemetry(nowMs);
                     ctx.airtimeMs = stats.rollingTxAirtimeMs;
                     ctx.budgetMs = stats.remainingTxBudgetMs;
@@ -174,7 +180,7 @@ private:
             return fnd::StatusCode::DeviceOffline;
         }
         Pending* slot = nullptr;
-        if (wantAck)
+        if (wantAck && target != mr::kBroadcastNodeNumber32)
         {
             for (auto& entry : m_pending)
             {
@@ -330,6 +336,7 @@ private:
     std::span<std::uint8_t> m_scratch;
     std::uint64_t m_accepted{};
     std::uint16_t m_nodeCount{};
+    std::uint32_t m_errors{};
     bool m_loaded{};
     std::uint64_t m_nowMs{}, m_retryMs{};
     bool m_dirty{};
