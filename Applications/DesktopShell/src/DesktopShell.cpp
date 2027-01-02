@@ -40,6 +40,10 @@ void DesktopShell::BindLiveContext(DesktopShellLiveContext* ctx) noexcept
     {
         views::InitPimView(*this, m_lastNowMs);
     }
+    if (changed && m_activeApp == ActiveAppId::FileManager)
+    {
+        views::InitFilesView(*this, m_lastNowMs);
+    }
     m_agenda = {};
     m_indicators = {};
     indicators::ResetTasks(*this, m_recentApps);

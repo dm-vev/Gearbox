@@ -29,6 +29,7 @@ void Check(bool ok, const char* expr, int line) noexcept
 #define CHECK(expr) Check((expr), #expr, __LINE__)
 
 } // namespace
+#include "Stage4FileChecks.hpp"
 #include "Stage4ShellChecks.hpp"
 namespace
 {
@@ -429,6 +430,7 @@ int main() noexcept
 {
     TestShellLive();
     TestFileManagerLive();
+    TestFileSelection();
     TestBooksLive();
     TestPimLive();
     TestMapsMediaLive();

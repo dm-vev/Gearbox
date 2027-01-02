@@ -23,6 +23,7 @@
 #include "gbx/Api/Storage/OpenOptions.hpp"
 #include "gbx/Applications/BookReader/BookStreamSession.hpp"
 #include "gbx/Applications/Emulators/GameBoyVm.hpp"
+#include "gbx/Applications/FileManager/FileBrowserLiveVfs.hpp"
 #include "gbx/Applications/MediaPlayer/MediaLiveAudioBinding.hpp"
 #include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
 #include "gbx/Applications/OfflineMaps/GpxTrackBrowser.hpp"
@@ -186,6 +187,7 @@ void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
 #include "TDeckBridgeRecovery.hpp"
 
 #include "TDeckBookMapChecks.hpp"
+#include "TDeckFileChecks.hpp"
 #include "TDeckMediaChecks.hpp"
 #include "TDeckMeshChecks.hpp"
 #include "TDeckPeripheralChecks.hpp"
@@ -378,6 +380,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     CheckTelemetry(env, clock, liveCtx.telemetry);
     if (!rep.all18Bound)
         return Check(false, "Assembly must bind all 18 live services before SD checks");
+    CheckSdFiles(clock, *liveCtx.files, sd);
     CheckSdBooks(clock, liveCtx);
     CheckSdMaps(clock, liveCtx);
     Check(ota.confirm_active_slot().is_ok() && env.bootStore.CommitOta(ota).is_ok(),

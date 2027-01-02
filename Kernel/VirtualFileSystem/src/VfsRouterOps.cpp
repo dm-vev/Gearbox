@@ -12,7 +12,7 @@
 #include "gbx/Kernel/VirtualFileSystem/VfsRouter.hpp"
 
 #include "gbx/Foundation/AsciiText.hpp"
-#include <array>
+#include <algorithm>
 
 namespace gbx::kernel::virtual_file_system
 {
@@ -33,26 +33,8 @@ using foundation::StatusCode;
         return false;
     }
     const std::string_view parent = targetCanonical.substr(0U, lastSlash + 1U);
-    std::array<char, 16U> revDigits{};
-    std::size_t digitCount = 0U;
-    std::uint32_t val = seq;
-    do
-    {
-        revDigits[digitCount++] = static_cast<char>('0' + (val % 10U));
-        val /= 10U;
-    } while (val > 0U && digitCount < revDigits.size());
-    if (!outTempPath.assign(parent) || !outTempPath.append(".tmp_"))
-    {
-        return false;
-    }
-    while (digitCount > 0U)
-    {
-        if (!outTempPath.append_char(revDigits[--digitCount]))
-        {
-            return false;
-        }
-    }
-    return true;
+    return outTempPath.assign(parent) && outTempPath.append(".tmp_") &&
+           outTempPath.append_unsigned(seq);
 }
 
 } // namespace
@@ -247,6 +229,80 @@ Status VfsRouter::WriteFileAtomic(std::string_view rawPath, std::span<const std:
     {
         return normSt;
     }
+    return PublishFile(canonical, caller,
+                       [&](VfsDescriptor fd) noexcept -> Status
+                       {
+                           if (data.empty())
+                               return Status::ok();
+                           const auto n = Write(fd, caller.processId, 0ULL, data);
+                           if (!n)
+                               return n.error();
+                           return *n == data.size() ? Status::ok()
+                                                    : Status{StatusCode::InputOutputError};
+                       });
+}
+
+Status VfsRouter::CopyFileAtomic(std::string_view source, std::string_view destination,
+                                 std::span<std::uint8_t> scratch,
+                                 const messaging::CallerIdentity& caller) noexcept
+{
+    PathNormalizer::CanonicalPath src{}, dst{};
+    if (const auto st = PathNormalizer::Normalize(source, src); !st)
+        return st;
+    if (const auto st = PathNormalizer::Normalize(destination, dst); !st)
+        return st;
+    if (scratch.empty() || foundation::AsciiText::EqualsIgnoreCase(src.view(), dst.view()))
+        return StatusCode::InvalidArgument;
+    const auto info = Stat(src.view(), caller);
+    if (!info)
+        return info.error();
+    if (info->type != GBX_NODE_REGULAR_FILE)
+        return info->type == GBX_NODE_DIRECTORY ? StatusCode::IsDirectory
+                                                : StatusCode::NotSupported;
+    return PublishFile(
+        dst, caller,
+        [&](VfsDescriptor output) noexcept -> Status
+        {
+            const auto input = Open(src.view(), GBX_OPEN_READ, caller);
+            if (!input)
+                return input.error();
+            const auto pid = caller.processId;
+            Status result = Status::ok();
+            std::uint64_t offset = 0;
+            while (offset < info->sizeBytes)
+            {
+                const auto count =
+                    std::min<std::uint64_t>(info->sizeBytes - offset, scratch.size());
+                const auto chunk = scratch.first(static_cast<std::size_t>(count));
+                const auto n = Read(*input, pid, offset, chunk);
+                if (!n || !*n || *n > chunk.size())
+                {
+                    result = n ? Status{StatusCode::InputOutputError} : n.error();
+                    break;
+                }
+                const auto written = Write(output, pid, offset, chunk.first(*n));
+                if (!written || *written != *n)
+                {
+                    result = written ? Status{StatusCode::InputOutputError} : written.error();
+                    break;
+                }
+                offset += *n;
+            }
+            if (result)
+            {
+                const auto extra = Read(*input, pid, offset, scratch.first(1));
+                if (!extra || *extra)
+                    result = extra ? Status{StatusCode::InputOutputError} : extra.error();
+            }
+            const auto closed = Close(*input, pid);
+            return result ? closed : result;
+        });
+}
+
+template <typename Writer>
+Status VfsRouter::PublishFile(const PathNormalizer::CanonicalPath& canonical,
+                              const messaging::CallerIdentity& caller, Writer write) noexcept
+{
     const auto target = m_mountTable.ResolveLongestPrefix(canonical.view());
     if (!target)
     {
@@ -264,19 +320,7 @@ Status VfsRouter::WriteFileAtomic(std::string_view rawPath, std::span<const std:
         return opened.error();
     }
     const auto fd = *opened;
-    Status status = Status::ok();
-    if (!data.empty())
-    {
-        const auto wrRes = Write(fd, caller.processId, 0ULL, data);
-        if (!wrRes.has_value())
-        {
-            status = wrRes.error();
-        }
-        else if (wrRes.value() != data.size())
-        {
-            status = StatusCode::InputOutputError;
-        }
-    }
+    Status status = write(fd);
     if (status.is_ok())
     {
         status = Sync(fd, caller.processId);

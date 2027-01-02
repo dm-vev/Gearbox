@@ -55,12 +55,13 @@ public:
         {
             GbxDirectoryEntry e{};
             const auto ok = m_sc.Vfs().ReadDir(dir, cookie, e, caller);
-            if (!ok.has_value() || !ok.value())
-            {
+            if (!ok)
+                return fnd::unexpected(ok.error());
+            if (!*ok)
                 break;
-            }
             auto& d = out[count++];
-            (void)d.name.assign(std::string_view{e.name, e.name_length});
+            if (!d.name.assign(std::string_view{e.name, e.name_length}))
+                return fnd::Status{fnd::StatusCode::PathTooLong};
             d.kind = (e.type == GBX_NODE_DIRECTORY) ? apps::file_manager::FileKind::Directory
                                                     : apps::file_manager::FileKind::RegularFile;
             d.sizeBytes = static_cast<std::uint32_t>(e.size_bytes);
@@ -97,9 +98,7 @@ public:
     fnd::Status CopyFile(std::string_view s, std::string_view d,
                          std::span<std::uint8_t> scratch) noexcept override
     {
-        const auto n = ReadByteFile(m_sc, s, scratch);
-        return n.has_value() ? detail::WriteVfsFileHelper(m_sc, d, scratch.subspan(0U, n.value()))
-                             : n.error();
+        return m_sc.Vfs().CopyFileAtomic(s, d, scratch, VfsStorageFileAdapter::SystemCaller());
     }
     fnd::Expected<std::size_t> ReadFile(std::string_view p,
                                         std::span<std::uint8_t> o) noexcept override
