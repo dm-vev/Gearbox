@@ -19,6 +19,7 @@
 
 #include "gbx/Bootloader/BootCrypto.hpp"
 #include "gbx/Bootloader/BootEd25519.hpp"
+#include "gbx/Bootloader/BootImage.hpp"
 #include "gbx/Bootloader/BootPlatform.hpp"
 #include "gbx/Bootloader/BootTypes.hpp"
 #include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"
@@ -36,7 +37,7 @@ inline void VerifySdOtaTrailer(RecoverySdFatReader& fat, RecoverySdFatReader::Fi
                                u32 fileSize, const BootControlBlock& bcb, HardwareBringup& hw,
                                std::span<u8> chunkBuf, SdUpdateInfo& out) noexcept
 {
-    if (fileSize <= kBootSignatureEnvelopeBytes)
+    if (fileSize < kMinImageBytes + kBootSignatureEnvelopeBytes)
     {
         CopyString(out.reason, sizeof(out.reason), "OTA trailer missing");
         return;
@@ -51,6 +52,11 @@ inline void VerifySdOtaTrailer(RecoverySdFatReader& fat, RecoverySdFatReader::Fi
         if (got == 0U || got > want)
         {
             CopyString(out.reason, sizeof(out.reason), "SD read error");
+            return;
+        }
+        if (rem == payloadLen && FirmwareVersion(chunkBuf.first(got)) == 0)
+        {
+            CopyString(out.reason, sizeof(out.reason), "Invalid image or version");
             return;
         }
         sha.Update(chunkBuf.data(), got);

@@ -31,7 +31,7 @@ OfflineOutboxStore::Enqueue(OutboxEntryKind kind, std::span<const std::uint8_t> 
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::MessageTooLarge});
     }
-    if (m_count >= kCapacity)
+    if (m_nextId == UINT64_MAX || m_count >= kCapacity)
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::QueueFull});
     }
@@ -104,7 +104,8 @@ foundation::Expected<bool> OfflineOutboxStore::RecordFailure(std::uint64_t entry
         m_droppedPermanentCount += 1U;
         return false;
     }
-    entry.nextRetryAtMs = nowMs + ComputeBackoffMs(entry.retryCount);
+    const auto delay = ComputeBackoffMs(entry.retryCount);
+    entry.nextRetryAtMs = nowMs > UINT64_MAX - delay ? UINT64_MAX : nowMs + delay;
     return true;
 }
 

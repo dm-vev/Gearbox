@@ -35,6 +35,19 @@ fnd::Status TDeckRadioAudioPump::StartRecording(std::string_view outputPath) noe
         FailRecording(st);
         return st;
     }
+    if (auto st = m_audioIn.initialize(); !st.is_ok())
+    {
+        FailRecording(st);
+        return st;
+    }
+    if (m_mic.write)
+    {
+        if (auto st = m_mic.Start(); !st.is_ok())
+        {
+            FailRecording(st);
+            return st;
+        }
+    }
     if (const auto st =
             m_wavWriter.Begin({this, &HookWavWriteAt, &HookWavSync}, kDefaultRecordRateHz, 1U);
         !st.is_ok())
@@ -43,6 +56,7 @@ fnd::Status TDeckRadioAudioPump::StartRecording(std::string_view outputPath) noe
         return st;
     }
     m_recording = true;
+    m_services.SetAudioActive(true);
     m_lastRecCheckpointMs = 0ULL;
     m_rxWaitSinceMs = 0;
     return fnd::Status::ok();
@@ -63,13 +77,24 @@ fnd::Status TDeckRadioAudioPump::StopRecording() noexcept
     if (!st.is_ok())
         FailRecording(st);
     else
+    {
+        m_recordStatus = StopMicrophone();
         CloseRecordingFile();
-    return st;
+    }
+    return m_recordStatus;
+}
+
+fnd::Status TDeckRadioAudioPump::StopMicrophone() noexcept
+{
+    const auto adc = m_mic.write ? m_mic.Stop() : fnd::Status::ok();
+    const auto dma = m_audioIn.Shutdown();
+    return adc.is_ok() ? dma : adc;
 }
 
 void TDeckRadioAudioPump::FailRecording(fnd::Status error) noexcept
 {
-    m_recordStatus = error;
+    const auto stop = StopMicrophone();
+    m_recordStatus = error.is_ok() ? stop : error;
     CloseRecordingFile();
     // Only remove the file created exclusively by this capture.
     (void)m_storageClock.Vfs().Unlink(m_recPath.view(), VfsStorageFileAdapter::SystemCaller());
@@ -97,7 +122,9 @@ fnd::Status TDeckRadioAudioPump::HookWavSync(void* ctx) noexcept
 
 void TDeckRadioAudioPump::PumpAudioRecording(std::uint64_t nowMs) noexcept
 {
-    std::array<std::int16_t, 256U> rxPcm{};
+    auto* scratch = m_psramWorkspace.audioStreamScratch.data() + kPcmScratchOffset;
+    // A full 64 ms mono slot per tick, sharing playback scratch while stopped.
+    std::span<std::int16_t> rxPcm{reinterpret_cast<std::int16_t*>(scratch), 1024};
     const auto got = m_audioIn.read_samples(rxPcm);
     if (!got)
         return FailRecording(got.error());

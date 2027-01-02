@@ -128,7 +128,12 @@ public:
 
     [[nodiscard]] foundation::Status Initialize(const Sx1262RfProfile& profile) noexcept;
     [[nodiscard]] foundation::Status ApplyRfProfile(const Sx1262RfProfile& profile) noexcept;
-    [[nodiscard]] foundation::Status StartRxContinuous() noexcept;
+    [[nodiscard]] foundation::Status Standby() noexcept;
+    [[nodiscard]] foundation::Status StartRxContinuous() noexcept
+    {
+        return StartRxContinuous(m_profile.boostedRxGain);
+    }
+    [[nodiscard]] foundation::Status StartRxContinuous(bool boosted) noexcept;
     [[nodiscard]] foundation::Status StartRxDutyCycle(std::uint32_t rxSteps,
                                                       std::uint32_t sleepSteps) noexcept;
     [[nodiscard]] foundation::Status StartCad(std::uint8_t symbolNum = 2U,
@@ -155,6 +160,7 @@ private:
     static constexpr std::uint8_t kOpcodeCalibrateImage = 0x98U;
     static constexpr std::uint8_t kOpcodeSetDio2RfSwitchCtrl = 0x9DU;
 
+    [[nodiscard]] foundation::Status PrepareReceive() noexcept;
     [[nodiscard]] foundation::Status WaitWhileBusy() noexcept;
     [[nodiscard]] foundation::Status SendRawCommand(std::span<const std::uint8_t> cmd) noexcept;
     [[nodiscard]] foundation::Status WriteSyncWord(std::uint16_t syncWord) noexcept;
@@ -171,6 +177,7 @@ private:
     std::uint64_t m_rxCount{0ULL};
     std::uint64_t m_cadBusyCount{0ULL};
     bool m_initialized{false};
+    bool m_coldSleep{};
 };
 
 } // namespace gbx::hardware::realizations

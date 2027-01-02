@@ -25,54 +25,6 @@
 
 namespace gbx::bootloader::esp32s3
 {
-namespace
-{
-
-constexpr u32 kEspImageHeaderBytes = 24;
-constexpr u32 kEspSegmentHeaderBytes = 8;
-constexpr u8 kEspMaxSegments = 16;
-constexpr u8 kEspChecksumSeed = 0xEF;
-constexpr u32 kEspDramEnd = 0x3FCE0000;
-constexpr u32 kEspIramEnd = 0x403DC000;
-
-} // namespace
-
-bool ImageChainloader::RangesOverlap(u32 aStart, u32 aEnd, u32 bStart, u32 bEnd) noexcept
-{
-    return aStart < bEnd && bStart < aEnd;
-}
-
-bool ImageChainloader::IsIromAddr(u32 addr, u32 len) noexcept
-{
-    return addr >= kEspIromBase && addr < kEspIromEnd && len <= (kEspIromEnd - addr);
-}
-
-bool ImageChainloader::IsDromAddr(u32 addr, u32 len) noexcept
-{
-    return addr >= kEspDromBase && addr < kEspDromEnd && len <= (kEspDromEnd - addr);
-}
-
-bool ImageChainloader::IsSafeRamSegment(u32 addr, u32 len) noexcept
-{
-    if (len == 0 || len > (0xFFFFFFFF - addr))
-    {
-        return false;
-    }
-
-    const u32 end = addr + len;
-    if (addr >= kEspIramBase && end <= kEspIramEnd)
-    {
-        return !RangesOverlap(addr, end, kEspIramStage2Start, kEspIramStage2End);
-    }
-
-    if (addr >= kEspDramBase && end <= kEspDramEnd)
-    {
-        return !RangesOverlap(addr, end, kEspDramStage2Start, kEspDramStage2End);
-    }
-
-    return false;
-}
-
 Status ImageChainloader::ReadXorSegment(u32 flashOffset, u32 len, u8& xorAcc, u32 copyTargetAddr,
                                         bool doCopy) noexcept
 {
@@ -162,72 +114,7 @@ void EnableCachesAfterMap() noexcept
 Status ImageChainloader::Validate(u32 partitionOffset, u32 partitionSize,
                                   ChainloadValidation& out) noexcept
 {
-    out = {};
-    if (partitionSize < kEspImageHeaderBytes + 16)
-    {
-        return StatusCode::InvalidArgument;
-    }
-    u8 hdr[kEspImageHeaderBytes]{};
-    Status st = m_flash.Read(partitionOffset, hdr, sizeof(hdr));
-    if (!st.is_ok())
-    {
-        return st;
-    }
-    const u8 segCount = hdr[1];
-    const u32 entryAddr = foundation::read_little_endian_u32(hdr + 4);
-    if (hdr[0] != kEspImageMagic || segCount == 0 || segCount > kEspMaxSegments || entryAddr == 0)
-    {
-        return StatusCode::InvalidElfHeader;
-    }
-    u32 relOff = kEspImageHeaderBytes;
-    u8 xorAcc = kEspChecksumSeed;
-    for (u8 s = 0; s < segCount; ++s)
-    {
-        if (relOff + kEspSegmentHeaderBytes > partitionSize)
-        {
-            return StatusCode::InvalidElfHeader;
-        }
-        u8 segHdr[kEspSegmentHeaderBytes]{};
-        st = m_flash.Read(partitionOffset + relOff, segHdr, sizeof(segHdr));
-        if (!st.is_ok())
-        {
-            return st;
-        }
-        const u32 loadAddr = foundation::read_little_endian_u32(segHdr + 0);
-        const u32 dataLen = foundation::read_little_endian_u32(segHdr + 4);
-        relOff += kEspSegmentHeaderBytes;
-        const bool isXip = IsIromAddr(loadAddr, dataLen) || IsDromAddr(loadAddr, dataLen);
-        const bool badXip = isXip && (((partitionOffset + relOff) & (kFlashMmuPageBytes - 1)) !=
-                                      (loadAddr & (kFlashMmuPageBytes - 1)));
-        if (dataLen > partitionSize - relOff || badXip ||
-            (!isXip && loadAddr != 0 && !IsSafeRamSegment(loadAddr, dataLen)))
-        {
-            return StatusCode::InvalidElfHeader;
-        }
-        st = ReadXorSegment(partitionOffset + relOff, dataLen, xorAcc, 0, false);
-        if (!st.is_ok())
-        {
-            return st;
-        }
-        relOff += dataLen;
-    }
-    const u32 checksumRelOff = relOff | 0x0F;
-    u8 storedChecksum = 0;
-    if (checksumRelOff >= partitionSize)
-    {
-        return StatusCode::InvalidElfHeader;
-    }
-    st = m_flash.Read(partitionOffset + checksumRelOff, &storedChecksum, 1);
-    if (!st.is_ok())
-    {
-        return st;
-    }
-    if (storedChecksum != xorAcc)
-    {
-        return StatusCode::InvalidElfHeader;
-    }
-    out = {entryAddr, segCount, checksumRelOff + 1, true};
-    return Status::ok();
+    return InspectImage(m_flash, partitionOffset, partitionSize, out);
 }
 
 Status ImageChainloader::ValidateLockdownSignature(u32 partitionOffset, u32 partitionSize,
@@ -255,6 +142,47 @@ Status ImageChainloader::ValidateLockdownSignature(u32 partitionOffset, u32 part
                                                    : StatusCode::SignatureVerificationFailed;
 }
 
+Status ImageChainloader::ValidateSlot(u32 partitionOffset, u32 partitionSize,
+                                      const ChainloadValidation& info) noexcept
+{
+    BootMetadataStore store(m_flash);
+    const auto* recovery = find_partition(BootPartitionId::Recovery);
+    if (partitionOffset != recovery->offset_bytes)
+    {
+        BootOtaMetadata meta{};
+        if (!store.LoadOta(meta))
+            return StatusCode::CheckpointCorrupt;
+        const auto idx = static_cast<usize>(meta.active_slot);
+        const auto& rec = meta.slots[idx];
+        const bool factorySeed = rec.health_state == BootSlotHealthState::ConfirmedHealthy &&
+                                 rec.image_crc32 == 0 && rec.image_sha256 == Sha256Digest{};
+        if ((rec.health_state != BootSlotHealthState::ConfirmedHealthy &&
+             rec.health_state != BootSlotHealthState::PendingVerify) ||
+            partitionOffset != kDefaultFlashPartitionTable[2 + idx].offset_bytes ||
+            rec.image_size_bytes != info.totalImageBytes ||
+            (!factorySeed && rec.image_crc32 != info.crc32))
+        {
+            return StatusCode::ChecksumMismatch;
+        }
+    }
+    BootControlBlock bcb{};
+    if (!store.LoadControlBlock(bcb))
+    {
+        return partitionOffset == recovery->offset_bytes ? Status::ok()
+                                                         : Status{StatusCode::CheckpointCorrupt};
+    }
+    if (bcb.lock_state == BootloaderLockState::ProductionLockdown)
+    {
+        const Status st =
+            ValidateLockdownSignature(partitionOffset, partitionSize, info.totalImageBytes, bcb);
+        if (!st.is_ok())
+        {
+            return st;
+        }
+    }
+    return Status::ok();
+}
+
 Status ImageChainloader::Chainload(u32 partitionOffset, u32 partitionSize) noexcept
 {
     ChainloadValidation info{};
@@ -264,22 +192,15 @@ Status ImageChainloader::Chainload(u32 partitionOffset, u32 partitionSize) noexc
         return st;
     }
 
-    BootMetadataStore store(m_flash);
-    BootControlBlock bcb{};
-    if (store.LoadControlBlock(bcb) && bcb.lock_state == BootloaderLockState::ProductionLockdown)
-    {
-        st = ValidateLockdownSignature(partitionOffset, partitionSize, info.totalImageBytes, bcb);
-        if (!st.is_ok())
-        {
-            return st;
-        }
-    }
+    st = ValidateSlot(partitionOffset, partitionSize, info);
+    if (!st.is_ok())
+        return st;
 #if defined(__XTENSA__)
     Cache_Disable_ICache();
     Cache_Disable_DCache();
     Cache_MMU_Init();
     u32 relOff = kEspImageHeaderBytes;
-    u8 xorAcc = kEspChecksumSeed;
+    u8 xorAcc = 0U;
     for (u8 s = 0; s < info.segmentCount; ++s)
     {
         u8 segHdr[kEspSegmentHeaderBytes]{};

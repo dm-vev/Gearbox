@@ -41,15 +41,31 @@
 #if !defined(__XTENSA__)
 namespace gbx::bootloader::esp32s3
 {
-void FlashStorage::Init() noexcept
+foundation::Status FlashStorage::Init() noexcept
 {
     m_initialized = true;
-} // clang-format off
-u32 FlashStorage::TotalBytes() const noexcept { return kInternalFlashTotalBytes; }
-u32 FlashStorage::SectorBytes() const noexcept { return kDefaultFlashSectorBytes; }
-foundation::Status FlashStorage::Read(u32, u8*, usize) noexcept { return foundation::StatusCode::NotSupported; }
-foundation::Status FlashStorage::EraseSector(u32) noexcept { return foundation::StatusCode::NotSupported; }
-foundation::Status FlashStorage::Write(u32, const u8*, usize) noexcept { return foundation::StatusCode::NotSupported; } // clang-format on
+    return foundation::Status::ok();
+}
+u32 FlashStorage::TotalBytes() const noexcept
+{
+    return kInternalFlashTotalBytes;
+}
+u32 FlashStorage::SectorBytes() const noexcept
+{
+    return kDefaultFlashSectorBytes;
+}
+foundation::Status FlashStorage::Read(u32, u8*, usize) noexcept
+{
+    return foundation::StatusCode::NotSupported;
+}
+foundation::Status FlashStorage::EraseSector(u32) noexcept
+{
+    return foundation::StatusCode::NotSupported;
+}
+foundation::Status FlashStorage::Write(u32, const u8*, usize) noexcept
+{
+    return foundation::StatusCode::NotSupported;
+}
 } // namespace gbx::bootloader::esp32s3
 #endif
 
@@ -167,6 +183,7 @@ void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
 #include "TDeckBridgeChecks.hpp"
 
 #include "TDeckBridgeActions.hpp"
+#include "TDeckBridgeRecovery.hpp"
 
 #include "TDeckBookMapChecks.hpp"
 #include "TDeckMediaChecks.hpp"
@@ -286,6 +303,26 @@ void CheckCartridge(SoakEnv& env, sys::TDeckStorageClock& clock, sys::TDeckLiveS
     shell.ReturnHome();
 }
 
+[[nodiscard]] bool StartAssembly(sys::TDeckRuntimeAssembly& assembly, sys::TDeckLiveServices& svc,
+                                 const sys::RuntimeAssemblyReport& rep,
+                                 const ui_apps::DesktopShellLiveContext& liveCtx) noexcept
+{
+    if (!rep.psramLayoutOk || !rep.shellBridgeOk || !rep.all18Bound || !liveCtx.persistSettings ||
+        !liveCtx.launchGbxPackage || !liveCtx.setUsbMode || !liveCtx.configureBridge)
+    {
+        Check(false, "PSRAM shell arena, 18 bindings and runtime callbacks");
+        return false;
+    }
+    Check(rep.bridgeSyncOk && assembly.BridgeSync()->HasAuthToken() &&
+              assembly.BridgeSync()->EndpointText() == "198.244.165.114:8443",
+          "Bridge credentials and endpoint restored");
+    const auto started = svc.StartAll(500ULL);
+    Check(rep.daemonExecReady && started.daemonsStarted == sys::TDeckLiveServices::kDaemonCount &&
+              assembly.DaemonExecutor()->Stats().daemonsRunning == 14U,
+          "14 daemons running");
+    return true;
+}
+
 void CheckRadioStep(SoakEnv& env, sys::TDeckRuntimeAssembly& assembly) noexcept
 {
     (void)assembly.StartRadioCore1(env.kernel);
@@ -307,6 +344,8 @@ void CheckBridgeSession(BridgeWire& wirePeer, ui_apps::DesktopShell& shell,
     CheckAiActions(wirePeer, {shell}, liveCtx);
     CheckBridgeCaches(clock);
     CheckBridgeFailures(wirePeer, liveCtx, svc);
+    VerifyBridgeRecovery(wirePeer, svc, liveCtx);
+    VerifyLeaseRecovery();
 }
 
 void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
@@ -330,6 +369,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     ui_apps::DesktopShellLiveContext liveCtx{};
     sys::TDeckRuntimeAssembly assembly{};
     auto ota = SeedTelemetry(env);
+    const auto usedBefore = env.kernel.PsramPool().Stats().usedPages;
     const auto rep = assembly.Initialize(env.kernel, clock, svc, *ws, liveCtx, &env.bootStore);
     if (!rep.shellBridgeOk || !liveCtx.persistSettings)
     {
@@ -343,13 +383,8 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     CheckSdMaps(clock, liveCtx);
     Check(ota.confirm_active_slot().is_ok() && env.bootStore.CommitOta(ota).is_ok(),
           "persist confirmation after assembly startup");
-    Check(assembly.BridgeSync()->HasAuthToken() && rep.psramLayoutOk && rep.bridgeSyncOk &&
-              rep.daemonExecReady && rep.shellBridgeOk && liveCtx.persistSettings &&
-              liveCtx.launchGbxPackage && liveCtx.setUsbMode && liveCtx.configureBridge &&
-              assembly.BridgeSync()->EndpointText() == "198.244.165.114:8443" &&
-              svc.StartAll(500ULL).daemonsStarted == sys::TDeckLiveServices::kDaemonCount &&
-              assembly.DaemonExecutor()->Stats().daemonsRunning == 14U,
-          "Assembly 18 bindings + 14 daemons + 198.244.165.114:8443");
+    if (!StartAssembly(assembly, svc, rep, liveCtx))
+        return;
     auto* shell = new (ws->shellStorage.data()) ui_apps::DesktopShell();
     Check(!assembly.WifiLink(), "No STA before blob attachment");
     svc.SetWifiBlobBridge(radio.get());
@@ -384,8 +419,10 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     CheckBridgeSession(wirePeer, *shell, liveCtx, clock, svc);
     VerifyVaultBridge(*shell, liveCtx, svc, clock);
     CheckRefresh(assembly, clock, liveCtx);
+    wirePeer.pump.AttachLinkTxCallback(nullptr, nullptr);
     shell->~DesktopShell();
     assembly.Destroy();
+    Check(env.kernel.PsramPool().Stats().usedPages == usedBefore, "Assembly releases PSRAM leases");
     Check(!liveCtx.mesh && !liveCtx.launchGbxPackage, "Assembly clears bindings");
     env.kernel.RunCore1Step(700ULL);
 }

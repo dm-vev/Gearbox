@@ -48,7 +48,7 @@ public:
         m_hw.EarlyInit();
         if (!SocBringup::ConfigureCpuPll240Mhz())
         {
-            m_hw.LogLine("[Stage2] WARN: CPU PLL 240 MHz bringup failed.");
+            m_hw.LogLine("[Stage2] PLL failed");
         }
         m_hw.ConfigureWatchdog(board::kBootWatchdogTimeoutMs);
 
@@ -60,17 +60,26 @@ public:
         m_hw.LogHex(m_hw.CpuFrequencyMhz());
         m_hw.LogLine("");
 
-        m_flash.Init();
+        if (!m_flash.Init().is_ok())
+        {
+            m_hw.PowerOff();
+            for (;;)
+            {
+            }
+        }
         m_input.Init(false); // Direct ESP32-S3 GPIOs only during early boot (never I2C).
 
         const BootTrackballState tb = m_input.ReadBootTrackball();
         BootSelector selector(m_flash);
-        const BootDecision decision = selector.SelectTarget(tb, resetReason);
+        const bool emergency = regs::ReadReg(regs::kRtcCntlStore0Reg) == kRtcRecoveryFallback;
+        const BootDecision decision =
+            emergency ? BootDecision{} : selector.SelectTarget(tb, resetReason);
 
         LogDecision(decision);
         WriteRtcHint(decision);
 
-        const BootPartitionEntry* primary = BootSelector::PartitionForSlot(decision.target);
+        const BootPartitionEntry* primary = BootSelector::PartitionForSlot(
+            decision.metadata_valid ? decision.target : BootSlotId::Recovery);
         if (primary != nullptr)
         {
             TryBootPartition(*primary, "Primary");
@@ -79,11 +88,11 @@ public:
         const BootPartitionEntry* recovery = find_partition(BootPartitionId::Recovery);
         if (recovery != nullptr && primary != recovery)
         {
-            m_hw.LogLine("[Stage2] Falling back to recovery partition...");
+            m_hw.LogLine("[Stage2] Recovery");
             TryBootPartition(*recovery, "Recovery");
         }
 
-        m_hw.LogLine("[Stage2] FATAL: No valid bootable image found. Halted.");
+        m_hw.LogLine("[Stage2] No image");
         for (;;)
         {
             m_hw.FeedWatchdog();

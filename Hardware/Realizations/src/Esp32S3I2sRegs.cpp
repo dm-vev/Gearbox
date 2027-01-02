@@ -10,8 +10,10 @@
  * GPIO IO_MUX/enable drivers, TDM channel setup, and GDMA channel binding.
  */
 
+#include "Esp32S3PeripheralWait.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3I2sAudioDriver.hpp"
 #include <algorithm>
+#include <atomic>
 
 namespace gbx::hardware::realizations
 {
@@ -106,27 +108,67 @@ void ProgramClock(std::uint32_t base, std::uint32_t rate, bool input) noexcept
                             : 0U;
     const auto clock = (input ? 1U << 29U : 0U) | (2U << 27U) | (1U << 26U) |
                        static_cast<std::uint32_t>(ratio / denominator);
-    MmioWrite(base + (input ? kI2sRxClkmConfOffset : kI2sTxClkmConfOffset), clock);
-    MmioWrite(base + (input ? kI2sRxClkmDivOffset : kI2sTxClkmDivOffset), fraction);
+    const auto conf = base + (input ? kI2sRxClkmConfOffset : kI2sTxClkmConfOffset);
+    const auto div = base + (input ? kI2sRxClkmDivOffset : kI2sTxClkmDivOffset);
+    // ESP32-S3 double-division workaround: prime at /2 then latch sign, Z, Y, X, N.
+    MmioWrite(conf, (clock & ~0xffU) | 2U);
+    MmioWrite(div, 1U << 9U);
+    MmioWrite(div, (fraction & (1U << 27U)) | (1U << 9U));
+    MmioWrite(div, (fraction & ((1U << 27U) | 0x1ffU)) | (1U << 9U));
+    MmioWrite(div, fraction & ~(0x1ffU << 18U));
+    MmioWrite(div, fraction);
+    MmioWrite(conf, clock);
 }
 
-void LatchI2sUpdate(std::uint32_t regAddr, std::uint32_t baseConf) noexcept
+[[nodiscard]] bool LatchI2sUpdate(std::uint32_t regAddr, std::uint32_t baseConf) noexcept
 {
     MmioWrite(regAddr, baseConf | kI2sConfUpdate);
-    for (std::uint32_t spins = 4000U; spins > 0U; --spins)
-    {
-        if ((MmioRead(regAddr) & kI2sConfUpdate) == 0U)
-        {
-            break;
-        }
-    }
+    return WaitForPeripheral(1000, [=] { return !(MmioRead(regAddr) & kI2sConfUpdate); });
+}
+
+[[nodiscard]] bool ParkChannel(std::uint8_t channel, bool tx) noexcept
+{
+    const auto link = Esp32S3I2sConfig::kGdmaBase + channel * kGdmaChStride +
+                      (tx ? kGdmaOutLinkOffset : kGdmaInLinkOffset);
+    const auto park = 1U << (tx ? 23 : 24);
+    if (!(MmioRead(link) & park))
+        MmioWrite(link, 1U << (tx ? 20 : 21));
+    if (!WaitForPeripheral(1000, [=] { return MmioRead(link) & park; }))
+        return false;
+    const auto conf = tx ? Esp32S3I2sConfig::kI2s0Base + kI2sTxConfOffset
+                         : Esp32S3I2sConfig::kI2s1Base + kI2sRxConfOffset;
+    MmioWrite(conf, MmioRead(conf) & ~kI2sConfStart);
+    return true;
 }
 #endif
 
 } // namespace
 
-void Esp32S3I2sAudioOutput::ConfigureI2s0Hardware() noexcept
+bool Esp32S3I2sAudioOutput::StopTx() noexcept
 {
+#if defined(GEARBOX_TARGET_ESP32S3)
+    return ParkChannel(m_config.txGdmaChannel, true);
+#else
+    return true;
+#endif
+}
+
+bool Esp32S3I2sAudioInput::StopRx() noexcept
+{
+#if defined(GEARBOX_TARGET_ESP32S3)
+    return ParkChannel(m_config.rxGdmaChannel, false);
+#else
+    return true;
+#endif
+}
+
+bool Esp32S3I2sAudioOutput::ConfigureI2s0Hardware() noexcept
+{
+    m_txRingCount = m_activeDescIndex = 0;
+    m_lastFrame = {};
+    m_rampPermille = 0;
+    std::fill(m_txArena.begin(), m_txArena.end(), 0);
+    BuildTxDescriptorRing();
 #if defined(GEARBOX_TARGET_ESP32S3)
     PulsePeripClockReset(Esp32S3I2sConfig::kI2s0ClkRstBit);
     EnableGpioOutput(m_config.txBclkGpio);
@@ -144,15 +186,16 @@ void Esp32S3I2sAudioOutput::ConfigureI2s0Hardware() noexcept
     MmioWrite(Esp32S3I2sConfig::kI2s0Base + kI2sTxTdmCtrlOffset, (1U << 16U) | 3U);
     const std::uint32_t baseConf =
         kI2sConfTdmEn | (m_format.channels == 1U ? (1U << 5U) | (1U << 6U) : 0U);
-    LatchI2sUpdate(Esp32S3I2sConfig::kI2s0Base + kI2sTxConfOffset, baseConf);
+    if (!LatchI2sUpdate(Esp32S3I2sConfig::kI2s0Base + kI2sTxConfOffset, baseConf))
+        return false;
 
     const std::uint32_t chBase =
         Esp32S3I2sConfig::kGdmaBase +
         (static_cast<std::uint32_t>(m_config.txGdmaChannel) * kGdmaChStride);
     MmioWrite(chBase + kGdmaOutConf0Offset, 0x01U);
-    m_txRingHead = m_txRingTail = m_txRingCount = m_activeDescIndex = 0U;
-    std::fill(m_txArena.begin(), m_txArena.end(), 0U);
-    BuildTxDescriptorRing();
+    MmioWrite(chBase + kGdmaOutConf0Offset + 4, 1U << 12U); // OUT_CHECK_OWNER
+    MmioWrite(chBase + kGdmaOutConf0Offset + 0x14U, 0xFFFFFFFFU);
+    std::atomic_thread_fence(std::memory_order_release);
     MmioWrite(chBase + kGdmaOutConf0Offset, 1U << 2U); // OUT_AUTO_WRBACK
     MmioWrite(chBase + kGdmaOutPeriSelOffset, Esp32S3I2sConfig::kGdmaPeriI2s0);
     const auto descAddr =
@@ -161,10 +204,13 @@ void Esp32S3I2sAudioOutput::ConfigureI2s0Hardware() noexcept
     MmioWrite(chBase + kGdmaOutLinkOffset, (descAddr & 0x000FFFFFU) | (1U << 21U));
     MmioWrite(Esp32S3I2sConfig::kI2s0Base + kI2sTxConfOffset, baseConf | kI2sConfStart);
 #endif
+    return true;
 }
 
-void Esp32S3I2sAudioInput::ConfigureI2s1Hardware() noexcept
+bool Esp32S3I2sAudioInput::ConfigureI2s1Hardware() noexcept
 {
+    m_rxRingHead = m_rxRingTail = m_rxRingCount = 0;
+    BuildRxDescriptorRing();
 #if defined(GEARBOX_TARGET_ESP32S3)
     PulsePeripClockReset(Esp32S3I2sConfig::kI2s1ClkRstBit);
     EnableGpioOutput(m_config.rxMclkGpio);
@@ -187,13 +233,14 @@ void Esp32S3I2sAudioInput::ConfigureI2s1Hardware() noexcept
     MmioWrite(Esp32S3I2sConfig::kI2s1Base + rxEofOffset, Esp32S3I2sConfig::kPingPongBufferBytes);
     const std::uint32_t baseConf =
         kI2sConfTdmEn | (m_format.channels == 1U ? (1U << 5U) | (1U << 9U) : 0U);
-    LatchI2sUpdate(Esp32S3I2sConfig::kI2s1Base + kI2sRxConfOffset, baseConf);
+    if (!LatchI2sUpdate(Esp32S3I2sConfig::kI2s1Base + kI2sRxConfOffset, baseConf))
+        return false;
 
     const std::uint32_t chBase =
         Esp32S3I2sConfig::kGdmaBase +
         (static_cast<std::uint32_t>(m_config.rxGdmaChannel) * kGdmaChStride);
     MmioWrite(chBase + kGdmaInConf0Offset, 0x01U);
-    BuildRxDescriptorRing();
+    std::atomic_thread_fence(std::memory_order_release);
     MmioWrite(chBase + kGdmaInConf0Offset, 0x00U);
     MmioWrite(chBase + 0x04U, 1U << 12U); // IN_CHECK_OWNER
     MmioWrite(chBase + 0x14U, 1U << 4U);  // IN_DSCR_EMPTY_INT_CLR
@@ -203,6 +250,39 @@ void Esp32S3I2sAudioInput::ConfigureI2s1Hardware() noexcept
     MmioWrite(chBase + kGdmaInLinkOffset, descAddr & 0x000FFFFFU);
     MmioWrite(chBase + kGdmaInLinkOffset, (descAddr & 0x000FFFFFU) | (1U << 22U));
     MmioWrite(Esp32S3I2sConfig::kI2s1Base + kI2sRxConfOffset, baseConf | kI2sConfStart);
+#endif
+    return true;
+}
+
+bool Esp32S3I2sAudioOutput::WaitForDrain(foundation::Duration timeout) const noexcept
+{
+#if defined(GEARBOX_TARGET_ESP32S3)
+    const auto us = std::clamp<std::int64_t>(timeout.microseconds(), 0, 300000);
+    return WaitForPeripheral(static_cast<std::uint32_t>(us),
+                             [this]
+                             {
+                                 const volatile auto& first = m_txDesc[0].control;
+                                 const volatile auto& second = m_txDesc[1].control;
+                                 return !((first | second) & I2sDmaDescriptor::kOwnerDmaBit);
+                             });
+#else
+    (void)timeout;
+    return true;
+#endif
+}
+
+void Esp32S3I2sAudioOutput::RestartTxIfStalled() noexcept
+{
+#if defined(GEARBOX_TARGET_ESP32S3)
+    const auto base = Esp32S3I2sConfig::kGdmaBase + m_config.txGdmaChannel * kGdmaChStride;
+    constexpr auto error = 1U << 2U;
+    if (MmioRead(base + kGdmaOutConf0Offset + 8U) & error)
+    {
+        if (!m_muted)
+            ++m_stats.dma_underrun_count;
+        MmioWrite(base + kGdmaOutConf0Offset + 0x14U, error);
+        MmioWrite(base + kGdmaOutLinkOffset, MmioRead(base + kGdmaOutLinkOffset) | (1U << 22U));
+    }
 #endif
 }
 

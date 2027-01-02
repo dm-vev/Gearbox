@@ -73,10 +73,13 @@ void TestPsramProbeMock() noexcept
     SocBringup::SetHostMockPsramBytes(kEightMiB);
     Expect(SocBringup::ProbeExternalPsramBytes() == kEightMiB, "PSRAM mock should return 8 MiB");
 
+    Expect(SocBringup::ConfigureExtMemCaches(), "full workspace mapping");
     SocBringup::SetHostMockPsramBytes(kFourMiB);
+    Expect(!SocBringup::ConfigureExtMemCaches(), "reject partial workspace mapping");
     Expect(SocBringup::ProbeExternalPsramBytes() == kFourMiB, "PSRAM mock should return 4 MiB");
 
     SocBringup::SetHostMockPsramBytes(0U);
+    Expect(!SocBringup::ConfigureExtMemCaches(), "require PSRAM before workspace access");
     Expect(SocBringup::ProbeExternalPsramBytes() == 0U, "PSRAM mock should return 0");
 }
 

@@ -201,13 +201,12 @@ struct alignas(4) BootSlotRecord {
   std::array<std::uint8_t, 32U> image_sha256{};
 
   [[nodiscard]] constexpr bool is_bootable() const noexcept {
-    if (image_size_bytes == 0U) {
+    if (image_size_bytes == 0U || image_size_bytes > kDefaultFlashPartitionTable[2].size_bytes) {
       return false;
     }
-    if (health_state == BootSlotHealthState::ConfirmedHealthy) {
-      return true;
-    }
-    return health_state == BootSlotHealthState::PendingVerify && remaining_boot_attempts > 0U;
+    return health_state == BootSlotHealthState::ConfirmedHealthy ||
+           (health_state == BootSlotHealthState::PendingVerify && remaining_boot_attempts > 0U &&
+            remaining_boot_attempts <= kDefaultMaxBootAttempts);
   }
 };
 
@@ -268,59 +267,57 @@ struct alignas(8) BootOtaMetadata {
   }
 
   [[nodiscard]] constexpr bool verify_integrity() const noexcept {
-    return magic == kBootMetadataMagic && struct_version == kBootMetadataVersion &&
-           struct_size == sizeof(BootOtaMetadata) && metadata_crc32 == compute_crc32();
+    if (magic != kBootMetadataMagic || struct_version != kBootMetadataVersion ||
+        struct_size != sizeof(BootOtaMetadata) || metadata_crc32 != compute_crc32() ||
+        active_slot > BootSlotId::SlotB || last_known_good_slot > BootSlotId::SlotB ||
+        recovery_requested > 1U || max_boot_attempts == 0U || max_boot_attempts > kDefaultMaxBootAttempts) {
+      return false;
+    }
+    for (const auto& slot : slots) {
+      if (slot.health_state > BootSlotHealthState::Corrupt ||
+          slot.remaining_boot_attempts > max_boot_attempts ||
+          slot.image_size_bytes > kDefaultFlashPartitionTable[2].size_bytes) {
+        return false;
+      }
+    }
+    return true;
   }
 
   // Selects the boot slot for the upcoming boot, decrementing trial attempts on `PendingVerify`
   // slots and automatically rolling back to the peer healthy slot or `Recovery` on exhaustion.
   [[nodiscard]] constexpr BootSlotId select_boot_slot_and_record_attempt() noexcept {
+    if (active_slot > BootSlotId::SlotB) {
+      return BootSlotId::Recovery;
+    }
+    const std::size_t idx = static_cast<std::size_t>(active_slot);
+    auto& primary = slots[idx];
+    const auto& peer = slots[idx ^ 1U];
+    BootSlotId target = BootSlotId::Recovery;
     if (recovery_requested != 0U) {
       recovery_requested = 0U;
-      ++sequence_number;
-      update_crc32();
-      return BootSlotId::Recovery;
-    }
-
-    const std::size_t primary_idx = (active_slot == BootSlotId::SlotB) ? 1U : 0U;
-    const std::size_t fallback_idx = primary_idx ^ 1U;
-    BootSlotRecord& primary = slots[primary_idx];
-    BootSlotRecord& fallback = slots[fallback_idx];
-
-    if (primary.health_state == BootSlotHealthState::ConfirmedHealthy &&
-        primary.image_size_bytes > 0U) {
-      return active_slot;
-    }
-
-    if (primary.health_state == BootSlotHealthState::PendingVerify &&
-        primary.image_size_bytes > 0U) {
-      if (primary.remaining_boot_attempts > 0U) {
-        --primary.remaining_boot_attempts;
-        ++sequence_number;
-        update_crc32();
+    } else if (primary.is_bootable() && primary.remaining_boot_attempts <= max_boot_attempts) {
+      if (primary.health_state == BootSlotHealthState::ConfirmedHealthy) {
         return active_slot;
       }
-      // Trial attempts exhausted without kernel self-test confirmation: roll back cleanly.
-      primary.health_state = BootSlotHealthState::RolledBack;
-      ++primary.rollback_counter;
-      if (fallback.is_bootable()) {
-        active_slot = (fallback_idx == 0U) ? BootSlotId::SlotA : BootSlotId::SlotB;
-        ++sequence_number;
-        update_crc32();
-        return active_slot;
+      --primary.remaining_boot_attempts;
+      target = active_slot;
+    } else {
+      if (primary.health_state == BootSlotHealthState::PendingVerify) {
+        primary.health_state = BootSlotHealthState::RolledBack;
+        primary.remaining_boot_attempts = 0U;
+        if (primary.rollback_counter != 0xFFFFU) {
+          ++primary.rollback_counter;
+        }
+      } else if (peer.health_state != BootSlotHealthState::ConfirmedHealthy || !peer.is_bootable()) {
+        return BootSlotId::Recovery;
       }
-      ++sequence_number;
-      update_crc32();
-      return BootSlotId::Recovery;
+      if (peer.health_state == BootSlotHealthState::ConfirmedHealthy && peer.is_bootable()) {
+        target = active_slot = last_known_good_slot = static_cast<BootSlotId>(idx ^ 1U);
+      }
     }
-
-    if (fallback.is_bootable()) {
-      active_slot = (fallback_idx == 0U) ? BootSlotId::SlotA : BootSlotId::SlotB;
-      ++sequence_number;
-      update_crc32();
-      return active_slot;
-    }
-    return BootSlotId::Recovery;
+    ++sequence_number;
+    update_crc32();
+    return target;
   }
 
   // Called by the newly booted kernel once self-checks pass to confirm the active OTA slot.
@@ -329,7 +326,11 @@ struct alignas(8) BootOtaMetadata {
       return foundation::StatusCode::InvalidState;
     }
     const std::size_t idx = (active_slot == BootSlotId::SlotB) ? 1U : 0U;
-    if (slots[idx].image_size_bytes == 0U) {
+    if (slots[idx].health_state == BootSlotHealthState::ConfirmedHealthy && slots[idx].is_bootable()) {
+      return foundation::Status::ok();
+    }
+    if (slots[idx].health_state != BootSlotHealthState::PendingVerify ||
+        slots[idx].image_size_bytes == 0U || slots[idx].image_size_bytes > kDefaultFlashPartitionTable[2].size_bytes) {
       return foundation::StatusCode::InvalidState;
     }
     slots[idx].health_state = BootSlotHealthState::ConfirmedHealthy;

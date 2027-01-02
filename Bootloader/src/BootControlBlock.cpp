@@ -254,7 +254,10 @@ void BootControlBlock::UpdateCrc32() noexcept
 bool BootControlBlock::VerifyIntegrity() const noexcept
 {
     return magic == kControlBlockMagic && struct_version == kControlBlockVersion &&
-           struct_size == sizeof(BootControlBlock) && control_crc32 == ComputeCrc32();
+           struct_size == sizeof(BootControlBlock) &&
+           request_mode <= BootRequestMode::FactoryReset &&
+           lock_state <= BootloaderLockState::ProductionLockdown && owner_key_present <= 1U &&
+           control_crc32 == ComputeCrc32();
 }
 
 u32 BootEventLog::ComputeCrc32() const noexcept

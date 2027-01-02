@@ -119,6 +119,7 @@ TDeckStorageClock::~TDeckStorageClock() noexcept
 StorageMountReport TDeckStorageClock::MountAll(const StorageClockConfig& config) noexcept
 {
     StorageMountReport report{};
+    m_flashMounted = false;
     if (config.rtcPortOverride != nullptr)
     {
         m_rtcClock = hardware::realizations::Esp32S3RtcClock{config.rtcPortOverride};
@@ -128,13 +129,17 @@ StorageMountReport TDeckStorageClock::MountAll(const StorageClockConfig& config)
     {
         return report;
     }
-    if (config.minidumpWriter != nullptr)
-    {
-        report.panicHarvested = config.minidumpWriter->HarvestPendingKernelPanic().has_value();
-    }
+    m_sdMounted = false;
     if (config.probeSdCard)
     {
         report.sdMounted = MountSdVolume(config);
+    }
+    if (config.minidumpWriter)
+    {
+        const auto result = config.minidumpWriter->HarvestPendingKernelPanic();
+        report.panicHarvested = result.has_value();
+        if (!result.has_value())
+            report.panicStatus = result.error();
     }
     report.settingsLoaded = m_settings.LoadFlashState(m_storage).is_ok();
     if (report.sdMounted)
@@ -143,14 +148,6 @@ StorageMountReport TDeckStorageClock::MountAll(const StorageClockConfig& config)
     }
     report.clockRestored = m_clock.BootRestore(m_storage, &m_rtcAdapter).is_ok();
     return report;
-}
-
-kernel::core::MinidumpStorageHooks
-TDeckStorageClock::MakeMinidumpHooks(std::span<std::uint8_t> rtcSlowPanicSlot) noexcept
-{
-    return {&HookWriteCrashFile, &HookWriteRawPanic,
-            &HookReadRawPanic,   nullptr,
-            rtcSlowPanicSlot,    this};
 }
 
 foundation::Status TDeckStorageClock::SyncAllMounted() noexcept
@@ -270,80 +267,6 @@ bool TDeckStorageClock::MountSdVolume(const StorageClockConfig& config) noexcept
         m_activeSdDevice = nullptr;
     }
     return m_sdMounted;
-}
-
-foundation::Status TDeckStorageClock::HookWriteCrashFile(std::string_view path,
-                                                         std::span<const std::uint8_t> data,
-                                                         void* ctx) noexcept
-{
-    auto* self = static_cast<TDeckStorageClock*>(ctx);
-    if (path.starts_with("/flash/"))
-    {
-        return self->m_storage.WriteFlashAtomic(path.substr(7U), data);
-    }
-    if (path.starts_with("/sd/"))
-    {
-        return self->m_sdMounted ? self->m_storage.WriteSdAtomic(path.substr(4U), data)
-                                 : foundation::StatusCode::DeviceOffline;
-    }
-    return foundation::StatusCode::InvalidArgument;
-}
-
-foundation::Status TDeckStorageClock::HookWriteRawPanic(std::uint32_t offset,
-                                                        std::span<const std::uint8_t> data,
-                                                        void* ctx) noexcept
-{
-#if defined(__XTENSA__)
-    auto* self = static_cast<TDeckStorageClock*>(ctx);
-    if (offset == kernel::core::kPanicReservedFlashOffset)
-    {
-        const hardware::realizations::ScopedFlashPeerCorePark parkGuard(
-            self->m_flashDevice.CoreParkHooks());
-        if (!parkGuard.ParkStatus().is_ok())
-        {
-            return parkGuard.ParkStatus();
-        }
-        const std::uint32_t sectorBase = (offset / self->m_romFlashPort.EraseSectorBytes()) *
-                                         self->m_romFlashPort.EraseSectorBytes();
-        bootloader::esp32s3::FlashStorage raw(true);
-        raw.Init();
-        return raw.EraseSector(sectorBase).is_ok() ? raw.Write(offset, data.data(), data.size())
-                                                   : foundation::StatusCode::InputOutputError;
-    }
-    return self->m_flashDevice.ProgramRaw(offset, data);
-#else
-    (void)offset;
-    (void)data;
-    (void)ctx;
-    return foundation::StatusCode::NotSupported;
-#endif
-}
-
-foundation::Status TDeckStorageClock::HookReadRawPanic(std::uint32_t offset,
-                                                       std::span<std::uint8_t> outData,
-                                                       void* ctx) noexcept
-{
-#if defined(__XTENSA__)
-    auto* self = static_cast<TDeckStorageClock*>(ctx);
-    if (offset == kernel::core::kPanicReservedFlashOffset)
-    {
-        const hardware::realizations::ScopedFlashPeerCorePark parkGuard(
-            self->m_flashDevice.CoreParkHooks());
-        if (!parkGuard.ParkStatus().is_ok())
-        {
-            return parkGuard.ParkStatus();
-        }
-        bootloader::esp32s3::FlashStorage raw(true);
-        raw.Init();
-        return raw.Read(offset, outData.data(), outData.size());
-    }
-    return self->m_flashDevice.ReadRaw(offset, outData);
-#else
-    (void)offset;
-    (void)outData;
-    (void)ctx;
-    return foundation::StatusCode::NotSupported;
-#endif
 }
 
 } // namespace gbx::system_image

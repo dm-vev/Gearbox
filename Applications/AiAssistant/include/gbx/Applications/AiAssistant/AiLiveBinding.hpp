@@ -69,6 +69,7 @@ public:
     [[nodiscard]] foundation::Expected<PromptSubmitResult>
     SubmitPrompt(std::string_view prompt, std::uint64_t nowMs) noexcept
     {
+        const auto before = m_model.BeforeSubmit();
         auto res = m_model.SubmitUserPrompt(prompt, nowMs);
         if (!res.has_value())
         {
@@ -79,6 +80,7 @@ public:
                             : m_port.DispatchPrompt(res->id, m_model.GetModelPreset(), prompt);
         if (!st.is_ok())
         {
+            m_model.UndoSubmit(before);
             return foundation::unexpected(st);
         }
         return res;

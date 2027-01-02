@@ -46,6 +46,10 @@ std::int64_t GnssProtocolParser::CalendarToUnixSeconds(std::uint16_t year, std::
     {
         return 0LL;
     }
+    constexpr std::uint8_t daysInMonth[]{31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    const bool leap = (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0));
+    if (day > daysInMonth[month - 1] + (month == 2 && leap))
+        return 0;
     const std::int64_t y = static_cast<std::int64_t>(year) - (month <= 2U ? 1LL : 0LL);
     const std::int64_t era = (y >= 0LL ? y : y - 399LL) / 400LL;
     const auto yoe = static_cast<std::uint64_t>(y - era * 400LL);
@@ -64,7 +68,7 @@ bool GnssProtocolParser::VerifyNmeaChecksum(std::string_view sentence) noexcept
         return false;
     }
     const std::size_t star = sentence.find('*');
-    if (star == std::string_view::npos || star + 3U > sentence.size())
+    if (star == std::string_view::npos || star + 3U != sentence.size())
     {
         return false;
     }
@@ -143,6 +147,7 @@ Esp32S3GnssUartDriver::BuildUbxBackupCommand(std::uint32_t durationMs,
 
 void GnssProtocolParser::ResetState() noexcept
 {
+    BeginBatch();
     m_state = ParseState::Idle;
     m_nmeaLen = 0U;
     m_ubxHdrLen = 0U;
@@ -179,6 +184,11 @@ bool GnssProtocolParser::FeedByte(std::uint8_t byte, abstract::GnssRawFix& outFi
             m_nmeaLen = 1U;
             return false;
         }
+        if (byte == 0xB5U)
+        {
+            m_state = ParseState::UbxSync2;
+            return false;
+        }
         if (m_nmeaLen >= kMaxNmeaLength)
         {
             m_state = ParseState::Idle;
@@ -198,7 +208,9 @@ bool GnssProtocolParser::FeedByte(std::uint8_t byte, abstract::GnssRawFix& outFi
         }
         else
         {
-            m_state = (byte == '$') ? ParseState::NmeaBody : ParseState::Idle;
+            m_state = byte == 0xB5U   ? ParseState::UbxSync2
+                      : (byte == '$') ? ParseState::NmeaBody
+                                      : ParseState::Idle;
             if (byte == '$')
             {
                 m_nmeaBuf[0] = '$';
@@ -249,6 +261,8 @@ bool GnssProtocolParser::FeedUbxByte(std::uint8_t byte, abstract::GnssRawFix& ou
     if (m_ubxRxCkA != m_ubxCkA || byte != m_ubxCkB)
     {
         m_stats.ubxChecksumErrors += 1U;
+        if (byte == 0xB5U || byte == '$')
+            return FeedByte(byte, outFix);
         return false;
     }
     return DispatchUbxNavPvt(outFix);

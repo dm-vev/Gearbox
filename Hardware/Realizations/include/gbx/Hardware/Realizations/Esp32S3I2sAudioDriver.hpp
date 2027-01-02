@@ -82,6 +82,18 @@ struct Esp32S3I2sConfig
         return gpio <= 48U && (gpio < 26U || gpio > 37U);
     }
 
+    [[nodiscard]] static bool DmaAccessible(const void* base, std::size_t bytes) noexcept
+    {
+#if defined(GEARBOX_TARGET_ESP32S3)
+        const auto addr = reinterpret_cast<std::uintptr_t>(base);
+        return addr >= 0x3FC88000U && addr <= 0x3FD00000U - bytes;
+#else
+        (void)base;
+        (void)bytes;
+        return true;
+#endif
+    }
+
     /// @brief Validates that every configured TX/RX pin is outside reserved GPIO `26..37`.
     [[nodiscard]] constexpr bool ArePinsValid() const noexcept
     {
@@ -175,7 +187,7 @@ public:
 
     /// @brief Advances one ping-pong DMA TX descriptor transfer (invoked by GDMA EOF ISR or tests).
     /// @return Number of bytes transferred into the active hardware slot (silence-padded if empty).
-    [[nodiscard]] std::size_t ServiceTxDmaSlot() noexcept;
+    [[nodiscard]] std::size_t ServiceTxDmaSlot(bool intentionalSilence = false) noexcept;
 
     /// @brief Read-only view of the 2-node GDMA TX ping-pong descriptor ring.
     [[nodiscard]] std::span<const I2sDmaDescriptor, Esp32S3I2sConfig::kPingPongCount>
@@ -198,18 +210,20 @@ public:
 
 private:
     void BuildTxDescriptorRing() noexcept;
-    void ConfigureI2s0Hardware() noexcept;
-    [[nodiscard]] std::int16_t ApplyOutputGain(std::int16_t sample) noexcept;
+    [[nodiscard]] bool ConfigureI2s0Hardware() noexcept;
+    [[nodiscard]] bool StopTx() noexcept;
+    void RestartTxIfStalled() noexcept;
+    [[nodiscard]] bool WaitForDrain(foundation::Duration timeout) const noexcept;
+    [[nodiscard]] std::int16_t ApplyOutputGain(std::int16_t sample, std::size_t channel) noexcept;
 
     Esp32S3I2sConfig m_config{};
     abstract::PcmStreamFormat m_format{};
     abstract::HardwarePowerState m_powerState{abstract::HardwarePowerState::PoweredOff};
     std::array<I2sDmaDescriptor, Esp32S3I2sConfig::kPingPongCount> m_txDesc{};
     std::span<std::uint8_t> m_txArena{};
-    std::size_t m_txRingHead{0U};
-    std::size_t m_txRingTail{0U};
-    std::size_t m_txRingCount{0U};
-    std::size_t m_activeDescIndex{0U};
+    std::array<std::int16_t, 2> m_lastFrame{};
+    std::uint16_t m_txRingCount{0U};
+    std::uint8_t m_activeDescIndex{0U};
     std::uint16_t m_volumePermille{800U};
     std::uint16_t m_rampPermille{0U};
     bool m_muted{true};
@@ -265,7 +279,9 @@ public:
 
 private:
     void BuildRxDescriptorRing() noexcept;
-    void ConfigureI2s1Hardware() noexcept;
+    [[nodiscard]] bool ConfigureI2s1Hardware() noexcept;
+    [[nodiscard]] bool StopRx() noexcept;
+    void ReleaseSlot(std::size_t slot) noexcept;
     void RestartRxIfStalled() noexcept;
     [[nodiscard]] foundation::Expected<std::size_t>
     ReadCompletedSlot(std::span<std::int16_t> out) noexcept;
@@ -276,9 +292,9 @@ private:
     abstract::HardwarePowerState m_powerState{abstract::HardwarePowerState::PoweredOff};
     std::array<I2sDmaDescriptor, Esp32S3I2sConfig::kPingPongCount> m_rxDesc{};
     std::span<std::uint8_t> m_rxArena{};
-    std::size_t m_rxRingHead{0U};
-    std::size_t m_rxRingTail{0U};
-    std::size_t m_rxRingCount{0U};
+    std::uint16_t m_rxRingHead{0U};
+    std::uint16_t m_rxRingTail{0U};
+    std::uint16_t m_rxRingCount{0U};
     std::int8_t m_gainDb{12};
     bool m_initialized{false};
     abstract::AudioInputStatistics m_stats{};

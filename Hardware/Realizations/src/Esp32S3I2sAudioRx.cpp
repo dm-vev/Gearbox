@@ -32,7 +32,11 @@ namespace
 foundation::Status Esp32S3I2sAudioInput::BindRxDmaArena(std::span<std::uint8_t> dmaArenaBytes,
                                                         const Esp32S3I2sConfig& config) noexcept
 {
-    if (!config.ArePinsValid() || dmaArenaBytes.size() < Esp32S3I2sConfig::kTotalDmaArenaBytes ||
+    if (m_initialized)
+        return foundation::StatusCode::InvalidState;
+    if (!config.DmaAccessible(m_rxDesc.data(), sizeof(m_rxDesc)) ||
+        !config.DmaAccessible(dmaArenaBytes.data(), config.kTotalDmaArenaBytes) ||
+        !config.ArePinsValid() || dmaArenaBytes.size() < Esp32S3I2sConfig::kTotalDmaArenaBytes ||
         ((reinterpret_cast<std::uintptr_t>(dmaArenaBytes.data()) & 0x0FU) != 0U))
     {
         return foundation::StatusCode::InvalidArgument;
@@ -68,8 +72,10 @@ foundation::Status Esp32S3I2sAudioInput::initialize() noexcept
     {
         return foundation::StatusCode::InvalidState;
     }
-    BuildRxDescriptorRing();
-    ConfigureI2s1Hardware();
+    if (m_initialized)
+        return foundation::Status::ok();
+    if (!ConfigureI2s1Hardware())
+        return foundation::StatusCode::TimedOut;
     m_powerState = abstract::HardwarePowerState::Active;
     m_initialized = true;
     return foundation::Status::ok();
@@ -77,6 +83,8 @@ foundation::Status Esp32S3I2sAudioInput::initialize() noexcept
 
 foundation::Status Esp32S3I2sAudioInput::Shutdown() noexcept
 {
+    if (m_initialized && !StopRx())
+        return foundation::StatusCode::TimedOut;
     m_initialized = false;
     m_powerState = abstract::HardwarePowerState::PoweredOff;
     return foundation::Status::ok();
@@ -113,11 +121,18 @@ Esp32S3I2sAudioInput::configure_stream(const abstract::PcmStreamFormat& format) 
     {
         return foundation::StatusCode::InvalidArgument;
     }
+    if (m_initialized && !StopRx())
+        return foundation::StatusCode::TimedOut;
     m_format = format;
     if (m_initialized)
     {
         m_rxRingHead = m_rxRingTail = m_rxRingCount = 0U;
-        ConfigureI2s1Hardware();
+        if (!ConfigureI2s1Hardware())
+        {
+            m_initialized = false;
+            m_powerState = abstract::HardwarePowerState::PoweredOff;
+            return foundation::StatusCode::TimedOut;
+        }
     }
     return foundation::Status::ok();
 }
@@ -147,14 +162,14 @@ Esp32S3I2sAudioInput::PushRxDmaSamples(std::span<const std::int16_t> samples) no
         return foundation::StatusCode::InvalidState;
     }
     const std::size_t cap = m_rxArena.size();
+    if (samples.size() > (cap - m_rxRingCount) / 2)
+    {
+        ++m_stats.dma_overrun_count;
+        return foundation::StatusCode::BufferTooSmall;
+    }
     std::uint16_t peak = m_stats.peak_amplitude_permille;
     for (const std::int16_t raw : samples)
     {
-        if (m_rxRingCount + 2U > cap)
-        {
-            m_stats.dma_overrun_count += 1U;
-            return foundation::StatusCode::BufferTooSmall;
-        }
         const auto u = static_cast<std::uint16_t>(raw);
         m_rxArena[m_rxRingHead] = static_cast<std::uint8_t>(u & 0xFFU);
         m_rxRingHead = (m_rxRingHead + 1U) % cap;
@@ -169,7 +184,7 @@ Esp32S3I2sAudioInput::PushRxDmaSamples(std::span<const std::int16_t> samples) no
         }
     }
     m_stats.peak_amplitude_permille = peak;
-    m_stats.frames_captured += samples.size();
+    m_stats.frames_captured += samples.size() / m_format.channels;
     return foundation::Status::ok();
 }
 
@@ -210,23 +225,38 @@ Esp32S3I2sAudioInput::ReadCompletedSlot(std::span<std::int16_t> out) noexcept
         return std::size_t{0};
     std::atomic_thread_fence(std::memory_order_acquire);
     const auto length = (word & D::kLengthMask) >> D::kLengthShift;
-    if (length > bytes || length <= offset || (length & 1U))
+    if (length > bytes || length <= offset || length % (2U * m_format.channels))
+    {
+        ++m_stats.dma_overrun_count;
+        ReleaseSlot(slot);
         return foundation::unexpected(foundation::Status{foundation::StatusCode::HardwareFault});
+    }
     const auto count = std::min<std::size_t>(out.size(), (length - offset) / 2U);
     if (!count)
         return count;
     std::memcpy(out.data(), m_rxArena.data() + m_rxRingTail, count * 2U);
-    m_stats.frames_captured += count;
+    for (auto sample : out.first(count))
+        m_stats.peak_amplitude_permille =
+            std::max(m_stats.peak_amplitude_permille,
+                     static_cast<std::uint16_t>(SampleAbs(sample) * 1000U / 32768U));
+    m_stats.frames_captured += ((offset / 2) % m_format.channels + count) / m_format.channels;
     m_rxRingTail += count * 2U;
     // DMA must not reuse a partially read slot.
     if (offset + count * 2U == length)
     {
-        m_rxRingTail = ((slot + 1U) * bytes) % m_rxArena.size();
-        std::atomic_thread_fence(std::memory_order_release);
-        control = bytes | D::kOwnerDmaBit;
-        RestartRxIfStalled();
+        ReleaseSlot(slot);
     }
     return count;
+}
+
+void Esp32S3I2sAudioInput::ReleaseSlot(std::size_t slot) noexcept
+{
+    constexpr auto bytes = Esp32S3I2sConfig::kPingPongBufferBytes;
+    m_rxRingTail = ((slot + 1) * bytes) % m_rxArena.size();
+    std::atomic_thread_fence(std::memory_order_release);
+    volatile auto& control = m_rxDesc[slot].control;
+    control = bytes | I2sDmaDescriptor::kOwnerDmaBit;
+    RestartRxIfStalled();
 }
 
 abstract::AudioInputStatistics Esp32S3I2sAudioInput::input_statistics() const noexcept

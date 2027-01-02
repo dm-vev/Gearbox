@@ -31,6 +31,9 @@ struct Request
     std::uint32_t localFeed{};
     bool refresh{};
     bool finalChunk{};
+    Text client{};
+    std::uint64_t after{};
+    std::uint32_t lastChunkCrc{};
 };
 
 struct Subscription
@@ -46,6 +49,9 @@ struct Ack
     std::uint64_t count{UINT64_MAX};
     std::uint64_t remote{};
     bool ok{};
+    Text client{}, error{};
+    std::uint64_t next{UINT64_MAX};
+    bool receipt{}, mailUid{};
 };
 
 class Inbox
@@ -53,6 +59,8 @@ class Inbox
 public:
     virtual ~Inbox() noexcept = default;
     virtual std::uint64_t Cursor(Type type) const noexcept = 0;
+    virtual std::uint64_t Position(Type type) const noexcept = 0;
+    virtual void Report(Text message) noexcept = 0;
     virtual Subscription NextChange() const noexcept = 0;
     virtual std::uint64_t RemoteFeed(std::uint32_t local) const noexcept = 0;
     [[nodiscard]] virtual Status Receive(Request& pending, Bytes payload,
@@ -61,105 +69,6 @@ public:
                                           std::uint64_t nowMs) noexcept = 0;
     virtual void Failed(const Request& pending) noexcept = 0;
 };
-
-inline bool ReadRemote(cmp::CborReader& r, Text field, Ack& ack) noexcept
-{
-    auto n = r.ReadMapHeader();
-    if (!n)
-    {
-        return false;
-    }
-    for (std::size_t i = 0; i < *n; ++i)
-    {
-        const auto key = r.ReadText();
-        if (!key)
-        {
-            return false;
-        }
-        if (*key == field)
-        {
-            const auto id = r.ReadUInt();
-            if (!id || !*id || ack.remote)
-            {
-                return false;
-            }
-            ack.remote = *id;
-        }
-        else if (*key == "ok")
-        {
-            const auto ok = r.ReadBool();
-            if (!ok || !*ok)
-            {
-                return false;
-            }
-        }
-        else if (!r.SkipValue().is_ok())
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-// All requests use CBOR. A JSON error or a legacy echo can never confirm a send.
-inline bool DecodeAck(Bytes payload, Ack& ack) noexcept
-{
-    cmp::CborReader r{payload};
-    const auto n = r.ReadMapHeader();
-    if (!n)
-    {
-        return false;
-    }
-    bool seenOk = false;
-    for (std::size_t i = 0; i < *n; ++i)
-    {
-        const auto key = r.ReadText();
-        if (!key)
-        {
-            return false;
-        }
-        if (*key == "ok")
-        {
-            const auto ok = r.ReadBool();
-            if (!ok || seenOk)
-            {
-                return false;
-            }
-            ack.ok = *ok;
-            seenOk = true;
-        }
-        else if (*key == "op")
-        {
-            const auto op = r.ReadText();
-            if (!op || op->empty() || !ack.op.empty())
-            {
-                return false;
-            }
-            ack.op = *op;
-        }
-        else if (*key == "count")
-        {
-            const auto count = r.ReadUInt();
-            if (!count || *count > UINT32_MAX || ack.count != UINT64_MAX)
-            {
-                return false;
-            }
-            ack.count = *count;
-        }
-        else if (*key == "feed" || *key == "receipt")
-        {
-            if (!ReadRemote(r, *key == "feed" ? "feed_id" : "message_id", ack))
-            {
-                return false;
-            }
-        }
-        else if (!r.SkipValue().is_ok())
-        {
-            return false;
-        }
-    }
-    return seenOk && r.IsAtEnd();
-}
 
 inline Length BuildControl(const Request& q, Text value, Buffer out) noexcept
 {
@@ -247,7 +156,10 @@ inline bool ReadTarget(const svc::OutboxEntry& item, Request& q) noexcept
             {
                 return false;
             }
-            for (char c : *id)
+            if (!q.client.empty() || id->empty())
+                return false;
+            q.client = *id;
+            for (char c : id->substr(0, id->find('.')))
             {
                 if (c < '0' || c > '9' || q.target > (UINT64_MAX - 9U) / 10U)
                 {
@@ -261,6 +173,6 @@ inline bool ReadTarget(const svc::OutboxEntry& item, Request& q) noexcept
             return false;
         }
     }
-    return valid && r.IsAtEnd() && (q.target || q.op == "mail_send");
+    return valid && r.IsAtEnd() && q.target && (q.op == "ai_complete" || !q.client.empty());
 }
 } // namespace gbx::system_image::bridge

@@ -79,17 +79,17 @@ void FastbootServer::HandleFlash(const char* partName) noexcept
         FailOperation("partition write blocked by policy");
         return;
     }
-    if (writeLen > part->size_bytes)
+    if (m_downloadExpected > part->size_bytes)
     {
         m_ui.stepWrite = FastbootStepState::Fail;
         FailOperation("image exceeds partition size");
         return;
     }
-    if (!WriteStagedImage(*part, writeLen))
+    if (!WriteStagedImage(*part, m_downloadExpected))
     {
         return;
     }
-    if (!VerifyFlashReadback(part->offset_bytes, writeLen, writeSha))
+    if (!VerifyFlashReadback(part->offset_bytes, m_downloadExpected, rawSha))
     {
         m_ui.stepWrite = FastbootStepState::Fail;
         FailOperation("flash readback sha256 mismatch");
@@ -148,7 +148,7 @@ bool FastbootServer::CheckFlashSignature(const BootControlBlock& bcb,
         return true;
     }
 
-    // In DEV UNLOCKED mode allow raw binaries; still strip a valid signed trailer if present.
+    // Keep the signed trailer in flash. Slot metadata describes the payload alone.
     BootImageSignatureEnvelope env{};
     if (ParseSignatureEnvelopeTrailer(m_staging, m_downloadExpected, env) && env.VerifyCrc32() &&
         env.payload_size_bytes == (m_downloadExpected - kBootSignatureEnvelopeBytes))

@@ -57,6 +57,7 @@ struct MeshReceivedText
     api::mesh_radio::MeshProtocolKind protocol{api::mesh_radio::MeshProtocolKind::MeshCore};
     std::uint32_t packetId{0U};
     std::uint32_t senderNode32{0U};
+    bool broadcast{};
     std::int16_t rssiDbm{-140};
     std::int8_t snrQuarterDb{0};
     std::uint8_t hops{0U};
@@ -74,7 +75,6 @@ struct MeshQueuedTx
     bool wantAck{false};
     bool isAck{false};
     std::uint8_t cadBackoffs{0U};
-    std::uint32_t estimatedAirtimeMs{35U};
     std::uint64_t readyAtMs{0ULL};
     foundation::StaticString<api::mesh_radio::kMaxPacketPayloadBytes> utf8Text{};
 };
@@ -95,6 +95,14 @@ struct MeshDaemonStats
     std::uint64_t rxCrcErrors{0ULL};
     std::uint64_t duplicatesDropped{0ULL};
     std::uint64_t cadBackoffCount{0ULL};
+};
+
+// A synchronous physical submission. WouldBlock leaves the queue and budget untouched.
+struct MeshTxSink
+{
+    void* context{};
+    foundation::Status (*send)(void*, std::span<const std::uint8_t>, std::uint32_t,
+                               std::uint64_t) noexcept {};
 };
 
 /// Isolated dual-stack meshd daemon enforcing cap:mesh.radio_raw, <200 ms hot-switches,
@@ -134,7 +142,7 @@ public:
                                std::uint32_t recipientNode32, std::string_view utf8Text,
                                bool wantAck, std::uint8_t hopLimit, std::uint64_t nowMs) noexcept;
 
-    [[nodiscard]] foundation::Status Pump(std::uint64_t nowMs) noexcept;
+    [[nodiscard]] foundation::Status Pump(std::uint64_t nowMs, MeshTxSink sink = {}) noexcept;
 
     [[nodiscard]] bool PopReceivedMessage(MeshReceivedText& outMessage) noexcept
     {
@@ -279,16 +287,16 @@ private:
 
     [[nodiscard]] std::uint16_t ParkInactiveFrames(api::mesh_radio::MeshProtocolKind nextProto);
     void PromoteParkedFrames(api::mesh_radio::MeshProtocolKind activeProto, std::uint64_t nowMs);
-    [[nodiscard]] foundation::Status ProcessNextTx(std::uint64_t nowMs) noexcept;
-    [[nodiscard]] foundation::Status TransmitFrame(const MeshQueuedTx& tx,
-                                                   std::uint64_t nowMs) noexcept;
+    [[nodiscard]] foundation::Status ProcessNextTx(std::uint64_t nowMs, MeshTxSink sink) noexcept;
+    [[nodiscard]] foundation::Status TransmitFrame(const MeshQueuedTx& tx, std::uint64_t nowMs,
+                                                   MeshTxSink sink) noexcept;
     [[nodiscard]] foundation::Status EncodeTxBytes(const MeshQueuedTx& tx,
                                                    std::span<std::uint8_t> dst,
                                                    std::size_t& outLen) const noexcept;
     void ProcessRxQueue(std::uint64_t nowMs) noexcept;
     void AcceptIncomingText(api::mesh_radio::MeshProtocolKind proto, std::uint32_t sender,
                             std::uint32_t pktId, std::string_view text, bool wantAck,
-                            const PipeRxFrame& frame, std::uint8_t hops,
+                            bool broadcast, const PipeRxFrame& frame, std::uint8_t hops,
                             std::uint64_t nowMs) noexcept;
     void HandleMeshCoreRx(const PipeRxFrame& frame, std::uint64_t nowMs) noexcept;
     void HandleMeshtasticRx(const PipeRxFrame& frame, std::uint64_t nowMs) noexcept;
