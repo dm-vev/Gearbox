@@ -261,6 +261,10 @@ void DesktopShell::BuildScene() noexcept
     BuildSceneBody(*this, b, body);
     const SoftKeySpec sk = ResolveSoftKeys(*this, clk);
     b.AddSoftKeyBar(screen, sk.left, sk.center, sk.right, sk.dark, sk.shift);
+    // Paper views occupy y=21..218 and leave exactly 21 pixels for the bar.
+    auto& bar = uiTree.Node(uiTree.Node(screen).lastChild);
+    if (bar.kind == UiNodeKind::SoftKeyBar && uiTree.Node(body).fixedH == 198)
+        bar.fixedH = 21;
     if (m_viewMode == ShellViewMode::TaskSwitcher)
     {
         BuildTaskSwitcherNodes(b, screen);

@@ -55,7 +55,7 @@ void CheckShellPing(sys::TDeckRuntimeAssembly& assembly, ShellRadio& radio, Live
               std::string_view{out.data()}.find(kLanIp.format().view()) != std::string_view::npos,
           "ifconfig displays lease");
     // VerifyWifiLinkEndToEnd changes the signal from -52 to -71 dBm after DHCP.
-    Check(sh.ExecuteLive("wifi status", out) &&
+    Check(radio.RssiDbm() == -71 && sh.ExecuteLive("wifi status", out) &&
               std::string_view{out.data()}.find("-71 dBm") != std::string_view::npos,
           "Wi-Fi status reports the refreshed RSSI after DHCP");
     Check(sh.ExecuteLive("status", out) &&

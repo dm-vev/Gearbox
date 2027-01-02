@@ -96,7 +96,7 @@ void PaintTabStrip(const UiNode& node, Rgb565Canvas& canvas) noexcept
             R::FillRect(canvas, tx, node.y + 5, 1, node.h - 10, R::C565(0x6B6DU));
         }
         R::DrawTextVertCentered(canvas, tx + tw / 2, node.y, node.h, data->labels[i],
-                                active ? R::C565(0x1082U) : R::C565(0xE71CU),
+                                R::C565(active ? th.selected : th.ink),
                                 active ? F::Bold14 : F::Small13, tw - 6, A::Center);
     }
 }

@@ -48,14 +48,15 @@ foundation::Status XtensaInterruptRouter::RoutePeripheral(std::uint16_t sourceId
                                                           std::uint8_t coreId,
                                                           std::uint8_t cpuIntLine) noexcept
 {
-    if (sourceId >= kMaxSources || coreId >= kMaxCores || cpuIntLine >= kCpuIntCount)
+    if (sourceId >= kMaxSources || coreId >= kMaxCores || cpuIntLine >= kCpuIntCount ||
+        ((0xDFFE373FU & (1U << cpuIntLine)) == 0U))
     {
         return foundation::StatusCode::InvalidArgument;
     }
     const std::uint32_t regAddr = MapRegisterAddress(sourceId, coreId);
     WriteReg(regAddr, static_cast<std::uint32_t>(cpuIntLine & 0x1FU));
     m_routeTable[coreId][sourceId] = cpuIntLine;
-    m_enabledTable[coreId][sourceId] = (cpuIntLine != kUnmappedCpuInt);
+
     return foundation::Status::ok();
 }
 
@@ -69,7 +70,7 @@ foundation::Status XtensaInterruptRouter::UnroutePeripheral(std::uint16_t source
     const std::uint32_t regAddr = MapRegisterAddress(sourceId, coreId);
     WriteReg(regAddr, static_cast<std::uint32_t>(kUnmappedCpuInt));
     m_routeTable[coreId][sourceId] = kUnmappedCpuInt;
-    m_enabledTable[coreId][sourceId] = false;
+
     return foundation::Status::ok();
 }
 
@@ -80,7 +81,9 @@ foundation::Status XtensaInterruptRouter::RaiseCrossCoreIpi(std::uint8_t ipiChan
         return foundation::StatusCode::InvalidArgument;
     }
     WriteReg(IpiRegisterAddress(ipiChannel), 1U);
-    m_ipiPending[ipiChannel] = true;
+#if !defined(__XTENSA__)
+    __atomic_store_n(&m_ipiPending[ipiChannel], true, __ATOMIC_RELEASE);
+#endif
     return foundation::Status::ok();
 }
 
@@ -91,7 +94,9 @@ foundation::Status XtensaInterruptRouter::AcknowledgeCrossCoreIpi(std::uint8_t i
         return foundation::StatusCode::InvalidArgument;
     }
     WriteReg(IpiRegisterAddress(ipiChannel), 0U);
-    m_ipiPending[ipiChannel] = false;
+#if !defined(__XTENSA__)
+    __atomic_store_n(&m_ipiPending[ipiChannel], false, __ATOMIC_RELEASE);
+#endif
     return foundation::Status::ok();
 }
 
@@ -106,23 +111,29 @@ InterruptRouteEntry XtensaInterruptRouter::QueryRoute(std::uint16_t sourceId,
         sourceId,
         coreId,
         m_routeTable[coreId][sourceId],
-        m_enabledTable[coreId][sourceId],
+        m_routeTable[coreId][sourceId] != kUnmappedCpuInt,
     };
 }
 
 bool XtensaInterruptRouter::IsIpiPending(std::uint8_t ipiChannel) const noexcept
 {
-    return (ipiChannel < kMaxIpiChannels) ? m_ipiPending[ipiChannel] : false;
+    if (ipiChannel >= kMaxIpiChannels)
+        return false;
+#if !defined(__XTENSA__)
+    if (!m_bus)
+        return __atomic_load_n(&m_ipiPending[ipiChannel], __ATOMIC_ACQUIRE);
+#endif
+    return (ReadReg(IpiRegisterAddress(ipiChannel)) & 1U) != 0U;
 }
 
 void XtensaInterruptRouter::Reset() noexcept
 {
-    for (std::size_t core = 0U; core < kMaxCores; ++core)
-    {
-        m_routeTable[core].fill(kUnmappedCpuInt);
-        m_enabledTable[core].fill(false);
-    }
-    m_ipiPending.fill(false);
+    for (std::uint8_t core = 0; core < kMaxCores; ++core)
+        for (std::uint16_t src = 0; src < kMaxSources; ++src)
+            if (m_routeTable[core][src] != kUnmappedCpuInt)
+                (void)UnroutePeripheral(src, core);
+    for (std::uint8_t i = 0; i < kMaxIpiChannels; ++i)
+        (void)AcknowledgeCrossCoreIpi(i);
 }
 
 } // namespace gbx::kernel::architecture::isa::xtensa

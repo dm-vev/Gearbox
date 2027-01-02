@@ -1,6 +1,7 @@
 // The local SMS editor has no transport. Its buffers must never enter the mail outbox.
 #pragma once
 #include "DesktopShellMailCompose.hpp"
+#include "DesktopShellReaderLines.hpp"
 #include "gbx/Api/System/TimeZone.hpp"
 #include "gbx/Foundation/AsciiText.hpp"
 #include <algorithm>
@@ -217,27 +218,12 @@ inline void PendingRows(const DesktopShell& sh, const InboxState& st, UiBuilder&
     }
 }
 
-struct WrappedText
+constexpr std::size_t kMailPageRows = 5U;
+inline ReaderLines MailLines(const MailMessage& message) noexcept
 {
-    std::array<SV, 16> text{};
-    std::size_t count{};
-};
-inline WrappedText ReaderLines(SV txt) noexcept
-{
-    WrappedText result{};
-    std::size_t lc = 0U;
-    for (std::size_t pos = 0U; pos < txt.size() && lc < 16U; ++lc)
-    {
-        std::size_t len = std::min<std::size_t>(40U, txt.size() - pos);
-        const std::size_t sp =
-            (pos + len < txt.size()) ? txt.substr(pos, len).rfind(' ') : SV::npos;
-        len = (sp != SV::npos && sp > 12U) ? sp : len;
-        result.text[lc] = txt.substr(pos, len);
-        pos += len + ((pos + len < txt.size() && txt[pos + len] == ' ') ? 1U : 0U);
-    }
-    result.count = lc;
-    return result;
+    return {message.snippet.view(), 300};
 }
+
 inline void BuildReaderNodes(const DesktopShell& sh, const MailMessage& m, std::uint8_t scroll,
                              UiBuilder& b, NodeId body) noexcept
 {
@@ -258,14 +244,15 @@ inline void BuildReaderNodes(const DesktopShell& sh, const MailMessage& m, std::
                       : "relay_log.txt (4 KB)");
     const NodeId cnt = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
     b.Tree().Node(cnt).padX = 10, b.Tree().Node(cnt).padY = 6, b.Tree().Node(cnt).gap = 2;
-    const auto lines = ReaderLines(m.snippet.view());
-    for (std::size_t i = scroll; i < lines.count && i < scroll + 5U; ++i)
+    const auto page = MailLines(m);
+    const auto first = std::min<std::size_t>(scroll, page.MaxScroll(kMailPageRows));
+    for (auto i = first; i < page.count && i < first + kMailPageRows; ++i)
     {
-        const NodeId ln = b.AddNode(cnt, UiNodeKind::Label, 15, UiSizeMode::Fixed);
+        const NodeId ln = b.AddNode(cnt, UiNodeKind::Label, 16, UiSizeMode::Fixed);
         b.Tree().Node(ln).flags |= kFlagDarkBg;
-        b.SetTexts(ln, lines.text[i]);
+        b.SetTexts(ln, page.lines[i]);
     }
-    AddAppScrollbar(b, body, 25, 189, 5U, lines.count, scroll);
+    AddAppScrollbar(b, body, 25, 189, kMailPageRows, page.count, first);
 }
 
 } // namespace mail_detail

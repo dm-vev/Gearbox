@@ -48,12 +48,16 @@ IpcDispatcher::IpcDispatcher(PubSubBroker& pubSub, RpcChannelBroker& rpc, CoreNo
 
 void IpcDispatcher::SetCoreNotifier(CoreNotifyFn notifyFn, void* notifyContext) noexcept
 {
+    foundation::ScopedInterruptLock guard(m_lock);
     m_notifyFn = notifyFn;
     m_notifyContext = notifyContext;
 }
 
 foundation::Status IpcDispatcher::RegisterCoreTopics(const CallerIdentity& kernelOwner) noexcept
 {
+    foundation::ScopedInterruptLock guard(m_lock);
+    if (m_coreTopicsReady)
+        return foundation::StatusCode::AlreadyExists;
     for (std::size_t i = 0U; i < kCoreRouteCount; ++i)
     {
         const StaticRouteSpec& spec = kCoreTopicSpecs[i];
@@ -68,6 +72,7 @@ foundation::Status IpcDispatcher::RegisterCoreTopics(const CallerIdentity& kerne
         auto reg = m_pubSub.RegisterTopic(spec.topicName, cfg, kernelOwner);
         if (!reg.has_value())
         {
+            ClearRoutesLocked();
             return reg.error();
         }
         m_routes[i] = TopicRouteDescriptor{
@@ -86,25 +91,16 @@ IpcDispatcher::PublishRouted(KernelTopicRouteKind routeKind, const CallerIdentit
                              std::span<const std::uint8_t> payload,
                              foundation::MonotonicTime now) noexcept
 {
-    const auto idx = static_cast<std::size_t>(routeKind);
-    if (idx >= kCoreRouteCount || !m_coreTopicsReady)
-    {
+    const auto info = RouteInfo(routeKind);
+    if (!info.has_value())
         return foundation::Status{foundation::StatusCode::InvalidState};
-    }
-    const TopicRouteDescriptor& route = m_routes[idx];
+    const auto route = *info;
     auto enqueued = m_pubSub.PublishSlab(route.topicId, caller, payload, now);
     if (!enqueued.has_value())
     {
         return enqueued.error();
     }
-    ++m_stats.dispatchedPubSub;
-    m_pendingCoreMask =
-        static_cast<std::uint8_t>(m_pendingCoreMask | (1U << (route.targetCore & 1U)));
-    if (m_notifyFn != nullptr)
-    {
-        m_notifyFn(route.targetCore, route.schemaTypeId, m_notifyContext);
-        ++m_stats.coreNotifications;
-    }
+    Notify(route.targetCore, route.schemaTypeId, false);
     return enqueued;
 }
 
@@ -124,19 +120,14 @@ IpcDispatcher::DispatchRpcCall(RpcEndpointId endpointId, std::uint8_t serverCore
     {
         return token.error();
     }
-    ++m_stats.dispatchedRpc;
-    m_pendingCoreMask = static_cast<std::uint8_t>(m_pendingCoreMask | (1U << serverCore));
-    if (m_notifyFn != nullptr)
-    {
-        m_notifyFn(serverCore, methodId, m_notifyContext);
-        ++m_stats.coreNotifications;
-    }
+    Notify(serverCore, methodId, true);
     return token;
 }
 
 std::size_t IpcDispatcher::Tick(foundation::MonotonicTime now) noexcept
 {
     const std::size_t expired = m_rpc.ExpireTimedOutCalls(now);
+    foundation::ScopedInterruptLock guard(m_lock);
     m_stats.expiredRpcCalls += expired;
     return expired;
 }
@@ -145,6 +136,7 @@ std::size_t IpcDispatcher::CleanupProcess(GbxProcessId exitingProcessId) noexcep
 {
     const std::size_t removedPubSub = m_pubSub.CleanupProcess(exitingProcessId);
     const std::size_t removedRpc = m_rpc.CleanupProcess(exitingProcessId);
+    foundation::ScopedInterruptLock guard(m_lock);
     ++m_stats.cleanedProcesses;
     return removedPubSub + removedRpc;
 }
@@ -152,6 +144,7 @@ std::size_t IpcDispatcher::CleanupProcess(GbxProcessId exitingProcessId) noexcep
 foundation::Expected<TopicRouteDescriptor>
 IpcDispatcher::RouteInfo(KernelTopicRouteKind routeKind) const noexcept
 {
+    foundation::ScopedInterruptLock guard(m_lock);
     const auto idx = static_cast<std::size_t>(routeKind);
     if (idx >= kCoreRouteCount || !m_coreTopicsReady)
     {
@@ -162,14 +155,49 @@ IpcDispatcher::RouteInfo(KernelTopicRouteKind routeKind) const noexcept
 
 std::uint8_t IpcDispatcher::ConsumePendingCoreMask() noexcept
 {
+    foundation::ScopedInterruptLock guard(m_lock);
     const std::uint8_t mask = m_pendingCoreMask;
     m_pendingCoreMask = 0U;
     return mask;
 }
 
+void IpcDispatcher::ClearRoutesLocked() noexcept
+{
+    CallerIdentity owner{};
+    owner.securityDomainId = GBX_SECURITY_DOMAIN_SYSTEM;
+    for (auto& route : m_routes)
+    {
+        if (route.topicId != kInvalidTopicId)
+            (void)m_pubSub.UnregisterTopic(route.topicId, owner);
+        route = {};
+    }
+    m_coreTopicsReady = false;
+}
+
+void IpcDispatcher::Notify(std::uint8_t core, std::uint32_t tag, bool rpc) noexcept
+{
+    CoreNotifyFn fn;
+    void* ctx;
+    {
+        foundation::ScopedInterruptLock guard(m_lock);
+        if (rpc)
+            ++m_stats.dispatchedRpc;
+        else
+            ++m_stats.dispatchedPubSub;
+        m_pendingCoreMask |= static_cast<std::uint8_t>(1U << core);
+        fn = m_notifyFn;
+        ctx = m_notifyContext;
+        if (fn)
+            ++m_stats.coreNotifications;
+    }
+    if (fn)
+        fn(core, tag, ctx);
+}
+
 void IpcDispatcher::Reset() noexcept
 {
-    m_routes.fill(TopicRouteDescriptor{});
+    foundation::ScopedInterruptLock guard(m_lock);
+    ClearRoutesLocked();
     m_pendingCoreMask = 0U;
     m_coreTopicsReady = false;
     m_stats = IpcDispatcherStats{};

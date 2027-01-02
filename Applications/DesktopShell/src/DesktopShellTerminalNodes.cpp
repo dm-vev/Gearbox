@@ -50,6 +50,8 @@ void BuildTerminalNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) no
         node.userData = tab == 1U ? kSshTermLines.data() : kUartTermLines.data();
         node.i0 = 8;
         node.i1 = view->large ? 2 : 1;
+        if (view->large)
+            node.flags |= kFlagAccent;
     }
     else
     {

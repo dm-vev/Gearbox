@@ -1,16 +1,6 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  System Image — LilyGO T-Deck Plus Integration
- * Module: gbx_tdeck_os
- * File:   TDeckLiveServices.cpp
- *
- * Implementation of the live 14-daemon supervisor, `.gbx` loader, IME,
- * SX1262/MeshDaemon, Wi-Fi burst scheduler, I2S audio, GNSS UART1, and USB-C.
- */
-
+// Gearbox6 OS — TDeckLiveServices.cpp
 #include "TDeckLiveServices.hpp"
+#include "TDeckTaskPort.hpp"
 #include "TDeckWifiWorkers.hpp"
 #include <algorithm>
 
@@ -64,9 +54,7 @@ constexpr std::array<DaemonSpec, TDeckLiveServices::kDaemonCount> kDaemonTable{{
 alignas(16) std::array<
     std::uint8_t,
     10U * hardware::realizations::Esp32S3WifiOsiPool::kDramDmaSlotBytes> g_wifiDramDmaArena{};
-wifi_hooks::WifiWorkers* g_workers{};
 hardware::realizations::Esp32S3WifiBlobBridge* g_wifiBlobBridge = nullptr;
-kernel::architecture::isa::xtensa::XtensaInterruptRouter* g_wifiIrqRouter = nullptr;
 #endif
 void HookBlobRxToNetif(void* ctx, std::span<const std::uint8_t> ethFrame) noexcept
 {
@@ -102,7 +90,7 @@ TDeckLiveServices::TDeckLiveServices(TDeckKernelRuntime& kernel, TDeckStorageClo
                                                  &TDeckLiveServices::HookFlushXipCaches},
                     m_relocator, kernel.PsramPool())
     , m_pkgScanner(m_pkgIndex)
-    , m_wifiOsi(hardware::realizations::WifiOsiHooks{&TDeckLiveServices::HookOsiNowUs, nullptr,
+    , m_wifiOsi(hardware::realizations::WifiOsiHooks{&TDeckLiveServices::HookOsiNowUs, &CurrentCpu,
                                                      &wifi_hooks::IrqSave, &wifi_hooks::IrqRestore,
                                                      this})
     , m_wifiController(m_wifiBurst, m_wifiVault, m_netif)
@@ -120,9 +108,6 @@ TDeckLiveServices::TDeckLiveServices(TDeckKernelRuntime& kernel, TDeckStorageClo
                   "Package scratch offset exceeds loaderSnapshotScratch");
     m_mesh = new (m_psramWorkspace.loaderSnapshotScratch.data() + kMeshOffset)
         environment::mesh_radio_service::MeshDaemon();
-#if defined(GEARBOX_TARGET_ESP32S3)
-    g_wifiIrqRouter = &kernel.SocRuntime().Router();
-#endif
 }
 
 TDeckLiveServices::~TDeckLiveServices() noexcept
@@ -163,8 +148,8 @@ LiveServicesBootReport TDeckLiveServices::StartAll(std::uint64_t nowMs) noexcept
 
     m_wifiController.ArmPeriodicBurst(nowMs);
 #if defined(GEARBOX_TARGET_ESP32S3)
-    m_wifiBlobBridge = wifi_hooks::InitRadio(m_psramWorkspace, g_wifiDramDmaArena, g_workers,
-                                             g_wifiIrqRouter, m_wifiOsi);
+    m_wifiBlobBridge = wifi_hooks::InitRadio(m_psramWorkspace, g_wifiDramDmaArena,
+                                             TDeckKernelRuntime::Active(), m_wifiOsi);
     g_wifiBlobBridge = m_wifiBlobBridge;
     report.wifiArmed = m_wifiBlobBridge != nullptr;
 #else
@@ -191,12 +176,10 @@ void TDeckLiveServices::TickAll(std::uint64_t nowMs) noexcept
         (void)m_mesh->Pump(nowMs);
     }
     (void)m_wifiController.TickScheduler(nowMs);
-    (void)m_wifiOsi.PollTimers(nowMs * 1000ULL);
+    (void)m_wifiOsi.PollTimers(m_wifiOsi.MonotonicTimeUs());
 #if defined(GEARBOX_TARGET_ESP32S3)
-    if (g_workers)
-    {
-        g_workers->Poll();
-    }
+    if (m_wifiBlobBridge)
+        hardware::realizations::DrainWifiEvents(*m_wifiBlobBridge);
     if (!m_externalWifiPump && m_wifiBlobBridge != nullptr)
     {
         static_cast<void>(m_wifiBlobBridge->DrainRxToNetif(&HookBlobRxToNetif, &m_netif));
@@ -230,7 +213,8 @@ bool TDeckLiveServices::HasActiveWakeDemand() const noexcept
 bool TDeckLiveServices::IsWifiBurstActive() const noexcept
 {
     const auto st = m_wifiBurst.State();
-    return st == environment::network_manager::WifiBurstState::Scanning ||
+    return hardware::realizations::WifiSleepLocked() ||
+           st == environment::network_manager::WifiBurstState::Scanning ||
            st == environment::network_manager::WifiBurstState::Connecting ||
            st == environment::network_manager::WifiBurstState::Connected ||
            st == environment::network_manager::WifiBurstState::BurstLease;

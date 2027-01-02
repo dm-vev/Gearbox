@@ -1,4 +1,11 @@
-#include "gbx/Api/System/TimeZone.hpp"
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellRssAiViews.cpp
+ * RSS reader feed badges, unread dots, article scroll, and offline options.
+ */
 #include <algorithm>
 #include <array>
 #include <numeric>
@@ -26,13 +33,7 @@ constexpr auto& kFeedNames = app_seeds::kRssFeedNames;
 constexpr auto& kFeedExtra = app_seeds::kRssFeedExtra;
 constexpr auto& kArts = app_seeds::kRssArts;
 constexpr auto& kRssOpts = app_seeds::kRssOpts;
-
 using namespace rss_detail;
-[[nodiscard]] std::size_t SeedOf(const RssViewState& st, std::uint32_t id) noexcept
-{
-    return static_cast<std::size_t>(std::find(st.seedIds.begin(), st.seedIds.end(), id) -
-                                    st.seedIds.begin());
-}
 
 void AddRow(UiBuilder& b, NodeId p, std::int16_t h, E72FontFace f, U8 fl, I32 pill, SV t0, SV t1,
             SV t2, std::uint16_t feedBadge = 0U) noexcept
@@ -54,8 +55,9 @@ void BuildRssList(const DesktopShell& sh, const RssViewState& st, UiBuilder& b, 
     const std::size_t vis = isFeeds ? 5U : 4U, first = (cur >= vis) ? (cur - vis + 1U) : 0U;
     if (isFeeds)
     {
-        if (!n)
-            AddLbl(b, body, 32, "No feeds - add a feed", E72FontFace::Title16);
+        if (n == 0)
+            return AddInfoRow(b, body, sh.Tr("No feeds", "Нет лент"),
+                              st.live ? sh.Tr("Add a feed", "Добавить ленту") : "");
         for (std::size_t i = first; i < std::min(n, first + 5U); ++i)
         {
             const auto* f = st.Store().FindFeed(st.FeedId(i));
@@ -176,6 +178,25 @@ static bool ReaderAction(DesktopShell& sh, RssViewState* st, const ShellInputEve
             cur = it - ids.begin();
             sh.SetActiveCursor(cur);
         }
+        if (!st->optionsOpen && k == K::Back)
+        {
+            (void)st->Store().SetRead(st->opened, true);
+            st->Save(sh);
+            sh.SetActiveDetailOpen(false);
+            return true;
+        }
+        if (!st->optionsOpen && (k == K::Up || k == K::Down))
+        {
+            // Input may arrive before the reader has rendered its first page.
+            if (const auto* art = st->Store().FindArticle(st->opened);
+                k == K::Down && art && !st->readerScroll)
+                st->maxScroll = ArticleLines(*st, *art).MaxScroll(kArticlePageRows);
+            if (k == K::Down && st->readerScroll < st->maxScroll)
+                ++st->readerScroll;
+            else if (k == K::Up && st->readerScroll)
+                --st->readerScroll;
+            return true;
+        }
         if (k == K::Char && (ev.ascii | 32) == 's')
         {
             st->optCursor = 1;
@@ -226,25 +247,20 @@ void HandleRssAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t
         }
         return;
     }
-    if (k == K::Back && sh.ActiveDetailOpen() && st->tabIdx != 1 && n)
+    if (opt)
     {
-        (void)st->Store().SetRead(ids[cur], true);
-        st->Save(sh);
-    }
-    if (opt || k == K::Back || sh.ActiveDetailOpen())
-    {
-        const std::size_t sc = st->readerScroll;
-        opt ? static_cast<void>(st->optionsOpen = true, st->optCursor = 0U)
-        : (k == K::Back)
-            ? (sh.ActiveDetailOpen()
-                   ? sh.SetActiveDetailOpen(false)
-                   : (st->filterFeedId != 0U
-                          ? static_cast<void>(st->filterFeedId = 0U, sh.SetActiveCursor(0U))
-                          : sh.ReturnHome()))
-        : (k == K::Up && sc)                   ? static_cast<void>(--st->readerScroll)
-        : (k == K::Down && sc < st->maxScroll) ? static_cast<void>(++st->readerScroll)
-                                               : static_cast<void>(0);
+        st->optionsOpen = true;
+        st->optCursor = 0U;
         return;
+    }
+    if (sh.ActiveDetailOpen())
+        return;
+    if (k == K::Back)
+    {
+        if (!st->filterFeedId)
+            return sh.ReturnHome();
+        st->filterFeedId = 0U;
+        return sh.SetActiveCursor(0U);
     }
     const auto* a = (st->tabIdx != 1U && n > 0U) ? st->Store().FindArticle(ids[cur]) : nullptr;
     (k == K::Left || k == K::Right || k == K::Tab)
@@ -274,17 +290,19 @@ void BuildRssNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
     {
         return;
     }
-    if (st->notice.empty() && st->live && !sh.LiveContext()->commsStatus.empty())
-        AddLbl(b, body, 18, sh.LiveContext()->commsStatus.view(), E72FontFace::Small13);
-    else if (st->notice.empty() && st->live && !sh.LiveContext()->bridgeStatus.bridgeConnected)
-        AddLbl(b, body, 18, "Offline - cached items", E72FontFace::Small13);
-    if (!st->notice.empty())
+    SV status = st->notice;
+    if (st->live && status.empty())
     {
-        AddLbl(b, body, 18, st->notice, E72FontFace::Small13);
+        status = sh.LiveContext()->commsStatus.view();
+        if (status.empty() && !sh.LiveContext()->bridgeStatus.bridgeConnected)
+            status = "Offline - cached items";
     }
+    if (!status.empty())
+        b.SetTexts(b.Tree().Node(b.Tree().Root()).firstChild, status);
     if (st->editing)
     {
-        AddLbl(b, body, 24, "RSS or Atom feed URL", E72FontFace::Title16);
+        b.SetTexts(b.AddNode(body, UiNodeKind::Label, 24, UiSizeMode::Fixed),
+                   sh.Tr("RSS or Atom feed URL", "Адрес RSS или Atom"));
         AddSymbianInput(b, body, {st->url.data(), st->len}, "https://", true);
         return;
     }

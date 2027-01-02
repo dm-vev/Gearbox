@@ -195,9 +195,7 @@ void HandleMailInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
 {
     auto* st = shell.ActiveStateAs<InboxState>();
     if (!st)
-    {
         return;
-    }
     std::array<std::uint32_t, MailInboxModel::kMaxMessages> ids{};
     const std::size_t n = CollectMailIds(*st, ids);
     const std::uint32_t id = n ? ids[std::min(shell.ActiveCursor(), n - 1U)] : 0U;
@@ -275,10 +273,8 @@ void BuildMailNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
     }
     if (st->live && (!st->notice.empty() || !sh.LiveContext()->commsStatus.empty()))
     {
-        const auto status = b.AddAbsolute(body, UiNodeKind::Paper, 0, 197, 311, 22);
-        AddFormRow(b, status, "",
-                   st->notice.empty() ? sh.LiveContext()->commsStatus.view() : st->notice, "",
-                   false, 0, true, 22);
+        b.SetTexts(b.Tree().Node(b.Tree().Root()).firstChild,
+                   st->notice.empty() ? sh.LiveContext()->commsStatus.view() : st->notice);
     }
     if (st->folders)
     {

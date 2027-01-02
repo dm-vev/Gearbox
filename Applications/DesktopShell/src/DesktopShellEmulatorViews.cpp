@@ -143,9 +143,18 @@ void DrawEmuRuntime(const void* context, Cv& c, i32 x, i32 y, i32 w, i32 h) noex
     if (core == 2U)
     {
         const auto* nes = sh->ActiveStateAs<NesVm>();
-        (nes && c.Width() == 320 && c.Height() == 240 && c.Stride() == 320)
-            ? (void)nes->RenderRgb565({c.MutableRowPixels(0U).data(), 76800U})
-            : void();
+        // Preserve the shell chrome and any pixels outside this damage band.
+        const auto clip = c.ClipRect();
+        for (int row = std::max<int>(sy, clip.top());
+             nes && row < std::min<int>(sy + 144, clip.bottom()); ++row)
+        {
+            auto dst = c.MutableRowPixels(static_cast<u16>(row));
+            const auto v = static_cast<u16>((row - sy) * NesVm::kDisplayHeight / 144);
+            for (int col = std::max<int>(sx, clip.left());
+                 col < std::min<int>(sx + 160, clip.right()); ++col)
+                dst[static_cast<std::size_t>(col)] =
+                    nes->SamplePixel(static_cast<u16>((col - sx) * NesVm::kDisplayWidth / 160), v);
+        }
         Box(c, x, y, sx - x, h, 0x39E7U), Box(c, sx + 160, y, w - sx + x - 160, h, 0x39E7U),
             Box(c, sx, y, 160, sy - y, 0x39E7U),
             Box(c, sx, sy + 144, 160, y + h - sy - 144, 0x39E7U);

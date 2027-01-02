@@ -221,7 +221,7 @@ void DesktopShell::BuildLockScreenNodes(UiBuilder& b, NodeId body) const noexcep
                           ? Tr("Pocket Guard Active", "Защита в кармане")
                           : Tr("Device Locked — Enter PIN", "Устройство заблокировано"));
 
-    std::array<char, 40U> statusBuf{};
+    std::array<char, 64U> statusBuf{};
     foundation::BufferWriter sw{statusBuf};
     if (lk.m_pocketGuardArmed)
     {
@@ -238,7 +238,7 @@ void DesktopShell::BuildLockScreenNodes(UiBuilder& b, NodeId body) const noexcep
     }
     else
     {
-        for (std::size_t i = 0U; i < 6U; ++i)
+        for (std::size_t i = 0U; i < SecurePinBuffer::kCapacity; ++i)
         {
             sw.write((i < lk.m_enteredPin.size()) ? "* " : "_ ");
         }

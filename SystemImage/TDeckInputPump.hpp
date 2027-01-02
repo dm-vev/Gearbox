@@ -327,13 +327,10 @@ inline void SleepOrIdle(TDeckPowerSupervisor& power, TDeckKernelRuntime& kernel,
         return;
     }
     auto& hw = bootloader::esp32s3::HardwareBringup::Instance();
-    const bootloader::u32 raw = static_cast<bootloader::u32>(target.inputPollIntervalMs);
-    const bootloader::u32 budget = target.displaySleep ? raw : 2U;
-    for (bootloader::u32 i = 0U; i < budget && !input.HasAnyTrackballActivity() &&
-                                 hw.ReadGpio(bootloader::esp32s3::regs::kPinTouchIrq);
-         ++i)
+    if (!input.HasAnyTrackballActivity() && hw.ReadGpio(bootloader::esp32s3::regs::kPinTouchIrq))
     {
-        hw.DelayUs(1000U);
+        // IdleCore0 bounds the poll interval by the next scheduler deadline.
+        kernel.IdleCore0(target.displaySleep ? target.inputPollIntervalMs : 2U);
     }
 }
 } // namespace gbx::system_image::detail

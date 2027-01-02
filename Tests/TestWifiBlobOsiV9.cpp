@@ -307,19 +307,19 @@ void TestRadioHooks() noexcept
     unsigned changes{};
     WifiOsiSchedulerHooks hooks{};
     hooks.context = &changes;
-    hooks.setTask = [](void* ptr, std::uint32_t id, WifiOsiTaskEntry entry, void* arg) noexcept
+    hooks.start = [](void* ptr, std::uint32_t id, WifiOsiTaskEntry entry, void* arg,
+                     std::uint32_t stack, std::uint32_t priority) noexcept
     {
-        auto& value = *static_cast<unsigned*>(ptr);
-        if (id != 0U)
-        {
+        if (id != 0U || stack != 4096U || priority != 1U || !entry)
             return false;
-        }
-        if (entry)
-        {
-            entry(arg);
-        }
-        ++value;
+        entry(arg);
+        ++*static_cast<unsigned*>(ptr);
         return true;
+    };
+    hooks.stop = [](void* ptr, std::uint32_t id) noexcept
+    {
+        ++*static_cast<unsigned*>(ptr);
+        return id == 0U;
     };
     Esp32S3WifiOsiExtended osi{base, nullptr, hooks};
     const auto id = osi.CreateCore0Task([](void* ptr) noexcept { ++*static_cast<unsigned*>(ptr); },

@@ -170,7 +170,7 @@ void BuildClockHome(const LiveWallClockSnapshot& c, const ClockState& st, UiBuil
     {
         const NodeId id = b.AddAbsolute(body, UiNodeKind::Label, 84, ly[i], 226, 20);
         tr.Node(id).font = (i == 0U || i == 4U) ? F::Bold14 : F::Title16;
-        tr.Node(id).customColor = (i == 0U || i == 4U) ? 0xFFFFU : 0xEF7DU, b.SetTexts(id, ls[i]);
+        b.SetTexts(id, ls[i]);
     }
 }
 
@@ -230,7 +230,7 @@ void BuildClock(const DesktopShell& sh, const ClockState& st, u8 t, UiBuilder& b
                        .write(seeds::FmtClockT(st.laps[i], 0, true, false, tb))
                        .view());
     }
-    AddAppScrollbar(b, body, 140, 74, 2U, st.lapN, sc0);
+    AddAppScrollbar(b, body, 138, 48, 2U, st.lapN, sc0);
 }
 } // namespace
 

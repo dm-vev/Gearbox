@@ -56,7 +56,20 @@ public:
                                                 bool wakeFromSleep = false) noexcept;
     [[nodiscard]] foundation::Status SetTaskPriority(std::uint16_t taskId, std::uint8_t newPriority,
                                                      foundation::MonotonicTime now) noexcept;
-    [[nodiscard]] foundation::Status SuspendTask(std::uint16_t taskId) noexcept
+    [[nodiscard]] foundation::Status BlockCurrent(std::uint8_t core, std::uint32_t key,
+                                                  GbxThreadState reason,
+                                                  foundation::Deadline deadline,
+                                                  foundation::MonotonicTime now) noexcept;
+    [[nodiscard]] std::uint8_t Wake(std::uint32_t key, foundation::MonotonicTime now) noexcept;
+    [[nodiscard]] bool TimedOut(std::uint16_t id) const noexcept
+    {
+        return id < kMaxTasks && m_tasks[id].timedOut;
+    }
+    [[nodiscard]] foundation::Deadline NextDispatchDeadline(std::uint8_t core) const noexcept;
+    [[nodiscard]] std::uint8_t AdvanceCore(std::uint8_t core,
+                                           foundation::MonotonicTime now) noexcept;
+    [[nodiscard]] foundation::Status SuspendTask(std::uint16_t taskId,
+                                                 foundation::MonotonicTime now = {}) noexcept
     {
         TaskSlot* slot = LookupTask(taskId);
         if (slot == nullptr)
@@ -67,10 +80,16 @@ public:
         {
             return foundation::StatusCode::InvalidState;
         }
+        const auto coreId = slot->assignedCore;
+        if (now < m_cores[coreId].lastAccountTime)
+            now = m_cores[coreId].lastAccountTime;
+        AccountRunningTime(coreId, now);
         const auto status = DetachFromActive(taskId);
         if (status.is_ok())
         {
             slot->state = GBX_THREAD_SUSPENDED;
+            slot->waitKey = 0U;
+            EvaluateCoreDispatch(coreId, now);
         }
         return status;
     }
@@ -89,17 +108,23 @@ public:
         slot->state = GBX_THREAD_CREATED;
         return EnqueueTask(taskId, now);
     }
-    [[nodiscard]] foundation::Status TerminateTask(std::uint16_t taskId) noexcept
+    [[nodiscard]] foundation::Status TerminateTask(std::uint16_t taskId,
+                                                   foundation::MonotonicTime now = {}) noexcept
     {
         TaskSlot* slot = LookupTask(taskId);
         if (slot == nullptr)
         {
             return foundation::StatusCode::NotFound;
         }
+        const auto coreId = slot->assignedCore;
+        if (now < m_cores[coreId].lastAccountTime)
+            now = m_cores[coreId].lastAccountTime;
+        AccountRunningTime(coreId, now);
         const auto status = DetachFromActive(taskId);
         if (status.is_ok())
         {
             *slot = TaskSlot{};
+            EvaluateCoreDispatch(coreId, now);
         }
         return status;
     }
@@ -176,6 +201,8 @@ private:
         foundation::Duration sliceRemaining{kDefaultQuantum};
         foundation::Duration cpuTime{foundation::Duration::zero()};
         bool allocated{false};
+        bool timedOut{false};
+        std::uint32_t waitKey{0};
     };
 
     struct CoreState
@@ -204,7 +231,8 @@ private:
     void DispatchNextIfIdle(CoreState& core, foundation::MonotonicTime now) noexcept
     {
         const auto next = core.runQueue.DequeueHighest();
-        core.lastAccountTime = now;
+        if (now > core.lastAccountTime)
+            core.lastAccountTime = now;
         if (next.has_value())
         {
             core.runningTask = next.value();
@@ -213,7 +241,7 @@ private:
         }
     }
     void AccountRunningTime(std::uint8_t coreId, foundation::MonotonicTime now) noexcept;
-    void WakeExpiredTimers(foundation::MonotonicTime now) noexcept;
+    std::uint8_t WakeExpiredTimers(foundation::MonotonicTime now) noexcept;
     void EvaluateCoreDispatch(std::uint8_t coreId, foundation::MonotonicTime now) noexcept;
 
     std::array<TaskSlot, kMaxTasks> m_tasks{};

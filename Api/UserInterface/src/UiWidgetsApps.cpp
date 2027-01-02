@@ -59,7 +59,7 @@ void PaintSettingRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canva
                          R::C565(th.dots));
     const ColorRgb565 col =
         (sel || (node.flags & kFlagDarkBg) != 0U) ? R::C565(0x0000U) : R::C565(th.ink);
-    const bool compact = (node.h <= 40);
+    const bool compact = (node.h <= 42);
     const std::int32_t pillW = compact ? std::min<std::int32_t>(118, node.w / 2 - 8)
                                        : std::min<std::int32_t>(168, node.w - 110);
     const std::int32_t pillH = compact ? 22 : 21;
@@ -71,7 +71,7 @@ void PaintSettingRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canva
     R::FillRoundRect(canvas, pillX, pillY, pillW, pillH, 3,
                      sel ? R::C565(0x734EU) : R::C565(th.slot));
     R::DrawTextVertCentered(canvas, pillX + pillW / 2, pillY, pillH, tree.TextOf(node.text1),
-                            R::C565(0xFFFFU), F::Grid14, pillW - 10, A::Center);
+                            R::C565(sel ? 0xFFFFU : th.ink), F::Grid14, pillW - 10, A::Center);
 }
 
 void PaintChatBubble(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
@@ -144,12 +144,16 @@ void PaintChatRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
     {
         return PaintChatCard(tree, node, canvas);
     }
-    R::DrawTextVertCentered(canvas, node.x + 8, node.y + 2, 16, tree.TextOf(node.text0),
-                            R::C565(0xFFFFU), F::Bold14, node.w - 92);
+    const bool selected = (node.flags & kFlagSelected) != 0;
+    if (selected)
+        DrawSelectionCard(canvas, node.x, node.y, node.w, node.h, th);
+    const auto ink = R::C565(selected ? th.selected : th.ink);
+    R::DrawTextVertCentered(canvas, node.x + 8, node.y + 2, 16, tree.TextOf(node.text0), ink,
+                            F::Bold14, node.w - 92);
     R::DrawTextVertCentered(canvas, node.x + node.w - 8, node.y + 2, 16, tree.TextOf(node.text1),
-                            R::C565(th.dots), F::Small13, 78, A::End);
-    R::DrawTextVertCentered(canvas, node.x + 8, node.y + 18, 18, tree.TextOf(node.text2),
-                            R::C565(th.ink), F::Title16, node.w - 16);
+                            R::C565(selected ? th.selected : th.dots), F::Small13, 78, A::End);
+    R::DrawTextVertCentered(canvas, node.x + 8, node.y + 18, 18, tree.TextOf(node.text2), ink,
+                            F::Title16, node.w - 16);
     DrawDottedLine(canvas, node.x + 6, node.x + node.w - 6, node.y + node.h - 1, R::C565(th.dots));
 }
 
@@ -212,16 +216,19 @@ void PaintInputWidget(const UiTree& tree, const UiNode& node, Rgb565Canvas& canv
 void PaintProgressBar(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
 {
     const auto& th = PaletteFor(node.theme);
-    std::int32_t bx = node.x + 8, bw = node.w - 16, by = node.y + (node.h - 12) / 2, bh = 12;
+    std::int32_t bx = node.x + 8, bw = node.w - 16, bh = std::min<int>(node.h, 12),
+                 by = node.y + (node.h - bh) / 2;
     if ((node.flags & kFlagExpanded) != 0U && node.h >= 34)
     {
         DrawBevelBox(canvas, node.x + 4, node.y + 2, node.w - 8, node.h - 4, 4, R::C565(0xF79EU),
                      R::C565(0xC618U), R::C565(th.rim));
         R::DrawTextVertCentered(canvas, node.x + 12, node.y + 5, 14, tree.TextOf(node.text0),
-                                R::C565(0x1082U), F::Bold14, 150);
+                                R::C565(0x1082U), F::Bold14, node.w / 2 - 16);
         R::DrawTextVertCentered(canvas, node.x + node.w - 12, node.y + 5, 14,
-                                tree.TextOf(node.text1), R::C565(0x3186U), F::Small13, 140, A::End);
-        bx = node.x + 12, bw = node.w - 24, by = node.y + node.h - 18, bh = 11;
+                                tree.TextOf(node.text1), R::C565(0x3186U), F::Small13,
+                                node.w / 2 - 16, A::End);
+        bx = node.x + 12, bw = node.w - 24, by = std::max(node.y + 21, node.y + node.h - 18);
+        bh = std::min<std::int32_t>(11, node.y + node.h - by - 4);
     }
     DrawBevelBox(canvas, bx, by, bw, bh, 3, R::C565(0x3186U), R::C565(0x4A49U), R::C565(0x18E3U));
     const std::int32_t fillW = std::clamp<std::int32_t>(

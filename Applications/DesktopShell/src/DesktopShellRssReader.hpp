@@ -1,5 +1,6 @@
 // Gearbox6 OS — render saved summaries and article links.
 #pragma once
+#include "DesktopShellReaderLines.hpp"
 #include "DesktopShellRssEditor.hpp"
 #include "gbx/Api/System/TimeZone.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
@@ -34,11 +35,26 @@ inline SV Published(const RssArticle& art, std::span<char, 24> out) noexcept
         .write_u64(date.year)
         .view();
 }
+inline constexpr std::size_t kArticlePageRows = 7U;
+inline std::size_t SeedOf(const RssViewState& st, std::uint32_t id) noexcept
+{
+    if (st.live)
+        return kArticles.size();
+    return static_cast<std::size_t>(std::find(st.seedIds.begin(), st.seedIds.end(), id) -
+                                    st.seedIds.begin());
+}
+inline ReaderLines ArticleLines(const RssViewState& st, const RssArticle& art) noexcept
+{
+    const auto seed = SeedOf(st, art.articleId);
+    const auto text = st.link                   ? art.url.view()
+                      : seed < kArticles.size() ? kArticles[seed].body
+                                                : art.snippet.view();
+    return {text, 290};
+}
 inline void BuildRssReader(const RssViewState& st, UiBuilder& b, NodeId body,
                            const RssArticle& art) noexcept
 {
-    const std::size_t si =
-        std::find(st.seedIds.begin(), st.seedIds.end(), art.articleId) - st.seedIds.begin();
+    const auto si = SeedOf(st, art.articleId);
     const NodeId col = b.AddNode(b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill),
                                  UiNodeKind::VStack, 0, UiSizeMode::Fill);
     auto& cn = b.Tree().Node(col);
@@ -55,24 +71,14 @@ inline void BuildRssReader(const RssViewState& st, UiBuilder& b, NodeId body,
            E72FontFace::Small13, 0x52AAU, E72TextAlign::End, 92);
     auto& rn = b.Tree().Node(b.AddNode(col, UiNodeKind::Panel, 1, UiSizeMode::Fixed));
     rn.flags |= kFlagDarkBg, rn.alpha = 56U;
-    const SV text = st.link                   ? art.url.view()
-                    : (si < kArticles.size()) ? kArticles[si].body
-                                              : art.snippet.view();
-    std::size_t lc = 0U;
-    for (std::size_t p = 0U; p < text.size() && lc < 16U; ++lc)
+    const auto page = ArticleLines(st, art);
+    st.maxScroll = page.MaxScroll(kArticlePageRows);
+    const auto first = std::min(st.readerScroll, st.maxScroll);
+    for (auto i = first; i < page.count && i < first + kArticlePageRows; ++i)
     {
-        const std::size_t nl = text.find('\n', p), seg = (nl == SV::npos) ? text.size() : nl;
-        const std::size_t e = std::min(p + 38U, seg);
-        const SV ln = text.substr(p, e - p);
-        if (lc >= st.readerScroll && lc < st.readerScroll + 7U)
-        {
-            AddLbl(b, col, ln.empty() ? 6 : 18, ln, E72FontFace::Title16);
-        }
-        p = e + ((e == seg && nl != SV::npos) ? 1U : 0U);
+        const auto line = page.lines[i];
+        AddLbl(b, col, line.empty() ? 6 : 18, line, E72FontFace::Title16);
     }
-    st.maxScroll = lc > 7U ? lc - 7U : 0U;
-    auto& sb = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 26, 6, 188));
-    sb.i0 = 7, sb.i1 = std::max<std::int32_t>(static_cast<std::int32_t>(lc), 7),
-    sb.i2 = static_cast<std::int32_t>(std::min(st.readerScroll, lc));
+    AddAppScrollbar(b, body, 26, 188, kArticlePageRows, page.count, first);
 }
 } // namespace gbx::apps::desktop_shell::views::rss_detail

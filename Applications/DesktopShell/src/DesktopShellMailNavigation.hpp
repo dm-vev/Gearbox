@@ -111,8 +111,7 @@ inline void NavigateMail(DesktopShell& shell, InboxState* st, const ShellInputEv
     }
     else if (shell.ActiveDetailOpen())
     {
-        (k == ShellKey::Down && cur &&
-         st->readerScroll + 5U < ReaderLines(cur->snippet.view()).count)
+        (k == ShellKey::Down && cur && st->readerScroll < MailLines(*cur).MaxScroll(kMailPageRows))
             ? static_cast<void>(++st->readerScroll)
         : (k == ShellKey::Up && st->readerScroll > 0U) ? static_cast<void>(--st->readerScroll)
                                                        : static_cast<void>(0);

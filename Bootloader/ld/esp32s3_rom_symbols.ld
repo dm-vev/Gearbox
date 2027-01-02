@@ -133,3 +133,5 @@ PROVIDE( usb_dc_check_poll_for_interrupts = 0x4000291c );
 PROVIDE( usb_dev_deinit = 0x40002a60 );
 PROVIDE( usb_dw_ctrl_deinit = 0x40002a6c );
 PROVIDE( rom_usb_osglue = 0x3fceffac );
+
+PROVIDE( ets_set_appcpu_boot_addr = 0x40000720 );

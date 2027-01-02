@@ -35,8 +35,9 @@ extern "C"
 {
     extern volatile std::uint32_t gbx_xtensa_level_masks[6];
     void gbx_xtensa_vector_table(void) noexcept;
-    void gbx_xtensa_context_switch(GbxXtensaIsaRegisters* outgoing,
-                                   const GbxXtensaIsaRegisters* incoming) noexcept;
+    void gbx_xtensa_context_switch(void) noexcept;
+    void gbx_xtensa_task_entry(void) noexcept;
+    extern std::uintptr_t gbx_xtensa_isr_top[2];
     void gbx_xtensa_spill_windows(void) noexcept;
     std::uint32_t gbx_xtensa_read_vecbase(void) noexcept;
     void gbx_xtensa_write_vecbase(std::uint32_t vecbase) noexcept;
@@ -63,6 +64,8 @@ struct XtensaIrqSlot
 
 // Pure Xtensa LX7 exception vector installer, fault classifier, and per-core IRQ dispatcher.
 // All hot-path dispatch routines execute from .iram0.text on ESP32-S3 targets.
+using IrqReturnFn = GbxXtensaIsaRegisters* (*)(GbxXtensaIsaRegisters*, std::uint8_t,
+                                               void*) noexcept;
 class XtensaExceptionHandler
 {
 public:
@@ -83,11 +86,24 @@ public:
 
     [[nodiscard]] foundation::Status RegisterInterruptHandler(std::uint8_t cpuIntLine,
                                                               XtensaInterruptHandler handler,
-                                                              void* context) noexcept;
+                                                              void* context,
+                                                              std::uint8_t core = 0U) noexcept;
     [[nodiscard]] foundation::Status SetInterruptLevelMask(std::uint32_t level,
                                                            std::uint32_t mask) noexcept;
-    [[nodiscard]] foundation::Status UnregisterInterruptHandler(std::uint8_t cpuIntLine) noexcept;
+    [[nodiscard]] foundation::Status UnregisterInterruptHandler(std::uint8_t cpuIntLine,
+                                                                std::uint8_t core = 0U) noexcept;
 
+    void SetIrqReturn(IrqReturnFn fn, void* context) noexcept
+    {
+        m_returnFn = fn;
+        m_returnCtx = context;
+    }
+    GbxXtensaIsaRegisters* SelectFrame(GbxXtensaIsaRegisters* frame, std::uint8_t core) noexcept
+    {
+        return m_returnFn && core < kMaxCores && m_irqNesting[core] == 0U
+                   ? m_returnFn(frame, core, m_returnCtx)
+                   : frame;
+    }
     void RegisterExceptionCallback(XtensaExceptionCallback callback, void* context) noexcept;
 
     void DispatchException(GbxXtensaIsaRegisters& frame, std::uint8_t coreId) noexcept;
@@ -105,7 +121,9 @@ public:
     void Reset() noexcept;
 
 private:
-    std::array<XtensaIrqSlot, kCpuInterruptCount> m_irqSlots{};
+    IrqReturnFn m_returnFn{};
+    void* m_returnCtx{};
+    std::array<std::array<XtensaIrqSlot, kCpuInterruptCount>, kMaxCores> m_irqSlots{};
     XtensaExceptionCallback m_exceptionCallback{nullptr};
     void* m_exceptionContext{nullptr};
     std::uint32_t m_installedVecbase{0U};

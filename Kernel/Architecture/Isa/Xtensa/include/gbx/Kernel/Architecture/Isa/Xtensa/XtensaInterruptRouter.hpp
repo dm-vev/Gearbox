@@ -53,16 +53,20 @@ class XtensaInterruptRouter
 {
 public:
     static constexpr std::size_t kMaxCores = 2U;
-    static constexpr std::size_t kMaxSources = 128U;
+    static constexpr std::size_t kMaxSources = 99U;
     static constexpr std::uint8_t kCpuIntCount = 32U;
     static constexpr std::uint8_t kUnmappedCpuInt = 16U; // Disabled internal dummy line
     static constexpr std::uint8_t kMaxIpiChannels = 4U;
 
     static constexpr std::uint32_t kIntrMatrixCore0Base = 0x600C2000U;
     static constexpr std::uint32_t kIntrMatrixCore1Base = 0x600C2800U;
-    static constexpr std::uint32_t kSystemCpuIntrFromCpu0Reg = 0x600C0028U;
+    static constexpr std::uint32_t kSystemCpuIntrFromCpu0Reg = 0x600C0030U;
 
-    XtensaInterruptRouter() noexcept = default;
+    XtensaInterruptRouter() noexcept
+    {
+        for (auto& routes : m_routeTable)
+            routes.fill(kUnmappedCpuInt);
+    }
 
     void SetRegisterBus(IInterruptRouterRegisterBus* bus) noexcept { m_bus = bus; }
 
@@ -95,8 +99,10 @@ private:
 
     IInterruptRouterRegisterBus* m_bus{nullptr};
     std::array<std::array<std::uint8_t, kMaxSources>, kMaxCores> m_routeTable{};
-    std::array<std::array<bool, kMaxSources>, kMaxCores> m_enabledTable{};
+
+#if !defined(__XTENSA__)
     std::array<bool, kMaxIpiChannels> m_ipiPending{};
+#endif
 };
 
 } // namespace gbx::kernel::architecture::isa::xtensa

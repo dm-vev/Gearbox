@@ -2,10 +2,9 @@
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
  * Copyright (c) 2026 Gearbox6 Project
  *
- * Comprehensive host ASan+UBSan verification of Astra 1:1 visual invariants,
- * real scrolling, Back-key popup dismissal, and natural touch drag/tap routing
- * across all 17 DesktopShell applications.
- *
+ * Layer:  Host Verification Suite
+ * File:   TestAstra1to1Scrolling.cpp
+ * Astra 1:1 ASan/UBSan checks for scrolling, Back and touch across 17 apps.
  * Invariants:
  *   - Every interactive list/feed/reader/lap view responds to Up/Down/touch drag.
  *   - Dragging finger UP (negative deltaY) scrolls list/feed DOWN cleanly without
@@ -192,12 +191,14 @@ bool TestAiRssMapsMediaBooks() noexcept
     g_shell.HandleTouchGesture({TouchGestureKind::Tap, 120, 34, 120, 34, 0, 0}, 5310ULL);
     const std::uint32_t afterTap0 = RenderCrc();
     Key(ShellKey::Back, '\0', 5320ULL);
-    const bool returnedToLibrary =
-        g_shell.ViewMode() == ShellViewMode::ActiveApp && RenderCrc() == lib0;
-    Key(ShellKey::Back, 0, 5330ULL);
-    if (!Expect(afterTap0 != lib0 && returnedToLibrary &&
-                    g_shell.ViewMode() == ShellViewMode::HomeGrid,
-                "Music row opens a track, then Back returns to Library and Home"))
+    if (!Expect(afterTap0 != lib0 && g_shell.ViewMode() == ShellViewMode::ActiveApp &&
+                    RenderCrc() == lib0,
+                "Music Library row 0 opens Playing and Back restores the library"))
+    {
+        return false;
+    }
+    Key(ShellKey::Back, '\0', 5330ULL);
+    if (!Expect(g_shell.ViewMode() == ShellViewMode::HomeGrid, "Back exits the music library"))
     {
         return false;
     }
@@ -423,12 +424,13 @@ bool TestRealAppsBooksMapsEmuShell() noexcept
     TypeText("nJo", 8301ULL); // New contact in the empty address book.
     Key(ShellKey::Enter, '\0', 8305ULL);
     Key(ShellKey::Enter, '\0', 8310ULL);
-    TypeText("ey", 8320ULL); // Edit the name from Jo to Joy.
+    TypeText("ey", 8320ULL);
     Key(ShellKey::Enter, '\0', 8340ULL);
     g_shell.OpenApp(ActiveAppId::PocketPim, 8350ULL);
     (void)RenderCrc();
-    const bool pimOk = Expect(pim.cards.writes == 2 && TreeHasText("Joy"),
-                              "PIM retains the edited name after reopening");
+    const bool pimOk = Expect(TreeHasText("Joy") && pim.cards.writes == 2U &&
+                                  pim.cards.data.find("FN:Joy") != std::string_view::npos,
+                              "Contact edit persists in the vCard and reloads in PocketPim");
     g_shell.BindLiveContext(nullptr), g_shell.ReturnHome();
     return emptyBk && liveBk && mapsOk && fmOk && pimOk;
 }
