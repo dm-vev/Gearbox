@@ -77,6 +77,28 @@ inline void CheckCircle(Rgb565Canvas& canvas, int r)
     Check(previous == 0 && canvas.GetPixel(r, r).raw() == 0, "hollow outline");
 }
 
+inline void CheckEmail(Rgb565Canvas& canvas)
+{
+    for (auto size : {E72IconSize::S16, E72IconSize::S24, E72IconSize::S32, E72IconSize::S44})
+    {
+        for (const auto bg : {0x39E7U, 0xFFFFU})
+        {
+            canvas.Clear(R::C565(bg));
+            R::DrawIcon(canvas, E72IconId::Email, size, 0, 0);
+            int blue = 0;
+            for (int y = 0; y < 44; ++y)
+            {
+                for (int x = 0; x < 44; ++x)
+                {
+                    const auto px = canvas.GetPixel(x, y);
+                    blue += px.b8() > px.r8() + 55;
+                }
+            }
+            Check(blue >= 12 && canvas.GetPixel(0, 0).raw() == bg, "email @ on light and dark");
+        }
+    }
+}
+
 inline void CheckSprites(Rgb565Canvas& canvas)
 {
     Check(kE72Icons[static_cast<unsigned>(E72IconId::VoicemailPill)].s22.size == 22 &&
@@ -147,6 +169,24 @@ inline void Run(Rgb565Canvas& canvas)
         }
         Check(std::count(seen.begin(), seen.end(), true) == 16, "EN/RU nibble coverage");
     }
+    // A reflected compass needle must cover the same subpixels on both sides.
+    canvas.Clear(R::C565(0));
+    R::DrawLineAA(canvas, 8, 2, 14, 17, R::C565(0xFFFF), 512);
+    R::DrawLineAA(canvas, 32, 2, 26, 17, R::C565(0xFFFF), 512);
+    for (int y = 2; y <= 17; ++y)
+    {
+        for (int x = 6; x <= 16; ++x)
+        {
+            Check(canvas.GetPixel(x, y).raw() == canvas.GetPixel(40 - x, y).raw(),
+                  "needle symmetry");
+        }
+    }
     CheckSprites(canvas);
+    CheckEmail(canvas);
+    canvas.Clear(R::C565(0));
+    gbx::api::user_interface::tree::detail::DrawScrollbar(canvas, theme, 311, 27, 183, 5, 12, 7);
+    Check(canvas.GetPixel(314, 133).raw() != 0xFFFF && canvas.GetPixel(314, 134).g6() >= 60 &&
+              canvas.GetPixel(314, 209).g6() >= 60 && !canvas.GetPixel(314, 210).raw(),
+          "last list thumb ends on track");
 }
 } // namespace e72_raster

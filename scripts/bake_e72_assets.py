@@ -28,44 +28,28 @@ for (const face of ['DejaVuSansCondensed', 'DejaVuSansCondensed-Bold']) {{
 }}
 const html = fs.readFileSync({json.dumps(str(MOCKUPS_HTML))}, 'utf8');
 const script = html.split('<script>')[1].split('</script>')[0];
-const mkEl = () => {{
-  const c = new Canvas(320, 240);
-  c.addEventListener = () => {{}};
-  c.classList = {{add(){{}}, remove(){{}}, toggle(){{}}}};
-  c.style = {{setProperty(){{}}}};
-  for(const name of ['add','append','prepend','appendChild','replaceChildren','setAttribute'])
-    c[name] = () => {{}};
-  c.getAttribute = () => null;
-  Object.assign(c, {{textContent:'', innerHTML:'', value:'', checked:false, dataset:{{}}}});
-  c.querySelectorAll = () => [];
-  c.querySelector = mkEl;
-  return c;
-}};
-const elMap = new Map();
-const doc = {{
-  createElement: mkEl,
-  getElementById(id) {{ if (!elMap.has(id)) elMap.set(id, mkEl()); return elMap.get(id); }},
-  querySelector: mkEl,
-  querySelectorAll: () => [],
-  addEventListener() {{}},
-  body: mkEl(), documentElement: mkEl(),
-}};
-const sandbox = {{
-  console, document: doc, Path2D,
-  Option: function(){{}},
-  performance: {{now: () => 0}},
-  requestAnimationFrame: () => 0,
-  cancelAnimationFrame: () => {{}},
-  addEventListener: () => {{}},
-  devicePixelRatio: 1,
-}};
-sandbox.window = sandbox.globalThis = sandbox;
-vm.runInNewContext(script, sandbox, {{filename: 'mockups.html'}});
+// Load the icon definitions without starting the interactive mockup.
+const end = script.indexOf('const iconCache=');
+if (end < 0) throw new Error('Missing E72 icon definitions');
+const sandbox = {{window: {{}}, Path2D, document: {{createElement: () => new Canvas(320, 240)}}}};
+vm.runInNewContext(script.slice(0, end), sandbox, {{filename: 'mockups.html'}});
+// Draw the @ as paths so the icon never depends on system font fallback.
+function email(size) {{
+  const canvas = new Canvas(size, size), c = canvas.getContext('2d');
+  c.scale(size/44, size/44);
+  const {{box, gradient, path}} = sandbox.brushes(c);
+  box(5,4,34,34,gradient(4,35,'#fff','#ddd7e5'),4,'#898493');
+  box(6,5,32,14,gradient(5,14,'#ffffff8c','#ffffff06'),2);
+  c.lineJoin = c.lineCap = 'round';
+  path('M26 16L24 24C23 30 33 26 33 20C33 6 11 8 11 22C11 31 20 35 28 31'+
+       ' M25 19C24 14 17 16 17 23C17 29 24 26 25 21', null, '#477afa', 2.8);
+  return canvas;
+}}
 const outDir = {json.dumps(str(tmp_dir))};
 for (const id of {json.dumps(icon_ids)}) {{
   for (const sz of {json.dumps(sizes)}) {{
     if (sz===22 && id!=="voicemail_pill") continue;
-    const c = sandbox.renderE72Icon(id, sz);
+    const c = id === 'email' ? email(sz) : sandbox.renderE72Icon(id, sz);
     fs.writeFileSync(path.join(outDir, `${{id}}_${{sz}}.png`), c.toBuffer('image/png'));
   }}
 }}
@@ -126,10 +110,11 @@ def table(name, data, kind="std::uint8_t", stride=512):
     kind = f"std::array<{kind}, {len(data)}U> {name}"
     # Parse large initializers only in their owning renderer translation unit.
     flag = "GBX_DEFINE_E72_ICONS" if name.startswith("kE72Icon") else "GBX_DEFINE_E72_FONTS"
-    rows = [f"extern constinit const {kind};", f"#ifdef {flag}", f"constinit const {kind}{{{{"]
+    rows = ["// clang-format off", f"extern constinit const {kind};",
+            f"#ifdef {flag}", f"constinit const {kind}{{{{"]
     for start in range(0, len(data), stride):
         rows.append("    " + ",".join(map(str, data[start:start+stride])) + ",")
-    return "\n".join(rows + ["}};", "#endif", ""])
+    return "\n".join(rows + ["}};", "#endif", "// clang-format on", ""])
 
 
 def record(*fields):
@@ -145,7 +130,10 @@ def icons(tmp_dir, ids):
                 (size == 44 and name in ("swirl_badge","voicemail_pill","wifi_off","chat_icon","search_glass"))):
                 slices.append(record(0, 0, size, 0, 0))
                 continue
-            pal, blob = sprite(Image.open(tmp_dir / f"{name}_{size}.png"), colors)
+            with Image.open(tmp_dir / f"{name}_{size}.png") as image:
+                pal, blob = sprite(image, colors)
+            if not pal:
+                raise ValueError(f"Empty sprite: {name} at {size}px")
             slices.append(record(len(palette), len(pal), size, len(stream), len(blob)))
             palette.extend(pal)
             stream.extend(blob)
@@ -168,7 +156,9 @@ def fonts():
     pixels, glyphs, metadata = bytearray(), [], []
     offsets = {}
     fallback = ImageFont.truetype(FONTS / (regular+".ttf"), 16)
-    for face, size in faces:
+    # Optical tracking for the compact E72 roles. Keep native outlines and heights.
+    tracking = (0.95, 1, 0.85, 1, 0.89, 0.88, 1, 1, 0.86, 0.90)
+    for (face, size), ratio in zip(faces, tracking, strict=True):
         font = ImageFont.truetype(FONTS / (face+".ttf"), size)
         asc, desc = font.getmetrics()
         cap = -font.getbbox("H", anchor="ls")[1]
@@ -177,7 +167,7 @@ def fonts():
             ch = chr(cp)
             ft = fallback if face == light and ch in "•▸▾" else font
             x, y, right, bottom = ft.getbbox(ch, anchor="ls")
-            advance = max(1, round(ft.getlength(ch)))
+            advance = max(1, round(ft.getlength(ch) * ratio))
             canvas = Image.new("L", (right-x, bottom-y))
             ImageDraw.Draw(canvas).text((-x, -y), ch, font=ft, anchor="ls", fill=255)
             box = canvas.getbbox() or (0,0,0,0)
@@ -187,7 +177,11 @@ def fonts():
             if blob not in offsets:
                 offsets[blob] = len(pixels)
                 pixels.extend(blob)
-            glyphs.append(record(cp, x+box[0], y+box[1], *crop.size, advance, 0, offsets[blob]))
+            bearing = x + box[0]
+            if ratio < 1 and crop.width:
+                advance = max(advance, crop.width - 1)
+                bearing = min(bearing, max(0, advance - crop.width))
+            glyphs.append(record(cp, bearing, y+box[1], *crop.size, advance, 0, offsets[blob]))
     text = FONT_HEADER + table("kE72FontPixels", pixels)
     text += table("kE72Glyphs", glyphs, "E72Glyph", 16)
     text += table("kE72Fonts", metadata, "E72FontMeta", 1)

@@ -127,8 +127,10 @@ void PaintPopupMenu(const UiNode& node, Rgb565Canvas& canvas) noexcept
     if (scroll)
     {
         const int h = node.h - 18;
-        const int len = options && visible == count ? 123 : h * visible / count;
-        const int offset = (h - len) * first / std::max(1, count - visible);
+        const int len =
+            options && visible == count ? 123 : std::max(1, (h * visible + count / 2) / count);
+        const int travel = std::max(1, count - visible);
+        const int offset = ((h - len) * first + travel / 2) / travel;
         R::FillRoundRect(canvas, x + node.w - 12, y + 5, 6, h, 3, ColorRgb565::from_hex(0x99939A),
                          node.alpha);
         R::FillRoundRect(canvas, x + node.w - 12, y + 5 + offset, 6, len, 3, R::C565(0xFFFF),

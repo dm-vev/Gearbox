@@ -14,10 +14,7 @@
 
 namespace gbx::apps::desktop_shell
 {
-namespace
-{
 static_assert(sizeof(ShellPowerTelemetry) == 12U, "ShellPowerTelemetry must be exact 12 bytes");
-} // namespace
 DesktopShell::DesktopShell() noexcept
     : m_theme(ThemePalette::ObsidianNight())
 {
@@ -299,7 +296,12 @@ void DesktopShell::HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) n
 void DesktopShell::Tick(std::uint64_t nowMs) noexcept
 {
     m_lastNowMs = nowMs;
+    const bool wasAnimating = m_animator.IsAnimating();
     m_animator.Tick(nowMs);
+    if (wasAnimating && !m_animator.IsAnimating())
+    {
+        MarkDirty();
+    }
     StepTouchGestures(nowMs);
     if (m_security.m_powerHeld && !m_security.m_powerMenuOpenedOnHold &&
         nowMs >= m_security.m_powerDownMs &&

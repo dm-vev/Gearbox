@@ -252,12 +252,15 @@ void E72Renderer::DrawLineAA(Rgb565Canvas& canvas, int x0, int y0, int x1, int y
     const int last = std::min(x1, (steep ? clip.y + clip.height : clip.x + clip.width) - 1);
     const int dx = std::max(1, x1 - x0);
     const int slope = static_cast<int>((static_cast<std::int64_t>(y1 - y0) * 65536) / dx);
-    const int half = std::min(widthQ8, 81920) * Isqrt(65536 + (slope >> 8) * (slope >> 8)) / 512;
+    // Round the magnitude before restoring direction to preserve mirrored coverage.
+    const int rise = (std::abs(slope) + 128) >> 8;
+    const int half = (std::min(widthQ8, 81920) * Isqrt(65536 + rise * rise) + 256) / 512;
     // Wu coverage of the two boundaries of a strip perpendicular to the line.
     for (int x = first; x <= last; ++x)
     {
-        const int mid =
-            y0 * 256 + static_cast<int>(((x - x0) * static_cast<std::int64_t>(slope) + 128) >> 8);
+        const auto step = (x - x0) * static_cast<std::int64_t>(std::abs(slope));
+        const int offset = static_cast<int>((step + 128) >> 8);
+        const int mid = y0 * 256 + (slope < 0 ? -offset : offset);
         for (int y = (mid - half + 128) >> 8; y <= (mid + half + 128) >> 8; ++y)
         {
             const int extent =
