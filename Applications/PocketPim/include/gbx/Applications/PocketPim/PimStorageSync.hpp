@@ -179,93 +179,105 @@ public:
     static constexpr std::string_view kCalendarPath = "/sd/pim/calendar.ics";
     static constexpr std::string_view kNotesPath = "/sd/pim/notes.md";
     static constexpr std::string_view kTasksPath = "/sd/pim/tasks.txt";
+    static constexpr std::size_t kFileBufferBytes = 24U * 1024U;
+    static constexpr std::size_t kNotesBufferBytes = 8192U;
+    static constexpr std::size_t kCalendarBufferBytes = 12288U;
 
-    [[nodiscard]] static foundation::Status
-    SaveAll(const PimNotebookModel& pim, IPimStoragePort& storage, std::span<char> scratch) noexcept
+    [[nodiscard]] static foundation::Status Save(SearchItemKind kind, const PimNotebookModel& model,
+                                                 IPimStoragePort& port,
+                                                 std::span<char> scratch) noexcept
     {
-        auto n = PimFormatCodec::SerializeVCard(pim, scratch);
-        if (!n.has_value())
+        using Codec = PimFormatCodec;
+        auto write = [&](std::string_view path, codec::Size size)
+        { return size ? port.WriteFile(path, {scratch.data(), *size}) : size.error(); };
+        switch (kind)
         {
-            return n.error();
+        case SearchItemKind::Contact:
+            return write(kContactsPath, Codec::SerializeVCard(model, scratch));
+        case SearchItemKind::Event:
+            return write(kCalendarPath, Codec::SerializeICal(model, scratch));
+        case SearchItemKind::Note:
+            return write(kNotesPath, Codec::SerializeNotesMarkdown(model, scratch));
+        case SearchItemKind::Task:
+            return write(kTasksPath, Codec::SerializeTasksTxt(model, scratch));
         }
-        if (const auto st = storage.WriteFile(
-                kContactsPath, {scratch.data(), std::min(n.value(), scratch.size())});
-            !st.is_ok())
-        {
-            return st;
-        }
-        n = PimFormatCodec::SerializeICal(pim, scratch);
-        if (!n.has_value())
-        {
-            return n.error();
-        }
-        if (const auto st = storage.WriteFile(
-                kCalendarPath, {scratch.data(), std::min(n.value(), scratch.size())});
-            !st.is_ok())
-        {
-            return st;
-        }
-        n = PimFormatCodec::SerializeNotesMarkdown(pim, scratch);
-        if (!n.has_value())
-        {
-            return n.error();
-        }
-        if (const auto st = storage.WriteFile(
-                kNotesPath, {scratch.data(), std::min(n.value(), scratch.size())});
-            !st.is_ok())
-        {
-            return st;
-        }
-        n = PimFormatCodec::SerializeTasksTxt(pim, scratch);
-        return n.has_value() ? storage.WriteFile(kTasksPath, {scratch.data(),
-                                                              std::min(n.value(), scratch.size())})
-                             : n.error();
+        return foundation::StatusCode::InvalidArgument;
     }
 
-    [[nodiscard]] static foundation::Status LoadAll(PimNotebookModel& pim, IPimStoragePort& storage,
-                                                    std::span<char> scratch,
-                                                    IPimAlarmSink* alarms = nullptr) noexcept
+    [[nodiscard]] static foundation::Status ExportVCard(const PimNotebookModel& model,
+                                                        IPimStoragePort& port,
+                                                        std::span<char> scratch) noexcept
     {
-        if (const auto n = storage.ReadFile(kContactsPath, scratch); n.has_value())
+        return Save(SearchItemKind::Contact, model, port, scratch);
+    }
+
+    [[nodiscard]] static foundation::Status
+    SaveAll(const PimNotebookModel& model, IPimStoragePort& port, std::span<char> scratch) noexcept
+    {
+        for (auto kind : {SearchItemKind::Contact, SearchItemKind::Event, SearchItemKind::Note,
+                          SearchItemKind::Task})
         {
-            PimFormatCodec::ParseVCard({scratch.data(), std::min(n.value(), scratch.size())}, pim);
-        }
-        else if (n.error().code() != foundation::StatusCode::NotFound)
-        {
-            return n.error();
-        }
-        if (const auto n = storage.ReadFile(kCalendarPath, scratch); n.has_value())
-        {
-            const auto cb = [](void* ctx, std::uint32_t id, std::uint32_t day, std::uint16_t min,
-                               std::string_view title)
-            { (void)static_cast<IPimAlarmSink*>(ctx)->RegisterAlarm(id, day, min, title); };
-            PimFormatCodec::ParseICal({scratch.data(), std::min(n.value(), scratch.size())}, pim,
-                                      (alarms != nullptr) ? +cb : nullptr, alarms);
-        }
-        else if (n.error().code() != foundation::StatusCode::NotFound)
-        {
-            return n.error();
-        }
-        if (const auto n = storage.ReadFile(kNotesPath, scratch); n.has_value())
-        {
-            PimFormatCodec::ParseNotesMarkdown(
-                {scratch.data(), std::min(n.value(), scratch.size())}, pim);
-        }
-        else if (n.error().code() != foundation::StatusCode::NotFound)
-        {
-            return n.error();
-        }
-        if (const auto n = storage.ReadFile(kTasksPath, scratch); n.has_value())
-        {
-            PimFormatCodec::ParseTasksTxt({scratch.data(), std::min(n.value(), scratch.size())},
-                                          pim);
-        }
-        else if (n.error().code() != foundation::StatusCode::NotFound)
-        {
-            return n.error();
+            const auto status = Save(kind, model, port, scratch);
+            if (!status.is_ok())
+                return status;
         }
         return foundation::Status::ok();
     }
-};
 
+    // Decode into caller-owned staging storage. No partial notebook is usable after a failed read.
+    [[nodiscard]] static foundation::Status LoadAll(PimNotebookModel& model, IPimStoragePort& port,
+                                                    std::span<char> scratch,
+                                                    IPimAlarmSink* alarms = nullptr) noexcept
+    {
+        model.Clear();
+        for (auto path : {kContactsPath, kCalendarPath, kNotesPath, kTasksPath})
+        {
+            const auto status = LoadFile(path, model, port, scratch);
+            if (!status.is_ok())
+            {
+                model.Clear();
+                return status;
+            }
+        }
+        if (alarms)
+        {
+            for (std::size_t i = 0; i < model.GetEventCount(); ++i)
+            {
+                const auto e = model.GetEventAt(i);
+                const auto status =
+                    alarms->RegisterAlarm(e->id, e->dayKey, e->startMinute, e->title.view());
+                if (!status.is_ok())
+                    return status;
+            }
+        }
+        return foundation::Status::ok();
+    }
+
+    [[nodiscard]] static foundation::Status LoadFile(std::string_view path, PimNotebookModel& model,
+                                                     IPimStoragePort& port,
+                                                     std::span<char> scratch) noexcept
+    {
+        using foundation::StatusCode;
+        const auto n = port.ReadFile(path, scratch);
+        if (!n)
+        {
+            return n.error().code() == StatusCode::NotFound ? foundation::Status::ok() : n.error();
+        }
+        // The VFS can return a full buffer for an even larger file. Reserve one byte for EOF.
+        if (*n >= scratch.size())
+            return StatusCode::BufferTooSmall;
+        const std::string_view text{scratch.data(), *n};
+        if (text.find('\0') != std::string_view::npos)
+            return StatusCode::InvalidArgument;
+        if (path == kContactsPath)
+            return PimFormatCodec::ParseVCard(text, model);
+        if (path == kCalendarPath)
+            return PimFormatCodec::ParseICal(text, model);
+        if (path == kNotesPath)
+            return PimFormatCodec::ParseNotesMarkdown(text, model);
+        if (path == kTasksPath)
+            return PimFormatCodec::ParseTasksTxt(text, model);
+        return StatusCode::InvalidArgument;
+    }
+};
 } // namespace gbx::apps::pocket_pim

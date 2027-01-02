@@ -188,7 +188,7 @@ void TestTerminal()
     Vt100TerminalCore restored{};
     assert(restored.RestoreCheckpoint(std::span{env.data(), *saved}).is_ok());
     assert(restored.GetActiveTab() == TerminalTab::UartMonitor);
-    assert(restored.GetScrollOffset() == 3U);
+    assert(restored.GetScrollOffset() == 8U);
     assert(restored.ReadLineUtf8(0U) == "OK!");
     assert(restored.GetCell(0U, 2U)->GetColor() == AnsiColor::Red);
 

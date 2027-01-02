@@ -82,7 +82,7 @@ public:
 
     [[nodiscard]] foundation::Expected<AppPsramArena*>
     AllocateProcessArena(GbxProcessId ownerId, std::size_t quotaBytes, std::uint64_t nowTick,
-                         bool pinned = false) noexcept;
+                         bool pinned = false, std::size_t imageBytes = 0U) noexcept;
 
     [[nodiscard]] foundation::Status ReleaseProcessArena(GbxProcessId ownerId,
                                                          bool zeroizeBacking = true) noexcept;

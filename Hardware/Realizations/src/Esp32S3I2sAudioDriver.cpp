@@ -12,6 +12,8 @@
 
 #include "gbx/Hardware/Realizations/Esp32S3I2sAudioDriver.hpp"
 
+#include <algorithm>
+#include <atomic>
 #include <cstring>
 
 namespace gbx::hardware::realizations
@@ -194,6 +196,15 @@ Esp32S3I2sAudioOutput::write_samples(std::span<const std::int16_t> samples) noex
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::InvalidState});
     }
+#if defined(GEARBOX_TARGET_ESP32S3)
+    // Hardware writes ownership back after TX. Never fill the in-flight descriptor.
+    const volatile auto& control = m_txDesc[m_activeDescIndex].control;
+    if (control & I2sDmaDescriptor::kOwnerDmaBit)
+        return std::size_t{0};
+    std::atomic_thread_fence(std::memory_order_acquire);
+    constexpr auto slot = Esp32S3I2sConfig::kPingPongBufferBytes;
+    samples = samples.first(std::min<std::size_t>(samples.size(), (slot - m_txRingCount) / 2U));
+#endif
     std::size_t written = 0U;
     const std::size_t cap = m_txArena.size();
     for (const std::int16_t raw : samples)
@@ -219,6 +230,12 @@ std::size_t Esp32S3I2sAudioOutput::ServiceTxDmaSlot() noexcept
     {
         return 0U;
     }
+#if defined(GEARBOX_TARGET_ESP32S3)
+    const volatile auto& control = m_txDesc[m_activeDescIndex].control;
+    if (control & I2sDmaDescriptor::kOwnerDmaBit)
+        return 0U;
+    std::atomic_thread_fence(std::memory_order_acquire);
+#endif
     const std::size_t slotBytes = Esp32S3I2sConfig::kPingPongBufferBytes;
     const std::size_t slotBase = m_activeDescIndex * slotBytes;
     const std::size_t available = m_txRingCount < slotBytes ? m_txRingCount : slotBytes;
@@ -231,9 +248,13 @@ std::size_t Esp32S3I2sAudioOutput::ServiceTxDmaSlot() noexcept
     m_txRingCount -= available;
     const std::uint32_t frameBytes = m_format.channels == 1U ? 2U : 4U;
     m_stats.frames_rendered += available / frameBytes;
+    std::atomic_thread_fence(std::memory_order_release);
     m_txDesc[m_activeDescIndex].ConfigureTransfer(
         static_cast<std::uint16_t>(slotBytes), static_cast<std::uint16_t>(slotBytes), true, true);
     m_activeDescIndex = (m_activeDescIndex + 1U) % Esp32S3I2sConfig::kPingPongCount;
+#if defined(GEARBOX_TARGET_ESP32S3)
+    m_txRingHead = m_txRingTail = m_activeDescIndex * slotBytes;
+#endif
     return slotBytes;
 }
 
@@ -245,7 +266,8 @@ foundation::Status Esp32S3I2sAudioOutput::drain_playback(foundation::Duration) n
     }
     while (m_txRingCount > 0U)
     {
-        (void)ServiceTxDmaSlot();
+        if (!ServiceTxDmaSlot())
+            return foundation::StatusCode::WouldBlock;
     }
     return foundation::Status::ok();
 }

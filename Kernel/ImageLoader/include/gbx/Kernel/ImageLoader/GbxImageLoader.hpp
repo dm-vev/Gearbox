@@ -92,6 +92,7 @@ class GbxImageLoader
 {
 public:
     static constexpr std::size_t kMaxLoadedApps = 8U;
+    static constexpr std::size_t kManifestScratchBytes = 2048U;
     static constexpr std::size_t kMaxSegments = 8U;
     static constexpr std::uintptr_t kDefaultCodeWindowBase = 0x42400000U;
     static constexpr std::size_t kDefaultMmuPageBytes = 65536U;

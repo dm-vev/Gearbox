@@ -195,7 +195,7 @@ std::string_view FormatWeekDayDate(const LiveWallClockSnapshot& c, std::uint8_t 
     const unsigned d = (c.day >= 1U && c.day <= 31U) ? c.day : 1U;
     const unsigned m = (c.month >= 1U && c.month <= 12U) ? c.month : 1U;
     const int delta = static_cast<int>(monIdx % 7U) - static_cast<int>((c.weekday + 6U) % 7U);
-    return FormatCivilDay(DaysFromCivil((c.year >= 2000U) ? c.year : 2026, m, d) + delta,
+    return FormatCivilDay(DaysFromCivil((c.year >= 1000U) ? c.year : 2026, m, d) + delta,
                           (monIdx + 1U) % 7U, out);
 }
 std::string_view FormatClockTzLabel(std::int16_t offMin, std::span<char, 28U> out) noexcept

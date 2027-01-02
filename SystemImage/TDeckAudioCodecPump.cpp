@@ -47,7 +47,12 @@ void CloseVfsFd(TDeckStorageClock& sc, vfs_ns::VfsDescriptor& fd) noexcept
 fnd::Status TDeckRadioAudioPump::StartPlayback(std::string_view path,
                                                std::uint32_t positionMs) noexcept
 {
+    if (m_recording)
+        return fnd::StatusCode::Busy;
     ClosePlaybackFile();
+    m_playStatus = {};
+    m_trackSamples = 0;
+    m_startMs = positionMs;
     const auto codec = DetectCodec(path);
     if (codec == ActiveAudioCodec::None)
     {
@@ -85,18 +90,47 @@ fnd::Status TDeckRadioAudioPump::StartPlayback(std::string_view path,
     m_channels = probe.channels;
     m_rateHz = probe.rate;
     m_eq.Reset(m_rateHz, m_eqBandDb);
+    auto& out = m_services.AudioOut();
+    if (auto st = out.configure_stream({m_rateHz, static_cast<std::uint8_t>(m_channels), 16U});
+        !st.is_ok())
+    {
+        ClosePlaybackFile();
+        return st;
+    }
+    const auto st = ResumePlayback();
+    if (!st.is_ok())
+        ClosePlaybackFile();
+    return st;
+}
+
+fnd::Status TDeckRadioAudioPump::ResumePlayback() noexcept
+{
+    if (m_playFd == vfs_ns::kInvalidVfsDescriptor || m_recording)
+        return fnd::StatusCode::InvalidState;
+    auto& mixer = m_services.AudioMixer();
+    if (auto st = mixer.SetStreamActive(0U, true); !st.is_ok())
+        return st;
+    if (auto st = m_services.AudioOut().set_amplifier_muted(mixer.IsMasterMuted(), true);
+        !st.is_ok())
+    {
+        (void)mixer.SetStreamActive(0U, false);
+        return st;
+    }
+    m_silenceSlots = 2U;
     m_playing = true;
-    (void)m_services.AudioMixer().SetStreamActive(0U, true);
-    (void)m_services.AudioOut().set_amplifier_muted(false, true);
     return fnd::Status::ok();
 }
 
 fnd::Status TDeckRadioAudioPump::PausePlayback() noexcept
 {
+    if (!m_playing)
+        return fnd::StatusCode::InvalidState;
+    if (auto st = m_services.AudioMixer().SetStreamActive(0U, false); !st.is_ok())
+        return st;
     m_playing = false;
-    (void)m_services.AudioMixer().SetStreamActive(0U, false);
-    return fnd::Status::ok();
+    return m_services.AudioOut().set_amplifier_muted(true, true);
 }
+
 fnd::Status TDeckRadioAudioPump::StopPlayback() noexcept
 {
     ClosePlaybackFile();
@@ -105,13 +139,27 @@ fnd::Status TDeckRadioAudioPump::StopPlayback() noexcept
     return fnd::Status::ok();
 }
 
+fnd::Status TDeckRadioAudioPump::SetMediaVolume(std::uint8_t percent, bool muted) noexcept
+{
+    auto& mixer = m_services.AudioMixer();
+    const auto gain = static_cast<std::uint16_t>(std::min<std::uint16_t>(percent, 100U) * 10U);
+    if (auto st = mixer.SetStreamGainPermille(0U, gain); !st.is_ok())
+        return st;
+    if (auto st = mixer.SetStreamMuted(0U, muted); !st.is_ok())
+        return st;
+    return m_services.AudioOut().set_volume_permille(1000U);
+}
+
 fnd::Status TDeckRadioAudioPump::SetOutputVolume(std::uint8_t percent, bool muted) noexcept
 {
     const auto clamped = static_cast<std::uint16_t>(std::min<std::uint16_t>(percent, 100U) * 10U);
-    (void)m_services.AudioMixer().SetMasterGainPermille(clamped);
+    if (auto st = m_services.AudioMixer().SetMasterGainPermille(clamped); !st.is_ok())
+        return st;
     m_services.AudioMixer().SetMasterMuted(muted);
-    (void)m_services.AudioOut().set_volume_permille(clamped);
-    return m_services.AudioOut().set_amplifier_muted(muted, true);
+    // Master gain is already applied in MixFrames; keep the output at unity.
+    if (auto st = m_services.AudioOut().set_volume_permille(1000U); !st.is_ok())
+        return st;
+    return m_services.AudioOut().set_amplifier_muted(muted || !m_playing, true);
 }
 
 fnd::Status TDeckRadioAudioPump::SetEqBandGainDb(std::size_t bandIndex, std::int8_t gainDb) noexcept
@@ -129,45 +177,6 @@ fnd::Status TDeckRadioAudioPump::SetEqBandGainDb(std::size_t bandIndex, std::int
     return fnd::Status::ok();
 }
 
-fnd::Status TDeckRadioAudioPump::StartRecording(std::string_view outputPath) noexcept
-{
-    CloseRecordingFile();
-    if (!m_audioRxInitialized)
-    {
-        return fnd::StatusCode::DeviceOffline;
-    }
-    const auto caller = VfsStorageFileAdapter::SystemCaller();
-    const auto fd = m_storageClock.Vfs().Open(
-        outputPath, GBX_OPEN_WRITE | GBX_OPEN_CREATE | GBX_OPEN_TRUNCATE, caller);
-    if (!fd.has_value())
-    {
-        return fd.error();
-    }
-    m_recFd = fd.value();
-    (void)m_recPath.assign(outputPath);
-    if (const auto st =
-            m_wavWriter.Begin({this, &HookWavWriteAt, &HookWavSync}, kDefaultRecordRateHz, 1U);
-        !st.is_ok())
-    {
-        CloseRecordingFile();
-        return st;
-    }
-    m_recording = true;
-    m_lastRecCheckpointMs = 0ULL;
-    return fnd::Status::ok();
-}
-
-fnd::Status TDeckRadioAudioPump::StopRecording() noexcept
-{
-    if (!m_recording)
-    {
-        return fnd::Status::ok();
-    }
-    const auto st = m_wavWriter.Finalize();
-    CloseRecordingFile();
-    return st;
-}
-
 void TDeckRadioAudioPump::PumpAudio(std::uint64_t nowMs) noexcept
 {
     if (m_playing)
@@ -178,27 +187,12 @@ void TDeckRadioAudioPump::PumpAudio(std::uint64_t nowMs) noexcept
     {
         PumpAudioRecording(nowMs);
     }
-    if (m_playing || m_services.AudioOut().PendingTxBytes() > 0U)
+    // Refill both slots with silence after pause, stop or EOF.
+    if (m_playing || m_silenceSlots || m_services.AudioOut().PendingTxBytes() > 0U)
     {
-        (void)m_services.AudioOut().ServiceTxDmaSlot();
+        if (m_services.AudioOut().ServiceTxDmaSlot() && !m_playing && m_silenceSlots)
+            --m_silenceSlots;
     }
-}
-
-fnd::Status TDeckRadioAudioPump::HookWavWriteAt(void* ctx, std::uint64_t offset,
-                                                std::span<const std::uint8_t> data) noexcept
-{
-    auto* self = static_cast<TDeckRadioAudioPump*>(ctx);
-    const auto caller = VfsStorageFileAdapter::SystemCaller();
-    const auto written =
-        self->m_storageClock.Vfs().Write(self->m_recFd, caller.processId, offset, data);
-    return written.has_value() ? fnd::Status::ok() : written.error();
-}
-
-fnd::Status TDeckRadioAudioPump::HookWavSync(void* ctx) noexcept
-{
-    auto* self = static_cast<TDeckRadioAudioPump*>(ctx);
-    return self->m_storageClock.Vfs().Sync(self->m_recFd,
-                                           VfsStorageFileAdapter::SystemCaller().processId);
 }
 
 ActiveAudioCodec TDeckRadioAudioPump::DetectCodec(std::string_view path) noexcept
@@ -239,6 +233,7 @@ std::size_t TDeckRadioAudioPump::DecodeAudio(std::span<std::int16_t> pcm) noexce
                                   m_playOffset, {m_encoded.data(), limit});
     if (!n.has_value() || !*n)
     {
+        m_playStatus = n ? fnd::Status{fnd::StatusCode::InputOutputError} : n.error();
         (void)StopPlayback();
         return 0U;
     }
@@ -251,6 +246,7 @@ std::size_t TDeckRadioAudioPump::DecodeAudio(std::span<std::int16_t> pcm) noexce
                        : m_mp3Decoder.DecodeFrame(chunk, pcm, consumed);
     if (!d.has_value())
     {
+        m_playStatus = d.error();
         (void)StopPlayback();
         return 0U;
     }
@@ -264,6 +260,7 @@ std::size_t TDeckRadioAudioPump::DecodeAudio(std::span<std::int16_t> pcm) noexce
         const auto& info = m_mp3Decoder.LastFrameInfo();
         if (info.channels != m_channels || info.sampleRateHz != m_rateHz)
         {
+            m_playStatus = fnd::StatusCode::MalformedPayload;
             (void)StopPlayback();
             return 0U;
         }
@@ -275,6 +272,7 @@ std::size_t TDeckRadioAudioPump::DecodeAudio(std::span<std::int16_t> pcm) noexce
     }
     if (!consumed || consumed > chunk.size() || samples > pcm.size())
     {
+        m_playStatus = fnd::StatusCode::MalformedPayload;
         (void)StopPlayback();
         return 0U;
     }
@@ -303,6 +301,8 @@ void TDeckRadioAudioPump::PumpAudioPlayback() noexcept
         const auto mixed = m_services.AudioMixer().MixFrames(inputs, samples);
         if (!mixed.has_value())
         {
+            m_playStatus = mixed.error();
+            (void)StopPlayback();
             return;
         }
         m_pendingSamples = *mixed;
@@ -311,28 +311,15 @@ void TDeckRadioAudioPump::PumpAudioPlayback() noexcept
     const auto w = m_services.AudioOut().write_samples(pcm.subspan(m_pcmOffset, m_pendingSamples));
     if (w.has_value())
     {
+        m_trackSamples += *w;
         m_audioTxSamples += *w;
         m_pcmOffset += *w;
         m_pendingSamples -= *w;
     }
-}
-
-void TDeckRadioAudioPump::PumpAudioRecording(std::uint64_t nowMs) noexcept
-{
-    std::array<std::int16_t, 256U> rxPcm{};
-    const auto got = m_audioIn.read_samples(rxPcm);
-    if (!got.has_value() || got.value() == 0U)
+    else
     {
-        return;
-    }
-    const auto samples = std::span<const std::int16_t>(rxPcm.data(), got.value());
-    m_lastRmsLevel = detail::ComputeRms(samples);
-    m_audioRxSamples += got.value();
-    (void)m_wavWriter.AppendSamples(samples);
-    if ((nowMs - m_lastRecCheckpointMs) >= 2000ULL)
-    {
-        m_lastRecCheckpointMs = nowMs;
-        (void)m_wavWriter.CheckpointHeader(true);
+        m_playStatus = w.error();
+        (void)StopPlayback();
     }
 }
 

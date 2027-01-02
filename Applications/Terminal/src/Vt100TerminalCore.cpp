@@ -122,6 +122,11 @@ void Vt100TerminalCore::WriteUtf8(std::string_view text) noexcept
     for (std::size_t pos = 0U; pos < text.size();)
     {
         const char ch = text[pos];
+        if (m_partialSize && !foundation::utf8::is_continuation_byte(static_cast<std::uint8_t>(ch)))
+        {
+            PutGlyph(foundation::utf8::kReplacementChar);
+            m_partialSize = 0U;
+        }
         if (m_escapeState == EscapeState::SawEsc)
         {
             ++pos;
@@ -154,34 +159,24 @@ void Vt100TerminalCore::WriteUtf8(std::string_view text) noexcept
         }
         else
         {
-            const auto dec = foundation::utf8::decode_one(text.substr(pos));
-            pos += (dec.byte_length == 0U) ? 1U : dec.byte_length;
-            if (dec.codepoint < 0x20U)
-            {
-                continue;
-            }
-            if (m_cursorCol >= kColumns)
-            {
-                AdvanceNewline();
-            }
-            m_ring[m_headRow][m_cursorCol++] =
-                TerminalCell{dec.codepoint, m_currentColor, m_currentBold};
+            FeedByte(ch);
+            ++pos;
         }
     }
-    // Snap scrollback viewport to the newest output whenever new bytes arrive.
-    m_scrollOffset = 0U;
 }
 
 void Vt100TerminalCore::ApplyCsi(char finalByte, std::string_view params) noexcept
 {
-    if (finalByte == 'J' && params == "2")
+    if (finalByte == 'J' && (params == "2" || params == "3"))
     {
         ClearScreen();
         return;
     }
     if (finalByte == 'K')
     {
-        for (std::size_t col = m_cursorCol; col < kColumns; ++col)
+        const auto begin = params == "2" || params == "1" ? 0U : m_cursorCol;
+        const auto end = params == "1" ? std::min(m_cursorCol + 1U, m_columns) : m_columns;
+        for (std::size_t col = begin; col < end; ++col)
         {
             m_ring[m_headRow][col] = TerminalCell{};
         }

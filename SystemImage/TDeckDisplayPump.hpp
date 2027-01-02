@@ -8,37 +8,14 @@
 #pragma once
 #include "gbx/Api/Graphics/Rectangle.hpp"
 #include "gbx/Bootloader/Esp32S3/DisplaySt7789.hpp"
-#include "gbx/Bootloader/Esp32S3/Registers.hpp"
 #include <span>
 
 namespace gbx::system_image::detail
 {
 namespace panel = bootloader::esp32s3;
 
-inline bool SetDisplayTransferMode(bool txOnly) noexcept
-{
-#if defined(__XTENSA__)
-    namespace r = panel::regs;
-    r::WriteReg(r::kSpi2DmaConfReg, 0U);
-    r::WriteReg(r::kSpi2UserReg,
-                txOnly ? r::kSpiUserUsrMosi
-                       : r::kSpiUserDoutDin | r::kSpiUserUsrMosi | r::kSpiUserUsrMiso);
-    r::WriteReg(r::kSpi2CmdReg, r::kSpiCmdUpdate);
-    for (unsigned i = 0; i < 10000U; ++i)
-    {
-        if (!(r::ReadReg(r::kSpi2CmdReg) & r::kSpiCmdUpdate))
-        {
-            return true;
-        }
-    }
-    return false;
-#else
-    (void)txOnly;
-    return true;
-#endif
-}
-
-// Never enter the register path without ownership. The next poll retries a busy bus.
+// The SPI2 arbiter selects TX-only mode for the display and restores duplex mode
+// on the next storage or radio lease. A busy bus is retried on the next poll.
 template <typename Bus, typename Operation>
 bool WithDisplayLease(Bus& bus, std::uint8_t slot, Operation operation) noexcept
 {
@@ -47,9 +24,8 @@ bool WithDisplayLease(Bus& bus, std::uint8_t slot, Operation operation) noexcept
     {
         return false;
     }
-    const bool ok = SetDisplayTransferMode(true) && operation();
-    const bool restored = SetDisplayTransferMode(false);
-    return bus.ReleaseBus(lease->ticketId).is_ok() && restored && ok;
+    const bool ok = operation();
+    return bus.ReleaseBus(lease->ticketId).is_ok() && ok;
 }
 
 // Borrow the completed frame until all of its regions have reached the panel.

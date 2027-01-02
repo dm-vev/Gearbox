@@ -124,7 +124,8 @@ Status TDeckDaemonExecutor::StartDaemon(std::string_view name, std::string_view 
     const DaemonMeta& meta = kDaemonMeta[idx];
     if (slot.snap.mode != DaemonExecMode::Stopped)
     {
-        (void)StopDaemon(name);
+        if (auto st = StopDaemon(name); !st)
+            return st;
     }
 
     StorageReadContext readCtx{this, {}, {}, foundation::StaticString<31U>{meta.canonical}};
@@ -136,7 +137,7 @@ Status TDeckDaemonExecutor::StartDaemon(std::string_view name, std::string_view 
         std::int32_t exitCode = 0;
         const auto loaded = LoadIntoSlot(meta.canonical, pid, readCtx, meta.capabilities, slot.gate,
                                          slot.syscallTable, exitCode, nowMs);
-        if (loaded.has_value() && exitCode == 0)
+        if (loaded.has_value() && loaded->active && exitCode == 0)
         {
             const auto& info = loaded.value();
             slot.gate.caller.capabilities = info.effectiveCapabilities;
@@ -155,8 +156,11 @@ Status TDeckDaemonExecutor::StartDaemon(std::string_view name, std::string_view 
             return Status::ok();
         }
         ++m_externalLoadFailures;
+        return loaded ? Status{StatusCode::ProcessFaulted} : loaded.error();
     }
 
+    if (!m_inImageHooks.startService || !m_inImageHooks.pollService)
+        return StatusCode::NotSupported;
     if (m_inImageHooks.startService != nullptr)
     {
         if (const Status st = m_inImageHooks.startService(m_inImageHooks.context, id, nowMs);
@@ -199,12 +203,13 @@ Status TDeckDaemonExecutor::StopDaemon(std::string_view name) noexcept
     DaemonSlot& slot = m_daemons[static_cast<std::size_t>(id)];
     if (slot.snap.mode == DaemonExecMode::ExternalGbx && slot.snap.processId != 0U)
     {
-        m_services.ImageLoader().TeardownProcess(slot.snap.processId);
+        Retire(slot.snap.processId);
     }
     else if (slot.snap.mode == DaemonExecMode::InImageService &&
              m_inImageHooks.stopService != nullptr)
     {
-        (void)m_inImageHooks.stopService(m_inImageHooks.context, id);
+        if (const auto st = m_inImageHooks.stopService(m_inImageHooks.context, id); !st)
+            return st;
     }
     const std::uint32_t restarts = slot.snap.restartCount;
     slot = DaemonSlot{};
@@ -221,6 +226,12 @@ void TDeckDaemonExecutor::TickHeartbeats(std::uint64_t nowMs) noexcept
         DaemonSlotSnapshot& snap = slot.snap;
         if (snap.mode == DaemonExecMode::Stopped || nowMs < snap.lastHeartbeatMs)
         {
+            continue;
+        }
+        if (snap.mode == DaemonExecMode::ExternalGbx)
+        {
+            if (nowMs - snap.lastHeartbeatMs > m_heartbeatTimeoutMs)
+                ++snap.missedHeartbeats;
             continue;
         }
         if (IsDaemonAlive(snap, nowMs))

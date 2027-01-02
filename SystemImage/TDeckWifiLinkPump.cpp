@@ -11,6 +11,7 @@
  */
 
 #include "TDeckWifiLinkPump.hpp"
+#include "TDeckShellNetwork.hpp"
 
 #include <cstring>
 
@@ -68,6 +69,20 @@ fnd::Status TDeckWifiLinkPump::Start(std::uint64_t nowMs) noexcept
     return fnd::Status::ok();
 }
 
+void TDeckWifiLinkPump::AttachTcpConnection(api::networking::BareMetalTcpConnection* tcp) noexcept
+{
+    m_attachedTcp = tcp;
+}
+fnd::Status TDeckWifiLinkPump::HandleOutboundTcp(std::span<const std::uint8_t> tcpBytes,
+                                                 std::uint64_t nowMs) noexcept
+{
+    return SendIp(m_bridgeSync.ServerIp(), api::networking::IpProtocol::Tcp, tcpBytes, nowMs);
+}
+void TDeckWifiLinkPump::NotifyDisconnect() noexcept
+{
+    if (m_shell)
+        m_shell->LinkLost();
+}
 void TDeckWifiLinkPump::Tick(std::uint64_t nowMs, std::uint64_t utcEpochSeconds,
                              bool clockSynced) noexcept
 {
@@ -117,7 +132,6 @@ void TDeckWifiLinkPump::Tick(std::uint64_t nowMs, std::uint64_t utcEpochSeconds,
         (void)SendArpRequest(m_dhcp.Lease().routerIp, nowMs);
     }
 }
-
 fnd::Status TDeckWifiLinkPump::SendDhcpFrame(bool isRequest, std::uint64_t nowMs) noexcept
 {
     const auto dhcpLen =
@@ -246,6 +260,8 @@ void TDeckWifiLinkPump::HandleInboundIpv4(std::span<const std::uint8_t> ipBytes,
     {
         return;
     }
+    if (m_shell && m_shell->Receive(ipHdr, *l4, nowMs))
+        return;
     if (ipHdr.protocol == net::IpProtocol::Udp)
     {
         const auto udp = net::BareMetalNetif::DecodeUdp(ipHdr.srcIp, ipHdr.dstIp, l4.value());

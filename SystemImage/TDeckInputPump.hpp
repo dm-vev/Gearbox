@@ -207,6 +207,22 @@ inline bool PumpShellInputs(bootloader::esp32s3::InputTDeck& input,
     return any;
 }
 
+inline void ApplyRadioPower(TDeckStorageClock& storage,
+                            bootloader::esp32s3::PeripheralPowerEsp32S3& periph,
+                            bootloader::esp32s3::LoraHardwarePowerMode mode) noexcept
+{
+    auto& bus = storage.Arbiter();
+    if (const auto lease = bus.AcquireBus(storage.Spi2Slots().radioSlot, 0U); lease)
+    {
+        periph.ConfigureLoraPowerMode(mode);
+        if (!bus.ReleaseBus(lease->ticketId).is_ok())
+        {
+            bootloader::esp32s3::HardwareBringup::Instance().LogLine(
+                "[OS] SPI2 radio release failed");
+        }
+    }
+}
+
 /// @brief Coordinates display, GT911 touch, and I2C0 sleep/wake transitions.
 inline bool ApplyDisplaySleepState(TDeckStorageClock& storage, bool sleep,
                                    std::uint8_t backlightPct,

@@ -144,6 +144,7 @@ public:
         const std::int32_t mx = static_cast<std::int32_t>(kGridWidth - m_paddleWidth);
         m_paddleX = static_cast<std::int16_t>((nx < 0) ? 0 : ((nx > mx) ? mx : nx));
     }
+    void SetHighScore(std::uint32_t best) noexcept { m_highScore = best; }
     void SetTickIntervalMs(std::uint32_t intervalMs) noexcept
     {
         m_tickIntervalMs = (intervalMs == 0U) ? 1U : intervalMs;

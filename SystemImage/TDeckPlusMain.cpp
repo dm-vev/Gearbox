@@ -60,10 +60,6 @@ public:
     }
 
 private:
-    void RebootToMode(bl::BootRequestMode m) noexcept
-    {
-        detail::RebootWithBcbMode(m_store, m_hw, m);
-    }
     void InitHardwareKernel() noexcept
     {
         m_hw.DisableWatchdogs();
@@ -78,7 +74,7 @@ private:
         {
             m_hw.LogLine("[OS] FATAL: OPI PSRAM init failed -> Recovery");
             m_flash.Init();
-            RebootToMode(bl::BootRequestMode::Recovery);
+            detail::RebootWithBcbMode(m_store, m_hw, bl::BootRequestMode::Recovery);
         }
         m_psram = InitSystemPsramWorkspace();
         if (g_cryptoContext.Initialize())
@@ -128,7 +124,7 @@ private:
             shell->MarkDirty();
         }
         m_periph.SetGpsBackupMode(!shell->NeedsGpsFix());
-        m_periph.ConfigureLoraPowerMode(esp::LoraHardwarePowerMode::RxDutyCycle);
+        detail::ApplyRadioPower(m_storageClock, m_periph, esp::LoraHardwarePowerMode::RxDutyCycle);
         return shell;
     }
     TDeckLiveServices* InitServices() noexcept
@@ -260,16 +256,7 @@ private:
         if (const auto lora = detail::MapLoraMode(t.loraMode); m_periph.LoraPowerMode() != lora)
         {
             (void)m_assembly.RadioAudio()->TryWithRadio(
-                [&]() noexcept
-                {
-                    auto& bus = m_storageClock.Arbiter();
-                    const auto lease = bus.AcquireBus(m_storageClock.Spi2Slots().radioSlot, 0U);
-                    if (lease)
-                    {
-                        m_periph.ConfigureLoraPowerMode(lora);
-                        (void)bus.ReleaseBus(lease->ticketId);
-                    }
-                });
+                [&]() noexcept { detail::ApplyRadioPower(m_storageClock, m_periph, lora); });
         }
         const auto remTenths = static_cast<std::uint16_t>(t.estimatedRemainingMinutes / 6U);
         shell.SetPowerTelemetry({br.voltageMv, t.targetCpuFreqMhz, t.estimatedCurrentMa, remTenths,

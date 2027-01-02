@@ -20,6 +20,10 @@
 #include "gbx/Foundation/CheckedMath.hpp"
 #include "gbx/Foundation/Crc32.hpp"
 
+static_assert(sizeof(GbxPackageHeader) == 1152 && offsetof(GbxPackageHeader, manifest) == 56);
+static_assert(offsetof(GbxExecutableImageManifest, capabilities) == 56 &&
+              sizeof(GbxCapabilityProfile) == 1040);
+
 namespace gbx::kernel::loader
 {
 

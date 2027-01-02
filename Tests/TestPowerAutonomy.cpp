@@ -249,6 +249,26 @@ void TestPowerGovernor() noexcept
     Expect(!chg.enterLightSleep, "USB charging disables Light Sleep");
 }
 
+void TestLiveBatteryUpdates() noexcept
+{
+    gbx::apps::desktop_shell::DesktopShellLiveContext live{};
+    DesktopShell shell{};
+    std::array<std::uint16_t, DesktopShell::kFramebufferPixels> fb{};
+    shell.BindLiveContext(&live);
+    shell.Tick(1000ULL);
+    shell.Render(fb);
+    Expect(shell.StatusBar().m_batteryPercent == 0U && !shell.NeedsRender(1001ULL),
+           "Live status starts without a battery sample");
+
+    const auto percent = shell.BatteryPercent();
+    shell.SetBatteryState(percent, false);
+    Expect(shell.StatusBar().m_batteryPercent == percent && shell.NeedsRender(1002ULL),
+           "First live sample replaces the placeholder even when it matches the demo value");
+    shell.Render(fb);
+    shell.SetBatteryState(percent, false);
+    Expect(!shell.NeedsRender(1003ULL), "Repeated live sample stays clean");
+}
+
 void TestDesktopShellPowerHooks() noexcept
 {
     auto shell = std::make_unique<DesktopShell>();
@@ -265,6 +285,10 @@ void TestDesktopShellPowerHooks() noexcept
     Expect(shell->NeedsGpsFix(), "OfflineMaps needs GPS fix");
     Expect(!shell->NeedsContinuousTick(), "OfflineMaps does not need continuous tick");
 
+    shell->OpenApp(ActiveAppId::Terminal, 2200ULL);
+    Expect(shell->NeedsContinuousTick(), "Terminal requires continuous input polling");
+    shell->ReturnHome();
+    Expect(!shell->NeedsContinuousTick(), "Leaving Terminal releases continuous polling");
     shell->OpenApp(ActiveAppId::Emulators, 3000ULL);
     Expect(shell->NeedsContinuousTick(), "Emulators needs continuous tick");
     shell->Render(*fb);
@@ -278,6 +302,8 @@ void TestDesktopShellPowerHooks() noexcept
     // Spurious clock/battery updates with unchanged displayed values must not mark dirty.
     gbx::apps::desktop_shell::LiveWallClockSnapshot clk{2026U, 12U, 27U,  0U,  12U,
                                                         30U,   1U,  0ULL, true};
+    shell->SetBatteryState(80U,
+                           false); // Establish a known reading before checking identical updates.
     shell->SetLiveWallClock(clk);
     shell->Render(*fb);
     Expect(!shell->NeedsRender(3020ULL), "Clean after clock render");
@@ -310,6 +336,7 @@ int main()
     TestDisplayInputPeripheral();
     TestSx1262PowerCommands();
     TestPowerGovernor();
+    TestLiveBatteryUpdates();
     TestDesktopShellPowerHooks();
     if (g_failures != 0)
     {

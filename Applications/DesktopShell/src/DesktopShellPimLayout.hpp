@@ -44,7 +44,7 @@ struct Week
         const auto year = static_cast<int>(key / 10000U);
         const auto month = static_cast<std::uint8_t>(key / 100U % 100U);
         const auto day = static_cast<std::uint8_t>(key % 100U);
-        if (!day || day > DateTime::days_in_month(year, month))
+        if (!Model::ValidDay(key))
         {
             return -1;
         }
@@ -138,8 +138,10 @@ inline CalendarEventItem Block(const pocket_pim::CalendarEvent& event, unsigned 
     const int offset = static_cast<int>(event.startMinute) - static_cast<int>(start) * 60;
     const int y = std::clamp(offset * 34 / 60, 0, 198);
     const int end = std::clamp((offset + event.durationMinutes) * 34 / 60, 0, 198);
-    return {static_cast<std::uint8_t>(y), static_cast<std::uint8_t>(std::max(0, end - y)), 0x4BF6,
-            title, static_cast<std::uint8_t>(day)};
+    const int height =
+        offset < 198 * 60 / 34 && offset + event.durationMinutes > 0 ? std::max(1, end - y) : 0;
+    return {static_cast<std::uint8_t>(y), static_cast<std::uint8_t>(height), 0x4BF6, title,
+            static_cast<std::uint8_t>(day)};
 }
 
 inline void Calendar(UiBuilder& b, NodeId body, const Model& model, const Week& week, unsigned day,
@@ -164,11 +166,11 @@ inline void Calendar(UiBuilder& b, NodeId body, const Model& model, const Week& 
         if (current)
         {
             const unsigned selected = current->startMinute / 60;
-            hour = selected < 6 || selected > 11 ? selected : std::clamp(hour, 6U, 11U);
+            hour = selected < 6 || selected > 10 ? selected : std::clamp(hour, 6U, 10U);
         }
     }
     const unsigned start =
-        hour >= 6 && hour <= 11 ? 6 : std::clamp<int>(static_cast<int>(hour) - 3, 0, 18);
+        hour >= 6 && hour <= 10 ? 6 : std::clamp<int>(static_cast<int>(hour) - 3, 0, 19);
     const std::size_t visible = mode == 3 ? 4 : 8;
     const auto first = cursor >= visible ? cursor + 1 - visible : 0;
     // Reserve the first slots for the selected day, even in a busy week.

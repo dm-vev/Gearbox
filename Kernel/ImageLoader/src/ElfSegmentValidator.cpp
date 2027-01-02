@@ -156,6 +156,10 @@ namespace
 {
     if (ph.type == GBX_ELF_PT_DYNAMIC)
     {
+        if (summary.hasDynamic || !ph.filesz || ph.filesz > ph.memsz ||
+            ph.filesz % sizeof(GbxElf32Dynamic) ||
+            !foundation::range_within_bounds(ph.offset, ph.filesz, elfSize))
+            return foundation::StatusCode::InvalidElfHeader;
         summary.hasDynamic = true;
         return foundation::Status::ok();
     }
@@ -195,7 +199,7 @@ namespace
     if ((info.protection & GBX_MEM_PROT_EXECUTE) != 0U)
     {
         const std::uint64_t segEnd =
-            static_cast<std::uint64_t>(info.virtualAddress) + info.memorySize;
+            static_cast<std::uint64_t>(info.virtualAddress) + info.fileSize;
         if (header.entry >= info.virtualAddress &&
             static_cast<std::uint64_t>(header.entry) < segEnd)
         {
