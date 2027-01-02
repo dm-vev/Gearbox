@@ -138,6 +138,23 @@ public:
 
     [[nodiscard]] foundation::Status StartCore1Runtime() noexcept;
     void RequestCore1Stop() noexcept;
+    [[nodiscard]] bool StopRequested() const noexcept
+    {
+        return m_core1StopRequested.load(std::memory_order_acquire);
+    }
+    void FinishCore1() noexcept { m_core1Running.store(false, std::memory_order_release); }
+    [[nodiscard]] foundation::Expected<std::uint16_t> StartTask(std::uint8_t core,
+                                                                std::uint8_t priority) noexcept;
+    [[nodiscard]] foundation::Status EndTask(std::uint16_t id) noexcept;
+    [[nodiscard]] foundation::Status DelayCurrent(std::uint8_t core, std::uint32_t ticks) noexcept;
+    [[nodiscard]] foundation::Status Wait(std::uint8_t core, std::uint32_t key,
+                                          GbxThreadState reason,
+                                          foundation::Deadline deadline) noexcept;
+    [[nodiscard]] std::uint8_t Signal(std::uint32_t key) noexcept;
+    [[nodiscard]] std::uint16_t CurrentTask(std::uint8_t core) noexcept;
+    [[nodiscard]] std::uint32_t SleepBudgetMs(std::uint32_t requested) noexcept;
+    [[nodiscard]] bool ArmIdle(std::uint8_t core, std::uint32_t budget) noexcept;
+    [[nodiscard]] bool WaitForResume(std::uint32_t maxSpins) const noexcept;
     [[nodiscard]] foundation::Expected<std::uint16_t> RunCore1Iteration() noexcept;
     void RunCore1Loop() noexcept;
 
@@ -160,6 +177,7 @@ public:
 
 private:
     [[nodiscard]] foundation::MonotonicTime CurrentTime() const noexcept;
+    void AdvanceLocked(std::uint8_t core, foundation::MonotonicTime now) noexcept;
     void ProgramNextCompareLocked(std::uint8_t coreId, foundation::MonotonicTime now) noexcept;
 
     DualCoreScheduler& m_scheduler;

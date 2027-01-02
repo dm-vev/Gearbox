@@ -41,21 +41,36 @@
 #if !defined(__XTENSA__)
 namespace gbx::bootloader::esp32s3
 {
-void FlashStorage::Init() noexcept
+foundation::Status FlashStorage::Init() noexcept
 {
     m_initialized = true;
-} // clang-format off
-u32 FlashStorage::TotalBytes() const noexcept { return kInternalFlashTotalBytes; }
-u32 FlashStorage::SectorBytes() const noexcept { return kDefaultFlashSectorBytes; }
-foundation::Status FlashStorage::Read(u32, u8*, usize) noexcept { return foundation::StatusCode::NotSupported; }
-foundation::Status FlashStorage::EraseSector(u32) noexcept { return foundation::StatusCode::NotSupported; }
-foundation::Status FlashStorage::Write(u32, const u8*, usize) noexcept { return foundation::StatusCode::NotSupported; } // clang-format on
+    return foundation::Status::ok();
+}
+u32 FlashStorage::TotalBytes() const noexcept
+{
+    return kInternalFlashTotalBytes;
+}
+u32 FlashStorage::SectorBytes() const noexcept
+{
+    return kDefaultFlashSectorBytes;
+}
+foundation::Status FlashStorage::Read(u32, u8*, usize) noexcept
+{
+    return foundation::StatusCode::NotSupported;
+}
+foundation::Status FlashStorage::EraseSector(u32) noexcept
+{
+    return foundation::StatusCode::NotSupported;
+}
+foundation::Status FlashStorage::Write(u32, const u8*, usize) noexcept
+{
+    return foundation::StatusCode::NotSupported;
+}
 } // namespace gbx::bootloader::esp32s3
 #endif
 
 namespace
 {
-
 namespace sys = gbx::system_image;
 namespace bl = gbx::bootloader;
 namespace esp = gbx::bootloader::esp32s3;
@@ -71,10 +86,8 @@ constexpr net::MacAddress kGwMac{0x02U, 0xAAU, 0xBBU, 0xCCU, 0xDDU, 0xEEU};
 constexpr net::MacAddress kMeMac{0x02U, 0x47U, 0x42U, 0x58U, 0x06U, 0x01U};
 constexpr net::Ipv4Address kLanGw{192U, 168U, 1U, 1U}, kLanIp{192U, 168U, 1U, 42U};
 constexpr net::Ipv4Address kSrvIp{198U, 244U, 165U, 114U};
-
 constexpr std::size_t kTestFlashBytes = 64U * 4096U;
 constexpr std::size_t kTestPsramPoolBytes = 8U * 65536U;
-
 int g_failures = 0;
 
 void Check(bool cond, const char* msg) noexcept
@@ -121,7 +134,16 @@ void TestBootSequencePsram(SoakEnv& env) noexcept
     kCfg.psramAppBaseOverride = env.psramPoolMem.data();
     kCfg.psramAppBytesOverride = env.psramPoolMem.size();
     kCfg.minidumpHooks = env.storageClock.MakeMinidumpHooks(env.panicSlot);
-    Check(env.kernel.Boot(kCfg).is_ok(), "TDeckKernelRuntime booted");
+    const auto boot = env.kernel.Boot(kCfg);
+    Check(boot.is_ok(), "TDeckKernelRuntime booted");
+    if (!boot.is_ok())
+        return;
+    {
+        sys::TDeckKernelRuntime other;
+        Check(other.Boot(kCfg).code() == fnd::StatusCode::AlreadyExists &&
+                  sys::TDeckKernelRuntime::Active() == &env.kernel,
+              "Second kernel cannot replace the live interrupt owner");
+    }
     const auto ks = env.kernel.QueryStatus();
     Check(ks.vecbaseInstalled && ks.interruptsRouted && ks.psramPoolReady && ks.core1Booted &&
               ks.core1Running && ks.watchdogsArmed,
@@ -287,13 +309,44 @@ void CheckCartridge(SoakEnv& env, sys::TDeckStorageClock& clock, sys::TDeckLiveS
     shell.ReturnHome();
 }
 
-void CheckRadioStep(SoakEnv& env, sys::TDeckRuntimeAssembly& assembly) noexcept
+bool CheckRuntimeBindings(SoakEnv& env, sys::TDeckStorageClock& clock, sys::TDeckLiveServices& svc,
+                          sys::SystemPsramWorkspace& ws, sys::TDeckRuntimeAssembly& assembly,
+                          ui_apps::DesktopShellLiveContext& liveCtx) noexcept
 {
-    (void)assembly.StartRadioCore1(env.kernel);
-    const std::uint32_t before = assembly.Core1RadioTicks();
-    env.kernel.RunCore1Step(600ULL);
+    auto ota = SeedTelemetry(env);
+    const auto rep = assembly.Initialize(env.kernel, clock, svc, ws, liveCtx, &env.bootStore);
+    if (!rep.psramLayoutOk || !rep.shellBridgeOk || !rep.all18Bound || !liveCtx.persistSettings ||
+        !liveCtx.launchGbxPackage || !liveCtx.setUsbMode || !liveCtx.configureBridge)
+    {
+        Check(false, "PSRAM shell bridge, 18 live bindings and callbacks");
+        return false;
+    }
+    CheckTelemetry(env, clock, liveCtx.telemetry);
+    CheckSdBooks(clock, liveCtx);
+    CheckSdMaps(clock, liveCtx);
+    Check(ota.confirm_active_slot().is_ok() && env.bootStore.CommitOta(ota).is_ok(),
+          "persist confirmation after assembly startup");
+    const auto* bridge = assembly.BridgeSync();
+    const bool restored = rep.bridgeSyncOk && bridge && bridge->HasAuthToken() &&
+                          bridge->EndpointText() == "198.244.165.114:8443";
+    Check(restored, "Bridge credentials and endpoint restored");
+    const auto boot = svc.StartAll(500ULL);
+    const bool running = rep.daemonExecReady &&
+                         boot.daemonsStarted == sys::TDeckLiveServices::kDaemonCount &&
+                         assembly.DaemonExecutor()->Stats().daemonsRunning == 14U;
+    Check(running, "14 daemons running");
+    return restored && running;
+}
+
+std::uint64_t CheckRadioStep(SoakEnv& env, sys::TDeckRuntimeAssembly& assembly) noexcept
+{
+    Check(assembly.StartRadioCore1(env.kernel), "Radio and capture ready on startup");
+    const auto before = assembly.Core1RadioTicks();
+    const auto nextHeartbeat = env.kernel.Watchdog().LastHeartbeatMs(1U) + 100U;
+    env.kernel.RunCore1Step(nextHeartbeat);
     assembly.TickCore0(600ULL);
     Check(assembly.Core1RadioTicks() == before + 1U, "Core 1 pumped SX1262");
+    return nextHeartbeat;
 }
 
 void CheckBridgeSession(BridgeWire& wirePeer, ui_apps::DesktopShell& shell,
@@ -329,30 +382,11 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     sys::TDeckLiveServices svc(env.kernel, clock, *ws);
     auto radio = std::make_unique<hr::Esp32S3WifiBlobBridge>();
     Check(radio->Initialize(hr::BuildDefaultWifiInitConfig()).is_ok(), "Radio init");
-
     ui_apps::DesktopShellLiveContext liveCtx{};
     sys::TDeckRuntimeAssembly assembly{};
-    auto ota = SeedTelemetry(env);
-    const auto rep = assembly.Initialize(env.kernel, clock, svc, *ws, liveCtx, &env.bootStore);
-    if (!rep.shellBridgeOk || !liveCtx.persistSettings)
-    {
-        Check(false, "Shell bridge must be ready before invoking its callbacks");
+    const auto usedBefore = env.kernel.PsramPool().Stats().usedPages;
+    if (!CheckRuntimeBindings(env, clock, svc, *ws, assembly, liveCtx))
         return assembly.Destroy();
-    }
-    CheckTelemetry(env, clock, liveCtx.telemetry);
-    if (!rep.all18Bound)
-        return Check(false, "Assembly must bind all 18 live services before SD checks");
-    CheckSdBooks(clock, liveCtx);
-    CheckSdMaps(clock, liveCtx);
-    Check(ota.confirm_active_slot().is_ok() && env.bootStore.CommitOta(ota).is_ok(),
-          "persist confirmation after assembly startup");
-    Check(assembly.BridgeSync()->HasAuthToken() && rep.psramLayoutOk && rep.bridgeSyncOk &&
-              rep.daemonExecReady && rep.shellBridgeOk && liveCtx.persistSettings &&
-              liveCtx.launchGbxPackage && liveCtx.setUsbMode && liveCtx.configureBridge &&
-              assembly.BridgeSync()->EndpointText() == "198.244.165.114:8443" &&
-              svc.StartAll(500ULL).daemonsStarted == sys::TDeckLiveServices::kDaemonCount &&
-              assembly.DaemonExecutor()->Stats().daemonsRunning == 14U,
-          "Assembly 18 bindings + 14 daemons + 198.244.165.114:8443");
     auto* shell = new (ws->shellStorage.data()) ui_apps::DesktopShell();
     Check(!assembly.WifiLink(), "No STA before blob attachment");
     svc.SetWifiBlobBridge(radio.get());
@@ -370,7 +404,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     auto* p = liveCtx.hostCtx;
     liveCtx.persistSettings(p, pSnap);
     CheckVerifier(clock, "7391");
-    CheckRadioStep(env, assembly);
+    const auto nextHeartbeat = CheckRadioStep(env, assembly);
     CheckShellIntegration(assembly, *shell, *radio, clock);
     sys::detail::LoadPersistedSettingsIntoShell(clock, *shell, liveCtx, 730U);
     VerifySetup(*shell, liveCtx, svc, assembly);
@@ -390,8 +424,9 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     wirePeer.pump.AttachLinkTxCallback(nullptr, nullptr);
     shell->~DesktopShell();
     assembly.Destroy();
+    Check(env.kernel.PsramPool().Stats().usedPages == usedBefore, "Assembly releases PSRAM leases");
     Check(!liveCtx.mesh && !liveCtx.launchGbxPackage, "Assembly clears bindings");
-    env.kernel.RunCore1Step(700ULL);
+    env.kernel.RunCore1Step(nextHeartbeat + 100U);
 }
 } // namespace
 int main()
@@ -399,14 +434,17 @@ int main()
     gbx::tests::SetupEntropy entropy;
     auto env = std::make_unique<SoakEnv>();
     TestBootSequencePsram(*env);
+    if (!env->kernel.QueryStatus().booted)
+        return 1;
     TestDelayedOtaConfirmation(*env);
     TestSoakLiveServices(*env);
-    TestPowerCutSdRoundTrip();
     TestWave5UsbPowerImePersistence(*env);
+    CheckRadioWithoutMicrophone(*env);
     TestWave5RuntimeAssembly(*env);
+    // The power-cut fixture performs a fresh boot using the same global vector table.
+    env.reset();
+    TestPowerCutSdRoundTrip();
     if (g_failures != 0)
-    {
         return (void)std::fprintf(stderr, "TestWave3IntegrationSoak: %d fail\n", g_failures), 1;
-    }
     return (void)std::printf("TestWave3IntegrationSoak: ALL CHECKS PASSED\n"), 0;
 }

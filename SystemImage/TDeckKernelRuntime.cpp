@@ -48,7 +48,7 @@ namespace bl_esp = gbx::bootloader::esp32s3;
 namespace xt = gbx::kernel::architecture::isa::xtensa;
 
 TDeckKernelRuntime* g_activeRuntime = nullptr;
-constexpr std::uint32_t kCore0StackSentinelBase = 0x3FCD0000U;
+constexpr std::uint32_t kCore0StackSentinelBase = 0x3FCD4000U;
 
 } // namespace
 
@@ -71,6 +71,15 @@ TDeckKernelRuntime::TDeckKernelRuntime() noexcept
 
 TDeckKernelRuntime::~TDeckKernelRuntime() noexcept
 {
+    if (g_activeRuntime == this)
+    {
+        xt::XtensaExceptionHandler::Active().Reset();
+        xt::gbx_xtensa_isr_top[0] = xt::gbx_xtensa_isr_top[1] = 0U;
+        g_core1BootStackTop = 0U;
+        g_activeRuntime = nullptr;
+    }
+    if (m_ipc)
+        m_ipc->~IpcDispatcher();
     if (m_rpc != nullptr)
     {
         m_rpc->~RpcChannelBroker();
@@ -96,6 +105,9 @@ TDeckKernelRuntime* TDeckKernelRuntime::Active() noexcept
 
 foundation::Status TDeckKernelRuntime::Boot(const KernelRuntimeConfig& config) noexcept
 {
+    // Both CPUs share the vector table, ISR stacks and PSRAM service slots.
+    if (g_activeRuntime != nullptr)
+        return foundation::StatusCode::AlreadyExists;
     g_activeRuntime = this;
     ConfigureRuntimeHooks();
     m_dualCore.SetStackLayout(m_stacks.Layout());
@@ -111,6 +123,8 @@ foundation::Status TDeckKernelRuntime::Boot(const KernelRuntimeConfig& config) n
     }
 
     // 2. Route SYSTIMER0/1 and FROM_CPU cross-core IPIs via interrupt matrix.
+    if (!InstallInterrupts())
+        return foundation::StatusCode::HardwareFault;
     const auto routeSt = m_socRuntime.RouteKernelInterrupts();
     m_interruptsRouted = routeSt.is_ok();
     if (!m_interruptsRouted)
@@ -131,6 +145,8 @@ foundation::Status TDeckKernelRuntime::Boot(const KernelRuntimeConfig& config) n
     }
 
     // 5. Attach minidump hooks defaulting RTC_SLOW_MEM panic slot.
+    if (const auto st = BindIpc(); !st.is_ok())
+        return st;
     AttachMinidumpHooks(config.minidumpHooks);
 
     // 6. Initialize dual-core scheduler runtime & publish 16B-aligned Core 1 stack top.
@@ -143,26 +159,7 @@ foundation::Status TDeckKernelRuntime::Boot(const KernelRuntimeConfig& config) n
                           ~static_cast<std::uintptr_t>(0xFU);
 
     // 7. Launch APP_CPU (Core 1) strictly via naked IRAM trampoline.
-    if (config.launchHardwareCore1)
-    {
-        m_core1Booted = bl_esp::SocBringup::BootAppCpuCore1(&gbx_core1_boot_trampoline);
-#if !defined(__XTENSA__)
-        if (m_core1Booted)
-        {
-            if (const auto runSt = m_dualCore.StartCore1Runtime(); !runSt.is_ok())
-            {
-                return runSt;
-            }
-        }
-#endif
-    }
-
-    // 8. Arm dual-core hardware watchdogs (Core 0 -> TIMG0, Core 1 -> TIMG1).
-    const auto w0 = m_watchdog.ArmCore(0U, config.watchdogTimeoutMs, config.bootNowMs);
-    const auto w1 = m_watchdog.ArmCore(1U, config.watchdogTimeoutMs, config.bootNowMs);
-    m_watchdogsArmed = w0.is_ok() && w1.is_ok();
-    m_booted = true;
-    return m_watchdogsArmed ? foundation::Status::ok() : (w0.is_ok() ? w1 : w0);
+    return LaunchCores(config);
 }
 
 void TDeckKernelRuntime::AttachMinidumpHooks(
@@ -236,50 +233,60 @@ TDeckKernelRuntime::HarvestPendingPanic() noexcept
     return m_minidump.HarvestPendingKernelPanic();
 }
 
+void TDeckKernelRuntime::SetCore1WorkCallback(Core1WorkFn fn, void* ctx) noexcept
+{
+    {
+        foundation::ScopedInterruptLock guard(m_workLock);
+        m_core1WorkFn = nullptr;
+    }
+    while (m_workActive.load(std::memory_order_acquire))
+        foundation::PlatformSyncHooks::cpu_pause();
+    foundation::ScopedInterruptLock guard(m_workLock);
+    m_core1WorkCtx = ctx;
+    m_core1WorkFn = fn;
+    if (fn && m_dualCore.IsCore1Running())
+        (void)m_dualCore.SendRescheduleIpi(1U);
+}
+
+void TDeckKernelRuntime::PumpCore1(std::uint64_t nowMs) noexcept
+{
+    Core1WorkFn fn;
+    void* ctx;
+    {
+        foundation::ScopedInterruptLock guard(m_workLock);
+        fn = m_core1WorkFn;
+        ctx = m_core1WorkCtx;
+        if (!fn)
+            return;
+        m_workActive.store(true, std::memory_order_release);
+    }
+    fn(nowMs, ctx);
+    m_workActive.store(false, std::memory_order_release);
+}
+
 void TDeckKernelRuntime::RunCore1Step(std::uint64_t nowMs) noexcept
 {
-    if (__atomic_load_n(&m_sleepParkFlag, __ATOMIC_ACQUIRE) != 0U)
-    {
+    if (IsCore1ParkedForSleep() || !m_dualCore.IsCore1Running() || m_dualCore.StopRequested())
         return;
-    }
     (void)m_dualCore.RunCore1Iteration();
-    if (m_core1WorkFn != nullptr)
-    {
-        m_core1WorkFn(nowMs, m_core1WorkCtx);
-    }
+    PumpCore1(nowMs);
     (void)FeedCore1Watchdog(nowMs);
 }
 
 void TDeckKernelRuntime::RunCore1Entry() noexcept
 {
+    EnableLocalInterrupts(1U);
     if (!m_dualCore.StartCore1Runtime().is_ok())
-    {
         return;
-    }
 #if defined(__XTENSA__)
-    std::uint64_t lastFeedMs = 0ULL;
-    while (m_dualCore.IsCore1Running())
+    while (!m_dualCore.StopRequested())
     {
-        if (__atomic_load_n(&m_sleepParkFlag, __ATOMIC_ACQUIRE) != 0U)
-        {
-            xt::gbx_xtensa_park_core_loop(&m_sleepParkFlag, &m_sleepParkAck);
-            lastFeedMs = 0ULL;
-            continue;
-        }
-        const std::uint64_t nowMs = m_socRuntime.ReadSystimerNanoseconds() / 1000000ULL;
-        (void)m_dualCore.RunCore1Iteration();
-        if (m_core1WorkFn != nullptr)
-        {
-            m_core1WorkFn(nowMs, m_core1WorkCtx);
-        }
-        if (lastFeedMs == 0ULL || (nowMs - lastFeedMs) >= 100ULL)
-        {
-            lastFeedMs = nowMs;
-            (void)FeedCore1Watchdog(nowMs);
-        }
+        RunCore1Step(NowMs());
+        asm volatile("waiti 0" ::: "memory");
     }
+    m_dualCore.FinishCore1();
 #else
-    RunCore1Step(m_socRuntime.ReadSystimerNanoseconds() / 1000000ULL);
+    RunCore1Step(NowMs());
 #endif
 }
 
@@ -287,6 +294,7 @@ KernelRuntimeStatus TDeckKernelRuntime::QueryStatus() const noexcept
 {
     const auto poolStats =
         (m_psramPool != nullptr) ? m_psramPool->Stats() : kernel::memory::PsramPoolStats{};
+    const foundation::ScopedInterruptLock guard(m_wdtLock);
     return {m_booted,           m_vecbaseInstalled,     m_interruptsRouted,
             m_psramPoolReady,   m_core1Booted,          m_dualCore.IsCore1Running(),
             m_watchdogsArmed,   m_watchdog.TripCount(), poolStats.totalPages,

@@ -157,7 +157,7 @@ void PaintTaskCarousel(const UiNode& node, Rgb565Canvas& canvas) noexcept
     R::DrawTextVertCentered(canvas, node.x + 10, node.y + 1, 24,
                             (node.flags & kFlagUseLightText) != 0U ? "Открытые приложения"
                                                                    : "Open applications",
-                            R::C565(0xFFFFU), F::Title16, node.w - 16);
+                            R::C565(th.ink), F::Title16, node.w - 16);
     if (tasks == nullptr)
     {
         return;

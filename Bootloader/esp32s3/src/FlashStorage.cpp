@@ -40,6 +40,7 @@ public:
     {
         if (m_active)
         {
+            asm volatile("rsil %0, 15" : "=a"(m_savedPs)::"memory");
             m_icacheAutoload = rom_Cache_Suspend_ICache();
             m_dcacheAutoload = rom_Cache_Suspend_DCache();
         }
@@ -52,6 +53,7 @@ public:
             Cache_Invalidate_DCache_All();
             Cache_Resume_DCache(m_dcacheAutoload);
             Cache_Resume_ICache(m_icacheAutoload);
+            asm volatile("wsr.ps %0; rsync" ::"a"(m_savedPs) : "memory");
         }
     }
 
@@ -59,6 +61,7 @@ public:
     CacheSuspendGuard& operator=(const CacheSuspendGuard&) = delete;
 
 private:
+    u32 m_savedPs{};
     bool m_active{false};
     u32 m_icacheAutoload{0};
     u32 m_dcacheAutoload{0};
@@ -67,11 +70,11 @@ private:
 
 } // namespace
 
-void FlashStorage::Init() noexcept
+Status FlashStorage::Init() noexcept
 {
     if (m_initialized)
     {
-        return;
+        return Status::ok();
     }
 
 #if defined(__XTENSA__)
@@ -80,12 +83,17 @@ void FlashStorage::Init() noexcept
         spi_flash_attach(0, false);
     }
 
-    (void)esp_rom_spiflash_config_param(0, kInternalFlashTotalBytes, kFlashMmuPageBytes,
-                                        kDefaultFlashSectorBytes, 256, 0xFFFF);
-    (void)esp_rom_spiflash_unlock();
+    if (esp_rom_spiflash_config_param(0, kInternalFlashTotalBytes, kFlashMmuPageBytes,
+                                      kDefaultFlashSectorBytes, 256,
+                                      0xFFFF) != RomSpiFlashResult::Ok ||
+        esp_rom_spiflash_unlock() != RomSpiFlashResult::Ok)
+    {
+        return StatusCode::InputOutputError;
+    }
 #endif
 
     m_initialized = true;
+    return Status::ok();
 }
 
 u32 FlashStorage::TotalBytes() const noexcept

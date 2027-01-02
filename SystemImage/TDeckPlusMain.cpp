@@ -19,6 +19,7 @@
 #include "TDeckStorageClock.hpp"
 #include "gbx/Bootloader/Esp32S3/BoardConfig.hpp"
 #include "gbx/Bootloader/Esp32S3/BootStartup.hpp"
+#include "gbx/Bootloader/Esp32S3/Registers.hpp"
 #include "gbx/Bootloader/Esp32S3/RegistersPower.hpp"
 #include "gbx/Bootloader/Esp32S3/SocBringup.hpp"
 
@@ -57,7 +58,7 @@ public:
                               { return static_cast<DesktopShell*>(ctx)->CheckpointBattery(); },
                               shell);
         auto* services = InitServices();
-        m_lastInputMs = m_hw.MonotonicMs();
+        m_lastInputMs = m_kernel.NowMs();
         RunMainLoop(*shell, *services);
     }
 
@@ -71,11 +72,15 @@ private:
         m_power.GateUnusedPeripherals();
         m_battery.Init();
         (void)esp::SocBringup::ConfigureCpuPll240Mhz();
-        if (!esp::SocBringup::ConfigureExtMemCaches())
+        const bool flashReady = m_flash.Init().is_ok();
+        if (!flashReady || !esp::SocBringup::ConfigureExtMemCaches())
         {
-            m_hw.LogLine("[OS] FATAL: OPI PSRAM init failed -> Recovery");
-            m_flash.Init();
-            detail::RebootWithBcbMode(m_store, m_hw, bl::BootRequestMode::Recovery);
+            m_hw.LogLine("[OS] Memory init failed -> Recovery");
+            if (flashReady)
+                detail::RebootWithBcbMode(m_store, m_hw, bl::BootRequestMode::Recovery);
+            esp::regs::WriteReg(esp::regs::kRtcCntlStore0Reg, bl::kRtcRecoveryFallback);
+            m_hw.Reboot();
+            __builtin_unreachable(); // HardwareBringup::Reboot never returns on Xtensa.
         }
         m_psram = InitSystemPsramWorkspace();
         if (g_cryptoContext.Initialize())
@@ -87,12 +92,14 @@ private:
         kCfg.watchdogTimeoutMs = esp::board::kBootWatchdogTimeoutMs;
         kCfg.bootNowMs = m_hw.MonotonicMs();
         kCfg.minidumpHooks = m_storageClock.MakeMinidumpHooks({});
-        m_hw.LogLine(m_kernel.Boot(kCfg).is_ok() ? "[OS] Kernel online" : "[OS] Kernel degraded");
-
+        if (!m_kernel.Boot(kCfg).is_ok())
+            for (;;)
+                asm volatile("waiti 15");
+        m_display.SetBusYieldCallback(&TDeckStorageClock::ShouldDisplayYieldCallback,
+                                      &m_storageClock);
         m_display.Init();
         m_input.Init(true);
         (void)m_touch.Init(m_input);
-        m_flash.Init();
         StorageClockConfig sCfg{};
         sCfg.flashParkHooks = m_kernel.MakeFlashCoreParkHooks();
         sCfg.minidumpWriter = &m_kernel.Minidump();
@@ -113,8 +120,7 @@ private:
         m_liveCtx.persistSettings = &TDeckOsRunner::OnPersistSettings;
         m_liveCtx.wifiRssiMeasured = false; // The STA callback supplies a nominal RSSI.
         shell->BindLiveContext(&m_liveCtx);
-        detail::LoadPersistedSettingsIntoShell(m_storageClock, *shell, m_liveCtx,
-                                               m_hw.MonotonicMs());
+        detail::LoadPersistedSettingsIntoShell(m_storageClock, *shell, m_liveCtx, m_kernel.NowMs());
         shell->Render(m_psram->FramebufferPixels());
         detail::DisplayPump first(shell->LastRenderedRegions());
         m_firstFrameOk =
@@ -133,7 +139,7 @@ private:
         services->SetFastbootLatchCallback(&TDeckOsRunner::OnFastbootLatch, this);
         const auto aRep =
             m_assembly.Initialize(m_kernel, m_storageClock, *services, *m_psram, m_liveCtx);
-        const auto lRep = services->StartAll(static_cast<std::uint64_t>(m_hw.MonotonicMs()));
+        const auto lRep = services->StartAll(m_kernel.NowMs());
         if (auto* pump = m_assembly.RadioAudio())
             pump->AttachMicrophone(detail::Microphone(m_input));
         const bool rOk = m_assembly.StartRadioCore1(m_kernel);
@@ -143,16 +149,24 @@ private:
                          : "[OS] Live services partial");
         return services;
     }
+    // Extend the sleep-adjusted 32-bit clock across rollovers for battery and idle deadlines.
+    std::uint64_t PowerNowMs(std::uint64_t previous) const noexcept
+    {
+        const auto elapsed = m_hw.MonotonicMs() - static_cast<std::uint32_t>(previous);
+        return previous + elapsed;
+    }
     [[noreturn]] void RunMainLoop(DesktopShell& shell, TDeckLiveServices& services) noexcept
     {
         detail::FrameSchedule frame;
+        auto powerNowMs = m_lastInputMs;
         for (;;)
         {
-            const std::uint64_t nowMs = m_hw.MonotonicMs();
-            m_hw.FeedWatchdog();
-            (void)m_kernel.FeedCore0Watchdog(nowMs);
-            (void)m_kernel.CheckWatchdogs(nowMs);
-            if (frame.BatteryDue(nowMs))
+            const auto nowMs = m_kernel.NowMs();
+            if (!m_kernel.CheckWatchdogs(nowMs).is_ok() ||
+                !m_kernel.FeedCore0Watchdog(nowMs).is_ok())
+                continue;
+            powerNowMs = PowerNowMs(powerNowMs);
+            if (frame.BatteryDue(powerNowMs))
             {
                 const auto sample = m_powerSup.SampleBattery();
                 shell.SetBatteryState(sample.percent, sample.charging, sample.valid,
@@ -174,7 +188,7 @@ private:
             const bool input = source != api::power::WakeSource::Unknown;
             if (input)
             {
-                m_lastInputMs = nowMs;
+                m_lastInputMs = powerNowMs;
                 m_manualSleep = false;
             }
             if (m_sleepRequested)
@@ -184,14 +198,14 @@ private:
             }
             const auto& br = m_battery.LastReading();
             const auto target = m_powerSup.Evaluate(pwr::PowerGovernorInputs{
-                nowMs, m_lastInputMs, detail::MapProfile(shell.ActiveProfile()),
+                powerNowMs, m_lastInputMs, detail::MapProfile(shell.ActiveProfile()),
                 shell.IsAnimating(), shell.NeedsContinuousTick(), shell.NeedsGpsFix(), br.charging,
                 br.voltageMv, br.percent, br.criticalShutdown, br.valid, br.lowWarning,
                 m_manualSleep, br.usbPresent});
             const bool ready = ApplyPowerTarget(shell, target, br, services);
             if (ready && !target.displaySleep)
             {
-                if (frame.Present(shell, m_hw.MonotonicMs(), input, m_storageClock.Arbiter(),
+                if (frame.Present(shell, m_kernel.NowMs(), input, m_storageClock.Arbiter(),
                                   m_storageClock.Spi2Slots().displaySlot, m_display,
                                   m_psram->FramebufferPixels()))
                 {
@@ -202,24 +216,25 @@ private:
             {
                 frame.display = detail::DisplayPump{};
             }
-            const auto after = m_hw.MonotonicMs();
-            Background(shell, services, frame, after);
+            Background(shell, services, frame, m_kernel.NowMs());
             if (ready && !frame.display.Pending() &&
-                detail::SleepOrIdle(m_powerSup, m_kernel, m_input, shell, target,
-                                    m_hw.MonotonicMs(),
+                detail::SleepOrIdle(m_powerSup, m_kernel, m_input, shell, target, m_kernel.NowMs(),
                                     m_touch.IsDetected() && !m_periph.IsTouchSleeping()))
             {
                 m_manualSleep = false;
-                m_lastInputMs = m_hw.MonotonicMs();
+                m_lastInputMs = PowerNowMs(powerNowMs);
             }
         }
     }
     void Background(DesktopShell& shell, TDeckLiveServices& services, detail::FrameSchedule& frame,
                     std::uint64_t nowMs) noexcept
     {
+        // RPC deadlines must advance even on frames that skip the link pump.
+        (void)m_kernel.Ipc().Tick(foundation::MonotonicTime{nowMs * 1000000ULL});
         if (frame.MaintenanceDue(nowMs))
         {
-            if (m_powerSup.TryConfirmActiveOtaSlot({m_kernel.QueryStatus().core1Running,
+            if (!m_kernel.PanicStorageFailed() &&
+                m_powerSup.TryConfirmActiveOtaSlot({m_kernel.QueryStatus().core1Running,
                                                     m_storageClock.IsFlashMounted(), m_firstFrameOk,
                                                     m_display.TransferErrorCount(), nowMs}))
             {
@@ -280,10 +295,10 @@ private:
     [[nodiscard]] static foundation::Status OnFastbootLatch(void* ctx, std::uint32_t) noexcept
     {
         auto* s = static_cast<TDeckOsRunner*>(ctx);
-        bl::BootControlBlock bcb = bl::BootMetadataStore::DefaultControlBlock();
-        (void)s->m_store.LoadControlBlock(bcb);
-        bcb.request_mode = bl::BootRequestMode::Fastboot;
-        return s->m_store.CommitControlBlock(bcb);
+        hardware::realizations::ScopedFlashPeerCorePark park(s->m_kernel.MakeFlashCoreParkHooks());
+        if (!park.ParkStatus().is_ok())
+            return park.ParkStatus();
+        return s->m_store.RequestBootMode(bl::BootRequestMode::Fastboot);
     }
     static void OnSystemAction(void* ctx, SystemAction action) noexcept
     {
@@ -306,7 +321,7 @@ private:
     TDeckPowerSupervisor m_powerSup;
     DesktopShellLiveContext m_liveCtx{};
     TDeckRuntimeAssembly m_assembly{};
-    SystemPsramWorkspace* m_psram{nullptr};
+    SystemPsramWorkspace* m_psram{};
     alignas(TDeckLiveServices) std::array<std::uint8_t, sizeof(TDeckLiveServices)> m_svcBuf{};
     std::uint64_t m_lastInputMs{};
     bool m_manualSleep{};

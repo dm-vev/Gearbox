@@ -127,8 +127,8 @@ public:
     [[nodiscard]] std::uint32_t NextKernelSequence() const noexcept { return m_kernelSeq; }
 
 private:
-    [[nodiscard]] bool LoadPendingPanicPacket(PanicSlotPacket& outPacket,
-                                              bool& outFromFlash) const noexcept;
+    [[nodiscard]] foundation::Status LoadPendingPanicPacket(PanicSlotPacket& outPacket,
+                                                            bool& clearFlash) const noexcept;
     [[nodiscard]] static std::string_view FormatCrashPath(std::string_view prefix,
                                                           std::uint32_t slotOrSeq,
                                                           std::span<char> scratch) noexcept;

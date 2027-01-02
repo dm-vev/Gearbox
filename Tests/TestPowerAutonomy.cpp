@@ -311,15 +311,17 @@ void TestDesktopShellPowerHooks() noexcept
     // Spurious clock/battery updates with unchanged displayed values must not mark dirty.
     gbx::apps::desktop_shell::LiveWallClockSnapshot clk{2026U, 12U, 27U,  0U,  12U,
                                                         30U,   1U,  0ULL, true};
-    shell->SetBatteryState(80U,
-                           false); // Establish a known reading before checking identical updates.
     shell->SetLiveWallClock(clk);
     shell->Render(*fb);
     Expect(!shell->NeedsRender(3020ULL), "Clean after clock render");
     clk.second = 2U;
     shell->SetLiveWallClock(clk);
     Expect(!shell->NeedsRender(3021ULL), "Unshown second change does not mark dirty");
-    shell->SetBatteryState(shell->BatteryPercent(), shell->IsCharging());
+    // Take the first reading only after the clock redraw has cleared the dirty region.
+    shell->SetBatteryState(80U, false);
+    Expect(shell->NeedsRender(3021ULL), "First battery sample marks dirty");
+    shell->Render(*fb);
+    shell->SetBatteryState(80U, false);
     Expect(!shell->NeedsRender(3022ULL), "Identical battery state does not mark dirty");
     shell->SetBatteryState(55U, true);
     Expect(shell->NeedsRender(3023ULL), "Changed battery state marks dirty");

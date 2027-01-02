@@ -265,12 +265,10 @@ inline void RebootWithBcbMode(bootloader::BootMetadataStore& store,
                               bootloader::esp32s3::HardwareBringup& hw,
                               bootloader::BootRequestMode mode) noexcept
 {
-    bootloader::BootControlBlock bcb = bootloader::BootMetadataStore::DefaultControlBlock();
-    (void)store.LoadControlBlock(bcb);
-    bcb.request_mode = mode;
-    if (!store.CommitControlBlock(bcb).is_ok())
+    if (!store.RequestBootMode(mode).is_ok())
     {
         hw.LogLine("[OS] Warning: reboot mode write failed");
+        return;
     }
     hw.Reboot();
 }
@@ -337,10 +335,12 @@ inline bool SleepOrIdle(TDeckPowerSupervisor& power, TDeckKernelRuntime& kernel,
     auto& hw = bootloader::esp32s3::HardwareBringup::Instance();
     const auto budget =
         target.displaySleep && !power.IsSleepInhibited() ? target.inputPollIntervalMs : 2U;
-    for (unsigned i = 0U; i < budget && !input.HasAnyTrackballActivity() &&
-                          (!touchAvailable || hw.ReadGpio(bootloader::esp32s3::regs::kPinTouchIrq));
-         ++i)
-        hw.DelayUs(1000U);
+    if (!input.HasAnyTrackballActivity() &&
+        (!touchAvailable || hw.ReadGpio(bootloader::esp32s3::regs::kPinTouchIrq)))
+    {
+        // IdleCore0 also bounds this interval by the next scheduler deadline.
+        kernel.IdleCore0(budget);
+    }
     return false;
 }
 } // namespace gbx::system_image::detail

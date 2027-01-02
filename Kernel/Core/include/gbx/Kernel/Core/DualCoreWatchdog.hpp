@@ -69,11 +69,17 @@ public:
     [[nodiscard]] std::uint8_t LastTrippedCore() const noexcept { return m_lastTrippedCore; }
     [[nodiscard]] std::uint32_t TripCount() const noexcept { return m_tripCount; }
     void Reset() noexcept;
+    void RebaseAfterSleep(std::uint64_t nowMs) noexcept;
+    [[nodiscard]] std::uint32_t TimeoutMs(std::uint8_t core) const noexcept
+    {
+        return IsCoreArmed(core) ? m_cores[core].timeoutMs : 0U;
+    }
 
 private:
     struct CoreWatchdogState
     {
         bool armed{false};
+        bool tripped{false};
         std::uint32_t timeoutMs{kDefaultTimeoutMs};
         std::uint64_t lastHeartbeatMs{0U};
     };

@@ -91,7 +91,8 @@ void Ep0WriteClipped(const u8* data, u32 avail, u16 reqLen) noexcept
 {
     const u32 n = (reqLen < avail) ? static_cast<u32>(reqLen) : avail;
     u32 sent = 0U;
-    (void)usb_dc_ep_write(0x80U, data, n, &sent);
+    if (usb_dc_ep_write(0x80U, data, n, &sent) != 0 || sent != n)
+        g_activeEngine = nullptr;
 }
 
 void HandleGetDescriptor(u8 descType, u8 descIdx, u16 wLength) noexcept
@@ -161,11 +162,14 @@ void HandleBulkOutCallback(u8 ep, RomUsbDcEpCbStatusCode status) noexcept
     {
         if (g_activeEngine->Phase() == MscBotPhase::AwaitCbw && readLen == kMscCbwBytes)
         {
-            (void)g_activeEngine->HandleCbw({g_epOutBuf.data(), readLen});
+            if (!g_activeEngine->HandleCbw({g_epOutBuf.data(), readLen}))
+                g_activeEngine = nullptr;
         }
         else if (g_activeEngine->Phase() == MscBotPhase::DataOut)
         {
-            (void)g_activeEngine->WriteDataOut({g_epOutBuf.data(), readLen});
+            if (g_activeEngine->WriteDataOut({g_epOutBuf.data(), readLen}) != readLen &&
+                g_activeEngine->Phase() != MscBotPhase::SendCsw)
+                g_activeEngine = nullptr;
         }
     }
     (void)usb_dc_ep_read_continue(ep);
@@ -187,8 +191,10 @@ void PumpBulkIn() noexcept
     if (len > 0U)
     {
         u32 written = 0U;
-        (void)usb_dc_ep_write(UsbMscBotDevice::kEpInAddr, g_epInBuf.data(), static_cast<u32>(len),
-                              &written);
+        if (usb_dc_ep_write(UsbMscBotDevice::kEpInAddr, g_epInBuf.data(), static_cast<u32>(len),
+                            &written) != 0 ||
+            written != len)
+            g_activeEngine = nullptr;
     }
 }
 
@@ -232,8 +238,12 @@ void HandleEp0Callback(u8 ep, RomUsbDcEpCbStatusCode status) noexcept
             g_mscConfigured = ((wVal & 0xFFU) != 0U);
             if (g_mscConfigured)
             {
-                (void)usb_dc_ep_enable(UsbMscBotDevice::kEpOutAddr);
-                (void)usb_dc_ep_enable(UsbMscBotDevice::kEpInAddr);
+                if (usb_dc_ep_enable(UsbMscBotDevice::kEpOutAddr) != 0 ||
+                    usb_dc_ep_enable(UsbMscBotDevice::kEpInAddr) != 0)
+                {
+                    g_activeEngine = nullptr;
+                    return;
+                }
             }
             Ep0WriteClipped(nullptr, 0U, 0U);
         }
@@ -276,33 +286,33 @@ UsbMscBotDevice::UsbMscBotDevice(IMassStorageBlockDevice& blockDev,
 bool UsbMscBotDevice::Start() noexcept
 {
     if (m_active)
-    {
         return true;
-    }
     g_activeEngine = &m_engine;
     m_engine.Reset();
     g_mscConfigured = false;
 #if defined(__XTENSA__)
     SwitchPhyToUsbOtg();
-    if (chip_usb_dw_init() != 0 || usb_dc_attach() != 0)
+    if (chip_usb_dw_init() != 0)
     {
         g_activeEngine = nullptr;
         return false;
     }
-    (void)usb_dc_set_status_callback(&HandleStatusCallback);
     const RomUsbDcEpCfgData ep0Out{0x00U, kBulkMps, RomUsbDcEpType::Control};
     const RomUsbDcEpCfgData ep0In{0x80U, kBulkMps, RomUsbDcEpType::Control};
     const RomUsbDcEpCfgData epOut{kEpOutAddr, kBulkMps, RomUsbDcEpType::Bulk};
     const RomUsbDcEpCfgData epIn{kEpInAddr, kBulkMps, RomUsbDcEpType::Bulk};
-    (void)usb_dc_ep_configure(&ep0Out);
-    (void)usb_dc_ep_configure(&ep0In);
-    (void)usb_dc_ep_configure(&epOut);
-    (void)usb_dc_ep_configure(&epIn);
-    (void)usb_dc_ep_set_callback(0x00U, &HandleEp0Callback);
-    (void)usb_dc_ep_set_callback(kEpOutAddr, &HandleBulkOutCallback);
-    (void)usb_dc_ep_set_callback(kEpInAddr, &HandleBulkInCallback);
-    (void)usb_dc_ep_enable(0x00U);
-    (void)usb_dc_ep_enable(0x80U);
+    if (usb_dc_attach() != 0 || usb_dc_set_status_callback(&HandleStatusCallback) != 0 ||
+        usb_dc_ep_configure(&ep0Out) != 0 || usb_dc_ep_configure(&ep0In) != 0 ||
+        usb_dc_ep_configure(&epOut) != 0 || usb_dc_ep_configure(&epIn) != 0 ||
+        usb_dc_ep_set_callback(0x00U, &HandleEp0Callback) != 0 ||
+        usb_dc_ep_set_callback(kEpOutAddr, &HandleBulkOutCallback) != 0 ||
+        usb_dc_ep_set_callback(kEpInAddr, &HandleBulkInCallback) != 0 ||
+        usb_dc_ep_enable(0x00U) != 0 || usb_dc_ep_enable(0x80U) != 0)
+    {
+        m_active = true;
+        Stop();
+        return false;
+    }
 #endif
     m_active = true;
     return true;
@@ -311,21 +321,19 @@ bool UsbMscBotDevice::Start() noexcept
 void UsbMscBotDevice::Poll() noexcept
 {
     if (!m_active)
-    {
         return;
-    }
 #if defined(__XTENSA__)
     usb_dc_check_poll_for_interrupts();
     PumpBulkIn();
+    if (!g_activeEngine)
+        Stop();
 #endif
 }
 
 void UsbMscBotDevice::Stop() noexcept
 {
     if (!m_active)
-    {
         return;
-    }
 #if defined(__XTENSA__)
     (void)usb_dc_detach();
     usb_dev_deinit();

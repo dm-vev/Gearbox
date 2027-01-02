@@ -94,17 +94,23 @@ bool TDeckPowerSupervisor::TryConfirmActiveOtaSlot(const OtaHealthGates& gates) 
     {
         return false;
     }
+    const hardware::realizations::ScopedFlashPeerCorePark guard(
+        m_storageClock.FlashDevice().CoreParkHooks());
+    if (!guard.ParkStatus().is_ok())
+        return false;
     bootloader::BootOtaMetadata ota{};
     if (!m_bootStore.LoadOta(ota))
     {
         return false;
     }
-    if (!ota.confirm_active_slot().is_ok())
+    const auto& active = ota.slots[static_cast<unsigned>(ota.active_slot)];
+    if (active.health_state == bootloader::BootSlotHealthState::ConfirmedHealthy &&
+        active.is_bootable())
     {
-        m_otaConfirmed = true; // Already confirmed healthy; avoid repeated flash writes.
+        m_otaConfirmed = true;
         return false;
     }
-    if (!m_bootStore.CommitOta(ota).is_ok())
+    if (!ota.confirm_active_slot().is_ok() || !m_bootStore.CommitOta(ota).is_ok())
     {
         return false;
     }
@@ -189,8 +195,17 @@ std::uint32_t TDeckPowerSupervisor::TryEnterLightSleep(const pwr::PowerTargetSta
     const auto plan = PlanWake(target, touchAvailable);
     if (!plan.timeoutMs)
         return 0U;
-    // Wall-clock alarms have second resolution. The keyboard poll always expires sooner.
-    if (IsSleepInhibited() || !m_storageClock.SyncWakeTimer().is_ok() ||
+    if (IsSleepInhibited())
+    {
+        ++m_lightSleepInhibited;
+        return 0U;
+    }
+    // A scheduler deadline can precede even the next keyboard poll.
+    const auto budget =
+        runtime ? runtime->DualCore().SleepBudgetMs(plan.timeoutMs) : plan.timeoutMs;
+    if (!budget)
+        return 0U;
+    if (!m_storageClock.SyncWakeTimer().is_ok() ||
         (runtime && !runtime->ParkCore1ForSleep().is_ok()))
     {
         ++m_lightSleepInhibited;
@@ -203,7 +218,7 @@ std::uint32_t TDeckPowerSupervisor::TryEnterLightSleep(const pwr::PowerTargetSta
     };
     const auto start = now();
     const auto before = esp::HardwareBringup::Instance().MonotonicMs();
-    const auto wake = m_power.EnterLightSleep(plan.timeoutMs, plan.lowPins, plan.highPins, true);
+    const auto wake = m_power.EnterLightSleep(budget, plan.lowPins, plan.highPins, true);
     if (wake)
     {
         RecordWake(plan, wake, start, now());

@@ -12,6 +12,7 @@ INCLUDE "esp32s3_rom_symbols.ld"
 INCLUDE "esp32s3_rom_wifi_phy.ld"
 
 ENTRY(call_start_cpu0)
+PROVIDE(gbx_image_version = 1);
 EXTERN(gbx_xtensa_vector_table)
 
 MEMORY
@@ -27,6 +28,9 @@ SECTIONS
   .flash.rodata : ALIGN(16)
   {
     _rodata_start = ABSOLUTE(.);
+    /* GBXV + release code, covered by the firmware payload digest. */
+    LONG(0x56584247)
+    LONG(gbx_image_version)
     *(.rodata .rodata.* .gnu.linkonce.r.*)
     *(.srodata .srodata.*)
     *(.rodata_wlog_error .rodata_wlog_error.*)
@@ -84,7 +88,9 @@ SECTIONS
     _bss_end = ABSOLUTE(.);
   } > dram0_0_seg
 
-  _core0_stack_bottom = 0x3FCD0000;
+  /* Lower 16 KiB of the 32 KiB reservation backs four ISR-preemptible tasks. */
+  _worker_stack_bottom = 0x3FCD0000;
+  _core0_stack_bottom = _worker_stack_bottom + 0x4000;
   _stack_top = 0x3FCD8000;
   _psram_sys_start = 0x3C800000;
   _psram_app_start = 0x3C900000;
@@ -102,4 +108,5 @@ ASSERT((_rodata_end - _rodata_start) <= 0x080000, "Kernel DROM overflow (> 512 K
 ASSERT((_irom_end - _irom_start) <= 0x180000, "Kernel IROM overflow (> 1.5 MB)")
 ASSERT((_iram_end - _iram_start) <= 0x010000, "Kernel IRAM overflow (> 64 KB)")
 ASSERT((_bss_end - _data_start) <= 0x040000, "Kernel DRAM overflow (> 256 KB)")
-ASSERT(_bss_end <= _core0_stack_bottom, "Kernel DRAM leaves < 32 KB for Core 0 stack")
+ASSERT(SIZEOF(.dram0.data) + SIZEOF(.dram0.bss) <= 163840, "Static DRAM exceeds 160 KiB")
+ASSERT(_bss_end <= _worker_stack_bottom, "Kernel DRAM overlaps worker stacks")

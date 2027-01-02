@@ -44,6 +44,7 @@ void RecoverySdSpi::SetClockSlow(bool slow) noexcept
          ++i)
     {
     }
+    m_timedOut |= (regs::ReadReg(regs::kSpi2CmdReg) & regs::kSpiCmdUpdate) != 0;
 #else
     (void)slow;
 #endif
@@ -52,6 +53,8 @@ void RecoverySdSpi::SetClockSlow(bool slow) noexcept
 u8 RecoverySdSpi::TransferByte(u8 txByte) noexcept
 {
 #if defined(__XTENSA__)
+    if (m_timedOut)
+        return 0xFF;
     regs::WriteReg(regs::kSpi2W0Reg, static_cast<u32>(txByte));
     regs::WriteReg(regs::kSpi2MsDlenReg, 7U);
     regs::WriteReg(regs::kSpi2CmdReg, regs::kSpiCmdUpdate);
@@ -59,10 +62,16 @@ u8 RecoverySdSpi::TransferByte(u8 txByte) noexcept
          ++i)
     {
     }
+    if ((regs::ReadReg(regs::kSpi2CmdReg) & regs::kSpiCmdUpdate) != 0)
+    {
+        m_timedOut = true;
+        return 0xFF;
+    }
     regs::WriteReg(regs::kSpi2CmdReg, regs::kSpiCmdUsr);
     for (u32 i = 0U; i < 50000U && (regs::ReadReg(regs::kSpi2CmdReg) & regs::kSpiCmdUsr) != 0U; ++i)
     {
     }
+    m_timedOut = (regs::ReadReg(regs::kSpi2CmdReg) & regs::kSpiCmdUsr) != 0;
     return static_cast<u8>(regs::ReadReg(regs::kSpi2W0Reg) & 0xFFU);
 #else
     (void)txByte;
@@ -148,6 +157,7 @@ u32 RecoverySdSpi::ReadSectorCount() noexcept
 
 foundation::Status RecoverySdSpi::Init() noexcept
 {
+    m_timedOut = false;
     m_ready = false;
     m_sdhc = false;
     m_sectorCount = 0U;
@@ -207,7 +217,7 @@ foundation::Status RecoverySdSpi::Init() noexcept
     m_sectorCount = ReadSectorCount();
     Select(false);
     SetClockSlow(false);
-    m_ready = (m_sectorCount > 0U);
+    m_ready = !m_timedOut && m_sdhc && (m_sectorCount > 0U);
     return m_ready ? foundation::Status::ok()
                    : foundation::Status{foundation::StatusCode::HardwareFault};
 }
@@ -236,6 +246,8 @@ foundation::Status RecoverySdSpi::ReadSectors(u32 lba, u32 count, u8* dst) noexc
         (void)TransferByte(0xFFU);
     }
     Select(false);
+    if (m_timedOut)
+        return foundation::StatusCode::TimedOut;
     return foundation::Status::ok();
 }
 
@@ -268,11 +280,21 @@ foundation::Status RecoverySdSpi::WriteSectors(u32 lba, u32 count, const u8* src
             Select(false);
             return foundation::StatusCode::InputOutputError;
         }
-        for (u32 w = 0U; w < 200000U && TransferByte(0xFFU) == 0U; ++w)
+        u32 polls = 0;
+        while (polls < 200000U && TransferByte(0xFFU) != 0xFFU)
         {
+            if ((++polls & 1023U) == 0)
+                HardwareBringup::Instance().FeedWatchdog();
+        }
+        if (polls == 200000U || m_timedOut)
+        {
+            Select(false);
+            return foundation::StatusCode::TimedOut;
         }
     }
     Select(false);
+    if (m_timedOut)
+        return foundation::StatusCode::TimedOut;
     return foundation::Status::ok();
 }
 

@@ -41,17 +41,18 @@ namespace gbx::bootloader
 /// the Recovery diagnostics screen; existing values must remain stable across bootloader updates.
 enum class BootDecisionReason : u8
 {
-    NormalSlot = 0,              ///< Confirmed healthy active slot (A or B) selected normally.
-    PendingTrialSlot = 1,        ///< Unconfirmed OTA slot booted under a bounded trial counter.
-    OneShotRecovery = 2,         ///< BCB requested a one-shot boot into Recovery UI.
-    OneShotFastboot = 3,         ///< BCB requested a one-shot boot directly into USB Fastboot.
-    OneShotFactoryReset = 4,     ///< BCB requested an automated factory-reset flow in Recovery.
-    TrackballRecovery = 5,       ///< User held the recovery hardware chord during cold boot.
-    TrackballFastboot = 6,       ///< User held the fastboot hardware chord during cold boot.
-    MetadataInvalid = 7,         ///< Both redundant OTA metadata copies failed CRC/magic checks.
-    RollbackFallback = 8,        ///< Trial slot exhausted attempts; fell back to healthy peer slot.
-    NoBootableSlot = 9,          ///< Neither slot A nor slot B is bootable; forced into Recovery.
-    MetadataRecoveryRequest = 10 ///< OTA metadata `recovery_requested` latch triggered Recovery.
+    NormalSlot = 0,          ///< Confirmed healthy active slot (A or B) selected normally.
+    PendingTrialSlot = 1,    ///< Unconfirmed OTA slot booted under a bounded trial counter.
+    OneShotRecovery = 2,     ///< BCB requested a one-shot boot into Recovery UI.
+    OneShotFastboot = 3,     ///< BCB requested a one-shot boot directly into USB Fastboot.
+    OneShotFactoryReset = 4, ///< BCB requested an automated factory-reset flow in Recovery.
+    TrackballRecovery = 5,   ///< User held the recovery hardware chord during cold boot.
+    TrackballFastboot = 6,   ///< User held the fastboot hardware chord during cold boot.
+    MetadataInvalid = 7,     ///< Both redundant OTA metadata copies failed CRC/magic checks.
+    RollbackFallback = 8,    ///< Trial slot exhausted attempts; fell back to healthy peer slot.
+    NoBootableSlot = 9,      ///< Neither slot A nor slot B is bootable; forced into Recovery.
+    MetadataRecoveryRequest = 10, ///< OTA metadata `recovery_requested` latch triggered Recovery.
+    PersistenceFailure = 11       ///< Required boot transition could not be persisted.
 };
 
 /// @brief Complete outcome returned by `BootSelector::SelectTarget()`.

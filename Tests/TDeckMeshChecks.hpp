@@ -3,6 +3,27 @@
 namespace mesh_api = gbx::api::mesh_radio;
 namespace mesh_svc = gbx::environment::mesh_radio_service;
 
+void CheckRadioWithoutMicrophone(SoakEnv& env) noexcept
+{
+    auto& ws = *sys::detail::ResolveSystemPsramWorkspace();
+    sys::TDeckLiveServices services(env.kernel, env.storageClock, ws);
+    ui_apps::DesktopShellLiveContext live{};
+    sys::TDeckRuntimeAssembly assembly;
+    const auto report = assembly.Initialize(env.kernel, env.storageClock, services, ws, live);
+    if (!report.all18Bound || !services.StartAll(500U).meshReady)
+        return Check(false, "Mesh fixture ready for microphone failure");
+    auto* pump = assembly.RadioAudio();
+    pump->AttachMicrophone({nullptr,
+                            [](void*, std::uint8_t, std::uint8_t&) noexcept { return false; },
+                            [](void*, std::uint8_t, std::uint8_t) noexcept { return false; }});
+    Check(!assembly.StartRadioCore1(env.kernel) && pump->RadioReady() &&
+              !pump->Stats().audioRxInitialized,
+          "Missing ES7210 reports partial startup with a working SX1262");
+    const auto before = assembly.Core1RadioTicks();
+    env.kernel.RunCore1Step(env.kernel.Watchdog().LastHeartbeatMs(1U) + 100U);
+    Check(assembly.Core1RadioTicks() == before + 1U, "Core 1 pumps radio without microphone");
+}
+
 void VerifyRadioProfile(sys::TDeckRadioAudioPump& pump, ui_apps::DesktopShellLiveContext& live,
                         mesh_svc::MeshDaemon& daemon) noexcept
 {

@@ -34,43 +34,9 @@ void BlobQueueDelete(void* queue)
     }
 }
 
-std::int32_t BlobQueueSend(void* queue, void* item, std::uint32_t ticks)
+std::size_t QueueItemSize(std::uint32_t handle)
 {
-    if (g_blobOsi && g_blobOsi->PacketQueue().Owns(queue))
-    {
-        return g_blobOsi->TransferPacket(item, true, ticks);
-    }
-    const std::uint32_t handle = DecodeHandle(queue);
-    if (g_blobOsi == nullptr || item == nullptr || handle >= g_queueItemSizes.size() ||
-        g_queueItemSizes[handle] == 0U)
-    {
-        return 0;
-    }
-    const auto span = std::span<const std::uint8_t>{static_cast<const std::uint8_t*>(item),
-                                                    g_queueItemSizes[handle]};
-    return g_blobOsi->SendQueueWait(handle, span, ticks).is_ok() ? 1 : 0;
-}
-
-std::int32_t BlobQueueSendFromIsr(void* queue, void* item, void*)
-{
-    return BlobQueueSend(queue, item, 0U);
-}
-
-std::int32_t BlobQueueRecv(void* queue, void* item, std::uint32_t ticks)
-{
-    if (g_blobOsi && g_blobOsi->PacketQueue().Owns(queue))
-    {
-        return g_blobOsi->TransferPacket(item, false, ticks);
-    }
-    const std::uint32_t handle = DecodeHandle(queue);
-    if (g_blobOsi == nullptr || item == nullptr || handle >= g_queueItemSizes.size() ||
-        g_queueItemSizes[handle] == 0U)
-    {
-        return 0;
-    }
-    const auto span =
-        std::span<std::uint8_t>{static_cast<std::uint8_t*>(item), g_queueItemSizes[handle]};
-    return g_blobOsi->ReceiveQueueWait(handle, span, ticks).is_ok() ? 1 : 0;
+    return handle < g_queueItemSizes.size() ? g_queueItemSizes[handle] : 0U;
 }
 
 std::uint32_t BlobQueueMsgWaiting(void* queue)

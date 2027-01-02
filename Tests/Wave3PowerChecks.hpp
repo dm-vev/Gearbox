@@ -1,6 +1,36 @@
 // Layer: Verification — companion checks for TestWave3IntegrationSoak.cpp.
 #pragma once
 
+void TestSleepDeadlines(SoakEnv& env) noexcept
+{
+    auto& driver = esp::PowerControlEsp32S3::Instance();
+    auto& scheduler = env.kernel.Scheduler();
+    const auto task = scheduler.CreateTask(8U, GBX_CORE_0_REALTIME);
+    Check(task.has_value(), "create sleep deadline task");
+    if (!task.has_value())
+        return;
+    const fnd::MonotonicTime now{env.kernel.NowMs() * 1000000ULL};
+    const auto target = pwr::PowerGovernor{}.Evaluate({65000, 0});
+    const auto attempts = env.powerSup.LightSleepAttempts();
+    Check(scheduler.EnqueueTask(*task, now).is_ok() &&
+              !env.powerSup.TryEnterLightSleep(target, &env.kernel) &&
+              env.powerSup.LightSleepAttempts() == attempts && !env.kernel.IsCore1ParkedForSleep(),
+          "runnable work prevents sleep before Core 1 parking");
+    const auto deadline = fnd::Deadline::after(now, fnd::Duration::from_milliseconds(25));
+    const auto before = driver.Stats().totalLightSleepMs;
+    Check(scheduler.SleepUntil(*task, deadline, now).is_ok() &&
+              env.powerSup.TryEnterLightSleep(target, &env.kernel) == esp::regs::kRtcWakeTimer &&
+              driver.Stats().totalLightSleepMs - before == 25U &&
+              !env.kernel.IsCore1ParkedForSleep(),
+          "scheduler deadline precedes the keyboard poll");
+    Check(scheduler.TerminateTask(*task, now).is_ok(), "remove sleep deadline task");
+    const auto after = driver.Stats().totalLightSleepMs;
+    Check(env.powerSup.TryEnterLightSleep(target, &env.kernel) == esp::regs::kRtcWakeTimer &&
+              driver.Stats().totalLightSleepMs - after == 150U &&
+              !env.kernel.IsCore1ParkedForSleep(),
+          "idle scheduler respects the keyboard poll deadline");
+}
+
 void TestWakePolicy(SoakEnv& env) noexcept
 {
     using gbx::api::power::WakeSource;
@@ -133,18 +163,24 @@ void TestSoakLiveServices(SoakEnv& env) noexcept
     fault.instructionPointer = 0x42400100ULL;
     Check(env.kernel.HandleWorld1Fault(fault, "test_app", dumpBuf).has_value(), "World1 fault");
     env.powerSup.Initialize();
-    std::uint64_t nowMs = 10000ULL;
+    std::uint64_t nowMs = 0U;
     for (int hour = 0; hour < 72; ++hour)
     {
-        nowMs += 3600000ULL;
-        env.rtcPort.m_nowUs = nowMs * 1000ULL;
-        const std::uint64_t hbBefore = env.kernel.Watchdog().LastHeartbeatMs(1U);
-        env.kernel.RunCore1Step(nowMs);
-        Check(env.kernel.Watchdog().LastHeartbeatMs(1U) >= hbBefore &&
-                  env.kernel.Watchdog().LastHeartbeatMs(1U) == nowMs &&
-                  env.kernel.FeedCore0Watchdog(nowMs).is_ok() &&
-                  env.kernel.CheckWatchdogs(nowMs).is_ok(),
-              "Soak WDT health");
+        // Sample the services hourly but keep both CPUs running between samples.
+        const auto endMs = nowMs + 3600000ULL;
+        while (nowMs < endMs)
+        {
+            nowMs += 1000U;
+            env.rtcPort.m_nowUs = nowMs * 1000ULL;
+            env.kernel.RunCore1Step(nowMs);
+            const auto fed = env.kernel.FeedCore0Watchdog(nowMs);
+            if (!fed.is_ok() || env.kernel.Watchdog().LastHeartbeatMs(1U) != nowMs ||
+                !env.kernel.CheckWatchdogs(nowMs).is_ok())
+            {
+                Check(false, "Soak WDT health");
+                return;
+            }
+        }
         services.TickAll(nowMs);
         env.powerSup.SetWakeLock(sys::WakeLockFlag::WifiBurst, (hour % 6) == 0);
         pwr::PowerTargetState st =
@@ -152,12 +188,14 @@ void TestSoakLiveServices(SoakEnv& env) noexcept
                                    false, false, false, 3900U, 72U, false});
         st.enterLightSleep = true;
         st.lightSleepSliceMs = 60000U;
-        (void)env.powerSup.TryEnterLightSleep(st);
+        (void)env.powerSup.TryEnterLightSleep(st, &env.kernel);
+        Check(!env.kernel.IsCore1ParkedForSleep(), "Core 1 released after sleep attempt");
     }
     Check(env.powerSup.LightSleepInhibitedCount() >= 12U &&
               env.powerSup.LightSleepAttempts() >= 50U &&
               env.kernel.QueryStatus().watchdogTrips == 0U && services.WifiOsi().LeakCount() == 0U,
           "72h soak: WakeLock, Light Sleep, 0 WDT, 0 leaks");
+    TestSleepDeadlines(env);
     esp::BatteryAdcEsp32S3::Instance().Init();
     esp::BatteryAdcEsp32S3::Instance().InjectHostSampleMv(3200U);
     for (int i = 0; i < 8; ++i)
@@ -203,8 +241,10 @@ void TestPowerCutSdRoundTrip() noexcept
     auto* ws = sys::detail::ResolveSystemPsramWorkspace();
     std::array<std::uint8_t, 8U * 65536U> poolMem{};
     sys::TDeckKernelRuntime kRuntime{};
-    Check(kRuntime.Boot({poolMem.data(), poolMem.size(), ws, 5000U, 0ULL, false, {}}).is_ok(),
-          "Booted local kernel");
+    const auto boot = kRuntime.Boot({poolMem.data(), poolMem.size(), ws, 5000U, 0ULL, false, {}});
+    Check(boot.is_ok(), "Booted local kernel");
+    if (!boot.is_ok())
+        return;
     sys::TDeckLiveServices svc(kRuntime, sc, *ws);
     Check(svc.StartAll(0ULL).packagesRegistered >= 1U && svc.EnableUsbMassStorageSd().is_ok(),
           "ScanPackages + USB-MSC LUN bound");
@@ -257,11 +297,13 @@ void TestWave5UsbPowerImePersistence(SoakEnv& env) noexcept
     std::uint32_t hits = 0U;
     auto cb = [](std::uint64_t, void* c) noexcept { ++(*static_cast<std::uint32_t*>(c)); };
     env.kernel.SetCore1WorkCallback(cb, &hits);
-    env.kernel.RunCore1Step(100ULL);
+    const auto nowMs = env.kernel.Watchdog().LastHeartbeatMs(1U) + 100U;
+    env.kernel.RunCore1Step(nowMs);
     const bool parked =
         env.kernel.ParkCore1ForSleep().is_ok() && env.kernel.IsCore1ParkedForSleep();
-    env.kernel.RunCore1Step(101ULL);
+    env.kernel.RunCore1Step(nowMs + 1U);
     env.kernel.ResumeCore1AfterSleep();
+    env.kernel.SetCore1WorkCallback(nullptr, nullptr);
     Check(hits == 1U && parked && !env.kernel.IsCore1ParkedForSleep(), "Core 1 cb + sleep park");
     auto* shell = new (ws->shellStorage.data()) ui_apps::DesktopShell();
     ui_apps::DesktopShellLiveContext liveCtx{};
