@@ -54,7 +54,7 @@ RpcChannelBroker::RegisterEndpoint(std::string_view name, const RpcEndpointConfi
     {
         return access;
     }
-    foundation::ScopedLock guard(m_lock);
+    foundation::ScopedInterruptLock guard(m_lock);
     for (const EndpointSlot& existing : m_endpoints)
     {
         if (existing.active && existing.name.view() == name)
@@ -85,7 +85,7 @@ foundation::Status RpcChannelBroker::UnregisterEndpoint(RpcEndpointId endpointId
                                                         GbxProcessId callerProcessId,
                                                         bool privilegedOverride) noexcept
 {
-    foundation::ScopedLock guard(m_lock);
+    foundation::ScopedInterruptLock guard(m_lock);
     EndpointSlot* endpoint = FindEndpointLocked(endpointId);
     if (endpoint == nullptr)
     {
@@ -102,7 +102,7 @@ foundation::Status RpcChannelBroker::UnregisterEndpoint(RpcEndpointId endpointId
 foundation::Expected<RpcEndpointId>
 RpcChannelBroker::FindEndpoint(std::string_view name, const CallerIdentity& caller) const noexcept
 {
-    foundation::ScopedLock guard(m_lock);
+    foundation::ScopedInterruptLock guard(m_lock);
     for (const EndpointSlot& endpoint : m_endpoints)
     {
         if (!endpoint.active || endpoint.name.view() != name)
@@ -133,7 +133,7 @@ RpcChannelBroker::BeginCall(RpcEndpointId endpointId, const CallerIdentity& clie
     {
         return foundation::Status{foundation::StatusCode::InvalidArgument};
     }
-    foundation::ScopedLock guard(m_lock);
+    foundation::ScopedInterruptLock guard(m_lock);
     EndpointSlot* endpoint = FindEndpointLocked(endpointId);
     if (endpoint == nullptr)
     {
@@ -169,6 +169,7 @@ RpcChannelBroker::BeginCall(RpcEndpointId endpointId, const CallerIdentity& clie
         {
             std::memcpy(call.requestPayload.data(), requestPayload.data(), requestPayload.size());
         }
+        m_wait.Signal(IpcWait::kRequest | endpointId);
         return MakeToken(call.generation, i);
     }
     return foundation::Status{foundation::StatusCode::QueueFull};
@@ -178,7 +179,7 @@ foundation::Expected<RpcChannelBroker::RequestEnvelope>
 RpcChannelBroker::ReceiveRequest(RpcEndpointId endpointId, GbxProcessId serverProcessId,
                                  foundation::MonotonicTime now) noexcept
 {
-    foundation::ScopedLock guard(m_lock);
+    foundation::ScopedInterruptLock guard(m_lock);
     EndpointSlot* endpoint = FindEndpointLocked(endpointId);
     if (endpoint == nullptr)
     {
@@ -188,6 +189,7 @@ RpcChannelBroker::ReceiveRequest(RpcEndpointId endpointId, GbxProcessId serverPr
     {
         return foundation::Status{foundation::StatusCode::AccessDenied};
     }
+    std::size_t oldest = kMaxPendingCalls;
     for (std::size_t i = 0U; i < kMaxPendingCalls; ++i)
     {
         CallSlot& call = m_calls[i];
@@ -198,25 +200,31 @@ RpcChannelBroker::ReceiveRequest(RpcEndpointId endpointId, GbxProcessId serverPr
         if (foundation::Deadline{call.deadlineNs}.is_expired(now))
         {
             call.state = RpcCallState::TimedOut;
+            m_wait.Signal(IpcWait::kReply | call.generation);
             continue;
         }
-        call.state = RpcCallState::Delivered;
-        RequestEnvelope req{MakeToken(call.generation, i),
-                            call.transactionId,
-                            call.methodId,
-                            call.clientProcessId,
-                            call.clientDomain,
-                            call.deadlineNs,
-                            call.requestCrc32,
-                            call.requestLength,
-                            {}};
-        if (call.requestLength > 0U)
-        {
-            std::memcpy(req.payload.data(), call.requestPayload.data(), call.requestLength);
-        }
-        return req;
+        if (oldest == kMaxPendingCalls ||
+            m_nextGeneration - call.generation > m_nextGeneration - m_calls[oldest].generation)
+            oldest = i;
     }
-    return foundation::Status{foundation::StatusCode::QueueEmpty};
+    if (oldest == kMaxPendingCalls)
+        return foundation::Status{foundation::StatusCode::QueueEmpty};
+    auto& call = m_calls[oldest];
+    call.state = RpcCallState::Delivered;
+    RequestEnvelope req{MakeToken(call.generation, oldest),
+                        call.transactionId,
+                        call.methodId,
+                        call.clientProcessId,
+                        call.clientDomain,
+                        call.deadlineNs,
+                        call.requestCrc32,
+                        call.requestLength,
+                        {}};
+    if (call.requestLength > 0U)
+    {
+        std::memcpy(req.payload.data(), call.requestPayload.data(), call.requestLength);
+    }
+    return req;
 }
 
 foundation::Status RpcChannelBroker::SendReply(RpcCallToken callToken, GbxProcessId serverProcessId,
@@ -227,7 +235,7 @@ foundation::Status RpcChannelBroker::SendReply(RpcCallToken callToken, GbxProces
     {
         return foundation::StatusCode::MessageTooLarge;
     }
-    foundation::ScopedLock guard(m_lock);
+    foundation::ScopedInterruptLock guard(m_lock);
     CallSlot* call = ResolveCallLocked(callToken);
     if (call == nullptr)
     {
@@ -245,7 +253,14 @@ foundation::Status RpcChannelBroker::SendReply(RpcCallToken callToken, GbxProces
     {
         return foundation::StatusCode::PeerClosed;
     }
-    if (!IsActiveCall(call->state))
+    if (call->state == RpcCallState::Delivered && m_wait.nowNs &&
+        m_wait.nowNs(m_wait.context) >= call->deadlineNs)
+    {
+        call->state = RpcCallState::TimedOut;
+        m_wait.Signal(IpcWait::kReply | call->generation);
+        return foundation::StatusCode::TimedOut;
+    }
+    if (call->state != RpcCallState::Delivered)
     {
         return foundation::StatusCode::InvalidState;
     }
@@ -257,6 +272,7 @@ foundation::Status RpcChannelBroker::SendReply(RpcCallToken callToken, GbxProces
         std::memcpy(call->replyPayload.data(), replyPayload.data(), replyPayload.size());
     }
     call->state = RpcCallState::Replied;
+    m_wait.Signal(IpcWait::kReply | call->generation);
     return foundation::Status::ok();
 }
 
@@ -264,7 +280,7 @@ foundation::Expected<RpcChannelBroker::ReplyEnvelope>
 RpcChannelBroker::PollReply(RpcCallToken callToken, GbxProcessId clientProcessId,
                             foundation::MonotonicTime now) noexcept
 {
-    foundation::ScopedLock guard(m_lock);
+    foundation::ScopedInterruptLock guard(m_lock);
     CallSlot* call = ResolveCallLocked(callToken);
     if (call == nullptr)
     {
@@ -302,7 +318,7 @@ RpcChannelBroker::PollReply(RpcCallToken callToken, GbxProcessId clientProcessId
 std::size_t RpcChannelBroker::CleanupProcess(GbxProcessId exitingProcessId) noexcept
 {
     std::size_t cleaned = 0U;
-    foundation::ScopedLock guard(m_lock);
+    foundation::ScopedInterruptLock guard(m_lock);
     for (EndpointSlot& endpoint : m_endpoints)
     {
         if (endpoint.active && endpoint.ownerProcessId == exitingProcessId)

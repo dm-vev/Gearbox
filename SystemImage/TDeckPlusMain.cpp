@@ -1,10 +1,4 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  System Image — LilyGO T-Deck Plus Integration | Module: gbx_tdeck_os
- * File:   TDeckPlusMain.cpp — Production ESP32-S3 boot & 60 FPS main loop.
- */
-
+// Gearbox6 OS — TDeckPlusMain.cpp
 #include <array>
 #include <cstdint>
 #include <new>
@@ -89,7 +83,9 @@ private:
         kCfg.watchdogTimeoutMs = esp::board::kBootWatchdogTimeoutMs;
         kCfg.bootNowMs = m_hw.MonotonicMs();
         kCfg.minidumpHooks = m_storageClock.MakeMinidumpHooks({});
-        m_hw.LogLine(m_kernel.Boot(kCfg).is_ok() ? "[OS] Kernel online" : "[OS] Kernel degraded");
+        if (!m_kernel.Boot(kCfg).is_ok())
+            for (;;)
+                asm volatile("waiti 15");
         m_display.SetBusYieldCallback(&TDeckStorageClock::ShouldDisplayYieldCallback,
                                       &m_storageClock);
         m_display.Init();
@@ -146,10 +142,10 @@ private:
     {
         for (;;)
         {
-            const std::uint64_t nowMs = static_cast<std::uint64_t>(m_hw.MonotonicMs());
-            m_hw.FeedWatchdog();
-            (void)m_kernel.FeedCore0Watchdog(nowMs);
-            (void)m_kernel.CheckWatchdogs(nowMs);
+            const auto nowMs = m_kernel.NowMs();
+            if (!m_kernel.CheckWatchdogs(nowMs).is_ok() ||
+                !m_kernel.FeedCore0Watchdog(nowMs).is_ok())
+                continue;
             const auto kStat = m_kernel.QueryStatus();
             if (m_powerSup.TryConfirmActiveOtaSlot(
                     {kStat.core1Running, m_storageClock.IsFlashMounted(), m_firstFrameOk,
@@ -271,14 +267,11 @@ private:
             (void)m_powerSup.TryEnterLightSleep(target, &m_kernel);
             return;
         }
-        const bl::u32 raw = static_cast<bl::u32>(target.inputPollIntervalMs);
+        const bl::u32 raw = m_kernel.DualCore().SleepBudgetMs(target.inputPollIntervalMs);
         const bl::u32 budget = (target.tier == pwr::PowerTier::Active && raw > 8U) ? 8U : raw;
-        for (bl::u32 i = 0U; i < budget && !m_input.HasAnyTrackballActivity() &&
-                             m_hw.ReadGpio(esp::regs::kPinTouchIrq);
-             ++i)
-        {
-            m_hw.DelayUs(1000U);
-        }
+        if (budget > 0U && !m_input.HasAnyTrackballActivity() &&
+            m_hw.ReadGpio(esp::regs::kPinTouchIrq))
+            m_kernel.IdleCore0(budget);
     }
     void EnterImmediateSleep() noexcept
     {
@@ -300,6 +293,9 @@ private:
     [[nodiscard]] static foundation::Status OnFastbootLatch(void* ctx, std::uint32_t) noexcept
     {
         auto* s = static_cast<TDeckOsRunner*>(ctx);
+        hardware::realizations::ScopedFlashPeerCorePark park(s->m_kernel.MakeFlashCoreParkHooks());
+        if (!park.ParkStatus().is_ok())
+            return park.ParkStatus();
         bl::BootControlBlock bcb = bl::BootMetadataStore::DefaultControlBlock();
         (void)s->m_store.LoadControlBlock(bcb);
         bcb.request_mode = bl::BootRequestMode::Fastboot;

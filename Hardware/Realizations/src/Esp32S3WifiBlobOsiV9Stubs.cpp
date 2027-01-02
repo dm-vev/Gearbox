@@ -31,23 +31,29 @@ constexpr std::uint32_t kWdevRndReg = 0x600350B0U;
 #endif
 } // namespace
 
-std::int32_t BlobEventPost(const char*, std::int32_t, void*, std::size_t, std::uint32_t)
+std::int32_t BlobEventPost(const char* base, std::int32_t id, void* data, std::size_t size,
+                           std::uint32_t ticks)
 {
-    return 0;
+    auto* osi = GetBoundWifiBlobOsi();
+    return osi && osi->Post(base, id, data, size, ticks) ? 0 : -1;
 }
 std::uint32_t BlobGetFreeHeapSize()
 {
     return static_cast<std::uint32_t>(Esp32S3WifiOsiPool::kPsramTargetBytes);
 }
+bool SleepLocked()
+{
+    return __atomic_load_n(&g_sleepLockDepth, __ATOMIC_ACQUIRE) != 0U;
+}
 void BlobSleepLockAcquire()
 {
-    ++g_sleepLockDepth;
+    (void)__atomic_add_fetch(&g_sleepLockDepth, 1U, __ATOMIC_ACQ_REL);
 }
 void BlobSleepLockRelease()
 {
-    if (g_sleepLockDepth > 0U)
+    if (SleepLocked())
     {
-        --g_sleepLockDepth;
+        (void)__atomic_sub_fetch(&g_sleepLockDepth, 1U, __ATOMIC_ACQ_REL);
     }
 }
 int BlobUpdateCountry(const char*)
@@ -87,33 +93,38 @@ int BlobReadMac(std::uint8_t* mac, unsigned int type)
     }
     return 0;
 }
+static std::uint32_t TimerHandle(void* timer)
+{
+    return timer ? DecodeHandle(*static_cast<void**>(timer)) : UINT32_MAX;
+}
 void BlobTimerArm(void* timer, std::uint32_t tmoutMs, bool repeat)
 {
     if (auto* osi = GetBoundWifiBlobOsi(); osi != nullptr)
     {
         static_cast<void>(osi->Base().ArmTimer(
-            DecodeHandle(timer), static_cast<std::uint64_t>(tmoutMs) * 1000ULL, repeat));
+            TimerHandle(timer), static_cast<std::uint64_t>(tmoutMs) * 1000ULL, repeat));
     }
 }
 void BlobTimerArmUs(void* timer, std::uint32_t us, bool repeat)
 {
     if (auto* osi = GetBoundWifiBlobOsi(); osi != nullptr)
     {
-        static_cast<void>(osi->Base().ArmTimer(DecodeHandle(timer), us, repeat));
+        static_cast<void>(osi->Base().ArmTimer(TimerHandle(timer), us, repeat));
     }
 }
 void BlobTimerDisarm(void* timer)
 {
     if (auto* osi = GetBoundWifiBlobOsi(); osi != nullptr)
     {
-        static_cast<void>(osi->Base().DisarmTimer(DecodeHandle(timer)));
+        static_cast<void>(osi->Base().DisarmTimer(TimerHandle(timer)));
     }
 }
 void BlobTimerDone(void* timer)
 {
     if (auto* osi = GetBoundWifiBlobOsi(); osi != nullptr)
     {
-        static_cast<void>(osi->Base().DestroyTimer(DecodeHandle(timer)));
+        if (timer && osi->Base().DestroyTimer(TimerHandle(timer)).is_ok())
+            *static_cast<void**>(timer) = nullptr;
     }
 }
 void BlobTimerSetfn(void* timer, void* pfunction, void* parg)

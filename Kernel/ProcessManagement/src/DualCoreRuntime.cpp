@@ -37,12 +37,17 @@ void DualCoreRuntime::ProgramNextCompareLocked(std::uint8_t coreId,
     {
         return;
     }
-    const foundation::Deadline next = m_scheduler.NextWakeupDeadline(false);
+    const foundation::Deadline next = m_scheduler.NextDispatchDeadline(coreId);
     const std::uint64_t fallback =
         now.nanoseconds() +
         static_cast<std::uint64_t>(DualCoreScheduler::kDefaultQuantum.nanoseconds());
-    const std::uint64_t targetNs =
-        (next.absolute_nanoseconds() > now.nanoseconds()) ? next.absolute_nanoseconds() : fallback;
+    // Idle housekeeping bounds watchdog latency. Never program an infinite compare.
+    const auto idle = now.nanoseconds() + 100000000ULL;
+    const auto limit =
+        m_scheduler.RunningTask(coreId) == DualCoreScheduler::kInvalidTask ? idle : fallback;
+    const auto deadline = next.absolute_nanoseconds();
+    const auto targetNs = deadline <= now.nanoseconds() ? now.nanoseconds() + 1000ULL
+                                                        : (deadline < limit ? deadline : limit);
     m_hooks.programTimerCompare(coreId, targetNs, m_hooks.context);
 }
 
@@ -67,7 +72,7 @@ foundation::Status DualCoreRuntime::HandleTimerCompareIrq(std::uint8_t coreId) n
     }
     foundation::ScopedInterruptLock guard(m_lock);
     const foundation::MonotonicTime now = CurrentTime();
-    (void)m_scheduler.AdvanceTo(now);
+    AdvanceLocked(coreId, now);
     if (coreId == DualCoreScheduler::kCoreRealtime)
     {
         ++m_stats.timerIrqCountCore0;
@@ -91,6 +96,8 @@ foundation::Status DualCoreRuntime::SendRescheduleIpi(std::uint8_t targetCore) n
                                      : kIpiChannelRescheduleCore1;
     {
         foundation::ScopedInterruptLock guard(m_lock);
+        if (!m_hooks.raiseIpi)
+            return foundation::StatusCode::NotSupported;
         ++m_stats.ipiSentCount;
     }
     if (m_hooks.raiseIpi != nullptr)
@@ -117,6 +124,8 @@ foundation::Status DualCoreRuntime::ServiceIpi(std::uint8_t ipiChannel) noexcept
 
     if (ipiChannel == kIpiChannelFlashParkCore1)
     {
+        if (!IsFlashParkRequested())
+            return foundation::Status::ok();
         if (m_hooks.enterParkLoop != nullptr)
         {
             m_hooks.enterParkLoop(&m_core1ParkRequested, &m_core1ParkedAck, m_hooks.context);
@@ -138,14 +147,21 @@ foundation::Status DualCoreRuntime::ServiceIpi(std::uint8_t ipiChannel) noexcept
                                         ? DualCoreScheduler::kCoreRealtime
                                         : DualCoreScheduler::kCoreGeneral;
     const foundation::MonotonicTime now = CurrentTime();
-    (void)m_scheduler.AdvanceTo(now);
-    (void)m_scheduler.DispatchCore(targetCore, now);
+    AdvanceLocked(targetCore, now);
+    ProgramNextCompareLocked(targetCore, now);
     return foundation::Status::ok();
 }
 
 foundation::Status DualCoreRuntime::ParkCore1ForFlashOp(std::uint32_t maxSpinIterations) noexcept
 {
-    __atomic_store_n(&m_core1ParkRequested, 1U, __ATOMIC_RELEASE);
+    if (!IsCore1Running() || !m_hooks.raiseIpi)
+        return foundation::StatusCode::InvalidState;
+    if (!WaitForResume(maxSpinIterations))
+        return foundation::StatusCode::Busy;
+    std::uint32_t expected = 0U;
+    if (!__atomic_compare_exchange_n(&m_core1ParkRequested, &expected, 1U, false, __ATOMIC_ACQ_REL,
+                                     __ATOMIC_ACQUIRE))
+        return foundation::StatusCode::Busy;
     if (m_hooks.raiseIpi != nullptr)
     {
         m_hooks.raiseIpi(kIpiChannelFlashParkCore1, m_hooks.context);
@@ -156,6 +172,8 @@ foundation::Status DualCoreRuntime::ParkCore1ForFlashOp(std::uint32_t maxSpinIte
         if (spins >= maxSpinIterations)
         {
             __atomic_store_n(&m_core1ParkRequested, 0U, __ATOMIC_RELEASE);
+            if (m_hooks.ackIpi)
+                m_hooks.ackIpi(kIpiChannelFlashParkCore1, m_hooks.context);
             return foundation::StatusCode::TimedOut;
         }
         ++spins;
@@ -181,11 +199,18 @@ foundation::Status DualCoreRuntime::StartCore1Runtime() noexcept
 void DualCoreRuntime::RequestCore1Stop() noexcept
 {
     m_core1StopRequested.store(true, std::memory_order_release);
+    if (m_hooks.raiseIpi)
+        m_hooks.raiseIpi(kIpiChannelRescheduleCore1, m_hooks.context);
     __atomic_store_n(&m_core1ParkRequested, 0U, __ATOMIC_RELEASE);
 }
 
 foundation::Expected<std::uint16_t> DualCoreRuntime::RunCore1Iteration() noexcept
 {
+    if (StopRequested())
+    {
+        FinishCore1();
+        return foundation::Status{foundation::StatusCode::Canceled};
+    }
     if (__atomic_load_n(&m_core1ParkRequested, __ATOMIC_ACQUIRE) != 0U)
     {
         const foundation::Status st = ServiceIpi(kIpiChannelFlashParkCore1);
@@ -201,7 +226,7 @@ foundation::Expected<std::uint16_t> DualCoreRuntime::RunCore1Iteration() noexcep
         foundation::ScopedInterruptLock guard(m_lock);
         now = CurrentTime();
         ++m_stats.core1LoopIterations;
-        (void)m_scheduler.AdvanceTo(now);
+        AdvanceLocked(DualCoreScheduler::kCoreGeneral, now);
         dispatched = m_scheduler.DispatchCore(DualCoreScheduler::kCoreGeneral, now);
     }
     if (dispatched.has_value() && m_hooks.stepTask != nullptr)

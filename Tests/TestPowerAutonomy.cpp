@@ -284,7 +284,11 @@ void TestDesktopShellPowerHooks() noexcept
     clk.second = 2U;
     shell->SetLiveWallClock(clk);
     Expect(!shell->NeedsRender(3021ULL), "Unshown second change does not mark dirty");
-    shell->SetBatteryState(shell->BatteryPercent(), shell->IsCharging());
+    // The initial percentage is a placeholder until the first sample arrives.
+    shell->SetBatteryState(80U, false);
+    Expect(shell->NeedsRender(3021ULL), "First battery sample marks dirty");
+    shell->Render(*fb);
+    shell->SetBatteryState(80U, false);
     Expect(!shell->NeedsRender(3022ULL), "Identical battery state does not mark dirty");
     shell->SetBatteryState(55U, true);
     Expect(shell->NeedsRender(3023ULL), "Changed battery state marks dirty");

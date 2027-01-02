@@ -59,6 +59,10 @@ bool TDeckPowerSupervisor::TryConfirmActiveOtaSlot(const OtaHealthGates& gates) 
     {
         return false;
     }
+    const hardware::realizations::ScopedFlashPeerCorePark park(
+        m_storageClock.FlashDevice().CoreParkHooks());
+    if (!park.ParkStatus().is_ok())
+        return false;
     bootloader::BootOtaMetadata ota{};
     if (!m_bootStore.LoadOta(ota))
     {
@@ -97,6 +101,10 @@ std::uint32_t TDeckPowerSupervisor::TryEnterLightSleep(
         return 0U;
     }
     // Keep RTC wake timer aligned with the earliest alarm or calendar reminder deadline.
+    const auto budget = runtime ? runtime->DualCore().SleepBudgetMs(target.lightSleepSliceMs)
+                                : target.lightSleepSliceMs;
+    if (!budget)
+        return 0U;
     (void)m_storageClock.SyncWakeTimer();
     if (runtime != nullptr && !runtime->ParkCore1ForSleep().is_ok())
     {
@@ -110,8 +118,7 @@ std::uint32_t TDeckPowerSupervisor::TryEnterLightSleep(
     const bool holdRail =
         (target.tier != environment::power_profile_service::PowerTier::DeepStandby);
     ++m_lightSleepAttempts;
-    const std::uint32_t wake =
-        m_power.EnterLightSleep(target.lightSleepSliceMs, lowMask, highMask, holdRail);
+    const std::uint32_t wake = m_power.EnterLightSleep(budget, lowMask, highMask, holdRail);
     if (runtime != nullptr)
     {
         runtime->ResumeCore1AfterSleep();

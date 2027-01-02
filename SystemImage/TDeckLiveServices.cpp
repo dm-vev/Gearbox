@@ -1,16 +1,6 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  System Image — LilyGO T-Deck Plus Integration
- * Module: gbx_tdeck_os
- * File:   TDeckLiveServices.cpp
- *
- * Implementation of the live 14-daemon supervisor, `.gbx` loader, IME,
- * SX1262/MeshDaemon, Wi-Fi burst scheduler, I2S audio, GNSS UART1, and USB-C.
- */
-
+// Gearbox6 OS — TDeckLiveServices.cpp
 #include "TDeckLiveServices.hpp"
+#include "TDeckTaskPort.hpp"
 #include "TDeckWifiBlobHooks.hpp"
 
 #include <new>
@@ -103,7 +93,7 @@ TDeckLiveServices::TDeckLiveServices(TDeckKernelRuntime& kernel, TDeckStorageClo
                                                  &TDeckLiveServices::HookFlushXipCaches},
                     m_relocator, kernel.PsramPool())
     , m_pkgScanner(m_pkgIndex)
-    , m_wifiOsi(hardware::realizations::WifiOsiHooks{&TDeckLiveServices::HookOsiNowUs, nullptr,
+    , m_wifiOsi(hardware::realizations::WifiOsiHooks{&TDeckLiveServices::HookOsiNowUs, &CurrentCpu,
                                                      &wifi_hooks::IrqSave, &wifi_hooks::IrqRestore,
                                                      this})
     , m_wifiController(m_wifiBurst, m_wifiVault, m_netif)
@@ -178,17 +168,21 @@ LiveServicesBootReport TDeckLiveServices::StartAll(std::uint64_t nowMs) noexcept
     const std::span<std::uint8_t> ctrlSpan{ws, kWifiCtrlPoolBytes};
     if (pool->AttachBacking(g_wifiDramDmaArena, ctrlSpan).is_ok())
     {
-        auto* ext = new (ws + kExtOff) ExtT(m_wifiOsi, nullptr, {}, pool);
+        auto* ext = new (ws + kExtOff)
+            ExtT(m_wifiOsi, nullptr, MakeWorkerHooks(*TDeckKernelRuntime::Active()), pool);
         g_wifiBlobBridge = new (ws + kBridgeOff) BridgeT();
         m_wifiBlobBridge = g_wifiBlobBridge;
         hardware::realizations::BindWifiBlobOsiRuntime(
             ext, wifi_hooks::MakeIrqCallbacks(g_wifiIrqRouter));
-        static_cast<void>(
-            g_wifiBlobBridge->Initialize(hardware::realizations::BuildDefaultWifiInitConfig()));
+        report.wifiArmed =
+            g_wifiBlobBridge->Initialize(hardware::realizations::BuildDefaultWifiInitConfig())
+                .is_ok();
+        if (!report.wifiArmed)
+            m_wifiBlobBridge = g_wifiBlobBridge = nullptr;
     }
-#endif
+#else
     report.wifiArmed = true;
-
+#endif
     if (m_audioOut.BindTxDmaArena(m_i2sTxDmaArena).is_ok())
     {
         report.audioReady = m_audioOut.initialize().is_ok();
@@ -210,8 +204,10 @@ void TDeckLiveServices::TickAll(std::uint64_t nowMs) noexcept
     }
     (void)m_wifiBurst.Tick(nowMs);
     (void)m_wifiController.TickScheduler(nowMs);
-    (void)m_wifiOsi.PollTimers(nowMs * 1000ULL);
+    (void)m_wifiOsi.PollTimers(m_wifiOsi.MonotonicTimeUs());
 #if defined(GEARBOX_TARGET_ESP32S3)
+    if (m_wifiBlobBridge)
+        hardware::realizations::DrainWifiEvents(*m_wifiBlobBridge);
     if (!m_externalWifiPump && m_wifiBlobBridge != nullptr)
     {
         static_cast<void>(m_wifiBlobBridge->DrainRxToNetif(&HookBlobRxToNetif, &m_netif));
@@ -253,7 +249,8 @@ bool TDeckLiveServices::HasActiveWakeDemand() const noexcept
 bool TDeckLiveServices::IsWifiBurstActive() const noexcept
 {
     const auto st = m_wifiBurst.State();
-    return st == environment::network_manager::WifiBurstState::Scanning ||
+    return hardware::realizations::WifiSleepLocked() ||
+           st == environment::network_manager::WifiBurstState::Scanning ||
            st == environment::network_manager::WifiBurstState::Connecting ||
            st == environment::network_manager::WifiBurstState::Connected ||
            st == environment::network_manager::WifiBurstState::BurstLease;

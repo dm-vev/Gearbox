@@ -21,7 +21,7 @@ namespace
 
 Esp32S3WifiOsiExtended* g_blobOsi = nullptr;
 WifiBlobIrqCallbacks g_blobIrqCb{};
-std::uint32_t g_wifiThreadSemHandle = Esp32S3WifiOsiAdapter::kInvalidHandle;
+std::array<void*, Esp32S3WifiOsiExtended::kMaxRadioTasks + 1U> g_threadSems{};
 std::array<std::size_t, Esp32S3WifiOsiAdapter::kMaxQueues> g_queueItemSizes{};
 
 } // namespace
@@ -31,7 +31,7 @@ namespace blob_osi_detail
 
 void BlobResetThreadSemHandle() noexcept
 {
-    g_wifiThreadSemHandle = Esp32S3WifiOsiAdapter::kInvalidHandle;
+    g_threadSems.fill(nullptr);
 }
 
 bool BlobEnvIsChip()
@@ -85,31 +85,17 @@ void BlobIntsOff(std::uint32_t mask)
 
 bool BlobIsFromIsr()
 {
-    return false;
+    return g_blobOsi && g_blobOsi->InIsr();
 }
-void* BlobSpinLockCreate()
+void BlobTaskYieldFromIsr()
 {
-    return reinterpret_cast<void*>(static_cast<std::uintptr_t>(1U));
+    if (g_blobOsi && g_blobOsi->Hooks().requestYield)
+        g_blobOsi->Hooks().requestYield();
 }
-void BlobSpinLockDelete(void*) {}
-void BlobTaskYieldFromIsr() {}
 void BlobNoop() {}
 int BlobReturnZeroInt()
 {
     return 0;
-}
-
-std::uint32_t BlobWifiIntDisable(void*)
-{
-    return (g_blobOsi != nullptr) ? g_blobOsi->Base().EnterCritical() : 0U;
-}
-
-void BlobWifiIntRestore(void*, std::uint32_t tmp)
-{
-    if (g_blobOsi != nullptr)
-    {
-        g_blobOsi->Base().ExitCritical(tmp);
-    }
 }
 
 void* BlobSemphrCreate(std::uint32_t maxCount, std::uint32_t initCount)
@@ -130,40 +116,26 @@ void BlobSemphrDelete(void* semphr)
     }
 }
 
-std::int32_t BlobSemphrTake(void* semphr, std::uint32_t ticks)
-{
-    if (g_blobOsi == nullptr)
-    {
-        return 0;
-    }
-    return g_blobOsi->TakeSemaphoreWait(DecodeHandle(semphr), ticks).is_ok() ? 1 : 0;
-}
-
-std::int32_t BlobSemphrGive(void* semphr)
-{
-    if (g_blobOsi == nullptr)
-    {
-        return 0;
-    }
-    return g_blobOsi->Base().GiveSemaphore(DecodeHandle(semphr)).is_ok() ? 1 : 0;
-}
-
 void* BlobWifiThreadSemphrGet()
 {
-    if (g_blobOsi == nullptr)
-    {
+    if (!g_blobOsi)
         return nullptr;
-    }
-    if (g_wifiThreadSemHandle == Esp32S3WifiOsiAdapter::kInvalidHandle)
+    const auto task = g_blobOsi->ActiveTaskId();
+    if (task >= g_threadSems.size())
+        return nullptr;
+    auto& sem = g_threadSems[task];
+    if (!sem)
+        sem = BlobSemphrCreate(1U, 0U);
+    return sem;
+}
+
+void ReleaseThreadSemaphore(std::uint32_t task)
+{
+    if (task < g_threadSems.size() && g_threadSems[task])
     {
-        const auto res = g_blobOsi->Base().CreateSemaphore(1U, 0U);
-        if (!res.has_value())
-        {
-            return nullptr;
-        }
-        g_wifiThreadSemHandle = *res;
+        BlobSemphrDelete(g_threadSems[task]);
+        g_threadSems[task] = nullptr;
     }
-    return EncodeHandle(g_wifiThreadSemHandle);
 }
 
 void* BlobMutexCreate()
@@ -234,37 +206,10 @@ void BlobQueueDelete(void* queue)
     }
 }
 
-std::int32_t BlobQueueSend(void* queue, void* item, std::uint32_t ticks)
+std::size_t QueueItemSize(std::uint32_t handle)
 {
-    const std::uint32_t handle = DecodeHandle(queue);
-    if (g_blobOsi == nullptr || item == nullptr || handle >= g_queueItemSizes.size() ||
-        g_queueItemSizes[handle] == 0U)
-    {
-        return 0;
-    }
-    const auto span = std::span<const std::uint8_t>{static_cast<const std::uint8_t*>(item),
-                                                    g_queueItemSizes[handle]};
-    return g_blobOsi->SendQueueWait(handle, span, ticks).is_ok() ? 1 : 0;
+    return handle < g_queueItemSizes.size() ? g_queueItemSizes[handle] : 0U;
 }
-
-std::int32_t BlobQueueSendFromIsr(void* queue, void* item, void*)
-{
-    return BlobQueueSend(queue, item, 0U);
-}
-
-std::int32_t BlobQueueRecv(void* queue, void* item, std::uint32_t ticks)
-{
-    const std::uint32_t handle = DecodeHandle(queue);
-    if (g_blobOsi == nullptr || item == nullptr || handle >= g_queueItemSizes.size() ||
-        g_queueItemSizes[handle] == 0U)
-    {
-        return 0;
-    }
-    const auto span =
-        std::span<std::uint8_t>{static_cast<std::uint8_t*>(item), g_queueItemSizes[handle]};
-    return g_blobOsi->ReceiveQueueWait(handle, span, ticks).is_ok() ? 1 : 0;
-}
-
 std::uint32_t BlobQueueMsgWaiting(void* queue)
 {
     if (g_blobOsi == nullptr)
@@ -293,41 +238,12 @@ void BlobEventGroupDelete(void* eg)
     }
 }
 
-std::uint32_t BlobEventGroupSetBits(void* eg, std::uint32_t bits)
-{
-    if (g_blobOsi == nullptr)
-    {
-        return 0U;
-    }
-    static_cast<void>(g_blobOsi->Base().SetEventBits(DecodeHandle(eg), bits));
-    const auto cur = g_blobOsi->Base().ReadEventBits(DecodeHandle(eg));
-    return cur.has_value() ? *cur : 0U;
-}
-
-std::uint32_t BlobEventGroupClearBits(void* eg, std::uint32_t bits)
-{
-    if (g_blobOsi == nullptr)
-    {
-        return 0U;
-    }
-    const auto cur = g_blobOsi->Base().ReadEventBits(DecodeHandle(eg));
-    static_cast<void>(g_blobOsi->Base().ClearEventBits(DecodeHandle(eg), bits));
-    return cur.has_value() ? *cur : 0U;
-}
-
-std::uint32_t BlobEventGroupWaitBits(void* eg, std::uint32_t bits, int clearOnExit, int waitAll,
-                                     std::uint32_t)
-{
-    if (g_blobOsi == nullptr)
-    {
-        return 0U;
-    }
-    const auto res =
-        g_blobOsi->WaitEventBits(DecodeHandle(eg), bits, clearOnExit != 0, waitAll != 0);
-    return res.has_value() ? *res : 0U;
-}
-
 } // namespace blob_osi_detail
+
+bool WifiSleepLocked() noexcept
+{
+    return blob_osi_detail::SleepLocked();
+}
 
 void BindWifiBlobOsiRuntime(Esp32S3WifiOsiExtended* extended,
                             const WifiBlobIrqCallbacks& irqCallbacks) noexcept

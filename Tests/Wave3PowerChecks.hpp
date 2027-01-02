@@ -26,18 +26,24 @@ void TestSoakLiveServices(SoakEnv& env) noexcept
     fault.instructionPointer = 0x42400100ULL;
     Check(env.kernel.HandleWorld1Fault(fault, "test_app", dumpBuf).has_value(), "World1 fault");
     env.powerSup.Initialize();
-    std::uint64_t nowMs = 10000ULL;
+    std::uint64_t nowMs = 0U;
     for (int hour = 0; hour < 72; ++hour)
     {
-        nowMs += 3600000ULL;
-        env.rtcPort.m_nowUs = nowMs * 1000ULL;
-        const std::uint64_t hbBefore = env.kernel.Watchdog().LastHeartbeatMs(1U);
-        env.kernel.RunCore1Step(nowMs);
-        Check(env.kernel.Watchdog().LastHeartbeatMs(1U) >= hbBefore &&
-                  env.kernel.Watchdog().LastHeartbeatMs(1U) == nowMs &&
-                  env.kernel.FeedCore0Watchdog(nowMs).is_ok() &&
-                  env.kernel.CheckWatchdogs(nowMs).is_ok(),
-              "Soak WDT health");
+        // Sample the services hourly but keep both CPUs running between samples.
+        const auto endMs = nowMs + 3600000ULL;
+        while (nowMs < endMs)
+        {
+            nowMs += 1000U;
+            env.rtcPort.m_nowUs = nowMs * 1000ULL;
+            env.kernel.RunCore1Step(nowMs);
+            const auto fed = env.kernel.FeedCore0Watchdog(nowMs);
+            if (!fed.is_ok() || env.kernel.Watchdog().LastHeartbeatMs(1U) != nowMs ||
+                !env.kernel.CheckWatchdogs(nowMs).is_ok())
+            {
+                Check(false, "Soak WDT health");
+                return;
+            }
+        }
         services.TickAll(nowMs);
         env.powerSup.SetWakeLock(sys::WakeLockFlag::WifiBurst, (hour % 6) == 0);
         pwr::PowerTargetState st =
@@ -45,7 +51,8 @@ void TestSoakLiveServices(SoakEnv& env) noexcept
                                    false, false, false, 3900U, 72U, false});
         st.enterLightSleep = true;
         st.lightSleepSliceMs = 60000U;
-        (void)env.powerSup.TryEnterLightSleep(st);
+        (void)env.powerSup.TryEnterLightSleep(st, &env.kernel);
+        Check(!env.kernel.IsCore1ParkedForSleep(), "Core 1 released after sleep attempt");
     }
     Check(env.powerSup.LightSleepInhibitedCount() >= 12U &&
               env.powerSup.LightSleepAttempts() >= 50U &&
@@ -96,8 +103,10 @@ void TestPowerCutSdRoundTrip() noexcept
     auto* ws = sys::detail::ResolveSystemPsramWorkspace();
     std::array<std::uint8_t, 8U * 65536U> poolMem{};
     sys::TDeckKernelRuntime kRuntime{};
-    Check(kRuntime.Boot({poolMem.data(), poolMem.size(), ws, 5000U, 0ULL, false, {}}).is_ok(),
-          "Booted local kernel");
+    const auto boot = kRuntime.Boot({poolMem.data(), poolMem.size(), ws, 5000U, 0ULL, false, {}});
+    Check(boot.is_ok(), "Booted local kernel");
+    if (!boot.is_ok())
+        return;
     sys::TDeckLiveServices svc(kRuntime, sc, *ws);
     Check(svc.StartAll(0ULL).packagesRegistered >= 1U && svc.EnableUsbMassStorageSd().is_ok(),
           "ScanPackages + USB-MSC LUN bound");
@@ -138,11 +147,13 @@ void TestWave5UsbPowerImePersistence(SoakEnv& env) noexcept
     std::uint32_t hits = 0U;
     auto cb = [](std::uint64_t, void* c) noexcept { ++(*static_cast<std::uint32_t*>(c)); };
     env.kernel.SetCore1WorkCallback(cb, &hits);
-    env.kernel.RunCore1Step(100ULL);
+    const auto nowMs = env.kernel.Watchdog().LastHeartbeatMs(1U) + 100U;
+    env.kernel.RunCore1Step(nowMs);
     const bool parked =
         env.kernel.ParkCore1ForSleep().is_ok() && env.kernel.IsCore1ParkedForSleep();
-    env.kernel.RunCore1Step(101ULL);
+    env.kernel.RunCore1Step(nowMs + 1U);
     env.kernel.ResumeCore1AfterSleep();
+    env.kernel.SetCore1WorkCallback(nullptr, nullptr);
     Check(hits == 1U && parked && !env.kernel.IsCore1ParkedForSleep(), "Core 1 cb + sleep park");
     auto* shell = new (ws->shellStorage.data()) ui_apps::DesktopShell();
     ui_apps::DesktopShellLiveContext liveCtx{};

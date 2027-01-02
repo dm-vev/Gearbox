@@ -142,7 +142,8 @@ public:
         return FreeSlot(m_queues, handle);
     }
     [[nodiscard]] foundation::Status SendQueue(std::uint32_t handle,
-                                               std::span<const std::uint8_t> itemData) noexcept;
+                                               std::span<const std::uint8_t> itemData,
+                                               bool front = false) noexcept;
     [[nodiscard]] foundation::Status ReceiveQueue(std::uint32_t handle,
                                                   std::span<std::uint8_t> outItemData) noexcept;
     [[nodiscard]] foundation::Expected<std::size_t> QueueDepth(std::uint32_t handle) const noexcept

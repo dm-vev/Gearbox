@@ -179,11 +179,14 @@ add_library(GbxHardwareRealizations STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Sx1262Calibration.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3Sx1262Transceiver.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiAdapter.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiQueue.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiExtended.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiEvents.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiExtendedTable.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiPool.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiOsiTable.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiBlobOsiV9.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiBlobWait.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiBlobOsiV9Mem.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiBlobOsiV9Stubs.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiBlobOsiV9Table.cpp"
@@ -318,7 +321,9 @@ add_library(GbxKernelProcess STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/src/TicklessTimerQueue.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/src/PriorityInheritanceLock.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/src/DualCoreScheduler.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/src/SchedulerWait.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/src/DualCoreRuntime.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/src/TaskRuntime.cpp"
 )
 target_include_directories(GbxKernelProcess PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ProcessManagement/include"
@@ -1065,6 +1070,10 @@ if(GEARBOX_TARGET STREQUAL "host")
   )
   add_test(NAME TestPowerAutonomy COMMAND TestPowerAutonomy)
 
+  add_executable(TestKernelProgress "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestKernelProgress.cpp")
+  target_link_libraries(TestKernelProgress PRIVATE GbxKernelCore GbxHardwareRealizations)
+  add_test(NAME TestKernelProgress COMMAND TestKernelProgress)
+
   add_executable(TestStage2XtensaDualCore
     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestStage2XtensaDualCore.cpp"
   )
@@ -1199,6 +1208,8 @@ if(GEARBOX_TARGET STREQUAL "host")
     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestWave3IntegrationSoak.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelRuntime.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelHooks.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckTaskPort.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelInterrupts.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckStorageClock.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckStorageAdapters.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckLiveServices.cpp"
@@ -1325,10 +1336,14 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
     GbxApplications
     GbxEnvironment
     GbxHardwareRealizations)
+  set_property(TARGET gbx_tdeck_os.elf APPEND PROPERTY LINK_DEPENDS
+    "${GBX_LD_DIR}/esp32s3_kernel.ld" "${GBX_LD_DIR}/esp32s3_rom_symbols.ld")
   target_sources(gbx_tdeck_os.elf PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckCore1Trampoline.S"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelRuntime.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelHooks.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckTaskPort.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelInterrupts.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckStorageClock.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckStorageAdapters.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckLiveServices.cpp"

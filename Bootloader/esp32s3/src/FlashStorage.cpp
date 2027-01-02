@@ -40,6 +40,7 @@ public:
     {
         if (m_active)
         {
+            asm volatile("rsil %0, 15" : "=a"(m_savedPs)::"memory");
             m_icacheAutoload = rom_Cache_Suspend_ICache();
             m_dcacheAutoload = rom_Cache_Suspend_DCache();
         }
@@ -52,6 +53,7 @@ public:
             Cache_Invalidate_DCache_All();
             Cache_Resume_DCache(m_dcacheAutoload);
             Cache_Resume_ICache(m_icacheAutoload);
+            asm volatile("wsr.ps %0; rsync" ::"a"(m_savedPs) : "memory");
         }
     }
 
@@ -59,6 +61,7 @@ public:
     CacheSuspendGuard& operator=(const CacheSuspendGuard&) = delete;
 
 private:
+    u32 m_savedPs{};
     bool m_active{false};
     u32 m_icacheAutoload{0};
     u32 m_dcacheAutoload{0};

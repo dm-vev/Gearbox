@@ -34,6 +34,14 @@ struct WifiOsiSchedulerHooks
     std::uint32_t (*currentTaskId)(void* context) noexcept {nullptr};
     bool (*yieldWaitTick)(void* context, std::uint32_t remainingTicks) noexcept {nullptr};
     void* context{nullptr};
+    bool (*start)(void*, std::uint32_t, WifiOsiTaskEntry, void*, std::uint32_t,
+                  std::uint32_t) noexcept {};
+    bool (*stop)(void*, std::uint32_t) noexcept {};
+    void (*delay)(void*, std::uint32_t) noexcept {};
+    bool (*inIsr)() noexcept {};
+    void (*requestYield)() noexcept {};
+    bool (*wait)(void*, std::uint32_t, std::uint32_t) noexcept {};
+    bool (*signal)(void*, std::uint32_t) noexcept {};
 };
 
 // Extended zero-RTOS Core-0 radio OSI runtime complementing Esp32S3WifiOsiAdapter:
@@ -52,6 +60,27 @@ public:
                            Esp32S3WifiOsiPool* pool = nullptr) noexcept;
 
     [[nodiscard]] Esp32S3WifiOsiAdapter& Base() noexcept { return m_base; }
+    [[nodiscard]] const WifiOsiSchedulerHooks& Hooks() const noexcept { return m_schedHooks; }
+    [[nodiscard]] bool InIsr() const noexcept { return m_schedHooks.inIsr && m_schedHooks.inIsr(); }
+    bool Signal(std::uint32_t key) noexcept
+    {
+        return m_schedHooks.signal && m_schedHooks.signal(m_schedHooks.context, key);
+    }
+    [[nodiscard]] bool Wait(std::uint32_t key, std::uint32_t ticks) noexcept
+    {
+        return ticks && !InIsr() && m_schedHooks.wait &&
+               m_schedHooks.wait(m_schedHooks.context, key, ticks);
+    }
+    struct DriverEvent
+    {
+        std::array<char, 24> base{};
+        std::int32_t id{};
+        std::size_t size{};
+        std::array<std::uint8_t, 128> payload{};
+    };
+    [[nodiscard]] bool Post(const char* base, std::int32_t id, const void* data, std::size_t size,
+                            std::uint32_t ticks) noexcept;
+    [[nodiscard]] bool Pop(DriverEvent& event) noexcept;
     [[nodiscard]] std::uint32_t ActiveTaskId() const noexcept;
     [[nodiscard]] std::uint32_t WaitYieldCount() const noexcept { return m_waitYieldCount; }
 
@@ -78,7 +107,8 @@ public:
                                                           std::uint32_t ownerTaskId) noexcept;
 
     [[nodiscard]] foundation::Expected<std::uint32_t>
-    CreateCore0Task(WifiOsiTaskEntry entry, void* arg, std::uint32_t coreId) noexcept;
+    CreateCore0Task(WifiOsiTaskEntry entry, void* arg, std::uint32_t coreId,
+                    std::uint32_t stack = 4096U, std::uint32_t priority = 1U) noexcept;
     [[nodiscard]] foundation::Status DeleteCore0Task(std::uint32_t handle) noexcept;
     [[nodiscard]] std::uint32_t ActiveTaskCount() const noexcept { return m_activeTasks; }
 
@@ -111,6 +141,8 @@ private:
     WifiOsiSchedulerHooks m_schedHooks{};
     Esp32S3WifiOsiPool* m_pool{nullptr};
     std::array<RecursiveMutexSlot, kMaxRecursiveMutexes> m_recMutexes{};
+    std::array<DriverEvent, 4> m_events{};
+    std::size_t m_eventHead{}, m_eventCount{};
     std::array<RadioTaskSlot, kMaxRadioTasks> m_tasks{};
     std::uint32_t m_activeTasks{0U};
     std::uint32_t m_waitYieldCount{0U};

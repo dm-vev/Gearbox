@@ -18,15 +18,16 @@
 namespace gbx::hardware::realizations::blob_osi_detail
 {
 
-std::int32_t BlobTaskCreatePinned(void* fn, const char*, std::uint32_t, void* param, std::uint32_t,
-                                  void* handle, std::uint32_t coreId)
+std::int32_t BlobTaskCreatePinned(void* fn, const char*, std::uint32_t stack, void* param,
+                                  std::uint32_t priority, void* handle, std::uint32_t coreId)
 {
     auto* osi = GetBoundWifiBlobOsi();
     if (osi == nullptr || fn == nullptr)
     {
         return 0;
     }
-    const auto res = osi->CreateCore0Task(reinterpret_cast<WifiOsiTaskEntry>(fn), param, coreId);
+    const auto res = osi->CreateCore0Task(reinterpret_cast<WifiOsiTaskEntry>(fn), param, coreId,
+                                          stack, priority);
     if (!res.has_value())
     {
         return 0;
@@ -48,7 +49,9 @@ void BlobTaskDelete(void* handle)
 {
     if (auto* osi = GetBoundWifiBlobOsi(); osi != nullptr)
     {
-        static_cast<void>(osi->DeleteCore0Task(DecodeHandle(handle)));
+        const auto id = handle ? DecodeHandle(handle) : osi->ActiveTaskId();
+        ReleaseThreadSemaphore(id);
+        static_cast<void>(osi->DeleteCore0Task(id));
     }
 }
 
@@ -56,7 +59,8 @@ void BlobTaskDelay(std::uint32_t tick)
 {
     if (auto* osi = GetBoundWifiBlobOsi(); osi != nullptr)
     {
-        osi->DelayUs(tick * 1000U);
+        if (osi->Hooks().delay)
+            osi->Hooks().delay(osi->Hooks().context, tick);
     }
 }
 

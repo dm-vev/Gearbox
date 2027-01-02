@@ -1,16 +1,4 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  System Image — LilyGO T-Deck Plus Integration
- * Module: gbx_tdeck_os
- * File:   TDeckRuntimeAssembly.hpp
- *
- * Disjoint PSRAM placement (zero DRAM overlap): reservedMargin (Brokers + BridgeSync),
- * mapTileCache (RadioAudio + DaemonExec + WifiLink), PID 1 arena (ShellBridge + 18).
- * Core 0 (32 KiB) runs audio decode; Core 1 (8 KiB) runs SX1262 LoRa + WDT.
- */
-
+// Gearbox6 OS — TDeckRuntimeAssembly.hpp
 #pragma once
 
 #include <atomic>
@@ -142,7 +130,8 @@ public:
         {
             return false;
         }
-        const bool ok = m_radioAudio->Initialize().is_ok();
+        if (!kernel.DualCore().IsCore1Running() || !m_radioAudio->Initialize().is_ok())
+            return false;
         if (m_shellBridge)
         {
             m_shellBridge->StartRadio();
@@ -151,7 +140,7 @@ public:
         m_kernel = &kernel;
         m_core1Ready.store(true, std::memory_order_release);
         kernel.SetCore1WorkCallback(&TDeckRuntimeAssembly::Core1WorkCallback, this);
-        return ok;
+        return true;
     }
     void TickCore0(std::uint64_t nowMs) noexcept
     {
@@ -159,6 +148,8 @@ public:
         {
             m_radioAudio->PumpAudio(nowMs);
         }
+        if (m_kernel)
+            (void)m_kernel->Ipc().Tick(foundation::MonotonicTime{nowMs * 1000000ULL});
         if (m_daemonExec != nullptr)
         {
             m_daemonExec->TickHeartbeats(nowMs);

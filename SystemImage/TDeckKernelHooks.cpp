@@ -12,6 +12,7 @@
  */
 
 #include "TDeckKernelRuntime.hpp"
+#include <new>
 
 #include "gbx/Kernel/Architecture/Isa/Xtensa/XtensaExceptionHandler.hpp"
 
@@ -24,6 +25,27 @@ namespace xt = gbx::kernel::architecture::isa::xtensa;
 constexpr std::uint32_t kFlashParkMaxSpins = 200000U;
 
 } // namespace
+
+foundation::Status TDeckKernelRuntime::BindIpc() noexcept
+{
+    const kernel::messaging::IpcWait wait{&m_dualCore, &HookGetNowNs, this};
+    m_pubSub->BindWait(wait);
+    m_rpc->BindWait(wait);
+    m_ipc = new (m_ipcStorage.data()) kernel::messaging::IpcDispatcher(
+        *m_pubSub, *m_rpc, [](std::uint8_t core, std::uint32_t, void* ctx) noexcept
+        { (void)static_cast<TDeckKernelRuntime*>(ctx)->DualCore().SendRescheduleIpi(core); }, this);
+    kernel::messaging::CallerIdentity owner{};
+    owner.processId = 1U;
+    owner.securityDomainId = GBX_SECURITY_DOMAIN_SYSTEM;
+    owner.capabilities.struct_size = sizeof(GbxCapabilityProfile);
+    owner.capabilities.mask = GBX_CAP_IPC_ENDPOINT_BIND | GBX_CAP_IPC_ENDPOINT_CONNECT;
+    owner.capabilities.rule_count = 1U;
+    owner.capabilities.rules[0] = GbxCapabilityRule{
+        GBX_SCOPE_IPC_ENDPOINT_NAME,
+        static_cast<std::uint8_t>(GBX_CAP_SCOPE_ACCESS_BIND | GBX_CAP_SCOPE_ACCESS_CONNECT), 3U,
+        "sys"};
+    return m_ipc->RegisterCoreTopics(owner);
+}
 
 void TDeckKernelRuntime::ConfigureRuntimeHooks() noexcept
 {
@@ -102,6 +124,8 @@ foundation::Status TDeckKernelRuntime::HookParkCore1ForFlash(void* ctx) noexcept
     auto* self = static_cast<TDeckKernelRuntime*>(ctx);
     // Single-threaded host tests lack a physical Core 1 thread to acknowledge parking.
 #if defined(__XTENSA__)
+    if (self->m_parkFault.load(std::memory_order_acquire))
+        return foundation::StatusCode::HardwareFault;
     return self->m_dualCore.IsCore1Running()
                ? self->m_dualCore.ParkCore1ForFlashOp(kFlashParkMaxSpins)
                : foundation::Status::ok();
@@ -119,6 +143,8 @@ void TDeckKernelRuntime::HookResumeCore1AfterFlash(void* ctx) noexcept
     if (self->m_dualCore.IsCore1Running())
     {
         self->m_dualCore.ResumeCore1AfterFlashOp();
+        if (!self->m_dualCore.WaitForResume(kFlashParkMaxSpins))
+            self->m_parkFault.store(true, std::memory_order_release);
     }
 #else
     (void)self;

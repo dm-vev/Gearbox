@@ -113,7 +113,16 @@ void TestBootSequencePsram(SoakEnv& env) noexcept
     kCfg.psramAppBaseOverride = env.psramPoolMem.data();
     kCfg.psramAppBytesOverride = env.psramPoolMem.size();
     kCfg.minidumpHooks = env.storageClock.MakeMinidumpHooks(env.panicSlot);
-    Check(env.kernel.Boot(kCfg).is_ok(), "TDeckKernelRuntime booted");
+    const auto boot = env.kernel.Boot(kCfg);
+    Check(boot.is_ok(), "TDeckKernelRuntime booted");
+    if (!boot.is_ok())
+        return;
+    {
+        sys::TDeckKernelRuntime other;
+        Check(other.Boot(kCfg).code() == fnd::StatusCode::AlreadyExists &&
+                  sys::TDeckKernelRuntime::Active() == &env.kernel,
+              "Second kernel cannot replace the live interrupt owner");
+    }
     const auto ks = env.kernel.QueryStatus();
     Check(ks.vecbaseInstalled && ks.interruptsRouted && ks.psramPoolReady && ks.core1Booted &&
               ks.core1Running && ks.watchdogsArmed,
@@ -263,7 +272,8 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
           "OOBE+PIN");
     (void)assembly.StartRadioCore1(env.kernel);
     const std::uint32_t before = assembly.Core1RadioTicks();
-    env.kernel.RunCore1Step(600ULL);
+    const auto nextHeartbeat = env.kernel.Watchdog().LastHeartbeatMs(1U) + 100U;
+    env.kernel.RunCore1Step(nextHeartbeat);
     assembly.TickCore0(600ULL);
     Check(assembly.Core1RadioTicks() == before + 1U, "Core 1 pumped SX1262");
     VerifyWifiLinkEndToEnd(assembly, *radio);
@@ -288,18 +298,22 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     shell->~DesktopShell();
     assembly.Destroy();
     Check(!liveCtx.mesh && !liveCtx.launchGbxPackage, "Assembly clears bindings");
-    env.kernel.RunCore1Step(700ULL);
+    env.kernel.RunCore1Step(nextHeartbeat + 100U);
 }
 } // namespace
 int main()
 {
     auto env = std::make_unique<SoakEnv>();
     TestBootSequencePsram(*env);
+    if (!env->kernel.QueryStatus().booted)
+        return 1;
     TestDelayedOtaConfirmation(*env);
     TestSoakLiveServices(*env);
-    TestPowerCutSdRoundTrip();
     TestWave5UsbPowerImePersistence(*env);
     TestWave5RuntimeAssembly(*env);
+    // The power-cut fixture performs a fresh boot using the same global vector table.
+    env.reset();
+    TestPowerCutSdRoundTrip();
     if (g_failures != 0)
     {
         return (void)std::fprintf(stderr, "TestWave3IntegrationSoak: %d fail\n", g_failures), 1;
