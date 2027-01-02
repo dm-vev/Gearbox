@@ -21,61 +21,6 @@
 namespace gbx::apps::desktop_shell::views::live_comms
 {
 
-SV FormatClockHm(const LiveWallClockSnapshot& clk, std::span<char, 12U> out) noexcept
-{
-    const std::uint64_t h = clk.hour % 24U;
-    const std::uint64_t m = clk.minute % 60U;
-    return foundation::BufferWriter{out}
-        .write_u64(h)
-        .write(m < 10U ? ":0" : ":")
-        .write_u64(m)
-        .view();
-}
-
-SV FormatClockDateHm(const LiveWallClockSnapshot& clk, std::span<char, 40U> out) noexcept
-{
-    const std::uint64_t h = clk.hour % 24U;
-    const std::uint64_t m = clk.minute % 60U;
-    return foundation::BufferWriter{out}
-        .write_u64(clk.year)
-        .write(clk.month < 10U ? "-0" : "-")
-        .write_u64(clk.month)
-        .write(clk.day < 10U ? "-0" : "-")
-        .write_u64(clk.day)
-        .write(", ")
-        .write_u64(h)
-        .write(m < 10U ? ":0" : ":")
-        .write_u64(m)
-        .view();
-}
-
-SV FormatTime12h(std::uint32_t mins, std::span<char, 16U> out) noexcept
-{
-    const std::uint32_t h = (mins / 60U) % 24U;
-    const std::uint32_t m = mins % 60U;
-    return foundation::BufferWriter{out}
-        .write_u64((h % 12U) ? (h % 12U) : 12U)
-        .write(m < 10U ? ":0" : ":")
-        .write_u64(m)
-        .write(h >= 12U ? " pm" : " am")
-        .view();
-}
-
-SV FormatMailDate(const DesktopShell& sh, std::uint64_t tsMs, std::uint64_t dayMs,
-                  std::span<char, 40U> out) noexcept
-{
-    if (sh.LiveContext() && sh.LiveContext()->mail && sh.LiveClock().synced)
-    {
-        return FormatClockDateHm(sh.LiveClock(), out);
-    }
-    std::array<char, 16U> tb{};
-    const auto mins = static_cast<std::uint32_t>((tsMs / 60000ULL) % 1440ULL);
-    return foundation::BufferWriter{out}
-        .write(tsMs >= dayMs ? "Fri, 25 Dec 2026, " : "Thu, 24 Dec 2026, ")
-        .write(FormatTime12h(mins, tb))
-        .view();
-}
-
 void StepMeshNodeCursor(DesktopShell& sh, ShellKey k) noexcept
 {
     if (auto* ctx = sh.LiveContext();
@@ -101,6 +46,14 @@ void OpenThread(DesktopShell& sh, TelegramViewState& st, std::int64_t id) noexce
 {
     if (st.Controller().SelectDialog(id).is_ok())
     {
+        if (!st.inThread)
+        {
+            st.fromSearch = st.searchMode;
+            if (st.fromSearch)
+                st.searchCursor = sh.ActiveCursor();
+            else
+                st.listCursor = sh.ActiveCursor();
+        }
         st.inThread = true;
         st.searchMode = false;
         st.optionsOpen = false;
@@ -117,9 +70,15 @@ void ExecTelegramOption(DesktopShell& sh, TelegramViewState& st) noexcept
     st.optionsOpen = false;
     std::array<const tg::TelegramDialog*, tg::TelegramChatController::kMaxDialogs> dlgs{};
     const std::size_t n = CollectDialogs(st.Controller(), dlgs);
-    const std::int64_t tid = st.inThread
-                                 ? st.Controller().ActiveDialogId()
-                                 : (n ? dlgs[std::min(sh.ActiveCursor(), n - 1U)]->dialogId : 101);
+    std::int64_t tid = st.inThread
+                           ? st.Controller().ActiveDialogId()
+                           : (n ? dlgs[std::min(sh.ActiveCursor(), n - 1U)]->dialogId : 101);
+    if (st.searchMode)
+    {
+        std::array<tg::SearchMatch, tg::TelegramChatController::kMaxMessages> hits{};
+        const auto count = Search(st, hits);
+        tid = count ? hits[std::min(sh.ActiveCursor(), count - 1)].dialogId : 0;
+    }
     const auto* d = st.Controller().FindDialog(tid);
     if (p == 0U)
     {
@@ -138,14 +97,21 @@ void ExecTelegramOption(DesktopShell& sh, TelegramViewState& st) noexcept
     }
     if (p == 1U)
     {
+        if (!st.searchMode && !st.inThread)
+            st.listCursor = sh.ActiveCursor();
         st.searchMode = true;
         st.inThread = false;
         sh.SetActiveCursor(0U);
         return;
     }
-    if ((p == 2U || p == 3U) && st.inThread)
+    if ((p == 2U || p == 3U) && n)
     {
-        st.notice = p == 2 ? "Voice recording unavailable" : "SD attachments unavailable";
+        std::size_t index = 0;
+        while (index < n && dlgs[index]->dialogId != tid)
+            ++index;
+        index = (index + (p == 2U ? n - 1U : 1U)) % n;
+        sh.SetActiveCursor(index);
+        OpenThread(sh, st, dlgs[index]->dialogId);
     }
     else if ((p == 4U || p == 5U) && d != nullptr)
     {
@@ -161,7 +127,13 @@ void ExecTelegramOption(DesktopShell& sh, TelegramViewState& st) noexcept
     else if (p == 6U)
     {
         (void)st.Controller().ClearDraft(tid);
-        st.inThread = false;
+        st.inputLen = 0;
+        st.input[0] = 0;
+    }
+    if (st.live && p >= 4U)
+    {
+        auto* box = sh.ActiveStateAs<live_comms::TelegramLiveBox>();
+        (void)live_comms::Persist(sh, *sh.LiveContext()->telegram, box->ckpt);
     }
 }
 
@@ -188,6 +160,7 @@ void HandleSearchOrList(DesktopShell& sh, TelegramViewState& st, const ShellInpu
     {
         if (k == ShellKey::Left || k == ShellKey::Right || k == ShellKey::Tab)
         {
+            sh.SetActiveCursor(0);
             st.searchTab = static_cast<std::uint8_t>((st.searchTab + 1U) % 2U);
             return;
         }
@@ -197,9 +170,8 @@ void HandleSearchOrList(DesktopShell& sh, TelegramViewState& st, const ShellInpu
             return;
         }
         std::array<tg::SearchMatch, tg::TelegramChatController::kMaxMessages> hits{};
-        const SV q{st.searchQuery.data(), st.searchLen};
-        const std::size_t n =
-            st.Controller().SearchLocal(q.empty() && !st.live ? "relay" : q, hits);
+
+        const std::size_t n = Search(st, hits);
         if (k == ShellKey::Enter && n > 0U)
         {
             OpenThread(sh, st, hits[std::min(sh.ActiveCursor(), n - 1U)].dialogId);
@@ -219,6 +191,7 @@ void HandleSearchOrList(DesktopShell& sh, TelegramViewState& st, const ShellInpu
     }
     if (k == ShellKey::Char && (ev.ascii == '/' || (ev.ascii | 32) == 's'))
     {
+        st.listCursor = sh.ActiveCursor();
         st.searchMode = true;
         sh.SetActiveCursor(0U);
         return;
@@ -274,10 +247,13 @@ void HandleTelegramInput(DesktopShell& sh, const ShellInputEvent& ev,
         if (st->inThread)
         {
             st->inThread = false;
+            st->searchMode = st->fromSearch;
+            return sh.SetActiveCursor(st->fromSearch ? st->searchCursor : st->listCursor);
         }
         else if (st->searchMode)
         {
             st->searchMode = false;
+            return sh.SetActiveCursor(st->listCursor);
         }
         else
         {

@@ -53,6 +53,8 @@ public:
     gbx::foundation::Status Transfer(std::span<const std::uint8_t> tx,
                                      std::span<std::uint8_t> rx) noexcept override
     {
+        if (!tx.empty() && tx[0] == m_failOpcode)
+            return gbx::foundation::StatusCode::TimedOut;
         if (!tx.empty() && m_txLogCount < m_txLog.size())
         {
             auto& entry = m_txLog[m_txLogCount++];
@@ -100,6 +102,7 @@ public:
     std::size_t m_rxQueueCount{0U};
     std::array<Item, 64U> m_txLog{};
     std::size_t m_txLogCount{0U};
+    std::uint8_t m_failOpcode{0xFF};
     bool m_dio1{false};
     std::uint32_t m_resets{0U};
     [[nodiscard]] bool SawCommand(std::uint8_t op, std::uint8_t b1 = 0U, std::uint8_t b2 = 0U,
@@ -176,20 +179,41 @@ void TestSx1262ArbitratedTransceiver() noexcept
     const std::array<std::uint8_t, 6U> rdBuf{0U, 0U, 0U, 'A', 'B', 'C'};
     const std::array<std::uint8_t, 5U> pktSt{0U, 0U, 170U, 24U, 160U};
     rawBus.PushRx(irqRx);
-    rawBus.PushRx(clrOk);
+    rawBus.m_failOpcode = 0x13;
+    std::array<std::uint8_t, 16> retryBuf{};
+    const auto previous = rawBus.m_txLogCount;
+    CHECK(!xcvr.PollDio1Irq(retryBuf).has_value());
+    CHECK(rawBus.m_txLogCount == previous + 1 && !arbiter.HasActiveClient());
+    rawBus.m_failOpcode = 0xff;
+    rawBus.PushRx(irqRx);
     rawBus.PushRx(bufSt);
     rawBus.PushRx(rdBuf);
     rawBus.PushRx(pktSt);
+    rawBus.PushRx(clrOk);
     std::array<std::uint8_t, 16U> rxPayload{};
     const auto ev = xcvr.PollDio1Irq(rxPayload);
     CHECK(ev.has_value() && ev->rxDone && ev->rxBytes == 3U && rxPayload[0] == 'A');
     CHECK(ev->packetStatus.rssiPktDbm == -85 && ev->packetStatus.snrQuarterDb == 24);
+    CHECK(rawBus.m_txLog[rawBus.m_txLogCount - 1].data[0] == 0x02);
+    const auto beforeRx = rawBus.m_txLogCount;
+    CHECK(xcvr.StartRxContinuous().is_ok());
+    CHECK(rawBus.m_txLog[beforeRx + 1].data[0] == 0x8c &&
+          rawBus.m_txLog[beforeRx + 1].data[4] == 255);
+    CHECK(xcvr.StartCad().is_ok());
+    const std::array<std::uint8_t, 4> busyCad{0, 0, 1, 0x80};
+    rawBus.PushRx(busyCad);
+    const auto cad = xcvr.PollDio1Irq(rxPayload);
+    CHECK(cad && cad->cadDone && cad->cadDetected && xcvr.CadBusyCount() == 1);
     prof.syncWord = 0x1424U;
     prof.frequencyHz = 906'875'000U;
     CHECK(xcvr.ApplyRfProfile(prof).is_ok() && xcvr.ProfileSwitchCount() == 1U);
     CHECK(rawBus.SawCommand(0x98U, 0xE1U, 0xE9U, 3U));
     CHECK(xcvr.EnterSleep(true).is_ok() && xcvr.State() == Sx1262RadioState::Sleep);
 
+    CHECK(xcvr.StartRxDutyCycle(1024, 30720).is_ok());
+    CHECK(xcvr.State() == Sx1262RadioState::DutyCycle);
+    CHECK(xcvr.EnterSleep(false).is_ok() && xcvr.StartRxContinuous().is_ok());
+    CHECK(rawBus.m_resets == 2 && xcvr.State() == Sx1262RadioState::Rx);
     gbx::hardware::controllers::SpiClientDescriptor lcdDesc{};
     lcdDesc.name = "display";
     lcdDesc.chipSelectGpio = 12U;

@@ -22,7 +22,7 @@
 #include <string_view>
 
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
-#include "gbx/Applications/OfflineMaps/MapTileViewer.hpp"
+#include "gbx/Applications/OfflineMaps/GpxTrackBrowser.hpp"
 #include "gbx/Foundation/Format.hpp"
 
 namespace gbx::apps::desktop_shell::views::maps_detail
@@ -44,7 +44,12 @@ inline constexpr std::int32_t kSeedLonE7 = 376173000;
 inline constexpr std::uint8_t kSeedZoom = 14U;
 
 inline constexpr std::array<std::string_view, 6U> kMapOptions{
-    "Center GPS", "Toggle route", "Add waypoint", "Clear route", "Switch layer", "SD tile info"};
+    "Center GPS", "Toggle route", "Add waypoint", "Clear route", "Switch layer", "GPS details"};
+
+inline constexpr std::array<std::string_view, 6> kLiveOptions{
+    "Center GPS", "Toggle route", "Add waypoint", "Clear route", "Browse GPX", "SD tile info"};
+inline constexpr std::array<std::string_view, 5> kPinOptions{
+    "Add waypoint", "Rename", "Move to center", "Delete", "Browse GPX"};
 
 struct SeedPinItem
 {
@@ -63,24 +68,27 @@ inline constexpr std::array<SeedPinItem, 4U> kSeedPins{{
     {E72IconId::Maps, "Water Point", "860 m SE", "55.7503° N   37.6270° E", 36, 28},
 }};
 
-struct CustomPin
-{
-    foundation::StaticString<24U> name{};
-    foundation::StaticString<32U> coords{};
-    std::int32_t latE7{0};
-    std::int32_t lonE7{0};
-    std::int16_t dx{0};
-    std::int16_t dy{0};
-};
-
 struct MapsViewState
 {
-    MapTileViewer viewer{};
+    MapTileViewer local{};
+    MapTileViewer* active{&local};
+    MapTileViewer candidate{};
+    offline_maps::IMapStorage* storage{};
+    offline_maps::MapPinStorage pins{};
+    offline_maps::GpxTrackBrowser browser{};
+    offline_maps::GpxTrack track{};
+    foundation::StaticString<32> cache{"Unavailable"};
+    foundation::StaticString<23> draft{};
+    std::string_view notice{};
+    bool pinsReady{}, browsing{}, editing{}, confirmDelete{};
+    std::uint32_t targetId{};
+    [[nodiscard]] MapTileViewer& Viewer() noexcept { return *active; }
+    [[nodiscard]] const MapTileViewer& Viewer() const noexcept { return *active; }
     std::uint8_t tab{kTabMap};
     std::int32_t panX{0};
     std::int32_t panY{0};
     std::uint16_t headingDeg{0U};
-    std::uint32_t nextWpTag{1U};
+
     bool routeActive{false};
     bool topoLayer{false};
     bool popupOpen{false};
@@ -90,9 +98,28 @@ struct MapsViewState
     std::int32_t targetLonE7{0};
     foundation::StaticString<24U> targetName{};
     std::size_t popupCursor{0U};
-    std::size_t customPinCount{0U};
-    std::array<CustomPin, 4U> customPins{};
+    [[nodiscard]] std::span<const std::string_view> Options() const noexcept
+    {
+        if (!liveMode)
+            return kMapOptions;
+        if (tab == kTabPins)
+            return kPinOptions;
+        return kLiveOptions;
+    }
 };
+
+bool MapListTouch(DesktopShell& shell, MapsViewState& st, bool tap, int x, int y,
+                  std::uint64_t now) noexcept;
+void RefreshCache(MapsViewState& st) noexcept;
+void BrowseTracks(DesktopShell& shell, MapsViewState& st) noexcept;
+void HandleMapDialog(DesktopShell& shell, MapsViewState& st, const ShellInputEvent& ev) noexcept;
+void BuildMapDialog(const DesktopShell& shell, const MapsViewState& st, UiBuilder& b,
+                    NodeId body) noexcept;
+void PinAction(DesktopShell& shell, MapsViewState& st, std::size_t action) noexcept;
+void HandlePinsInput(DesktopShell& shell, MapsViewState& st, const ShellInputEvent& ev) noexcept;
+void ProjectPin(const MapTileViewer& view, MapOverlayData& overlay, std::int32_t lat,
+                std::int32_t lon, std::uint8_t kind, std::string_view label) noexcept;
+void PopulateTrack(const MapsViewState& st, MapOverlayData& overlay) noexcept;
 
 inline void WriteCoordPart(foundation::BufferWriter& w, std::int32_t valE7, char posH,
                            char negH) noexcept
@@ -118,12 +145,12 @@ inline void PopulateLiveRoute(const MapsViewState& st, ViewScratch& sc) noexcept
         return;
     }
     const double dLatM =
-        static_cast<double>(st.targetLatE7 - st.viewer.GetCenterLatE7()) * 0.011132;
-    const double latRad = static_cast<double>(st.viewer.GetCenterLatE7()) * 1e-7 * 0.0174532925;
+        static_cast<double>(st.targetLatE7 - st.Viewer().GetCenterLatE7()) * 0.011132;
+    const double latRad = static_cast<double>(st.Viewer().GetCenterLatE7()) * 1e-7 * 0.0174532925;
     const double r2 = latRad * latRad;
     const double cosLat = 1.0 - r2 * (0.5 - r2 * (0.04166667 - r2 * 0.00138889));
     const double dLonM =
-        static_cast<double>(st.targetLonE7 - st.viewer.GetCenterLonE7()) * 0.011132 * cosLat;
+        (static_cast<double>(st.targetLonE7) - st.Viewer().GetCenterLonE7()) * 0.011132 * cosLat;
     const double sq = dLatM * dLatM + dLonM * dLonM;
     double rt = sq > 1.0 ? sq * 0.5 : (sq > 0.0 ? 1.0 : 0.0);
     for (int i = 0; i < 16 && rt > 0.0; ++i)

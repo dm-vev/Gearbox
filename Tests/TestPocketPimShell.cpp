@@ -41,6 +41,11 @@ struct Fixture
         Draw();
     }
     void Press(Key key, char ch = 0) noexcept { shell.HandleInput({key, ch, true}, ++now); }
+    void Tap(std::int16_t x, std::int16_t y) noexcept
+    {
+        shell.HandleTouchGesture({gbx::api::input::TouchGestureKind::Tap, x, y, x, y, 0, 0}, ++now);
+        Draw();
+    }
     void Type(Text value) noexcept
     {
         for (char ch : value)
@@ -177,6 +182,32 @@ void EmptyState() noexcept
     f.Event(0, {});
 }
 
+void Touch() noexcept
+{
+    Fixture f{};
+    f.port.failRead = true;
+    f.Open(1);
+    assert(f.Contains("Retry"));
+    f.port.failRead = false;
+    f.Tap(28, 228);
+    assert(f.Contains("No notes"));
+    f.Tap(28, 228);
+    f.Tap(28, 228);
+    assert(f.Contains("Title"));
+    f.Type("Title");
+    f.Tap(154, 58);
+    f.Type("Body");
+    f.Tap(28, 228);
+    f.Tap(28, 228);
+    f.port.Load(f.saved);
+    assert(f.saved.GetNoteCount() == 1 && f.saved.GetNoteAt(0)->body == "Body");
+    f.Open(0);
+    f.Tap(85, 202);
+    f.Type("n");
+    f.Draw();
+    assert(f.HasNode(Kind::SearchBar) && !f.HasNode(Kind::InfoRow));
+}
+
 void Contacts() noexcept
 {
     Fixture f{};
@@ -244,12 +275,28 @@ void Calendar() noexcept
            f.saved.GetEventAt(0)->durationMinutes == 40);
     assert(!f.port.cards.exists && !f.port.tasks.exists && !f.port.notes.exists);
     f.Event(0, "09:45 Check");
+    f.Tap(110, 152);
+    assert(f.Contains("Check") && f.HasNode(Kind::InfoRow));
+    f.Tap(280, 228);
     f.Type("w");
     f.Event(1, "09:45 Check");
+    f.Tap(138, 110);
+    assert(f.Contains("Check") && f.HasNode(Kind::InfoRow));
+    f.Tap(280, 228);
     f.Type("m");
     f.Event(3, "09:45 Check");
+    f.Tap(142, 148);
+    f.Event(3, {});
+    f.Tap(162, 148);
+    f.Event(3, "09:45 Check");
+    f.Tap(200, 51);
+    assert(f.HasNode(Kind::InfoRow));
+    f.Tap(280, 228);
     f.Type("a");
     f.Event(2, "09:45 Check");
+    f.Tap(80, 36);
+    assert(f.HasNode(Kind::InfoRow));
+    f.Tap(280, 228);
     f.Home("9:45 Check");
     f.Open(3);
     f.Press(Key::Enter);
@@ -377,6 +424,7 @@ void Failures() noexcept
 int main()
 {
     EmptyState();
+    Touch();
     Contacts();
     Calendar();
     NotesTasks();

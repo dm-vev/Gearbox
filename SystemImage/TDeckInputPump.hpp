@@ -1,18 +1,10 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  System Image — LilyGO T-Deck Plus Integration
- * Module: gbx_tdeck_os
- * File:   TDeckInputPump.hpp
- *
- * Routes hardware keyboard bytes through `ImeRouter` (RU/EN JCUKEN/Phonetic,
- * Sym+Space, Shift/Alt/Sym, SystemClipboard, KeyboardBacklightController),
- * pumps trackball/touch events, and arbitrates SPI2 TX-only ST7789 GDMA blits.
- */
+// Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
+// T-Deck Plus system image. Routes keyboard bytes through ImeRouter, handles
+// trackball and touch events, and arbitrates SPI2 access for ST7789 GDMA blits.
 
 #pragma once
 #include "gbx/Applications/SecurityVault/VaultStore.hpp"
+#include "gbx/Hardware/Controllers/Audio/Es7210Capture.hpp"
 
 #include <array>
 #include <cstdint>
@@ -208,20 +200,19 @@ inline bool PumpShellInputs(bootloader::esp32s3::InputTDeck& input,
     return any;
 }
 
-inline void ApplyRadioPower(TDeckStorageClock& storage,
-                            bootloader::esp32s3::PeripheralPowerEsp32S3& periph,
-                            bootloader::esp32s3::LoraHardwarePowerMode mode) noexcept
+inline hardware::controllers::Es7210Capture
+Microphone(bootloader::esp32s3::InputTDeck& bus) noexcept
 {
-    auto& bus = storage.Arbiter();
-    if (const auto lease = bus.AcquireBus(storage.Spi2Slots().radioSlot, 0U); lease)
-    {
-        periph.ConfigureLoraPowerMode(mode);
-        if (!bus.ReleaseBus(lease->ticketId).is_ok())
-        {
-            bootloader::esp32s3::HardwareBringup::Instance().LogLine(
-                "[OS] SPI2 radio release failed");
-        }
-    }
+    using Bus = bootloader::esp32s3::InputTDeck;
+    using Adc = hardware::controllers::Es7210Capture;
+    constexpr auto address = Adc::Reg::kDefaultI2cAddress7Bit;
+    return {&bus, [](void* ctx, Adc::Byte reg, Adc::Byte& value) noexcept
+            { return static_cast<Bus*>(ctx)->I2cWriteRead(address, &reg, 1, &value, 1); },
+            [](void* ctx, Adc::Byte reg, Adc::Byte value) noexcept
+            {
+                const Adc::Byte pair[]{reg, value};
+                return static_cast<Bus*>(ctx)->I2cWriteBytes(address, pair, 2);
+            }};
 }
 
 /// @brief Coordinates display, GT911 touch, and I2C0 sleep/wake transitions.

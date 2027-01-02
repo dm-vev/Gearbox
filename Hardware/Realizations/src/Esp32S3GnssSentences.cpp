@@ -14,108 +14,10 @@
 
 #include "gbx/Foundation/ByteOrder.hpp"
 
+#include "Esp32S3GnssFields.hpp"
+
 namespace gbx::hardware::realizations
 {
-namespace
-{
-
-[[nodiscard]] std::string_view NextCsvField(std::string_view& rest) noexcept
-{
-    const std::size_t comma = rest.find(',');
-    if (comma == std::string_view::npos)
-    {
-        const std::string_view field = rest;
-        rest = {};
-        return field;
-    }
-    const std::string_view field = rest.substr(0U, comma);
-    rest = rest.substr(comma + 1U);
-    return field;
-}
-
-[[nodiscard]] bool ParseUnsigned(std::string_view text, std::uint32_t& out) noexcept
-{
-    std::uint32_t val = 0U;
-    for (char ch : text)
-    {
-        if (ch < '0' || ch > '9')
-        {
-            return false;
-        }
-        val = (val * 10U) + static_cast<std::uint32_t>(ch - '0');
-    }
-    out = val;
-    return !text.empty();
-}
-
-[[nodiscard]] bool ParseScaledDecimal(std::string_view text, std::uint32_t fracScale,
-                                      std::int32_t& out) noexcept
-{
-    const bool neg = !text.empty() && text[0] == '-';
-    if (neg)
-    {
-        text.remove_prefix(1U);
-    }
-    std::int64_t whole = 0, frac = 0;
-    std::uint32_t div = fracScale;
-    bool inFrac = false;
-    for (char ch : text)
-    {
-        if (ch == '.' && !inFrac)
-        {
-            inFrac = true;
-            continue;
-        }
-        if (ch < '0' || ch > '9')
-        {
-            return false;
-        }
-        if (!inFrac)
-        {
-            whole = (whole * 10) + (ch - '0');
-        }
-        else if (div > 1U)
-        {
-            div /= 10U;
-            frac += static_cast<std::int64_t>(ch - '0') * div;
-        }
-    }
-    const std::int64_t val = (whole * static_cast<std::int64_t>(fracScale)) + frac;
-    out = static_cast<std::int32_t>(neg ? -val : val);
-    return !text.empty();
-}
-
-[[nodiscard]] bool ParseNmeaCoordE7(std::string_view coord, std::string_view hemi,
-                                    std::int32_t& outE7) noexcept
-{
-    const std::size_t dot = coord.find('.');
-    if (coord.empty() || hemi.empty() || dot == std::string_view::npos || dot < 3U)
-    {
-        return false;
-    }
-    std::uint32_t deg = 0U;
-    std::int32_t minE7 = 0;
-    if (!ParseUnsigned(coord.substr(0U, dot - 2U), deg) ||
-        !ParseScaledDecimal(coord.substr(dot - 2U), 10000000U, minE7))
-    {
-        return false;
-    }
-    std::int64_t totalE7 =
-        (static_cast<std::int64_t>(deg) * 10000000LL) + (static_cast<std::int64_t>(minE7) / 60LL);
-    if (hemi[0] == 'S' || hemi[0] == 'W')
-    {
-        totalE7 = -totalE7;
-    }
-    else if (hemi[0] != 'N' && hemi[0] != 'E')
-    {
-        return false;
-    }
-    outE7 = static_cast<std::int32_t>(totalE7);
-    return true;
-}
-
-} // namespace
-
 bool GnssProtocolParser::DispatchNmeaSentence(abstract::GnssRawFix& outFix) noexcept
 {
     const std::string_view full{m_nmeaBuf.data(), m_nmeaLen};
@@ -152,6 +54,8 @@ bool GnssProtocolParser::DispatchNmeaSentence(abstract::GnssRawFix& outFix) noex
     if (updated)
     {
         m_stats.nmeaValidCount += 1U;
+        if (suffix == "GGA" || suffix == "RMC")
+            m_positionUpdated = true;
     }
     return updated;
 }
@@ -174,17 +78,17 @@ bool GnssProtocolParser::ParseGga(std::string_view body, abstract::GnssRawFix& o
         outFix.fix_valid = false;
         return true;
     }
-    if (!ParseNmeaCoordE7(lat, ns, latE7) || !ParseNmeaCoordE7(lon, ew, lonE7))
+    if (!ParseNmeaCoordE7(lat, ns, true, latE7) || !ParseNmeaCoordE7(lon, ew, false, lonE7))
     {
         return false;
     }
     outFix.latitude_e7 = latE7;
     outFix.longitude_e7 = lonE7;
-    if (ParseUnsigned(sats, satsVal))
+    if (ParseUnsigned(sats, satsVal) && satsVal <= 255U)
     {
         outFix.satellites_used = static_cast<std::uint8_t>(satsVal);
     }
-    if (ParseScaledDecimal(hdop, 100U, hdop100))
+    if (ParseScaledDecimal(hdop, 100U, hdop100) && hdop100 >= 0 && hdop100 <= UINT16_MAX)
     {
         outFix.hdop_hundredths = static_cast<std::uint16_t>(hdop100);
     }
@@ -217,7 +121,7 @@ bool GnssProtocolParser::ParseRmc(std::string_view body, abstract::GnssRawFix& o
         return true;
     }
     std::int32_t latE7 = 0, lonE7 = 0, speedKn100 = 0, courseDeci = 0;
-    if (!ParseNmeaCoordE7(lat, ns, latE7) || !ParseNmeaCoordE7(lon, ew, lonE7))
+    if (!ParseNmeaCoordE7(lat, ns, true, latE7) || !ParseNmeaCoordE7(lon, ew, false, lonE7))
     {
         return false;
     }
@@ -232,6 +136,7 @@ bool GnssProtocolParser::ParseRmc(std::string_view body, abstract::GnssRawFix& o
     {
         outFix.heading_decidegrees = static_cast<std::uint16_t>(courseDeci % 3600);
     }
+    outFix.utc_unix_seconds = 0;
     if (timeStr.size() >= 6U && dateStr.size() == 6U)
     {
         std::uint32_t hh = 0U, mm = 0U, ss = 0U, dd = 0U, mo = 0U, yy = 0U;
@@ -247,6 +152,9 @@ bool GnssProtocolParser::ParseRmc(std::string_view body, abstract::GnssRawFix& o
                 static_cast<std::uint8_t>(mm), static_cast<std::uint8_t>(ss));
         }
     }
+    m_timeUpdated = outFix.utc_unix_seconds > 0;
+    if (outFix.fix_dimension < 2)
+        outFix.fix_dimension = 2;
     outFix.fix_valid = true;
     return true;
 }
@@ -257,7 +165,8 @@ bool GnssProtocolParser::ParseGsa(std::string_view body, abstract::GnssRawFix& o
     std::uint32_t dimVal = 0U;
     if (ParseUnsigned(NextCsvField(body), dimVal))
     {
-        outFix.fix_dimension = (dimVal >= 2U) ? static_cast<std::uint8_t>(dimVal) : 0U;
+        outFix.fix_dimension =
+            (dimVal == 2U || dimVal == 3U) ? static_cast<std::uint8_t>(dimVal) : 0U;
     }
     for (int i = 0; i < 12; ++i)
     {
@@ -265,11 +174,11 @@ bool GnssProtocolParser::ParseGsa(std::string_view body, abstract::GnssRawFix& o
     }
     (void)NextCsvField(body);
     std::int32_t v = 0;
-    if (ParseScaledDecimal(NextCsvField(body), 100U, v) && v >= 0)
+    if (ParseScaledDecimal(NextCsvField(body), 100U, v) && v >= 0 && v <= UINT16_MAX)
     {
         outFix.hdop_hundredths = static_cast<std::uint16_t>(v);
     }
-    if (ParseScaledDecimal(NextCsvField(body), 100U, v) && v >= 0)
+    if (ParseScaledDecimal(NextCsvField(body), 100U, v) && v >= 0 && v <= UINT16_MAX)
     {
         outFix.vdop_hundredths = static_cast<std::uint16_t>(v);
     }
@@ -319,8 +228,12 @@ bool GnssProtocolParser::DispatchUbxNavPvt(abstract::GnssRawFix& outFix) noexcep
     const std::uint8_t* p = m_ubxPayload.data();
     const std::uint8_t fixType = p[20];
     const std::uint8_t flags = p[21];
-    outFix.utc_unix_seconds = CalendarToUnixSeconds(foundation::read_little_endian_u16(p + 4U),
-                                                    p[6], p[7], p[8], p[9], p[10]);
+    m_positionUpdated = true;
+    m_timeUpdated = (p[11] & 3U) == 3U;
+    outFix.utc_unix_seconds =
+        m_timeUpdated ? CalendarToUnixSeconds(foundation::read_little_endian_u16(p + 4U), p[6],
+                                              p[7], p[8], p[9], p[10])
+                      : 0;
     outFix.satellites_used = p[23];
     outFix.longitude_e7 = static_cast<std::int32_t>(foundation::read_little_endian_u32(p + 24U));
     outFix.latitude_e7 = static_cast<std::int32_t>(foundation::read_little_endian_u32(p + 28U));
@@ -334,9 +247,12 @@ bool GnssProtocolParser::DispatchUbxNavPvt(abstract::GnssRawFix& outFix) noexcep
         headDeci += 3600;
     }
     outFix.heading_decidegrees = static_cast<std::uint16_t>(headDeci % 3600);
-    outFix.hdop_hundredths = foundation::read_little_endian_u16(p + 76U);
-    outFix.fix_dimension = (fixType >= 3U) ? 3U : ((fixType == 2U) ? 2U : 0U);
-    outFix.fix_valid = (fixType >= 2U) && ((flags & 0x01U) != 0U);
+    // NAV-PVT offset 76 is PDOP, not HDOP.
+    outFix.hdop_hundredths = 9999;
+    outFix.fix_valid = (fixType >= 2 && fixType <= 4) && (flags & 1U) &&
+                       outFix.latitude_e7 >= -900000000 && outFix.latitude_e7 <= 900000000 &&
+                       outFix.longitude_e7 >= -1800000000 && outFix.longitude_e7 <= 1800000000;
+    outFix.fix_dimension = outFix.fix_valid ? (fixType == 2 ? 2 : 3) : 0;
     m_stats.ubxNavPvtCount += 1U;
     return true;
 }

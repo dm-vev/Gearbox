@@ -128,9 +128,11 @@ void ExecMeshOption(DesktopShell& shell, MeshLiveBox& box, std::uint64_t nowMs) 
     auto& ui = st.ui;
     const std::size_t p = ui.optionsCursor;
     ui.optionsOpen = false;
-    if (p == 0U || p == 1U || p == 4U)
+    if (p == 4U)
+        return ShowDelivery(shell, st);
+    if (p == 0U || p == 1U)
     {
-        if (st.live && p != 4U)
+        if (st.live)
         {
             const auto* th = mesh.ActiveThread();
             if (!th || th->parked || th->peerNode32 == kBroadcastNodeNumber32)
@@ -317,7 +319,10 @@ void HandleMeshInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     }
     else if (tab == kTabNodes)
     {
-        StepCursor(shell, k, std::max<std::size_t>(mesh.NodeCount(), 1U));
+        const auto count = mesh.SnapshotFilteredNodes(st->nodes);
+        if (k == ShellKey::Enter && count)
+            return mesh_detail::SelectPeer(shell, *st, count);
+        StepCursor(shell, k, count);
         live_comms::StepMeshNodeCursor(shell, k);
     }
     else if (tab == kTabRadio)

@@ -127,11 +127,14 @@ public:
     }
     [[nodiscard]] bool StartRadioCore1(TDeckKernelRuntime& kernel) noexcept
     {
-        if (m_radioAudio == nullptr || m_services == nullptr)
+        if (m_radioAudio == nullptr || m_services == nullptr || !kernel.DualCore().IsCore1Running())
         {
             return false;
         }
-        if (!kernel.DualCore().IsCore1Running() || !m_radioAudio->Initialize().is_ok())
+        const auto status = m_radioAudio->Initialize();
+        // A missing ES7210 also reports DeviceOffline. Keep a healthy SX1262 on Core 1.
+        if (!m_radioAudio->RadioReady() ||
+            (!status.is_ok() && status.code() != foundation::StatusCode::DeviceOffline))
             return false;
         if (m_shellBridge)
         {
@@ -141,7 +144,7 @@ public:
         m_kernel = &kernel;
         m_core1Ready.store(true, std::memory_order_release);
         kernel.SetCore1WorkCallback(&TDeckRuntimeAssembly::Core1WorkCallback, this);
-        return true;
+        return status.is_ok();
     }
     void TickCore0(std::uint64_t nowMs, bool telemetryDue = true) noexcept;
     void PumpAudio(std::uint64_t nowMs) noexcept
@@ -257,19 +260,18 @@ private:
         auto arenaExp =
             m_psramPool->AllocateProcessArena(Wave5PsramLayout::kShellBridgeOwnerPid,
                                               Wave5PsramLayout::kShellBridgeArenaBytes, 0ULL, true);
-        if (!arenaExp.has_value() || arenaExp.value() == nullptr)
-        {
-            return false;
-        }
         constexpr auto scratch = TDeckBridgeSyncPump::kMinPsramScratchBytes;
-        if (shellBytes > Wave5PsramLayout::kShellBridgeArenaBytes - scratch)
-        {
+        if (!arenaExp || !*arenaExp ||
+            shellBytes > Wave5PsramLayout::kShellBridgeArenaBytes - scratch)
             return false;
-        }
-        // Separate TLSF requests avoid rounding the combined size past the last free bucket.
-        auto* raw = static_cast<std::uint8_t*>(arenaExp.value()->Allocate(shellBytes, 16U));
-        auto* buffer = static_cast<std::uint8_t*>(arenaExp.value()->Allocate(scratch, 16U));
-        if (!raw || !buffer || !m_bridgeSync->BindPsramScratch({buffer, scratch}).is_ok())
+
+        // A combined TLSF request can round up to the full arena size class,
+        // which excludes the free block once allocator metadata is reserved.
+        auto* raw = static_cast<std::uint8_t*>((*arenaExp)->Allocate(shellBytes, 16U));
+        if (!raw)
+            return false;
+        auto* buffer = static_cast<std::uint8_t*>((*arenaExp)->Allocate(scratch, 16U));
+        if (!buffer || !m_bridgeSync->BindPsramScratch({buffer, scratch}).is_ok())
             return false;
         m_shellBridge = TDeckShellBridge::PlacementCreateInPsram(
             std::span<std::uint8_t>(raw, shellBytes), storageClock, services, *m_radioAudio,

@@ -4,8 +4,8 @@
  *
  * Layer:  Host Verification Suite
  * File:   TestAstra1to1Scrolling.cpp
- *
- * DesktopShell scrolling, popup dismissal and touch input with ASan/UBSan.
+ * Astra 1:1 ASan/UBSan checks for scrolling, Back and touch across 17 apps.
+ * Invariants:
  *   - Every interactive list/feed/reader/lap view responds to Up/Down/touch drag.
  *   - Dragging finger UP (negative deltaY) scrolls list/feed DOWN cleanly without
  *     emitting stray Tap or duplicate Swipe jumps.
@@ -112,9 +112,9 @@ bool TestMenuFrame0Mail() noexcept
     }
     Key(ShellKey::Back, '\0', 2060ULL);
     Key(ShellKey::Back, '\0', 2070ULL);
-    return Expect(mail1 != mail0 && reader1 != reader0 &&
+    return Expect(mail1 != mail0 && reader1 == reader0 &&
                       g_shell.ViewMode() == ShellViewMode::HomeGrid,
-                  "Mail inbox/reader scroll and clean Back exit");
+                  "Mail inbox scrolls, a short reader stays at the top, and Back exits");
 }
 
 bool TestTelegramMeshScrolling() noexcept
@@ -391,9 +391,9 @@ bool TestRealAppsBooksMapsEmuShell() noexcept
     vh.writeFile = [](void* c, std::string_view p, std::span<const std::uint8_t> d) noexcept
     { return static_cast<MemFs*>(c)->Put(p, d); };
     gbx::apps::desktop_shell::DesktopShellLiveContext live{};
-    live.books = &bookSess, live.maps = &maps, live.files = &fm, live.vaultHooks = &vh;
     gbx::test::pim::Port pim{};
     live.pimPort = &pim;
+    live.books = &bookSess, live.maps = &maps, live.files = &fm, live.vaultHooks = &vh;
     g_shell.BindLiveContext(&live);
 
     g_shell.OpenApp(ActiveAppId::BookReader, 8000ULL);
@@ -426,10 +426,11 @@ bool TestRealAppsBooksMapsEmuShell() noexcept
     Key(ShellKey::Enter, '\0', 8310ULL);
     TypeText("eZ", 8320ULL);
     Key(ShellKey::Enter, '\0', 8340ULL);
+    g_shell.OpenApp(ActiveAppId::PocketPim, 8350ULL);
     (void)RenderCrc();
     const bool pimOk = Expect(TreeHasText("AZ") && pim.cards.writes == 2U &&
                                   pim.cards.data.find("FN:AZ") != std::string_view::npos,
-                              "Contact editor persists the updated name in the vCard");
+                              "Contact edit persists in the vCard and reloads in PocketPim");
     g_shell.BindLiveContext(nullptr), g_shell.ReturnHome();
     return emptyBk && liveBk && mapsOk && fmOk && pimOk;
 }

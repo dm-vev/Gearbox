@@ -33,7 +33,7 @@ constexpr u32 kUart1ClkDiv9600 = 2083u | (5u << 20);
 constexpr u32 kUart1Conf08N1 = (3u << 2) | (1u << 4) | (1u << 28);
 constexpr u32 kUart1Conf0TxFifoRst = 1u << 18;
 constexpr u32 kUart1FsmTxMask = 0xFu << 4;
-constexpr u32 kUart1IdRegUpdate = 1u << 30;
+constexpr u32 kUart1IdRegUpdate = 1u << 31;
 
 constexpr u8 kPinGnssTx = 43u;
 constexpr u8 kPinLoraBusy = 13u;
@@ -46,18 +46,19 @@ constexpr u32 kSpi2TimeoutSpins = 200000u;
 constexpr u32 kSpi2Clock4Mhz = (9u << regs::kSpiClkCntNShift) | (4u << regs::kSpiClkCntHShift) |
                                (9u << regs::kSpiClkCntLShift);
 
-void WaitSpi2FlagClear(u32 mask) noexcept
+bool WaitSpi2FlagClear(u32 mask) noexcept
 {
     for (u32 spins = kSpi2TimeoutSpins; spins > 0 && (regs::ReadReg(regs::kSpi2CmdReg) & mask) != 0;
          --spins)
     {
     }
+    return !(regs::ReadReg(regs::kSpi2CmdReg) & mask);
 }
 
-void SyncSpi2Config() noexcept
+bool SyncSpi2Config() noexcept
 {
     regs::WriteReg(regs::kSpi2CmdReg, regs::kSpiCmdUpdate);
-    WaitSpi2FlagClear(regs::kSpiCmdUpdate);
+    return WaitSpi2FlagClear(regs::kSpiCmdUpdate);
 }
 
 struct Spi2LoraGuard
@@ -66,6 +67,7 @@ struct Spi2LoraGuard
     u32 savedClkGate{0u};
     u32 savedDmaConf{0u};
     u32 savedClock{0u};
+    bool ready{};
     u32 savedUser{0u};
 
     Spi2LoraGuard() noexcept
@@ -84,7 +86,7 @@ struct Spi2LoraGuard
         regs::WriteReg(regs::kSpi2CtrlReg, 0u);
         regs::WriteReg(regs::kSpi2UserReg, regs::kSpiUserUsrMosi);
         regs::WriteReg(regs::kSpi2MiscReg, regs::kSpiMiscAllCsDis);
-        SyncSpi2Config();
+        ready = SyncSpi2Config();
     }
 
     ~Spi2LoraGuard() noexcept
@@ -106,7 +108,7 @@ struct Spi2LoraGuard
 
 } // namespace
 
-void PeripheralPowerEsp32S3::InitUart1GnssTx() noexcept
+bool PeripheralPowerEsp32S3::InitUart1GnssTx() noexcept
 {
     HardwareBringup& hw = HardwareBringup::Instance();
     regs::SetBits(regs::kSystemPeripClkEn0Reg, kSystemUart1ClkEn);
@@ -120,14 +122,18 @@ void PeripheralPowerEsp32S3::InitUart1GnssTx() noexcept
     regs::WriteReg(kUart1Base + 0x20u, kUart1Conf08N1 | kUart1Conf0TxFifoRst);
     regs::WriteReg(kUart1Base + 0x20u, kUart1Conf08N1);
     regs::WriteReg(kUart1Base + 0x10u, 0xFFFFFFFFu);
+#if defined(__XTENSA__)
     regs::SetBits(kUart1Base + 0x80u, kUart1IdRegUpdate);
-    for (u32 spins = 4000u;
-         spins > 0 && (regs::ReadReg(kUart1Base + 0x80u) & kUart1IdRegUpdate) != 0; --spins)
-    {
-    }
+    for (u32 spins = 4000; spins; --spins)
+        if (!(regs::ReadReg(kUart1Base + 0x80u) & kUart1IdRegUpdate))
+            return true;
+    return false;
+#else
+    return true;
+#endif
 }
 
-void PeripheralPowerEsp32S3::WriteUart1Bytes(const u8* data, usize len) noexcept
+bool PeripheralPowerEsp32S3::WriteUart1Bytes(const u8* data, usize len) noexcept
 {
 #if defined(__XTENSA__)
     for (usize i = 0; i < len; ++i)
@@ -138,50 +144,46 @@ void PeripheralPowerEsp32S3::WriteUart1Bytes(const u8* data, usize len) noexcept
         {
             if (--spins == 0)
             {
-                return;
+                return false;
             }
         }
-        regs::WriteReg(kUart1Base + 0x00u, data[i]);
+        regs::WriteReg(kUart1Base, data[i]);
     }
 #else
     (void)data;
     (void)len;
 #endif
+    return true;
 }
 
-void PeripheralPowerEsp32S3::WaitUart1TxIdle() noexcept
+bool PeripheralPowerEsp32S3::WaitUart1TxIdle() noexcept
 {
 #if defined(__XTENSA__)
-    for (u32 spins = 20000u; spins > 0; --spins)
+    for (u32 poll = 0; poll < 2500; ++poll)
     {
-        const u32 txCount = (regs::ReadReg(kUart1Base + 0x1Cu) & regs::kUartTxFifoCntMask) >>
-                            regs::kUartTxFifoCntShift;
-        if (txCount == 0u && (regs::ReadReg(kUart1Base + 0x6Cu) & kUart1FsmTxMask) == 0u)
-        {
-            break;
-        }
+        if (!(regs::ReadReg(kUart1Base + 0x1Cu) & regs::kUartTxFifoCntMask) &&
+            !(regs::ReadReg(kUart1Base + 0x6Cu) & kUart1FsmTxMask))
+            return true;
+        HardwareBringup::Instance().DelayUs(10);
     }
-    HardwareBringup::Instance().DelayUs(2000u);
+    return false;
+#else
+    return true;
 #endif
 }
 
-void PeripheralPowerEsp32S3::SetGpsBackupMode(bool backup) noexcept
+bool PeripheralPowerEsp32S3::SetGpsBackupMode(bool backup) noexcept
 {
-    InitUart1GnssTx();
+    constexpr auto cmd = BuildUbxRxmPmreqBackup();
+    const u8 wake = 0xff;
+    if (!InitUart1GnssTx() ||
+        !WriteUart1Bytes(backup ? cmd.data() : &wake, backup ? cmd.size() : 1) ||
+        !WaitUart1TxIdle())
+        return false;
     if (backup)
-    {
-        const std::array<u8, 16> cmd = BuildUbxRxmPmreqBackup();
-        WriteUart1Bytes(cmd.data(), cmd.size());
-        WaitUart1TxIdle();
         regs::ClearBits(regs::kSystemPeripClkEn0Reg, kSystemUart1ClkEn);
-        m_gpsInBackup = true;
-        return;
-    }
-
-    const u8 wakeByte = 0xFFu;
-    WriteUart1Bytes(&wakeByte, 1u);
-    WaitUart1TxIdle();
-    m_gpsInBackup = false;
+    m_gpsInBackup = backup;
+    return true;
 }
 
 void PeripheralPowerEsp32S3::SetTouchSleep(bool sleep) noexcept
@@ -239,25 +241,27 @@ void PeripheralPowerEsp32S3::SetTouchSleep(bool sleep) noexcept
     m_touchSleeping = true;
 }
 
-void PeripheralPowerEsp32S3::WaitLoraBusy() noexcept
+bool PeripheralPowerEsp32S3::WaitLoraBusy() noexcept
 {
 #if defined(__XTENSA__)
     const HardwareBringup& hw = HardwareBringup::Instance();
-    for (u32 spins = kLoraBusyTimeoutSpins; spins > 0 && hw.ReadGpio(kPinLoraBusy); --spins)
-    {
-    }
+    for (u32 spins = kLoraBusyTimeoutSpins; spins; --spins)
+        if (!hw.ReadGpio(kPinLoraBusy))
+            return true;
+    return false;
+#else
+    return true;
 #endif
 }
 
-void PeripheralPowerEsp32S3::SendLoraSpiCommand(const u8* data, usize len) noexcept
+bool PeripheralPowerEsp32S3::SendLoraSpiCommand(const u8* data, usize len) noexcept
 {
-    if (data == nullptr || len == 0 || len > 16u)
+    if (data == nullptr || len == 0 || len > 16u || !WaitLoraBusy())
     {
-        return;
+        return false;
     }
 
     HardwareBringup& hw = HardwareBringup::Instance();
-    WaitLoraBusy();
     const usize words = (len + 3u) / 4u;
     for (usize w = 0; w < words; ++w)
     {
@@ -274,14 +278,16 @@ void PeripheralPowerEsp32S3::SendLoraSpiCommand(const u8* data, usize len) noexc
     }
 
     regs::WriteReg(regs::kSpi2MsDlenReg, static_cast<u32>((len * 8u) - 1u));
-    SyncSpi2Config();
+    if (!SyncSpi2Config())
+        return false;
     hw.WriteGpio(regs::kPinLoraCs, false);
     regs::WriteReg(regs::kSpi2CmdReg, regs::kSpiCmdUsr);
-    WaitSpi2FlagClear(regs::kSpiCmdUsr);
+    const bool ok = WaitSpi2FlagClear(regs::kSpiCmdUsr);
     hw.WriteGpio(regs::kPinLoraCs, true);
+    return ok;
 }
 
-void PeripheralPowerEsp32S3::ConfigureLoraPowerMode(LoraHardwarePowerMode mode) noexcept
+bool PeripheralPowerEsp32S3::ConfigureLoraPowerMode(LoraHardwarePowerMode mode) noexcept
 {
     HardwareBringup& hw = HardwareBringup::Instance();
     hw.ConfigureGpioOutput(regs::kPinDisplayCs, true);
@@ -298,42 +304,44 @@ void PeripheralPowerEsp32S3::ConfigureLoraPowerMode(LoraHardwarePowerMode mode) 
         hw.DelayUs(100u);
         hw.WriteGpio(regs::kPinLoraCs, true);
     }
-    WaitLoraBusy();
-#if defined(__XTENSA__)
-    if (hw.ReadGpio(kPinLoraBusy))
-    {
-        return;
-    }
-#endif
-
+    if (!spiGuard.ready || !WaitLoraBusy())
+        return false;
     const u8 dcDcCmd[2] = {0x96u, 0x01u};
-    SendLoraSpiCommand(dcDcCmd, sizeof(dcDcCmd));
+    if (!SendLoraSpiCommand(dcDcCmd, sizeof(dcDcCmd)))
+        return false;
     const u8 rxGain = (mode == LoraHardwarePowerMode::BoostedRx) ? 0x96u : 0x94u;
     const u8 gainCmd[4] = {0x0Du, 0x08u, 0xACu, rxGain};
-    SendLoraSpiCommand(gainCmd, sizeof(gainCmd));
+    if (!SendLoraSpiCommand(gainCmd, sizeof(gainCmd)))
+        return false;
 
     if (mode == LoraHardwarePowerMode::ColdSleep || mode == LoraHardwarePowerMode::WarmSleep)
     {
         const u8 sleepCfg = (mode == LoraHardwarePowerMode::WarmSleep) ? 0x04u : 0x00u;
         const u8 sleepCmd[2] = {0x84u, sleepCfg};
-        SendLoraSpiCommand(sleepCmd, sizeof(sleepCmd));
+        if (!SendLoraSpiCommand(sleepCmd, sizeof(sleepCmd)))
+            return false;
         hw.DelayUs(500u);
     }
     else if (mode == LoraHardwarePowerMode::RxDutyCycle)
     {
         // rxPeriod = 1024 steps (16 ms), sleepPeriod = 30720 steps (480 ms).
         const u8 dutyCmd[7] = {0x94u, 0x00u, 0x04u, 0x00u, 0x00u, 0x78u, 0x00u};
-        SendLoraSpiCommand(dutyCmd, sizeof(dutyCmd));
-        WaitLoraBusy();
+        if (!SendLoraSpiCommand(dutyCmd, sizeof(dutyCmd)))
+            return false;
+        if (!WaitLoraBusy())
+            return false;
     }
     else
     {
         const u8 rxCmd[4] = {0x82u, 0xFFu, 0xFFu, 0xFFu};
-        SendLoraSpiCommand(rxCmd, sizeof(rxCmd));
-        WaitLoraBusy();
+        if (!SendLoraSpiCommand(rxCmd, sizeof(rxCmd)))
+            return false;
+        if (!WaitLoraBusy())
+            return false;
     }
 
     m_loraMode = mode;
+    return true;
 }
 
 } // namespace gbx::bootloader::esp32s3

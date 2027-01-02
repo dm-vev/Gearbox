@@ -74,7 +74,10 @@ public:
     {
         if (format == BookFormat::PlainText || format == BookFormat::Markdown)
         {
-            const std::size_t copyLen = std::min(raw.size(), outText.size());
+            if (raw.size() > outText.size())
+                return foundation::unexpected(
+                    foundation::Status{foundation::StatusCode::BufferTooSmall});
+            const auto copyLen = raw.size();
             std::copy_n(raw.data(), copyLen, outText.data());
             return copyLen;
         }
@@ -96,6 +99,7 @@ public:
     }
 
 private:
+    friend class BookStreamSession;
     [[nodiscard]] static bool HasExt(std::string_view name, std::string_view ext) noexcept
     {
         return name.size() >= ext.size() &&
@@ -229,6 +233,9 @@ private:
             }
             EmitChar(raw[i++], out, pos);
         }
+        if (i < raw.size())
+            return foundation::unexpected(
+                foundation::Status{foundation::StatusCode::BufferTooSmall});
         return pos;
     }
 
@@ -238,7 +245,7 @@ private:
         static constexpr std::size_t kMaxChapterBytes = 4096U;
         std::array<std::uint8_t, kMaxChapterBytes> chapterBuf{};
         std::size_t totalPos = 0U;
-        for (std::size_t ch = 0U; totalPos < outText.size(); ++ch)
+        for (std::size_t ch = 0U;; ++ch)
         {
             const auto chLen = EpubZipExtractor::ExtractChapterXhtml(epubBytes, chapterBuf, ch);
             if (!chLen.has_value())

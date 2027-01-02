@@ -28,7 +28,7 @@ namespace tg = telegram_communicator;
 inline constexpr std::size_t kPageRows = 4U;
 
 inline constexpr std::array<std::string_view, 7U> kTgOptions{
-    "Reply", "Forward", "Voice note", "Attach from SD", "Mute chat", "Contact info", "Delete chat",
+    "Open chat", "Search", "Previous chat", "Next chat", "Toggle mute", "Toggle pin", "Clear draft",
 };
 
 struct TelegramViewState
@@ -40,6 +40,8 @@ struct TelegramViewState
     const tg::TelegramChatController& Controller() const noexcept { return live ? *live : local; }
     std::uint8_t tab{0U};
     std::uint8_t searchTab{0U};
+    std::size_t listCursor{}, searchCursor{};
+    bool fromSearch{};
     bool inThread{false};
     bool searchMode{false};
     bool optionsOpen{false};
@@ -51,6 +53,18 @@ struct TelegramViewState
     std::array<char, 40U> searchQuery{};
 };
 
+inline std::size_t Search(const TelegramViewState& st, std::span<tg::SearchMatch> hits) noexcept
+{
+    const std::string_view query{st.searchQuery.data(), st.searchLen};
+    const auto n = st.Controller().SearchLocal(query.empty() && !st.live ? "relay" : query, hits);
+    if (!st.searchTab)
+        return n;
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < n; ++i)
+        if (hits[i].dialogId == st.Controller().ActiveDialogId())
+            hits[count++] = hits[i];
+    return count;
+}
 [[nodiscard]] inline std::size_t CollectDialogs(const tg::TelegramChatController& c,
                                                 std::span<const tg::TelegramDialog*> out) noexcept
 {
