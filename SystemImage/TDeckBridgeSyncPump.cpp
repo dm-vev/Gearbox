@@ -96,28 +96,27 @@ void TDeckBridgeSyncPump::Tick(std::uint64_t nowMs, std::uint64_t, bool) noexcep
     m_nowMs = nowMs;
     ServiceDisk(nowMs);
     using State = sync_svc::BurstSyncState;
+    // A sleeping device can skip the entire cooldown. Retire the old session before
+    // Tick can move the completed burst back to Idle.
+    if (m_tcpConnecting && m_syncFsm.State() == State::Cooldown)
+    {
+        CloseTransport(nowMs);
+    }
     if (!m_syncFsm.Tick(nowMs).is_ok() ||
         (m_tcpConnecting &&
          (m_tcp.State() == net::TcpState::Closed || m_tcp.State() == net::TcpState::CloseWait)))
     {
-        Abort(nowMs);
+        CloseTransport(nowMs);
         return;
     }
-    if (!m_initialized || !m_wifiConnected || !m_linkTx || !HasAuthToken() || nowMs < m_retryAt)
+    if (!m_initialized || !m_wifiConnected || !m_linkTx || !HasAuthToken() || nowMs < m_retryAt ||
+        m_syncFsm.State() == State::Cooldown)
     {
         return;
     }
     if (m_tcpConnecting && !RetrySegment(nowMs))
     {
-        Abort(nowMs);
-        return;
-    }
-    if (m_syncFsm.State() == State::Cooldown)
-    {
-        if (m_tcpConnecting)
-        {
-            Abort(nowMs);
-        }
+        CloseTransport(nowMs);
         return;
     }
     if (m_syncFsm.State() == State::Idle && !m_syncFsm.RequestBurst(nowMs, true).is_ok())
@@ -150,7 +149,7 @@ void TDeckBridgeSyncPump::Tick(std::uint64_t nowMs, std::uint64_t, bool) noexcep
     }
     if (!st.is_ok())
     {
-        Abort(nowMs);
+        CloseTransport(nowMs);
     }
 }
 

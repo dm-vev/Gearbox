@@ -204,7 +204,7 @@ private:
     bridge::Buffer TxSegment() noexcept { return m_psramScratch.subspan(kTx + 1536, 1024); }
     bool Outstanding(std::size_t slot) noexcept;
     void ResetTransport() noexcept;
-    void Abort(std::uint64_t nowMs) noexcept;
+    void CloseTransport(std::uint64_t nowMs) noexcept;
     [[nodiscard]] foundation::Status SendSegment(bridge::Bytes data, std::uint64_t nowMs) noexcept;
     [[nodiscard]] foundation::Status Send(bridge::Length length, std::uint64_t nowMs) noexcept;
     [[nodiscard]] foundation::Status SendHello(std::uint64_t nowMs) noexcept;

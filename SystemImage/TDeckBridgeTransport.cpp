@@ -58,7 +58,7 @@ void TDeckBridgeSyncPump::ResetTransport() noexcept
     m_tlsHandshake.Wipe();
 }
 
-void TDeckBridgeSyncPump::Abort(std::uint64_t nowMs) noexcept
+void TDeckBridgeSyncPump::CloseTransport(std::uint64_t nowMs) noexcept
 {
     m_nowMs = nowMs;
     if (m_bridgeConnected && !m_pending.entry && !m_pending.op.empty())
@@ -76,7 +76,11 @@ void TDeckBridgeSyncPump::Abort(std::uint64_t nowMs) noexcept
         }
     }
     ResetTransport();
-    m_retryAt = nowMs + m_syncFsm.Config().cooldownMs;
+    // Completed bursts already have a deadline. Only an early failure needs a new one.
+    if (m_syncFsm.State() != sync_svc::BurstSyncState::Cooldown)
+    {
+        m_retryAt = nowMs + m_syncFsm.Config().cooldownMs;
+    }
 }
 
 // Retain exact TCP bytes (including the original TLS record) until cumulative acknowledgment.

@@ -115,6 +115,43 @@ void VerifyReset(BridgeWire& w) noexcept
     w.EmptyPulls();
     Check(w.pump.IsBridgeConnected(), "New session ignores discarded partial record");
 }
+void VerifyCooldownReconnect(BridgeWire& w) noexcept
+{
+    const auto cooldown = w.pump.SyncFsm().Config().cooldownMs;
+    for (const bool tickDuringCooldown : {false, true})
+    {
+        w.Authenticate();
+        w.EmptyPulls();
+        w.Tick();
+        Check(w.pump.SyncFsm().State() == cache::svc::BurstSyncState::Cooldown,
+              "Empty outbox completes the burst");
+        const auto resume = w.now + cooldown;
+        if (tickDuringCooldown)
+        {
+            w.now = resume - 2;
+            w.Tick();
+            Check(!w.pump.IsBridgeConnected() && w.pump.Tcp().State() == net::TcpState::Closed,
+                  "No reconnect before the cooldown deadline");
+        }
+        else
+        {
+            w.now = resume;
+            constexpr std::array<std::uint8_t, 2> lateHeader{23, 3};
+            w.Tcp(lateHeader);
+            Check(w.pump.SyncFsm().State() == cache::svc::BurstSyncState::Cooldown,
+                  "Late data on the old socket cannot advance the burst");
+        }
+        w.Tick();
+        Check(w.pump.IsWifiConnected() && !w.pump.IsBridgeConnected() && w.length == 20 &&
+                  fnd::read_big_endian_u16(w.sent.data()) != w.port,
+              tickDuringCooldown ? "Closing a burst must not extend its cooldown"
+                                 : "Wake after cooldown opens a new socket without a link reset");
+        w.AcceptSyn();
+        w.Hello();
+        Check(w.Deliver(true) && w.pump.SyncFsm().State() == cache::svc::BurstSyncState::Syncing,
+              "Reconnected session authenticates and resumes sync");
+    }
+}
 void VerifyBridgeRecovery(BridgeWire& w, sys::TDeckLiveServices& svc, cache::Context& ctx) noexcept
 {
     auto& store = svc.Outbox();
@@ -156,6 +193,7 @@ void VerifyBridgeRecovery(BridgeWire& w, sys::TDeckLiveServices& svc, cache::Con
     Check(store.IsEmpty(), "ACK durable on SD");
     VerifyFailedWrites(svc);
     VerifyReset(w);
+    VerifyCooldownReconnect(w);
     VerifyFragmentedBatch(w);
     w.Authenticate();
     w.pump.UpdateWifiLink(true, -50, {192, 168, 1, 47}, kLanGw);

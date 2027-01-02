@@ -105,8 +105,12 @@ struct BridgeWire
                   .is_ok(),
               "Configure synthetic pairing");
         Tick();
+        AcceptSyn();
+    }
+    void AcceptSyn() noexcept
+    {
         Check(length == 20 && pump.Tcp().State() == net::TcpState::SynSent,
-              "Active SYN without outbox");
+              "Active SYN starts a new connection");
         port = fnd::read_big_endian_u16(sent.data());
         Tcp({}, true);
         server.Wipe();

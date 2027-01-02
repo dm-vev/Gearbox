@@ -57,21 +57,23 @@ void TDeckBridgeSyncPump::DrainTcp(std::uint64_t nowMs, std::uint64_t epoch, boo
     if (m_tcpConnecting &&
         (m_tcp.State() == net::TcpState::Closed || m_tcp.State() == net::TcpState::CloseWait))
     {
-        Abort(nowMs);
+        CloseTransport(nowMs);
     }
 }
 
 fnd::Status TDeckBridgeSyncPump::ProcessInboundTcpPayload(bridge::Bytes bytes, std::uint64_t nowMs,
                                                           std::uint64_t epoch, bool synced) noexcept
 {
-    if (m_psramScratch.size() < kMinPsramScratchBytes || !m_linkTx)
+    // Wi-Fi drains inbound packets before the pump tick. Late bytes from a completed
+    // burst must not advance the cooldown or enter the next session.
+    if (m_psramScratch.size() < kMinPsramScratchBytes || !m_linkTx || !m_syncFsm.IsRadioActive())
     {
         return fnd::StatusCode::InvalidState;
     }
     m_nowMs = nowMs;
     if (!m_syncFsm.Tick(nowMs).is_ok())
     {
-        Abort(nowMs);
+        CloseTransport(nowMs);
         return fnd::StatusCode::TimedOut;
     }
     const auto record = m_psramScratch.subspan(kRecord, kPlain - kRecord);
@@ -83,7 +85,7 @@ fnd::Status TDeckBridgeSyncPump::ProcessInboundTcpPayload(bridge::Bytes bytes, s
         if (total > record.size() ||
             (m_recordBytes >= Tls::kHeaderBytes && total == Tls::kHeaderBytes))
         {
-            Abort(nowMs);
+            CloseTransport(nowMs);
             return fnd::StatusCode::MalformedPayload;
         }
         const auto n = std::min(bytes.size(), total - m_recordBytes);
@@ -95,7 +97,7 @@ fnd::Status TDeckBridgeSyncPump::ProcessInboundTcpPayload(bridge::Bytes bytes, s
             const auto declared = fnd::read_big_endian_u16(record.data() + 3);
             if (!declared || declared > Tls::kMaxPlaintextBytes + 1U + Tls::kTagBytes)
             {
-                Abort(nowMs);
+                CloseTransport(nowMs);
                 return fnd::StatusCode::MalformedPayload;
             }
         }
@@ -105,7 +107,7 @@ fnd::Status TDeckBridgeSyncPump::ProcessInboundTcpPayload(bridge::Bytes bytes, s
             const auto st = OpenRecord(record.first(total), nowMs, epoch, synced);
             if (!st.is_ok())
             {
-                Abort(nowMs);
+                CloseTransport(nowMs);
                 return st;
             }
         }
