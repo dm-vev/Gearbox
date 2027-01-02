@@ -4,7 +4,7 @@
  * Layer:  Layer 4 — World1 Applications
  * Module: GbxApplications (DesktopShell)
  * File:   E72MenuViews.cpp
- * Main menu grid/list rendering, folder navigation, and frame-0 visibility.
+ * Main menu grid/list rendering, folder navigation, and Kastor animation.
  */
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 
@@ -57,7 +57,8 @@ using menu_defs::MenuSlot;
 {
     const std::int32_t c = static_cast<std::int32_t>(idx % 4U);
     const std::int32_t r = static_cast<std::int32_t>(idx / 4U);
-    return {static_cast<std::int16_t>(c * 80 + 1), static_cast<std::int16_t>(26 + r * 62), 78, 61};
+    return {static_cast<std::int16_t>(c * 80 + 1),
+            static_cast<std::int16_t>(25 + r * 62 + (r == 2 ? 3 : 0)), 78, 64};
 }
 
 } // namespace
@@ -127,17 +128,16 @@ void DesktopShell::HandleMenuInput(const ShellInputEvent& ev, std::uint64_t nowM
     const auto slots = SlotsForFolder(m_activeFolder);
     const std::size_t n = slots.size();
     const auto prev = GridCardRect(m_homeCursor);
-    const bool isList = (m_menuStyle == E72MenuStyle::List);
+    const bool isList =
+        m_menuStyle == E72MenuStyle::List || m_activeFolder == E72FolderId::ControlPanel;
     switch (ev.key)
     {
     case ShellKey::Left:
         m_homeCursor = (m_homeCursor == 0U) ? (n - 1U) : (m_homeCursor - 1U);
-        m_animator.StartFocusGlide(prev, GridCardRect(m_homeCursor), nowMs);
-        return;
+        break;
     case ShellKey::Right:
         m_homeCursor = (m_homeCursor + 1U) % n;
-        m_animator.StartFocusGlide(prev, GridCardRect(m_homeCursor), nowMs);
-        return;
+        break;
     case ShellKey::Up:
         m_homeCursor = isList ? ((m_homeCursor == 0U) ? (n - 1U) : (m_homeCursor - 1U))
                               : ((m_homeCursor >= 4U) ? (m_homeCursor - 4U)
@@ -146,14 +146,12 @@ void DesktopShell::HandleMenuInput(const ShellInputEvent& ev, std::uint64_t nowM
         {
             m_homeCursor = n - 1U;
         }
-        m_animator.StartFocusGlide(prev, GridCardRect(m_homeCursor), nowMs);
-        return;
+        break;
     case ShellKey::Down:
         m_homeCursor =
             isList ? ((m_homeCursor + 1U) % n)
                    : (((m_homeCursor + 4U) < n) ? (m_homeCursor + 4U) : (m_homeCursor % 4U));
-        m_animator.StartFocusGlide(prev, GridCardRect(m_homeCursor), nowMs);
-        return;
+        break;
     case ShellKey::Enter:
         ActivateMenuSlot(m_homeCursor, nowMs);
         return;
@@ -193,6 +191,10 @@ void DesktopShell::HandleMenuInput(const ShellInputEvent& ev, std::uint64_t nowM
     default:
         return;
     }
+    if (!isList)
+    {
+        m_animator.StartFocusGlide(prev, GridCardRect(m_homeCursor), nowMs);
+    }
 }
 
 namespace
@@ -209,67 +211,97 @@ void AppendMenuListNodes(UiBuilder& b, NodeId body, std::span<const MenuSlot> sl
         const std::size_t idx = first + row;
         const NodeId r = b.AddAbsolute(
             body, UiNodeKind::ListRow, 2,
-            static_cast<std::int16_t>(28 + static_cast<std::int32_t>(row) * 36), 307, 36);
+            static_cast<std::int16_t>(27 + static_cast<std::int32_t>(row) * 36), 307, 36);
         auto& rn = b.Tree().Node(r);
         rn.icon = slots[idx].icon;
         rn.iconSize = E72IconSize::S32;
         rn.font = E72FontFace::Row17;
-        rn.i1 = 1;
+        rn.i1 = 3; // E72 menu layout, distinct from app rows and avatars.
         rn.angleDeg = swirlDeg;
         rn.flags |= (idx == cursor ? kFlagSelected : kFlagNone) |
                     (slots[idx].running ? kFlagActive : kFlagNone);
         b.SetTexts(r, ru ? slots[idx].ru : slots[idx].en);
     }
-    const NodeId sb = b.AddAbsolute(body, UiNodeKind::Scrollbar, 311, 28, 6, 182);
+    const NodeId sb = b.AddAbsolute(body, UiNodeKind::Scrollbar, 311, 27, 6, 183);
     b.Tree().Node(sb).i0 = static_cast<std::int32_t>(kVisible);
     b.Tree().Node(sb).i1 = static_cast<std::int32_t>(n);
     b.Tree().Node(sb).i2 = static_cast<std::int32_t>(first);
 }
 
+void AppendSettings(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
+{
+    const auto& profile = sh.Profiles().ActivePolicy();
+    const std::array<std::string_view, 6> values{
+        sh.IsRussian() ? profile.nameRu : profile.nameEn,
+        menu_defs::kThemeNames[static_cast<std::size_t>(sh.E72Theme())],
+        sh.ThemeEffectsEnabled() ? sh.Tr("On", "Вкл.") : sh.Tr("Off", "Выкл."),
+        sh.Tr("English", "Русский"),
+        sh.Tr("Open", "Открыть"),
+        sh.Tr("Open", "Открыть")};
+    const auto cursor = sh.HomeSelection();
+    const auto first = cursor > 2 ? cursor - 2 : 0;
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto idx = first + i;
+        const auto& slot = kControlFolder[idx];
+        const auto id = b.AddAbsolute(body, UiNodeKind::SettingRow, 2,
+                                      static_cast<std::int16_t>(27 + 61 * i), 307, 60);
+        auto& node = b.Tree().Node(id);
+        node.flags |= kFlagAccent;
+        if (idx == cursor)
+        {
+            node.flags |= kFlagSelected;
+        }
+        b.SetTexts(id, sh.Tr(slot.en, slot.ru), values[idx]);
+    }
+    auto& bar = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 311, 27, 6, 183));
+    bar.i0 = 3;
+    bar.i1 = static_cast<int>(kControlFolder.size());
+    bar.i2 = static_cast<int>(first);
+}
 } // namespace
 
 void DesktopShell::BuildMainMenuNodes(UiBuilder& b, NodeId body) const noexcept
 {
+    menu_defs::ConfigureHeader(b.Tree());
+    if (m_activeFolder == E72FolderId::ControlPanel)
+    {
+        return AppendSettings(*this, b, body);
+    }
     const auto slots = SlotsForFolder(m_activeFolder);
-    const std::size_t n = slots.size();
+    const auto n = slots.size();
     if (m_menuStyle == E72MenuStyle::List)
     {
         AppendMenuListNodes(b, body, slots, m_homeCursor, m_animator.SwirlAngleDeg(), IsRussian());
         return;
     }
 
-    const std::uint16_t rawQ8 = m_animator.MenuIsOpenAnim() ? m_animator.MenuProgressQ8() : 256U;
-    const std::uint16_t progQ8 = std::max<std::uint16_t>(rawQ8, 200U);
-    const std::uint16_t scaleQ8 =
-        static_cast<std::uint16_t>(180U + ((76U * static_cast<std::uint32_t>(progQ8)) >> 8));
-    const std::uint8_t alpha = static_cast<std::uint8_t>(std::min<std::uint32_t>(progQ8, 255U));
-    const std::uint16_t spreadQ8 =
-        static_cast<std::uint16_t>(180U + ((76U * static_cast<std::uint32_t>(progQ8)) >> 8));
-
-    if (progQ8 >= 200U)
+    const int q = m_animator.MenuProgressQ8();
+    const auto scaleQ8 = static_cast<std::uint16_t>(82 + ((174 * q + 128) >> 8));
+    const auto alpha = static_cast<std::uint8_t>((255 * q + 128) >> 8);
+    const int spread = 46 + ((210 * q + 128) >> 8);
+    const auto scale = [=](int v) { return (v * scaleQ8 + 128) >> 8; };
+    // Paint the focus behind all icons, including the departing selection during glides.
+    for (std::size_t j = 0; j <= n; ++j)
     {
-        const auto cardRect = m_animator.CurrentFocusRect(GridCardRect(m_homeCursor));
-        const NodeId card = b.AddAbsolute(body, UiNodeKind::SelectionCard, cardRect.x, cardRect.y,
-                                          cardRect.w, cardRect.h);
-        if (card != api::user_interface::tree::kInvalidNode)
+        const auto i = j == 0 ? m_homeCursor : j - 1;
+        const int row = static_cast<int>(i / 4);
+        const int cx = 160 + (((static_cast<int>(i % 4) * 80 - 120) * spread + 128) >> 8);
+        const int cy = 117 + (((row * 62 - 62) * spread + 128) >> 8);
+        if (j == 0)
         {
-            b.Tree().Node(card).alpha = alpha;
+            const auto card = m_animator.CurrentFocusRect(GridCardRect(i));
+            const auto id =
+                q == 256
+                    ? b.AddAbsolute(body, UiNodeKind::SelectionCard, card.x, card.y, card.w, card.h)
+                    : b.AddAbsolute(body, UiNodeKind::SelectionCard, cx - scale(39),
+                                    cy - scale(row == 2 ? 27 : 30), scale(78), scale(64));
+            b.Tree().Node(id).alpha = alpha;
+            continue;
         }
-    }
-
-    for (std::size_t i = 0U; i < n; ++i)
-    {
-        const auto target = GridCardRect(i);
-        const std::int32_t tx = target.x + target.w / 2;
-        const std::int32_t ty = target.y + target.h / 2;
-        const std::int32_t cx = 160 + (((tx - 160) * spreadQ8) >> 8);
-        const std::int32_t cy = 117 + (((ty - 117) * spreadQ8) >> 8);
-        const auto rect =
-            e72_ui::AnimRect{static_cast<std::int16_t>(cx - target.w / 2),
-                             static_cast<std::int16_t>(cy - target.h / 2), target.w, target.h};
-        const NodeId item =
-            b.AddAbsolute(body, UiNodeKind::MenuGridItem, rect.x, rect.y, rect.w, rect.h);
+        const auto item = b.AddAbsolute(body, UiNodeKind::MenuGridItem, cx - 40, cy - 31, 80, 62);
         auto& mn = b.Tree().Node(item);
+        mn.i2 = row;
         mn.icon = slots[i].icon;
         mn.scaleQ8 = scaleQ8;
         mn.alpha = alpha;
@@ -277,7 +309,7 @@ void DesktopShell::BuildMainMenuNodes(UiBuilder& b, NodeId body) const noexcept
         mn.i0 = slots[i].dx;
         mn.i1 = slots[i].dy;
         mn.flags |= static_cast<std::uint8_t>(
-            ((i == m_homeCursor && progQ8 >= 200U) ? (kFlagSelected | kFlagAccent) : kFlagNone) |
+            ((i == m_homeCursor) ? (kFlagSelected | kFlagAccent) : kFlagNone) |
             (slots[i].running ? kFlagActive : kFlagNone));
         b.SetTexts(item, Tr(slots[i].en, slots[i].ru));
     }

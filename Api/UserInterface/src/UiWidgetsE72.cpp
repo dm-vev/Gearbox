@@ -99,10 +99,10 @@ void DrawAlbumArt(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y) noexcept
         }
     }
     const ColorRgb565 bird = R::C565(0x21A9U);
-    R::DrawLine(canvas, x + 18, y + 15, x + 23, y + 18, bird, 1);
-    R::DrawLine(canvas, x + 23, y + 18, x + 29, y + 13, bird, 1);
-    R::DrawLine(canvas, x + 32, y + 10, x + 35, y + 12, bird, 1);
-    R::DrawLine(canvas, x + 35, y + 12, x + 39, y + 9, bird, 1);
+    R::DrawLineAA(canvas, x + 18, y + 15, x + 23, y + 18, bird, 256);
+    R::DrawLineAA(canvas, x + 23, y + 18, x + 29, y + 13, bird, 256);
+    R::DrawLineAA(canvas, x + 32, y + 10, x + 35, y + 12, bird, 256);
+    R::DrawLineAA(canvas, x + 35, y + 12, x + 39, y + 9, bird, 256);
 }
 
 void DrawTransportBtn(Rgb565Canvas& canvas, std::int32_t cx, std::int32_t cy, std::int32_t dir,
@@ -148,11 +148,11 @@ void DrawNowPlayingFooter(Rgb565Canvas& canvas, std::int32_t x, std::int32_t cy,
     DrawTransportBtn(canvas, x + 160, cy, 0, playing);
     DrawTransportBtn(canvas, x + 211, cy, 1, playing);
     R::FillRect(canvas, x + 10, cy - 3, 6, 7, R::C565(0xFFFFU));
-    R::DrawLine(canvas, x + 15, cy - 3, x + 20, cy - 8, R::C565(0xFFFFU), 2);
-    R::DrawLine(canvas, x + 15, cy + 3, x + 20, cy + 8, R::C565(0xFFFFU), 2);
+    R::DrawLineAA(canvas, x + 15, cy - 3, x + 20, cy - 8, R::C565(0xFFFFU), 512);
+    R::DrawLineAA(canvas, x + 15, cy + 3, x + 20, cy + 8, R::C565(0xFFFFU), 512);
     R::FillRect(canvas, x + 20, cy - 8, 2, 17, R::C565(0xFFFFU));
-    R::DrawLine(canvas, x + 24, cy - 4, x + 26, cy, R::C565(0xFFFFU), 1);
-    R::DrawLine(canvas, x + 26, cy, x + 24, cy + 4, R::C565(0xFFFFU), 1);
+    R::DrawLineAA(canvas, x + 24, cy - 4, x + 26, cy, R::C565(0xFFFFU), 256);
+    R::DrawLineAA(canvas, x + 26, cy, x + 24, cy + 4, R::C565(0xFFFFU), 256);
     const std::int32_t lit = static_cast<std::int32_t>((volPct * 8U + 50U) / 100U);
     for (std::int32_t i = 0; i < 8; ++i)
     {
@@ -162,8 +162,8 @@ void DrawNowPlayingFooter(Rgb565Canvas& canvas, std::int32_t x, std::int32_t cy,
                   : R::FillRect(canvas, x + 32 + i * 5, by, 4, bh, R::C565(0x8410U));
     }
     const ColorRgb565 ic = R::C565(0xF79FU);
-    R::DrawLine(canvas, x + 257, cy - 5, x + 276, cy + 5, ic, 2);
-    R::DrawLine(canvas, x + 257, cy + 5, x + 276, cy - 5, ic, 2);
+    R::DrawLineAA(canvas, x + 257, cy - 5, x + 276, cy + 5, ic, 512);
+    R::DrawLineAA(canvas, x + 257, cy + 5, x + 276, cy - 5, ic, 512);
     R::StrokeRoundRect(canvas, x + 289, cy - 5, 19, 10, 2, ic);
     R::FillRect(canvas, x + 305, cy - 7, 4, 4, ic);
     R::FillRect(canvas, x + 287, cy + 3, 4, 4, ic);
@@ -222,7 +222,7 @@ void DrawMicGlyph(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y) noexcept
                  R::C565(0x18C4U));
     R::FillRect(canvas, x + 7, y + 4, 4, 1, R::C565(0x120CU));
     R::FillRect(canvas, x + 7, y + 7, 4, 1, R::C565(0x120CU));
-    R::StrokeRoundRect(canvas, x + 3, y + 8, 12, 8, 5, R::C565(0xDEDCU));
+    R::StrokeRoundRect(canvas, x + 3, y + 8, 12, 8, 4, R::C565(0xDEDCU));
     R::FillRect(canvas, x + 8, y + 16, 2, 3, R::C565(0x18C4U));
     R::FillRect(canvas, x + 5, y + 18, 8, 2, R::C565(0x18C4U));
 }

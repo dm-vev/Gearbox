@@ -77,66 +77,64 @@ void DrawTgAvatarCircle(Rgb565Canvas& canvas, std::int32_t cx, std::int32_t cy,
 void PaintMenuGridItem(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
 {
     const auto& th = PaletteFor(node.theme);
-    const bool cardShown = (node.flags & kFlagSelected) != 0U;
-    if (cardShown && (node.flags & kFlagAccent) == 0U)
+    const bool selected = (node.flags & kFlagSelected) != 0;
+    const int cx = node.x + 40, cy = node.y + 31, row = node.i2;
+    const auto scale = [&](int v) { return (v * node.scaleQ8 + 128) >> 8; };
+    R::DrawIconScaled(canvas, node.icon, E72IconSize::S44, cx + scale(node.i0),
+                      cy + scale(-8 + row * 2 + node.i1), node.scaleQ8, node.alpha);
+    if ((node.flags & kFlagActive) != 0)
     {
-        DrawSelectionCard(canvas, node.x, node.y, node.w, node.h, th, node.alpha);
+        R::DrawIconRotated(canvas, E72IconId::SwirlBadge, E72IconSize::S16, cx + scale(25),
+                           cy + scale(-24 + 3 * row), node.angleDeg, node.alpha, node.scaleQ8);
     }
-    const std::int32_t iconCx = node.x + node.w / 2 + node.i0, iconCy = node.y + 23 + node.i1;
-    R::DrawIconScaled(canvas, node.icon, E72IconSize::S44, iconCx, iconCy, node.scaleQ8,
-                      node.alpha);
-    if ((node.flags & kFlagActive) != 0U && node.alpha >= 170U)
-    {
-        R::DrawIconRotated(canvas, E72IconId::SwirlBadge, E72IconSize::S16, iconCx + 21,
-                           iconCy - 14, node.angleDeg, node.alpha);
-    }
-    const ColorRgb565 fg = cardShown ? R::C565(0x0000U) : R::C565(th.ink);
-    R::DrawTextVertCentered(canvas, iconCx, iconCy + 21, 16, tree.TextOf(node.text0), fg,
-                            cardShown ? F::Bold14 : F::Grid14, 76, A::Center, node.alpha);
+    const int baseline = 28 + (row == 2 ? 5 : row * 2);
+    const int limit = row == 2 ? 32 : 29;
+    R::DrawGridLabel(canvas, cx, cy + scale(selected ? std::min(baseline, limit) : baseline),
+                     tree.TextOf(node.text0), R::C565(selected ? th.selected : th.ink),
+                     selected ? F::Bold14 : F::Grid14, node.scaleQ8, node.alpha);
 }
 
 void PaintPopupMenu(const UiNode& node, Rgb565Canvas& canvas) noexcept
 {
     const auto& th = PaletteFor(node.theme);
     const auto* items = static_cast<const std::string_view*>(node.userData);
-    const auto count = static_cast<std::size_t>(std::max<std::int32_t>(node.i0, 0));
-    const auto cursor = static_cast<std::size_t>(std::max<std::int32_t>(node.i1, 0));
-    R::FillRectAlpha(canvas, 0, 0, 320, 216, R::C565(0x0000U),
-                     static_cast<std::uint8_t>((node.alpha * 72U) / 255U));
-    R::FillRoundRect(canvas, node.x + 2, node.y + 2, node.w, node.h, 4, R::C565(0x0000U),
-                     static_cast<std::uint8_t>((node.alpha * 112U) / 255U));
-    R::FillRoundRect(canvas, node.x, node.y, node.w, node.h, 4, R::C565(th.popup), node.alpha);
-    R::StrokeRoundRect(canvas, node.x, node.y, node.w, node.h, 4, R::C565(th.rim), node.alpha);
-    R::StrokeRoundRect(canvas, node.x + 1, node.y + 1, node.w - 2, node.h - 2, 3, R::C565(0xFFFFU),
-                       node.alpha);
-    R::FillRoundGradV(canvas, node.x + 2, node.y + 2, node.w - 4, node.h - 4, 3, R::C565(0xFFDFU),
-                      R::C565(th.bottom), node.alpha);
-    R::StrokeRoundRect(canvas, node.x + 2, node.y + 2, node.w - 4, node.h - 4, 3, R::C565(0x8C32U),
-                       node.alpha);
-    if (items == nullptr)
+    if (items == nullptr || node.i0 <= 0 || node.alpha == 0)
     {
         return;
     }
-    const std::size_t vis = std::min<std::size_t>(count, 7U);
-    const std::size_t first = (cursor >= vis) ? (cursor - vis + 1U) : 0U;
-    const std::int32_t rowH = (count > 5U) ? 21 : 23;
-    for (std::size_t r = 0U; r < vis; ++r)
+    const int count = node.i0, cursor = std::clamp<int>(node.i1, 0, count - 1);
+    const bool options = node.h == 155;
+    const int pitch = options || count <= 5 ? 23 : 21;
+    const int visible = std::clamp((node.h - 10) / pitch, 1, std::min(count, 6));
+    const int first = std::max(0, cursor - visible + 1);
+    const int x = node.x, y = node.y;
+    const auto old = canvas.ClipRect();
+    canvas.SetClipRect(old.intersection({0, 0, 320, 216}));
+    R::FillRoundRect(canvas, x, y, node.w, node.h, 2, R::C565(0xFFFF), node.alpha);
+    R::FillRectAlpha(canvas, x + 2, y + 2, node.w - 4, node.h - 4, R::C565(th.popup), node.alpha);
+    const bool scroll = options || visible < count;
+    const int width = node.w - (scroll ? 19 : 8);
+    for (int i = 0; i < visible; ++i)
     {
-        const std::size_t idx = first + r;
-        const std::int32_t ry = node.y + 5 + static_cast<std::int32_t>(r) * rowH;
-        if (idx == cursor)
+        const int ry = y + (options ? 6 : 5) + pitch * i;
+        if (first + i == cursor)
         {
-            DrawSelectionCard(canvas, node.x + 4, ry, node.w - 8, rowH, th, node.alpha);
+            DrawSelectionCard(canvas, x + 4, ry, width, pitch, th, node.alpha);
         }
-        else if (r + 1U < vis && idx + 1U != cursor)
-        {
-            R::FillRectAlpha(canvas, node.x + 6, ry + rowH - 1, node.w - 12, 1, R::C565(0xD67AU),
-                             node.alpha);
-        }
-        R::DrawTextVertCentered(canvas, node.x + 12, ry, rowH, items[idx], R::C565(0x1083U),
-                                (idx == cursor) ? F::Bold14 : F::Small13, node.w - 22, A::Start,
-                                node.alpha);
+        R::DrawText(canvas, x + 11, ry + 18, items[first + i], R::C565(th.selected), F::Title16,
+                    width - 10, node.alpha);
     }
+    if (scroll)
+    {
+        const int h = node.h - 18;
+        const int len = options && visible == count ? 123 : h * visible / count;
+        const int offset = (h - len) * first / std::max(1, count - visible);
+        R::FillRoundRect(canvas, x + node.w - 12, y + 5, 6, h, 3, ColorRgb565::from_hex(0x99939A),
+                         node.alpha);
+        R::FillRoundRect(canvas, x + node.w - 12, y + 5 + offset, 6, len, 3, R::C565(0xFFFF),
+                         node.alpha);
+    }
+    canvas.SetClipRect(old);
 }
 
 void PaintTaskCarousel(const UiNode& node, Rgb565Canvas& canvas) noexcept
@@ -251,6 +249,18 @@ void PaintListRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
         DrawDottedLine(canvas, node.x + 4, node.x + node.w - 4, node.y + node.h - 1,
                        R::C565(th.dots));
     }
+    if (node.i1 == 3)
+    {
+        R::DrawIcon(canvas, node.icon, E72IconSize::S32, node.x + 36, node.y + 2);
+        if ((node.flags & kFlagActive) != 0)
+        {
+            R::DrawIconRotated(canvas, E72IconId::SwirlBadge, E72IconSize::S16, node.x + 78,
+                               node.y + 6, node.angleDeg, 255, 208);
+        }
+        R::DrawText(canvas, node.x + 101, node.y + 25, tree.TextOf(node.text0),
+                    R::C565(sel ? th.selected : th.ink), F::Row17, 201);
+        return;
+    }
     std::int32_t tx = node.x + 10;
     const bool tgAvatar = (node.i1 == 2);
     if (tgAvatar)
@@ -307,31 +317,10 @@ void PaintMenuNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas)
     const auto& th = PaletteFor(node.theme);
     switch (node.kind)
     {
-    case UiNodeKind::StandbyShortcut:
-        ((node.flags & kFlagSelected) != 0U)
-            ? DrawSelectionCard(canvas, node.x, node.y, node.w, node.h, th)
-            : R::FillRoundRect(canvas, node.x + 1, node.y + 1, node.w - 2, node.h - 2, 2,
-                               R::C565(th.slot), 215U);
-        R::DrawIcon(canvas, node.icon, E72IconSize::S32, node.x + (node.w - 32) / 2,
-                    node.y + (node.h - 32) / 2);
-        return;
-    case UiNodeKind::StandbyRow:
-        DrawDottedLine(canvas, node.x, node.x + node.w, node.y - 1, R::C565(th.dots));
-        if ((node.flags & kFlagSelected) != 0U)
-        {
-            DrawSelectionCard(canvas, node.x, node.y, node.w, node.h, th);
-        }
-        R::DrawIcon(canvas, node.icon, E72IconSize::S16, node.x + 4, node.y + (node.h - 16) / 2);
-        R::DrawTextVertCentered(canvas, node.x + 26, node.y, node.h, tree.TextOf(node.text0),
-                                (node.flags & kFlagSelected) != 0U ? R::C565(0x0000U)
-                                                                   : R::C565(th.ink),
-                                F::Title16, node.w - 32);
-        return;
     case UiNodeKind::VoicemailPill:
         R::FillRoundRect(canvas, node.x, node.y, node.w, node.h, 6, R::C565(th.value));
         R::StrokeRoundRect(canvas, node.x, node.y, node.w, node.h, 6, R::C565(th.ink));
-        R::DrawIconScaled(canvas, E72IconId::VoicemailPill, E72IconSize::S32, node.x + node.w / 2,
-                          node.y + node.h / 2, 176U);
+        R::DrawIcon(canvas, E72IconId::VoicemailPill, E72IconSize::S22, node.x + 27, node.y + 1);
         return;
     case UiNodeKind::MenuGridItem:
         return PaintMenuGridItem(tree, node, canvas);

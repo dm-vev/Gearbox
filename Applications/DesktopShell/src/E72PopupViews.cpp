@@ -96,20 +96,23 @@ void DesktopShell::BuildModalNodes(UiBuilder& b, NodeId screen) const noexcept
                               : Tr("Effects: Off", "Эффекты: Выкл"),
         IsRussian() ? std::string_view{"Language: RU"} : std::string_view{"Language: EN"},
     }};
-    const std::int32_t py = 54 + m_animator.PopupOffsetY();
+    const std::int32_t py = 55 + m_animator.PopupOffsetY();
     const NodeId pop =
-        b.AddAbsolute(screen, UiNodeKind::PopupMenu, 76, static_cast<std::int16_t>(py), 197, 152);
+        b.AddAbsolute(screen, UiNodeKind::PopupMenu, 76, static_cast<std::int16_t>(py), 197, 155);
     auto& pn = b.Tree().Node(pop);
     pn.alpha = m_animator.PopupAlpha();
     pn.i0 = static_cast<std::int32_t>(g_popupItems.size());
     pn.i1 = static_cast<std::int32_t>(m_modalCursor);
     pn.userData = g_popupItems.data();
-    const NodeId bar = b.AddAbsolute(screen, UiNodeKind::SoftKeyBar, 0, 216, 320, 24);
-    if (bar != api::user_interface::tree::kInvalidNode)
+    // The shell already owns the Select/Cancel bar. Clear its clock for this modal.
+    for (auto id = b.Tree().Node(screen).firstChild; id != api::user_interface::tree::kInvalidNode;
+         id = b.Tree().Node(id).nextSibling)
     {
-        auto& bn = b.Tree().Node(bar);
-        bn.flags |= api::user_interface::tree::kFlagDarkBg;
-        b.SetTexts(bar, Tr("Select", "Выбрать"), "", Tr("Cancel", "Отмена"));
+        auto& item = b.Tree().Node(id);
+        if (item.kind == UiNodeKind::SoftKeyBar)
+        {
+            item.text1 = {};
+        }
     }
 }
 

@@ -129,17 +129,17 @@ void PaintMapOverlay(const UiTree& tree, const UiNode& node, const MapOverlayDat
             (overlay != nullptr) ? overlay->sdBadge : "SD:/maps/osm z14",
             E72Renderer::C565(0xEF7DU), E72FontFace::Small13, 140, E72TextAlign::End);
     }
-    E72Renderer::FillRoundRect(canvas, node.x + 6, node.y + 30, 28, 28, 14,
-                               E72Renderer::C565(0x18E3U), 220U);
-    E72Renderer::StrokeRoundRect(canvas, node.x + 6, node.y + 30, 28, 28, 14,
-                                 E72Renderer::C565(0xFFFFU));
-    E72Renderer::DrawTextVertCentered(canvas, node.x + 20, node.y + 31, 12, "N",
-                                      E72Renderer::C565(0xFFFFU), E72FontFace::Small13, 14,
-                                      E72TextAlign::Center);
-    E72Renderer::DrawLine(canvas, node.x + 20, node.y + 42, node.x + 24, node.y + 52,
-                          E72Renderer::C565(0xE1C3U), 2);
-    E72Renderer::DrawLine(canvas, node.x + 20, node.y + 42, node.x + 16, node.y + 52,
-                          E72Renderer::C565(0xFFFFU), 2);
+    const int compassX = node.x + 25, compassY = std::min(199, node.y + node.h - 22);
+    E72Renderer::FillRoundRect(canvas, compassX - 22, compassY - 22, 44, 44, 22,
+                               E72Renderer::C565(0x18E3), 220);
+    E72Renderer::StrokeRoundRect(canvas, compassX - 22, compassY - 22, 44, 44, 22,
+                                 E72Renderer::C565(0xFFFF));
+    E72Renderer::DrawTextCentered(canvas, compassX, compassY - 6, "N", E72Renderer::C565(0xFFFF),
+                                  E72FontFace::Small13, 14);
+    E72Renderer::DrawLineAA(canvas, compassX, compassY - 3, compassX + 6, compassY + 12,
+                            E72Renderer::C565(0xE1C3), 512);
+    E72Renderer::DrawLineAA(canvas, compassX, compassY - 3, compassX - 6, compassY + 12,
+                            E72Renderer::C565(0xFFFF), 512);
     const std::int32_t zx = node.x + node.w - 20;
     const std::int32_t zy = node.y + 36;
     E72Renderer::FillRoundRect(canvas, zx, zy, 16, 76, 3, E72Renderer::C565(0x18E3U), 210U);
@@ -187,10 +187,10 @@ void PaintCompassView(const UiNode& node, const MapOverlayData* overlay,
     const std::size_t hIdx = static_cast<std::size_t>((headingDeg / 10U) % 36U);
     const std::int32_t hSn = kCompassSinQ8[hIdx];
     const std::int32_t hCs = kCompassSinQ8[(hIdx + 9U) % 36U];
-    E72Renderer::DrawLine(canvas, cx, cy, cx + (hSn * 30) / 256, cy - (hCs * 30) / 256,
-                          E72Renderer::C565(0xE1C3U), 4);
-    E72Renderer::DrawLine(canvas, cx, cy, cx - (hSn * 26) / 256, cy + (hCs * 26) / 256,
-                          E72Renderer::C565(0xCE79U), 4);
+    E72Renderer::DrawLineAA(canvas, cx, cy, cx + (hSn * 30) / 256, cy - (hCs * 30) / 256,
+                            E72Renderer::C565(0xE1C3U), 1024);
+    E72Renderer::DrawLineAA(canvas, cx, cy, cx - (hSn * 26) / 256, cy + (hCs * 26) / 256,
+                            E72Renderer::C565(0xCE79U), 1024);
     E72Renderer::FillRoundRect(canvas, cx - 5, cy - 5, 10, 10, 5, E72Renderer::C565(0xFFFFU));
     static constexpr std::array<std::string_view, 8U> kCardinals{"N", "NE", "E", "SE",
                                                                  "S", "SW", "W", "NW"};
@@ -250,7 +250,7 @@ void PaintMapNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
     for (std::int32_t ry = 0; ry < node.h; ++ry)
     {
         const std::int32_t py = node.y + ry;
-        if (py < 0 || py >= canvas.Height())
+        if (py < canvas.ClipRect().top() || py >= canvas.ClipRect().bottom())
         {
             continue;
         }
@@ -268,7 +268,7 @@ void PaintMapNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
         for (std::int32_t rx = 0; rx < drawW; ++rx)
         {
             const std::int32_t px = node.x + rx;
-            if (px >= 0 && px < canvas.Width())
+            if (px >= canvas.ClipRect().left() && px < canvas.ClipRect().right())
             {
                 dst[static_cast<std::size_t>(px)] = rowBuf[static_cast<std::size_t>(rx)];
             }

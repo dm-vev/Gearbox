@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 
 #include "DesktopShellMapsState.hpp"
 #include "DesktopShellMediaState.hpp"
@@ -28,10 +29,6 @@ using sz = std::size_t;
 using u8 = std::uint8_t;
 using u64 = std::uint64_t;
 
-[[nodiscard]] constexpr i32 AbsI32(i32 v) noexcept
-{
-    return (v < 0) ? -v : v;
-}
 [[nodiscard]] constexpr bool IsTap(K k) noexcept
 {
     return k == K::Tap || k == K::DoubleTap;
@@ -73,7 +70,7 @@ void ActivateRow(DesktopShell& sh, sz row, u64 nowMs) noexcept
 void ScrollVertical(DesktopShell& sh, const Ev& g, u64 nowMs) noexcept
 {
     const bool dragV = (g.kind == K::DragStep && !IsEdgeOrigin(g) &&
-                        AbsI32(g.deltaY) >= AbsI32(g.deltaX) && g.deltaY != 0);
+                        std::abs(g.deltaY) >= std::abs(g.deltaX) && g.deltaY != 0);
     if (g.kind == K::SwipeUp || g.kind == K::SwipeDown || dragV)
     {
         SendKey(sh, (g.kind == K::SwipeUp || (dragV && g.deltaY < 0)) ? SK::Down : SK::Up, '\0',
@@ -102,9 +99,9 @@ struct TouchDispatch
 
     static void Modal(DesktopShell& sh, const Ev& g, u64 nowMs) noexcept
     {
-        (g.kind == K::EdgeSwipeRight || (IsTap(g.kind) && !InRect(g.x, g.y, 76, 55, 273, 210)))
+        (g.kind == K::EdgeSwipeRight || (IsTap(g.kind) && !InRect(g.x, g.y, 76, 55, 272, 209)))
             ? SendKey(sh, SK::Back, '\0', nowMs)
-            : (IsTap(g.kind) ? (sh.m_modalCursor = ClampSz((g.y >= 59) ? ((g.y - 59) / 21) : 0, 5),
+            : (IsTap(g.kind) ? (sh.m_modalCursor = ClampSz((g.y - 61) / 23, 5),
                                 SendKey(sh, SK::Enter, '\0', nowMs))
                              : ScrollVertical(sh, g, nowMs));
     }
@@ -117,15 +114,15 @@ struct TouchDispatch
             {
                 return sh.OpenMainMenu(nowMs);
             }
-            if (InRect(g.x, g.y, 3, 28, 61, 85) || InRect(g.x, g.y, 234, 190, 310, 212))
+            if (InRect(g.x, g.y, 3, 26, 60, 82) || InRect(g.x, g.y, 234, 196, 309, 218))
             {
                 return sh.OpenApp((g.x <= 61) ? ActiveAppId::Clock : ActiveAppId::MailClient,
                                   nowMs);
             }
-            if (InRect(g.x, g.y, 76, 25, 309, 61) || InRect(g.x, g.y, 65, 64, 319, 178))
+            if (InRect(g.x, g.y, 76, 24, 309, 58) || InRect(g.x, g.y, 65, 62, 318, 176))
             {
                 sh.m_standbyFocus =
-                    (g.y <= 61) ? ClampSz((g.x - 76) / 39, 5) : (6U + ClampSz((g.y - 64) / 23, 4));
+                    (g.y <= 61) ? ClampSz((g.x - 76) / 39, 5) : (6U + ClampSz((g.y - 62) / 23, 4));
                 SendKey(sh, SK::Enter, '\0', nowMs);
             }
             return;
@@ -146,13 +143,15 @@ struct TouchDispatch
         if (IsTap(g.kind))
         {
             const sz count = FolderSlotCount(sh.m_activeFolder);
-            const bool grid =
-                (sh.m_menuStyle == E72MenuStyle::Grid) && InRect(g.x, g.y, 0, 26, 319, 211);
-            const bool list =
-                (sh.m_menuStyle == E72MenuStyle::List) && InRect(g.x, g.y, 2, 28, 309, 207);
-            const sz first = (sh.m_homeCursor >= 5U) ? (sh.m_homeCursor - 4U) : 0U;
-            const sz idx = grid ? (ClampSz((g.y - 26) / 62, 2) * 4U + ClampSz(g.x / 80, 3))
-                                : (list ? (first + ClampSz((g.y - 28) / 36, 4)) : count);
+            const bool settings = sh.m_activeFolder == E72FolderId::ControlPanel;
+            const bool grid = !settings && sh.m_menuStyle == E72MenuStyle::Grid;
+            const sz last = settings ? 2 : 4;
+            const sz first = std::max(sh.m_homeCursor, last) - last;
+            const sz idx = grid && InRect(g.x, g.y, 0, 24, 319, 209)
+                               ? ((g.y - 24) / 62 * 4 + g.x / 80)
+                               : (!grid && InRect(g.x, g.y, 2, 27, 308, settings ? 208 : 206)
+                                      ? first + (g.y - 27) / (settings ? 61 : 36)
+                                      : count);
             if (idx < count)
             {
                 sh.m_homeCursor = idx;
@@ -333,7 +332,10 @@ void DesktopShell::HandleTouchGesture(const Ev& g, u64 nowMs) noexcept
     if (!HandleTreeTouchOverlay(g, nowMs))
     {
         const auto vm = m_viewMode;
-        (IsTap(g.kind) && g.y >= 216)          ? TouchDispatch::SoftKey(*this, g.x, nowMs)
+        (IsTap(g.kind) && g.y >= 216 &&
+         !(vm == ShellViewMode::HomeGrid && m_modalKind == MenuModalKind::None &&
+           InRect(g.x, g.y, 234, 196, 309, 218)))
+            ? TouchDispatch::SoftKey(*this, g.x, nowMs)
         : (m_modalKind != MenuModalKind::None) ? TouchDispatch::Modal(*this, g, nowMs)
         : (vm == ShellViewMode::HomeGrid)      ? TouchDispatch::Home(*this, g, nowMs)
         : (vm == ShellViewMode::MainMenu)      ? TouchDispatch::Menu(*this, g, nowMs)

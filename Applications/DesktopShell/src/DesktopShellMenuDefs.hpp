@@ -8,6 +8,7 @@
  */
 #pragma once
 #include "gbx/Api/Graphics/E72IconsData.hpp"
+#include "gbx/Api/UserInterface/UiTree.hpp"
 #include "gbx/Applications/DesktopShell/E72State.hpp"
 #include "gbx/Applications/DesktopShell/ShellTypes.hpp"
 #include <array>
@@ -17,6 +18,76 @@ namespace gbx::apps::desktop_shell::menu_defs
 {
 using api::graphics::e72::E72IconId;
 using e72_ui::E72FolderId;
+// Shell chrome occupies 23 rows, independent of the 24px application default.
+inline void ConfigureHeader(api::user_interface::tree::UiTree& tree) noexcept
+{
+    using namespace api::user_interface::tree;
+    for (NodeId id = tree.Node(tree.Root()).firstChild; id != kInvalidNode;
+         id = tree.Node(id).nextSibling)
+    {
+        auto& node = tree.Node(id);
+        if (node.kind == UiNodeKind::StatusHeader)
+        {
+            node.fixedH = 23;
+            node.text2 = {};
+            // Reserve badges for app screens. Preserve the charging indication.
+            node.i2 &= 0x200;
+            break;
+        }
+    }
+}
+constexpr std::array<std::string_view, 3> kThemeNames{"Zodium Graphite", "Topaz Brown",
+                                                      "Silver White"};
+struct StandbyRowSpec
+{
+    E72IconId icon;
+    std::string_view en;
+    std::string_view ru;
+    ActiveAppId app;
+};
+
+struct TaskEntry
+{
+    E72IconId icon;
+    std::string_view label;
+};
+
+constexpr std::array<E72IconId, 6U> kBizShortcuts{
+    E72IconId::Messaging, E72IconId::Clock,    E72IconId::Maps,
+    E72IconId::Notes,     E72IconId::Internet, E72IconId::Profiles,
+};
+
+constexpr std::array<E72IconId, 6U> kPersShortcuts{
+    E72IconId::Music, E72IconId::Messaging, E72IconId::Maps,
+    E72IconId::Games, E72IconId::Telegram,  E72IconId::Profiles,
+};
+
+constexpr std::array<ActiveAppId, 6U> kBizShortcutApps{
+    ActiveAppId::MailClient,  ActiveAppId::PocketPim, ActiveAppId::OfflineMaps,
+    ActiveAppId::FileManager, ActiveAppId::RssReader, ActiveAppId::None,
+};
+
+constexpr std::array<ActiveAppId, 6U> kPersShortcutApps{
+    ActiveAppId::MediaPlayer, ActiveAppId::MailClient,           ActiveAppId::OfflineMaps,
+    ActiveAppId::Emulators,   ActiveAppId::TelegramCommunicator, ActiveAppId::None,
+};
+
+constexpr std::array<StandbyRowSpec, 5U> kBizRows{{
+    {E72IconId::Email, "Set up e-mail", "Настроить почту", ActiveAppId::MailClient},
+    {E72IconId::Messaging, "Google Mail (2)", "Почта (2 новых)", ActiveAppId::MailClient},
+    {E72IconId::Calendar, "No more entries today", "Нет событий сегодня", ActiveAppId::PocketPim},
+    {E72IconId::ChatIcon, "LoRa Mesh / Chat", "LoRa Mesh / Чат", ActiveAppId::MeshCommunicator},
+    {E72IconId::WifiOff, "WLAN scanning off", "Поиск WLAN выкл.", ActiveAppId::Profiles},
+}};
+
+constexpr std::array<StandbyRowSpec, 5U> kPersRows{{
+    {E72IconId::Music, "Music library", "Фонотека", ActiveAppId::MediaPlayer},
+    {E72IconId::Telegram, "Telegram (2)", "Telegram (2 новых)", ActiveAppId::TelegramCommunicator},
+    {E72IconId::Calendar, "No more entries today", "Нет событий сегодня", ActiveAppId::PocketPim},
+    {E72IconId::ChatIcon, "LoRa Mesh", "Сеть LoRa Mesh", ActiveAppId::MeshCommunicator},
+    {E72IconId::WifiOff, "WLAN scanning off", "Поиск WLAN выкл.", ActiveAppId::Profiles},
+}};
+
 struct MenuSlot
 {
     E72IconId icon;
@@ -84,10 +155,10 @@ constexpr std::array<MenuSlot, 3U> kGamesFolder{{
 constexpr std::array<MenuSlot, 6U> kControlFolder{{
     {E72IconId::Profiles, "Profiles", "Профили", ActiveAppId::Profiles, E72FolderId::Root, false, 0,
      0},
-    {E72IconId::ControlPanel, "Theme", "Тема", ActiveAppId::None, E72FolderId::ControlPanel, false,
+    {E72IconId::ControlPanel, "Themes", "Темы", ActiveAppId::None, E72FolderId::ControlPanel, false,
      0, 0},
-    {E72IconId::ControlPanel, "Effects", "Эффекты", ActiveAppId::None, E72FolderId::ControlPanel,
-     false, 0, 0},
+    {E72IconId::ControlPanel, "Theme effects", "Эффекты темы", ActiveAppId::None,
+     E72FolderId::ControlPanel, false, 0, 0},
     {E72IconId::ControlPanel, "Language", "Язык", ActiveAppId::None, E72FolderId::ControlPanel,
      false, 0, 0},
     {E72IconId::Security, "Security 2FA", "Защита 2FA", ActiveAppId::SecurityVault,

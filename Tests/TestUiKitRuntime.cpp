@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <string_view>
 
+#include "E72RasterChecks.hpp"
 #include "gbx/Api/Graphics/ColorRgb565.hpp"
 #include "gbx/Api/Graphics/GlyphAtlas.hpp"
 #include "gbx/Api/Graphics/Rectangle.hpp"
@@ -348,6 +349,8 @@ void TestImeRouterCyrillicIntegration()
 int main()
 {
     TestCanvasPrimitives();
+    Rgb565Canvas raster{g_uiBuffer, 320U, 240U};
+    e72_raster::Run(raster);
     TestGlyphAtlasCyrillic();
     TestInputNormalizer();
     TestThemePaletteTokens();
