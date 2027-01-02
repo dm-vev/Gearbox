@@ -190,21 +190,29 @@ void BuildLibraryTabNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) 
         }
         return AddAppScrollbar(b, body, 28, 180, vis, total, first);
     }
-    const std::size_t cur = std::min(shell.ActiveCursor(), kLibraryRows.size() - 1U);
-    for (std::size_t i = 0U; i < kLibraryRows.size(); ++i)
+    const std::size_t cur = std::min<std::size_t>(shell.ActiveCursor(), 5U);
+    static constexpr std::array<LibraryCategory, 6U> kE72Rows{{
+        {E72IconId::Contacts, "Artists", ""},
+        {E72IconId::Media, "Albums", ""},
+        {E72IconId::Folder, "Playlists", ""},
+        {E72IconId::Music, "All songs", ""},
+        {E72IconId::Music, "Genres", ""},
+        {E72IconId::Contacts, "Composers", ""},
+    }};
+    b.Tree().Node(list).padX = 2;
+    for (std::size_t i = 0U; i < kE72Rows.size(); ++i)
     {
         const NodeId row = b.AddNode(list, UiNodeKind::ListRow, 30, UiSizeMode::Fixed);
-        if (row == kInvalidNode)
+        if (row != kInvalidNode)
         {
-            continue;
+            auto& rn = b.Tree().Node(row);
+            rn.wMode = UiSizeMode::Fixed, rn.fixedW = 307, rn.icon = kE72Rows[i].icon;
+            rn.iconSize = E72IconSize::S24, rn.font = E72FontFace::Row17, rn.i0 = 0, rn.i1 = 1;
+            rn.flags |= (i == cur) ? kFlagSelected : kFlagNone;
+            b.SetTexts(row, kE72Rows[i].label, kE72Rows[i].count);
         }
-        auto& rn = b.Tree().Node(row);
-        rn.icon = kLibraryRows[i].icon, rn.iconSize = E72IconSize::S24;
-        rn.font = E72FontFace::Row17, rn.i0 = 0, rn.i1 = 1;
-        rn.flags |= (i == cur) ? kFlagSelected : kFlagNone;
-        b.SetTexts(row, kLibraryRows[i].label, kLibraryRows[i].count);
     }
-    AddAppScrollbar(b, body, 28, 180, 6U, 6U, 0U);
+    AddAppScrollbar(b, body, 27, 182, 6U, 6U, 0U);
 }
 
 void BuildPlayingTabNodes(const MediaViewState& st, UiBuilder& b, NodeId body) noexcept
@@ -235,39 +243,45 @@ void BuildPlayingTabNodes(const MediaViewState& st, UiBuilder& b, NodeId body) n
     const std::uint32_t posSec =
         std::min<std::uint32_t>(static_cast<std::uint32_t>(st.deck.PositionMs() / 1000ULL), 1023U);
     const std::uint32_t durSec = std::min<std::uint32_t>(durMs / 1000U, 1023U);
-    const std::uint32_t vol = std::min<std::uint32_t>(st.volumePct, 100U);
     auto& cn = b.Tree().Node(card);
     cn.i0 = 0;
     cn.i1 = static_cast<std::int32_t>(
         std::min<std::uint64_t>((st.deck.PositionMs() * 100ULL) / durMs, 100ULL));
-    cn.i2 = static_cast<std::int32_t>((durSec << 17U) | (posSec << 7U) | vol);
-    if (st.deck.GetPlaybackState() == PlaybackState::Playing)
-    {
-        cn.flags |= kFlagActive;
-    }
+    cn.i2 = static_cast<std::int32_t>((durSec << 17U) | (posSec << 7U) |
+                                      std::min<std::uint32_t>(st.volumePct, 100U));
+    cn.flags |= (st.deck.GetPlaybackState() == PlaybackState::Playing) ? kFlagActive : kFlagNone;
     std::array<char, 48U> metaBuf{};
     b.SetTexts(card, title, artist, FormatAlbumCodec(metaRaw, metaBuf));
 }
 
 void BuildEqTabNodes(const MediaViewState& st, UiBuilder& b, NodeId body) noexcept
 {
-    const NodeId eqNode = b.AddNode(body, UiNodeKind::EqMeter, 0, UiSizeMode::Fill);
-    if (eqNode == kInvalidNode)
+    if (st.focusBand >= 5U)
     {
+        const NodeId eqNode = b.AddNode(body, UiNodeKind::EqMeter, 0, UiSizeMode::Fill);
+        if (eqNode != kInvalidNode)
+        {
+            auto& sc = SharedScratch();
+            sc.eq = {};
+            sc.eq.preset = kPresetLabels[st.eqPreset % kPresetLabels.size()];
+            sc.eq.dbValues = st.dbValues, sc.eq.labels = kEqFreqLabels;
+            sc.eq.focusBand = static_cast<std::uint8_t>(st.focusBand - 5U);
+            for (std::size_t i = 0U; i < 5U; ++i)
+            {
+                sc.eq.bands[i] = static_cast<std::uint8_t>(std::clamp<std::int32_t>(
+                    (static_cast<std::int32_t>(st.dbValues[i]) + 12) / 3, 1, 8));
+            }
+            b.Tree().Node(eqNode).userData = &sc.eq;
+        }
         return;
     }
-    auto& sc = SharedScratch();
-    sc.eq = {};
-    sc.eq.preset = kPresetLabels[st.eqPreset];
-    sc.eq.dbValues = st.dbValues;
-    sc.eq.labels = kEqFreqLabels;
-    sc.eq.focusBand = st.focusBand;
-    for (std::size_t i = 0U; i < 5U; ++i)
+    if (const NodeId card = b.AddNode(body, UiNodeKind::MusicDeckCard, 0, UiSizeMode::Fill);
+        card != kInvalidNode)
     {
-        sc.eq.bands[i] = static_cast<std::uint8_t>(
-            std::clamp<std::int32_t>((static_cast<std::int32_t>(st.dbValues[i]) + 12) / 3, 1, 8));
+        auto& cn = b.Tree().Node(card);
+        cn.i0 = 2, cn.i1 = static_cast<std::int32_t>(st.focusBand % 6U),
+        cn.i2 = static_cast<std::int32_t>(st.eqPreset % 6U);
     }
-    b.Tree().Node(eqNode).userData = &sc.eq;
 }
 
 void BuildVoiceTabNodes(const MediaViewState& st, UiBuilder& b, NodeId body) noexcept
