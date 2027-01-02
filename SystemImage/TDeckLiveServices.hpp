@@ -126,6 +126,7 @@ public:
 
     /// @brief Switches USB-C into Mass Storage mode backed by the mounted `/sd` block device.
     [[nodiscard]] foundation::Status EnableUsbMassStorageSd() noexcept;
+    [[nodiscard]] foundation::Status SetUsbMode(hardware::abstract::UsbDeviceMode mode) noexcept;
 
     /// @brief Re-runs dynamic `.gbx` package discovery across `/flash/apps` and `/sd/apps`.
     void ScanPackages() noexcept;

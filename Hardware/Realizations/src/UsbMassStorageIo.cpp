@@ -31,6 +31,21 @@ constexpr std::size_t kSectorSize = 512U;
 
 } // namespace
 
+foundation::Status UsbMassStorageBot::SyncMedia(bool eject) noexcept
+{
+    if (!MediaReady() || !m_device->flush().is_ok())
+    {
+        SetSense(kSenseNotReady, kAscMediaNotPresent, 0U);
+        FinishCommand(UsbBotConstants::kCswStatusFailed, m_expectedLen);
+    }
+    else
+    {
+        m_hostEjected = eject;
+        FinishCommand(UsbBotConstants::kCswStatusPassed, 0U);
+    }
+    return foundation::Status::ok();
+}
+
 bool UsbMassStorageBot::CheckLbaRange(std::uint64_t lba, std::uint32_t count) const noexcept
 {
     if (m_device == nullptr || count == 0U)
@@ -47,7 +62,7 @@ bool UsbMassStorageBot::CheckLbaRange(std::uint64_t lba, std::uint32_t count) co
 
 foundation::Status UsbMassStorageBot::LoadNextReadSector() noexcept
 {
-    if (m_device == nullptr || m_bounce.size() < kSectorSize)
+    if (!MediaReady() || m_bounce.size() < kSectorSize)
     {
         return foundation::StatusCode::InvalidState;
     }
@@ -65,7 +80,7 @@ foundation::Status UsbMassStorageBot::HandleRead10(const UsbBotCbw& cbw) noexcep
 {
     const std::uint64_t lba = foundation::read_big_endian_u32(cbw.cb.data() + 2U);
     const std::uint32_t count = foundation::read_big_endian_u16(cbw.cb.data() + 7U);
-    if (m_hostEjected || m_device == nullptr || !m_device->is_media_present())
+    if (!MediaReady())
     {
         SetSense(kSenseNotReady, kAscMediaNotPresent, 0U);
         FinishCommand(UsbBotConstants::kCswStatusFailed, m_expectedLen);
@@ -94,6 +109,12 @@ foundation::Status UsbMassStorageBot::HandleWrite10(const UsbBotCbw& cbw) noexce
 {
     const std::uint64_t lba = foundation::read_big_endian_u32(cbw.cb.data() + 2U);
     const std::uint32_t count = foundation::read_big_endian_u16(cbw.cb.data() + 7U);
+    if (!MediaReady())
+    {
+        SetSense(kSenseNotReady, kAscMediaNotPresent, 0U);
+        FinishCommand(UsbBotConstants::kCswStatusFailed, m_expectedLen);
+        return foundation::Status::ok();
+    }
     if (m_readOnly || (m_device != nullptr && m_device->is_write_protected()))
     {
         SetSense(kSenseDataProtect, kAscWriteProtected, 0U);
@@ -186,7 +207,7 @@ UsbMassStorageBot::WriteDataOut(std::span<const std::uint8_t> inBytes) noexcept
             (m_dataResidue > chunk) ? static_cast<std::uint32_t>(m_dataResidue - chunk) : 0U;
         if (m_sectorOffset == kSectorSize)
         {
-            if (m_device == nullptr || !m_device->write_blocks(m_streamLba, 1U, m_bounce).is_ok())
+            if (!MediaReady() || !m_device->write_blocks(m_streamLba, 1U, m_bounce).is_ok())
             {
                 SetSense(kSenseNotReady, kAscMediaNotPresent, 0U);
                 FinishCommand(UsbBotConstants::kCswStatusFailed, m_dataResidue);

@@ -51,9 +51,14 @@ Expected<std::size_t> Fat32FileSystem::Read(std::uint64_t backendHandle, std::ui
     for (std::uint32_t i = 0U; i < static_cast<std::uint32_t>(offset / clusBytes); ++i)
     {
         const auto nxt = ReadFatEntry(curClus);
-        if (!nxt.has_value() || nxt.value() >= kFatEocMin || nxt.value() < 2U)
+        if (!nxt)
         {
-            return static_cast<std::size_t>(0U);
+            return foundation::unexpected(nxt.error());
+        }
+        if (nxt.value() >= kFatEocMin || nxt.value() < 2U ||
+            nxt.value() >= m_bpb.totalClusters + 2U)
+        {
+            return foundation::unexpected(Status{StatusCode::InputOutputError});
         }
         curClus = nxt.value();
     }
@@ -77,9 +82,14 @@ Expected<std::size_t> Fat32FileSystem::Read(std::uint64_t backendHandle, std::ui
         {
             inClusOff = 0U;
             const auto nxt = ReadFatEntry(curClus);
-            if (!nxt.has_value() || nxt.value() >= kFatEocMin || nxt.value() < 2U)
+            if (!nxt)
             {
-                break;
+                return foundation::unexpected(nxt.error());
+            }
+            if (nxt.value() >= kFatEocMin || nxt.value() < 2U ||
+                nxt.value() >= m_bpb.totalClusters + 2U)
+            {
+                return foundation::unexpected(Status{StatusCode::InputOutputError});
             }
             curClus = nxt.value();
         }
