@@ -52,10 +52,13 @@ public:
     [[noreturn]] void Run() noexcept
     {
         InitHardwareKernel();
-        m_shell = InitUiShell();
+        auto* shell = InitUiShell();
+        m_powerSup.Initialize([](void* ctx) noexcept
+                              { return static_cast<DesktopShell*>(ctx)->CheckpointBattery(); },
+                              shell);
         auto* services = InitServices();
         m_lastInputMs = m_hw.MonotonicMs();
-        RunMainLoop(*m_shell, *services);
+        RunMainLoop(*shell, *services);
     }
 
 private:
@@ -67,7 +70,6 @@ private:
         m_hw.LatchBoardPower();
         m_power.GateUnusedPeripherals();
         m_battery.Init();
-        m_powerSup.Initialize();
         (void)esp::SocBringup::ConfigureCpuPll240Mhz();
         if (!esp::SocBringup::ConfigureExtMemCaches())
         {
@@ -150,25 +152,42 @@ private:
             m_hw.FeedWatchdog();
             (void)m_kernel.FeedCore0Watchdog(nowMs);
             (void)m_kernel.CheckWatchdogs(nowMs);
-            const bool input =
-                detail::PumpShellInputs(m_input, m_touch, m_gesture, services, shell, nowMs);
+            if (frame.BatteryDue(nowMs))
+            {
+                const auto sample = m_powerSup.SampleBattery();
+                shell.SetBatteryState(sample.percent, sample.charging, sample.valid,
+                                      sample.lowWarning, sample.criticalWarning);
+                if (sample.criticalShutdown)
+                {
+                    if (!m_powerSup.LastFlushSucceeded())
+                        m_hw.LogLine("[OS] Critical battery checkpoint failed after retry");
+                    m_hw.PowerOff();
+                    for (;;)
+                    {
+                    }
+                }
+            }
+            const auto source =
+                detail::PumpShellInputs(m_input, m_touch, m_gesture, services, shell, nowMs,
+                                        m_display.IsSleeping(), m_periph.IsTouchSleeping());
+            m_powerSup.FinishWakePoll(source);
+            const bool input = source != api::power::WakeSource::Unknown;
             if (input)
             {
                 m_lastInputMs = nowMs;
+                m_manualSleep = false;
+            }
+            if (m_sleepRequested)
+            {
+                m_manualSleep = true;
+                m_sleepRequested = false;
             }
             const auto& br = m_battery.LastReading();
             const auto target = m_powerSup.Evaluate(pwr::PowerGovernorInputs{
                 nowMs, m_lastInputMs, detail::MapProfile(shell.ActiveProfile()),
                 shell.IsAnimating(), shell.NeedsContinuousTick(), shell.NeedsGpsFix(), br.charging,
-                br.voltageMv, br.percent, br.criticalShutdown});
-            if (br.valid && target.criticalShutdown)
-            {
-                (void)m_storageClock.SyncAllMounted();
-                m_hw.PowerOff();
-                for (;;)
-                {
-                }
-            }
+                br.voltageMv, br.percent, br.criticalShutdown, br.valid, br.lowWarning,
+                m_manualSleep, br.usbPresent});
             const bool ready = ApplyPowerTarget(shell, target, br, services);
             if (ready && !target.displaySleep)
             {
@@ -185,10 +204,13 @@ private:
             }
             const auto after = m_hw.MonotonicMs();
             Background(shell, services, frame, after);
-            if (ready && !frame.display.Pending())
-            {
+            if (ready && !frame.display.Pending() &&
                 detail::SleepOrIdle(m_powerSup, m_kernel, m_input, shell, target,
-                                    m_hw.MonotonicMs());
+                                    m_hw.MonotonicMs(),
+                                    m_touch.IsDetected() && !m_periph.IsTouchSleeping()))
+            {
+                m_manualSleep = false;
+                m_lastInputMs = m_hw.MonotonicMs();
             }
         }
     }
@@ -204,11 +226,6 @@ private:
                 m_hw.LogLine("[OS] OTA slot confirmed healthy");
             }
             detail::PushLiveClockGnss(nowMs, m_storageClock, services, shell);
-        }
-        if (frame.BatteryDue(nowMs))
-        {
-            const auto br = m_battery.Sample();
-            shell.SetBatteryState(br.percent, br.charging);
         }
         if (frame.ServicesDue(nowMs))
         {
@@ -237,19 +254,11 @@ private:
         {
             (void)m_power.SetCpuFrequency(cpu);
         }
-        if (!detail::ApplyDisplaySleepState(m_storageClock, t.displaySleep,
-                                            t.targetBacklightPercent, m_display, m_periph, m_input,
+        if (!detail::ApplyDisplaySleepState(m_storageClock, t, m_display, m_periph, m_input,
                                             m_gesture, shell))
-        {
             return false;
-        }
-        if (!t.displaySleep && m_display.BacklightPercent() != t.targetBacklightPercent)
-        {
-            m_lastBacklightPercent = t.targetBacklightPercent;
-            m_display.SetBacklightPercent(t.targetBacklightPercent);
-        }
         using Profile = hardware::abstract::GnssPowerSaveProfile;
-        services.ApplyGnssPower(!shell.NeedsGpsFix(), m_hw.MonotonicMs());
+        services.ApplyGnssPower(!t.gpsEnabled, m_hw.MonotonicMs());
         auto* pump = m_assembly.RadioAudio();
         if (pump)
             pump->RequestRadioMode(detail::MapLoraMode(t.loraMode));
@@ -258,23 +267,9 @@ private:
             {br.voltageMv, t.targetCpuFreqMhz, t.estimatedCurrentMa, remTenths,
              static_cast<std::uint8_t>(t.tier), t.targetBacklightPercent,
              static_cast<std::uint8_t>(t.loraMode),
-             services.Gnss().power_save_profile() == Profile::SoftwareBackupStandby});
+             services.Gnss().power_save_profile() == Profile::SoftwareBackupStandby, br.usbPresent,
+             static_cast<std::uint8_t>(m_powerSup.LastWakeReport().primary_source)});
         return true;
-    }
-    void EnterImmediateSleep() noexcept
-    {
-        if (!detail::ApplyDisplaySleepState(m_storageClock, true, m_lastBacklightPercent, m_display,
-                                            m_periph, m_input, m_gesture, *m_shell))
-        {
-            return;
-        }
-        pwr::PowerTargetState st{pwr::PowerTier::ScreenOffLightSleep};
-        st.displaySleep = st.enterLightSleep = true;
-        st.lightSleepSliceMs = 60000U;
-        (void)m_powerSup.TryEnterLightSleep(st, &m_kernel);
-        (void)detail::ApplyDisplaySleepState(m_storageClock, false, m_lastBacklightPercent,
-                                             m_display, m_periph, m_input, m_gesture, *m_shell);
-        m_lastInputMs = static_cast<std::uint64_t>(m_hw.MonotonicMs());
     }
     static void OnPersistSettings(void* ctx, const LiveSettingsSnapshot& snap) noexcept
     {
@@ -294,7 +289,7 @@ private:
     {
         auto* s = static_cast<TDeckOsRunner*>(ctx);
         detail::DispatchShellSystemAction(action, s->m_storageClock, s->m_liveCtx, s->m_store,
-                                          s->m_hw, [s]() noexcept { s->EnterImmediateSleep(); });
+                                          s->m_hw, [s]() noexcept { s->m_sleepRequested = true; });
     }
     esp::HardwareBringup& m_hw;
     esp::PowerControlEsp32S3& m_power;
@@ -311,11 +306,11 @@ private:
     TDeckPowerSupervisor m_powerSup;
     DesktopShellLiveContext m_liveCtx{};
     TDeckRuntimeAssembly m_assembly{};
-    DesktopShell* m_shell{nullptr};
     SystemPsramWorkspace* m_psram{nullptr};
     alignas(TDeckLiveServices) std::array<std::uint8_t, sizeof(TDeckLiveServices)> m_svcBuf{};
     std::uint64_t m_lastInputMs{};
-    std::uint8_t m_lastBacklightPercent{65U};
+    bool m_manualSleep{};
+    bool m_sleepRequested{};
     bool m_firstFrameOk{false};
 };
 alignas(TDeckOsRunner) std::array<std::uint8_t, sizeof(TDeckOsRunner)> g_runnerStorage{};

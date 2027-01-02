@@ -43,6 +43,15 @@ inline std::string_view FormatHomeDate(const LiveWallClockSnapshot& clk, bool ru
     return w.write(mon < 10U ? "0" : "").write_u64(mon).write(sep).write_u64(yr).view();
 }
 
+[[nodiscard]] inline std::int32_t BatteryFlags(const DesktopShell& sh) noexcept
+{
+    using namespace api::user_interface::tree;
+    if (!sh.BatteryKnown())
+        return kStatusBatteryUnknown;
+    const auto& bar = sh.StatusBar();
+    return (bar.m_charging ? 0x200 : 0) | (bar.m_lowWarning ? kStatusBatteryLow : 0);
+}
+
 inline std::string_view AddHeader(const DesktopShell& sh, DesktopShell::UiBuilder& b,
                                   DesktopShell::NodeId screen, std::span<char, 16U> clock) noexcept
 {
@@ -57,7 +66,7 @@ inline std::string_view AddHeader(const DesktopShell& sh, DesktopShell::UiBuilde
                           ? FormatHomeDate(sh.LiveClock(), sh.IsRussian(), dateBuf)
                           : "";
     const std::int32_t extras = std::min<int>(bar.m_unreadCount, 255) | (wifi ? 0x100 : 0) |
-                                (bar.m_charging ? 0x200 : 0) |
+                                BatteryFlags(sh) |
                                 (sh.ViewMode() == ShellViewMode::LockScreen ? 0x400 : 0) |
                                 (live ? tree::kStatusSevenBars : 0);
     const auto label = !live                                     ? "LoRa"

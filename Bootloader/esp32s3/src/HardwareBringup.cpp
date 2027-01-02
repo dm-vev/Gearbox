@@ -265,6 +265,13 @@ void HardwareBringup::DelayUs(u32 us) const noexcept
 #endif
 }
 
+void HardwareBringup::AccountSleep(u32 beforeMs, u32 rtcElapsedMs) noexcept
+{
+    const u32 elapsed = MonotonicMs() - beforeMs;
+    if (rtcElapsedMs > elapsed)
+        m_sleepOffsetMs += rtcElapsedMs - elapsed;
+}
+
 u32 HardwareBringup::MonotonicMs() const noexcept
 {
 #if defined(__XTENSA__)
@@ -282,7 +289,7 @@ u32 HardwareBringup::MonotonicMs() const noexcept
     const u32 hi = regs::ReadReg(regs::kSystimerUnit0ValueHiReg);
     const u32 lo = regs::ReadReg(regs::kSystimerUnit0ValueLoReg);
     const u64 ticks = (static_cast<u64>(hi) << 32) | lo;
-    return static_cast<u32>(ticks / regs::kSystimerTicksPerMs);
+    return static_cast<u32>(ticks / regs::kSystimerTicksPerMs) + m_sleepOffsetMs;
 #else
     return 0;
 #endif

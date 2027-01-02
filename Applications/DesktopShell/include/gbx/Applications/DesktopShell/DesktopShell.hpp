@@ -147,13 +147,12 @@ public:
     [[nodiscard]] bool NeedsRender(std::uint64_t nowMs) const noexcept;
     [[nodiscard]] bool NeedsGpsFix() const noexcept;
     void SetPowerTelemetry(const ShellPowerTelemetry& telemetry) noexcept;
-    [[nodiscard]] const ShellPowerTelemetry& PowerTelemetry() const noexcept
-    {
-        return m_powerTelemetry;
-    }
-    [[nodiscard]] std::uint8_t BatteryPercent() const noexcept { return m_batteryPercent; }
-    [[nodiscard]] bool IsCharging() const noexcept { return m_charging; }
-
+    [[nodiscard]] const ShellPowerTelemetry& PowerTelemetry() const noexcept;
+    [[nodiscard]] bool BatteryKnown() const noexcept { return m_battery.valid; }
+    [[nodiscard]] bool BatteryCritical() const noexcept { return m_battery.critical; }
+    [[nodiscard]] bool CheckpointBattery() noexcept;
+    [[nodiscard]] std::uint8_t BatteryPercent() const noexcept { return m_battery.percent; }
+    [[nodiscard]] bool IsCharging() const noexcept { return m_battery.charging; }
     void SetThemeMode(UiThemeMode mode) noexcept
     {
         m_theme = ThemePalette::ForMode(mode);
@@ -174,7 +173,8 @@ public:
         SyncStatusBar(m_lastNowMs);
     }
     void ToggleLocale() noexcept { SetLocale(IsRussian() ? Locale::English : Locale::Russian); }
-    void SetBatteryState(std::uint8_t percent, bool charging) noexcept;
+    void SetBatteryState(std::uint8_t percent, bool charging, bool valid = true,
+                         bool lowWarning = false, bool critical = false) noexcept;
     void SetE72Theme(E72ThemeId id) noexcept
     {
         m_e72Theme = id;
@@ -315,9 +315,7 @@ private:
     std::uint8_t m_activeSubTab{0U};
     std::uint8_t m_activeEmulatorCore{0U};
     bool m_activeDetailOpen{false};
-    std::uint8_t m_batteryPercent{82U};
-    bool m_charging{false};
-    bool m_batteryKnown{};
+    ShellBatteryState m_battery{};
     bool m_dirty{true};
     bool m_hasFullFrameRendered{false};
     api::user_interface::tree::UiDirtyTracker m_dirtyTracker{};

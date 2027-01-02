@@ -29,6 +29,20 @@ inline constexpr SocPoint kLipoSocCurve[] = {
     {3600U, 12U},  {3550U, 8U},  {3450U, 4U},  {3400U, 2U},  {3300U, 0U},
 };
 
+// Interpolation requires a strictly descending, single-cell discharge curve.
+static_assert(
+    []
+    {
+        SocPoint previous{4201U, 101U};
+        for (const auto point : kLipoSocCurve)
+        {
+            if (point.voltageMv >= previous.voltageMv || point.percent >= previous.percent)
+                return false;
+            previous = point;
+        }
+        return previous.voltageMv == BatteryAdcEsp32S3::kAutoCutoffMv && previous.percent == 0U;
+    }());
+
 inline constexpr u32 kNominalFullScaleMv = 3100U;
 inline constexpr u32 kAdcMaxRaw = 4095U;
 inline constexpr u32 kDividerScale = 2U;

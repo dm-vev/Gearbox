@@ -18,6 +18,7 @@
 #include <memory>
 #include <span>
 
+#include "../Applications/DesktopShell/src/DesktopShellPower.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Bootloader/Esp32S3/BatteryAdcEsp32S3.hpp"
 #include "gbx/Bootloader/Esp32S3/DisplaySt7789.hpp"
@@ -74,6 +75,8 @@ public:
     std::size_t m_lastTxLen{0U};
 };
 
+#include "PowerTelemetryChecks.hpp"
+
 void TestPowerControl() noexcept
 {
     auto& pwr = PowerControlEsp32S3::Instance();
@@ -113,7 +116,7 @@ void TestBatteryAdc() noexcept
 
     bat.InjectHostSampleMv(4200U);
     const BatteryReading chg = bat.Sample();
-    Expect(chg.charging, "4200mV detects charging");
+    Expect(!chg.charging, "A high voltage alone cannot establish charging");
 
     // 3 consecutive critical samples required to trip criticalShutdown.
     bat.InjectHostSampleMv(3250U);
@@ -209,7 +212,8 @@ void TestPowerGovernor() noexcept
                dim.targetBacklightPercent == 12U,
            "tier Dimmed lowers BL and enables IDMON");
 
-    const PowerTargetState slp = gov.Evaluate(PowerGovernorInputs{70000ULL, 1000ULL});
+    const PowerTargetState slp = gov.Evaluate(PowerGovernorInputs{
+        70000ULL, 1000ULL, PowerProfileKind::Normal, false, false, false, false, 3900U, 65U});
     Expect(slp.tier == PowerTier::ScreenOffLightSleep && slp.displaySleep && slp.enterLightSleep &&
                !slp.gpsEnabled,
            "tier ScreenOffLightSleep sleeps screen and GPS");
@@ -235,7 +239,12 @@ void TestPowerGovernor() noexcept
     const PowerTargetState crit =
         gov.Evaluate(PowerGovernorInputs{403000ULL, 403000ULL, PowerProfileKind::Normal, false,
                                          false, false, false, 3250U, 0U, false});
-    Expect(crit.criticalShutdown, "critical shutdown <= 3300mV");
+    Expect(!crit.criticalShutdown, "one voltage dip cannot bypass the ADC cutoff debounce");
+    PowerGovernorInputs cutoff{};
+    cutoff.batteryMv = 3250U;
+    cutoff.batteryValid = true;
+    cutoff.criticalBatteryShutdown = true;
+    Expect(gov.Evaluate(cutoff).criticalShutdown, "confirmed cutoff shuts down");
 
     const PowerTargetState air =
         gov.Evaluate(PowerGovernorInputs{404000ULL, 404000ULL, PowerProfileKind::Airplane, false,
@@ -333,6 +342,11 @@ int main()
 {
     TestPowerControl();
     TestBatteryAdc();
+    TestDischargeFiltering();
+    TestChargingEvidence();
+    TestBacklightSteps();
+    TestStandbyPolicy();
+    TestLivePowerDisplay();
     TestDisplayInputPeripheral();
     TestSx1262PowerCommands();
     TestPowerGovernor();
@@ -343,6 +357,6 @@ int main()
         (void)std::fprintf(stderr, "TestPowerAutonomy FAILED (%d)\n", g_failures);
         return 1;
     }
-    std::printf("TestPowerAutonomy OK (all 6 suites passed)\n");
+    std::printf("TestPowerAutonomy OK\n");
     return 0;
 }

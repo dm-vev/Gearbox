@@ -130,6 +130,15 @@ public:
     [[nodiscard]] bool ShouldActiveYield() const noexcept;
     [[nodiscard]] static u32 ComputePixelClockDivReg(u32 sourceMhz, u32 targetMhz) noexcept;
     void SetBacklight(bool enabled) noexcept override { SetBacklightPercent(enabled ? 100U : 0U); }
+    // T-Deck Plus uses a cyclic 16-step driver. Zero is the separate shutdown state.
+    [[nodiscard]] static constexpr u8 BacklightLevel(u8 percent) noexcept
+    {
+        return percent >= 100U ? 16U : static_cast<u8>((percent * 16U + 99U) / 100U);
+    }
+    [[nodiscard]] static constexpr u8 BacklightPulses(u8 previous, u8 next) noexcept
+    {
+        return next == 0U ? 0U : static_cast<u8>((16U + previous - next) % 16U);
+    }
     void SetBacklightPercent(u8 percent) noexcept;
     void SetPanelIdleMode(bool idle8Color) noexcept;
     void EnterSleep() noexcept;

@@ -1,6 +1,8 @@
 // Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
 #include "DesktopShellAppSeeds.hpp"
+#include "DesktopShellPower.hpp"
 #include "DesktopShellSeeds.hpp"
+#include "gbx/Api/Power/WakeReasonReport.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include "gbx/Applications/FileManager/FileBrowserLiveVfs.hpp"
 #include "gbx/Applications/SecurityVault/TotpVaultPersistence.hpp"
@@ -144,20 +146,21 @@ void BuildTelemetryTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noe
     AddReading(b, body, "Connectivity",
                link.write(bs.bridgeConnected ? " · Bridge OK" : " · Offline").view());
     const auto& t = shell.PowerTelemetry();
-    static constexpr std::array<std::string_view, 5U> kTiers{"Act", "Idle", "Dim", "Slp", "Deep"};
+    static constexpr std::array<std::string_view, 6U> kTiers{"Act", "Idle", "Dim",
+                                                             "Slp", "Deep", "Standby"};
     foundation::BufferWriter cpu{buf};
     cpu.write_u64(t.cpuFreqMhz)
         .write(" MHz · ")
-        .write(kTiers[std::min<std::size_t>(t.powerTier, 4U)]);
+        .write(kTiers[std::min<std::size_t>(t.powerTier, kTiers.size() - 1U)]);
     AddReading(b, body, "CPU", cpu.view());
-    foundation::BufferWriter battery{buf};
-    battery.write_u64(t.batteryMv).write(" mV · ").write_u64(shell.BatteryPercent());
-    battery.write("% (~").write_u64(t.remainingHoursTenths / 10U).write("h)");
-    AddReading(b, body, "Battery", battery.view());
+    AddReading(b, body, "Battery", BatteryText(shell, buf));
     foundation::BufferWriter power{buf};
     power.write_u64(t.estimatedDrawMa).write(" mA · BL ").write_u64(t.backlightPercent);
     power.write("% · GPS ").write(t.gpsSleeping ? "Off" : "On");
     AddReading(b, body, "Power", power.view());
+    if (t.wakeReason)
+        AddReading(b, body, "Last wake",
+                   api::power::wake_source_name(static_cast<api::power::WakeSource>(t.wakeReason)));
 }
 void BuildBootControlTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {

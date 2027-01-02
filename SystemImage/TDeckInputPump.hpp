@@ -149,13 +149,14 @@ inline void RouteKeyboardByteThroughIme(bootloader::u8 raw, TDeckLiveServices& s
 }
 
 /// @brief Pumps trackball, I2C keyboard (via `ImeRouter`), backlight, and GT911 touch into `shell`.
-inline bool PumpShellInputs(bootloader::esp32s3::InputTDeck& input,
-                            bootloader::esp32s3::TouchGt911& touch,
-                            api::input::TouchGestureRecognizer& gesture,
-                            TDeckLiveServices& services, apps::desktop_shell::DesktopShell& shell,
-                            std::uint64_t nowMs) noexcept
+inline api::power::WakeSource
+PumpShellInputs(bootloader::esp32s3::InputTDeck& input, bootloader::esp32s3::TouchGt911& touch,
+                api::input::TouchGestureRecognizer& gesture, TDeckLiveServices& services,
+                apps::desktop_shell::DesktopShell& shell, std::uint64_t nowMs, bool screenOff,
+                bool touchSleeping) noexcept
 {
-    bool any = false;
+    using api::power::WakeSource;
+    auto source = WakeSource::Unknown;
     // Drain synthetic releases together with their presses. Bound dispatch under a held key.
     for (unsigned i = 0; i < 8; ++i)
     {
@@ -171,33 +172,33 @@ inline bool PumpShellInputs(bootloader::esp32s3::InputTDeck& input,
         if (const auto key = MapBootInputKey(ev.key); key != apps::desktop_shell::ShellKey::None)
         {
             shell.HandleInput({key, '\0', true}, nowMs);
-            any = true;
+            source = WakeSource::Trackball;
         }
     }
     bootloader::u8 raw = 0U;
     if (input.PollRawAscii(raw))
     {
         RouteKeyboardByteThroughIme(raw, services, shell, nowMs);
-        any = true;
+        source = WakeSource::PhysicalKeyboard;
     }
     bootloader::esp32s3::TouchRawSample sample{};
-    if (touch.Poll(input, static_cast<bootloader::u32>(nowMs), sample))
+    if (!touchSleeping && touch.Poll(input, static_cast<bootloader::u32>(nowMs), sample))
     {
         if (const auto g = gesture.Update({sample.touched, sample.x, sample.y, nowMs});
             g.kind != api::input::TouchGestureKind::None)
         {
             shell.HandleTouchGesture(g, nowMs);
         }
-        any = true;
+        source = WakeSource::TouchPanel;
     }
     auto& kbdBl = services.KeyboardBacklight();
-    kbdBl.OnScreenLocked(shell.IsLocked(), nowMs);
+    kbdBl.OnScreenLocked(screenOff || shell.IsLocked(), nowMs);
     kbdBl.Tick(nowMs);
     if (const std::uint8_t pwm = kbdBl.CurrentPwmLevel(); pwm != input.KeyboardBacklightLevel())
     {
         input.SetKeyboardBacklight(pwm);
     }
-    return any;
+    return source;
 }
 
 inline hardware::controllers::Es7210Capture
@@ -215,45 +216,47 @@ Microphone(bootloader::esp32s3::InputTDeck& bus) noexcept
             }};
 }
 
-/// @brief Coordinates display, GT911 touch, and I2C0 sleep/wake transitions.
-inline bool ApplyDisplaySleepState(TDeckStorageClock& storage, bool sleep,
-                                   std::uint8_t backlightPct,
-                                   bootloader::esp32s3::DisplaySt7789& display,
-                                   bootloader::esp32s3::PeripheralPowerEsp32S3& periph,
-                                   bootloader::esp32s3::InputTDeck& input,
-                                   api::input::TouchGestureRecognizer& gesture,
-                                   apps::desktop_shell::DesktopShell& shell) noexcept
+/// Keep I2C available between sleep slices for the GPIO46 keyboard polling fallback.
+inline bool ApplyDisplaySleepState(
+    TDeckStorageClock& storage, const environment::power_profile_service::PowerTargetState& target,
+    bootloader::esp32s3::DisplaySt7789& display,
+    bootloader::esp32s3::PeripheralPowerEsp32S3& periph, bootloader::esp32s3::InputTDeck& input,
+    api::input::TouchGestureRecognizer& gesture, apps::desktop_shell::DesktopShell& shell) noexcept
 {
-    if (sleep && !display.IsSleeping())
+    const bool sleep = target.displaySleep;
+    const bool transition = sleep != display.IsSleeping();
+    input.SetI2cPollIntervalMs(target.inputPollIntervalMs);
+    if (transition || (!sleep && display.IsIdle8Color() != target.displayIdle8Color))
     {
         if (!WithDisplayLease(storage.Arbiter(), storage.Spi2Slots().displaySlot,
                               [&]() noexcept
                               {
-                                  display.EnterSleep();
+                                  if (sleep)
+                                      display.EnterSleep();
+                                  else
+                                  {
+                                      if (transition)
+                                          display.ExitSleep(target.targetBacklightPercent);
+                                      display.SetPanelIdleMode(target.displayIdle8Color);
+                                  }
                                   return true;
                               }))
-        {
             return false;
-        }
-        periph.SetTouchSleep(true);
-        input.SetI2cSuspended(true);
-    }
-    else if (!sleep && display.IsSleeping())
-    {
-        if (!WithDisplayLease(storage.Arbiter(), storage.Spi2Slots().displaySlot,
-                              [&]() noexcept
-                              {
-                                  display.ExitSleep(backlightPct);
-                                  return true;
-                              }))
+        if (transition)
         {
-            return false;
+            gesture.Reset();
+            if (sleep)
+                input.SetKeyboardBacklight(0U);
+            else
+                shell.MarkDirty();
         }
-        input.SetI2cSuspended(false);
-        periph.SetTouchSleep(false);
-        gesture.Reset();
-        shell.MarkDirty();
     }
+    const bool parkTouch =
+        target.tier == environment::power_profile_service::PowerTier::DeepStandby;
+    if (periph.IsTouchSleeping() != parkTouch)
+        periph.SetTouchSleep(parkTouch);
+    if (!sleep && display.BacklightPercent() != target.targetBacklightPercent)
+        display.SetBacklightPercent(target.targetBacklightPercent);
     return true;
 }
 
@@ -313,29 +316,31 @@ DispatchShellSystemAction(apps::desktop_shell::SystemAction action, TDeckStorage
     RebootWithBcbMode(store, hw, mode);
 }
 
-inline void SleepOrIdle(TDeckPowerSupervisor& power, TDeckKernelRuntime& kernel,
+/// True only on a physical user wake. Timer and radio wakes leave the panel dark.
+inline bool SleepOrIdle(TDeckPowerSupervisor& power, TDeckKernelRuntime& kernel,
                         bootloader::esp32s3::InputTDeck& input,
                         const apps::desktop_shell::DesktopShell& shell,
                         const environment::power_profile_service::PowerTargetState& target,
-                        std::uint64_t nowMs) noexcept
+                        std::uint64_t nowMs, bool touchAvailable) noexcept
 {
-    if (shell.IsAnimating() || shell.NeedsContinuousTick() || shell.NeedsRender(nowMs))
+    if (!target.displaySleep &&
+        (shell.IsAnimating() || shell.NeedsContinuousTick() || shell.NeedsRender(nowMs)))
+        return false;
+    if (target.enterLightSleep && !power.IsSleepInhibited())
     {
-        return;
-    }
-    if (target.enterLightSleep && target.lightSleepSliceMs > 0U && !power.IsSleepInhibited())
-    {
-        (void)power.TryEnterLightSleep(target, &kernel);
-        return;
+        input.SetI2cSuspended(true);
+        const auto wake = power.TryEnterLightSleep(target, &kernel, touchAvailable);
+        input.SetI2cSuspended(false);
+        if (wake)
+            return power.LastWakeReport().should_illuminate_display();
     }
     auto& hw = bootloader::esp32s3::HardwareBringup::Instance();
-    const bootloader::u32 raw = static_cast<bootloader::u32>(target.inputPollIntervalMs);
-    const bootloader::u32 budget = target.displaySleep ? raw : 2U;
-    for (bootloader::u32 i = 0U; i < budget && !input.HasAnyTrackballActivity() &&
-                                 hw.ReadGpio(bootloader::esp32s3::regs::kPinTouchIrq);
+    const auto budget =
+        target.displaySleep && !power.IsSleepInhibited() ? target.inputPollIntervalMs : 2U;
+    for (unsigned i = 0U; i < budget && !input.HasAnyTrackballActivity() &&
+                          (!touchAvailable || hw.ReadGpio(bootloader::esp32s3::regs::kPinTouchIrq));
          ++i)
-    {
         hw.DelayUs(1000U);
-    }
+    return false;
 }
 } // namespace gbx::system_image::detail

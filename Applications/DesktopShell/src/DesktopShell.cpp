@@ -17,6 +17,16 @@ DesktopShell::DesktopShell() noexcept
 {
     BindLiveContext(nullptr);
 }
+bool DesktopShell::CheckpointBattery() noexcept
+{
+    // Live settings are saved when edited. Battery-backed RAM may still be dirty during play.
+    return !m_liveCtx || !m_liveCtx->emulators || views::FlushBattery(*m_liveCtx->emulators);
+}
+const ShellPowerTelemetry& DesktopShell::PowerTelemetry() const noexcept
+{
+    return m_powerTelemetry;
+}
+
 void DesktopShell::BindLiveContext(DesktopShellLiveContext* ctx) noexcept
 {
     const bool changed = ctx != m_liveCtx;
@@ -28,6 +38,11 @@ void DesktopShell::BindLiveContext(DesktopShellLiveContext* ctx) noexcept
             ReturnHome();
         ScrubClipboard();
         m_security = {};
+    }
+    if (changed || !ctx)
+    {
+        m_battery = ctx ? ShellBatteryState{} : ShellBatteryState{82U, false, true};
+        m_powerTelemetry = {};
     }
     m_liveCtx = ctx;
     if (!ctx)
@@ -199,9 +214,9 @@ void DesktopShell::SyncStatusBar(std::uint64_t nowMs) noexcept
         m_liveClock.synced ? m_liveClock.hour : static_cast<std::uint8_t>(minutes / 60 % 24);
     m_statusBar.m_minute =
         m_liveClock.synced ? m_liveClock.minute : static_cast<std::uint8_t>(minutes % 60);
-    m_statusBar.m_batteryPercent = m_liveCtx && !m_batteryKnown ? 0U : m_batteryPercent;
-    m_statusBar.m_charging = m_charging;
-    m_statusBar.m_lowWarning = (!m_charging && m_batteryPercent <= 15U);
+    m_statusBar.m_batteryPercent = BatteryPercent();
+    m_statusBar.m_charging = IsCharging();
+    m_statusBar.m_lowWarning = BatteryKnown() && !IsCharging() && m_battery.low;
     static_cast<void>(m_statusBar.m_localeBadge.assign(IsRussian() ? "RU" : "EN"));
     static_cast<void>(m_statusBar.m_profileLabel.assign(IsRussian() ? pol.nameRu : pol.nameEn));
 }

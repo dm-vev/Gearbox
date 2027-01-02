@@ -14,6 +14,7 @@
 
 #include "gbx/Bootloader/Esp32S3/BoardConfig.hpp"
 #include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"
+#include "gbx/Bootloader/Esp32S3/LightSleepGpio.hpp"
 #include "gbx/Bootloader/Esp32S3/RegistersPower.hpp"
 #include "gbx/Bootloader/Esp32S3/RegistersSocDma.hpp"
 #include "gbx/Bootloader/Esp32S3/RomApi.hpp"
@@ -25,7 +26,7 @@ namespace
 
 namespace r = regs;
 
-inline constexpr u8 kMaxGpio = 49U, kDigPadHoldOffset = 22U;
+inline constexpr u8 kDigPadHoldOffset = 22U;
 inline constexpr u32 kUnusedClkMask0 =
     r::kSystemI2s0ClkEn | r::kSystemUart1ClkEn | r::kSystemUhci0ClkEn | r::kSystemRmtClkEn |
     r::kSystemPcntClkEn | r::kSystemLedcClkEn | r::kSystemUhci1ClkEn | r::kSystemSpi3ClkEn |
@@ -34,6 +35,16 @@ inline constexpr u32 kUnusedClkMask0 =
 inline constexpr u32 kUnusedClkMask1 =
     r::kSystemSdioHostClkEn | r::kSystemLcdCamClkEn | r::kSystemUart2ClkEn;
 constinit PowerControlEsp32S3 g_powerControl{};
+
+#if defined(__XTENSA__)
+[[nodiscard]] u64 RtcTicks() noexcept
+{
+    r::SetBits(r::kRtcCntlTimeUpdateReg, r::kRtcCntlTimeUpdate);
+    const u32 lo = r::ReadReg(r::kRtcCntlTimeLow0Reg);
+    const u32 hi = r::ReadReg(r::kRtcCntlTimeHigh0Reg) & r::kRtcCntlTimeHighMask;
+    return (static_cast<u64>(hi) << 32U) | lo;
+}
+#endif
 
 [[nodiscard]] constexpr u32 CpuPeriodFieldFor(CpuFreqProfileMhz profile) noexcept
 {
@@ -72,8 +83,10 @@ LightSleepWakeConfig PowerControlEsp32S3::BuildLightSleepWakeConfig(
     u32 durationMs, u64 wakeGpioLowMask, u64 wakeGpioHighMask, bool holdPeripheralRail) noexcept
 {
     LightSleepWakeConfig cfg{};
-    cfg.effectiveLowMask = wakeGpioLowMask;
-    cfg.effectiveHighMask = wakeGpioHighMask;
+    // S3 has GPIO0..21 and GPIO26..48. Reject contradictory trigger levels.
+    constexpr u64 pins = ((1ULL << LightSleepGpio::kMaxGpio) - 1ULL) & ~(0xFULL << 22U);
+    cfg.effectiveLowMask = wakeGpioLowMask & pins & ~wakeGpioHighMask;
+    cfg.effectiveHighMask = wakeGpioHighMask & pins & ~wakeGpioLowMask;
     if ((cfg.effectiveLowMask | cfg.effectiveHighMask) != 0ULL)
     {
         cfg.wakeupEnableMask |= r::kRtcWakeGpio;
@@ -157,10 +170,7 @@ bool PowerControlEsp32S3::SetCpuFrequency(CpuFreqProfileMhz profile) noexcept
 void PowerControlEsp32S3::ArmRtcSleepTimer([[maybe_unused]] u64 sleepTicks) noexcept
 {
 #if defined(__XTENSA__)
-    r::SetBits(r::kRtcCntlTimeUpdateReg, r::kRtcCntlTimeUpdate);
-    const u32 lo = r::ReadReg(r::kRtcCntlTimeLow0Reg);
-    const u32 hi = r::ReadReg(r::kRtcCntlTimeHigh0Reg) & r::kRtcCntlTimeHighMask;
-    const u64 target = ((static_cast<u64>(hi) << 32U) | lo) + sleepTicks;
+    const u64 target = RtcTicks() + sleepTicks;
     r::WriteReg(r::kRtcCntlSlpTimer0Reg, static_cast<u32>(target & 0xFFFFFFFFULL));
     r::WriteReg(r::kRtcCntlSlpTimer1Reg,
                 static_cast<u32>((target >> 32U) & r::kRtcCntlSlpValHiMask) |
@@ -172,32 +182,6 @@ void PowerControlEsp32S3::DisarmRtcSleepTimer() noexcept
 {
 #if defined(__XTENSA__)
     r::ClearBits(r::kRtcCntlSlpTimer1Reg, r::kRtcCntlMainTimerAlarmEn);
-#endif
-}
-
-void PowerControlEsp32S3::ConfigureGpioWakePins([[maybe_unused]] u64 lowMask,
-                                                [[maybe_unused]] u64 highMask,
-                                                [[maybe_unused]] bool enable) noexcept
-{
-#if defined(__XTENSA__)
-    for (u8 pin = 0U; pin < kMaxGpio; ++pin)
-    {
-        const u64 bit = 1ULL << pin;
-        if (((lowMask | highMask) & bit) == 0ULL)
-        {
-            continue;
-        }
-        if (!enable)
-        {
-            r::ClearBits(r::GpioPinReg(pin), r::kGpioPinWakeupEnable | r::kGpioPinIntTypeMask);
-            continue;
-        }
-        const u32 lv =
-            ((lowMask & bit) != 0ULL) ? r::kGpioPinIntTypeLowLevel : r::kGpioPinIntTypeHighLevel;
-        r::WriteReg(r::GpioPinReg(pin), (r::ReadReg(r::GpioPinReg(pin)) & ~r::kGpioPinIntTypeMask) |
-                                            (lv << r::kGpioPinIntTypeShift) |
-                                            r::kGpioPinWakeupEnable);
-    }
 #endif
 }
 
@@ -251,11 +235,14 @@ u32 PowerControlEsp32S3::EnterLightSleep(u32 durationMs, u64 wakeGpioLowMask, u6
     const LightSleepWakeConfig wakeCfg = BuildLightSleepWakeConfig(
         durationMs, wakeGpioLowMask, wakeGpioHighMask, holdPeripheralRail);
     u32 wakeCause = 0U;
-#if defined(__XTENSA__)
+    m_stats.lastWakeCause = 0U;
+    m_stats.lastWakePins = 0U;
     if (wakeCfg.wakeupEnableMask == 0U)
     {
         return 0U;
     }
+#if defined(__XTENSA__)
+    LightSleepGpio pins{};
     HardwareBringup& hw = HardwareBringup::Instance();
     const CpuFreqProfileMhz savedFreq = m_currentFreq;
     hw.DisableActiveWatchdog();
@@ -268,7 +255,7 @@ u32 PowerControlEsp32S3::EnterLightSleep(u32 durationMs, u64 wakeGpioLowMask, u6
     }
     if ((wakeCfg.wakeupEnableMask & r::kRtcWakeGpio) != 0U)
     {
-        ConfigureGpioWakePins(wakeCfg.effectiveLowMask, wakeCfg.effectiveHighMask, true);
+        pins.Configure(wakeCfg.effectiveLowMask, wakeCfg.effectiveHighMask, true);
         r::SetBits(r::kRtcCntlExtWakeupConfReg, r::kRtcCntlGpioWakeupFilter);
     }
     ApplyPadHoldMasks(wakeCfg.rtcPadHoldMask, wakeCfg.digPadHoldMask, true);
@@ -282,36 +269,35 @@ u32 PowerControlEsp32S3::EnterLightSleep(u32 durationMs, u64 wakeGpioLowMask, u6
         r::kRtcCntlLightSlpRejectEn |
             (((wakeCfg.wakeupEnableMask & r::kRtcWakeGpio) != 0U) ? r::kRtcCntlGpioRejectEn : 0U));
     r::WriteReg(r::kRtcCntlIntClrReg, r::kRtcCntlSlpWakeupIntClr | r::kRtcCntlSlpRejectIntClr);
+    const u64 started = RtcTicks();
     r::SetBits(r::kRtcCntlState0Reg, r::kRtcCntlSleepEn);
     // RTC_CNTL_SLEEP_EN stalls CPU clock via RTC FSM (avoid waiti 0 with INTENABLE == 0).
     __asm__ volatile("memw; isync" ::: "memory");
-    constexpr u32 kWakeOrReject = r::kRtcCntlSlpWakeupIntRaw | r::kRtcCntlSlpRejectIntRaw;
-    for (u32 spins = 40000U; spins > 0U && (r::ReadReg(r::kRtcCntlIntRawReg) & kWakeOrReject) == 0U;
-         --spins)
-    {
-    }
-    const u32 intRaw = r::ReadReg(r::kRtcCntlIntRawReg);
-    wakeCause = r::ReadReg(r::kRtcCntlSlpWakeupCauseReg) & r::kRtcCntlWakeupCauseMask;
-    if ((intRaw & r::kRtcCntlSlpRejectIntRaw) != 0U)
-    {
-        ++m_stats.sleepRejectCount;
-        wakeCause = (wakeCause == 0U) ? r::kRtcWakeGpio : wakeCause;
-    }
+    wakeCause = LightSleepGpio::ReadWakeCause(wakeCfg, m_stats.lastWakePins);
+    constexpr u64 mask = (static_cast<u64>(r::kRtcCntlTimeHighMask) << 32U) | 0xFFFFFFFFULL;
+    const auto elapsedMs = ((RtcTicks() - started) & mask) / kRtcSlowTicksPerMs;
     r::WriteReg(r::kRtcCntlIntClrReg, r::kRtcCntlSlpWakeupIntClr | r::kRtcCntlSlpRejectIntClr);
     DisarmRtcSleepTimer();
     ApplyPadHoldMasks(wakeCfg.rtcPadHoldMask, wakeCfg.digPadHoldMask, false);
-    ConfigureGpioWakePins(wakeCfg.effectiveLowMask, wakeCfg.effectiveHighMask, false);
+    pins.Configure(wakeCfg.effectiveLowMask, wakeCfg.effectiveHighMask, false);
     (void)SetCpuFrequency(savedFreq);
     RestoreTimg1Watchdog(savedTimg1);
     hw.ConfigureWatchdog(board::kBootWatchdogTimeoutMs);
     hw.FeedWatchdog();
 #else
-    wakeCause = ((wakeCfg.wakeupEnableMask & r::kRtcWakeTimer) != 0U)
-                    ? r::kRtcWakeTimer
-                    : (((wakeCfg.wakeupEnableMask & r::kRtcWakeGpio) != 0U) ? r::kRtcWakeGpio : 0U);
+    m_stats.lastWakePins = m_hostWakePins & (wakeCfg.effectiveLowMask | wakeCfg.effectiveHighMask);
+    m_hostWakePins = 0U;
+    const u32 elapsedMs = m_stats.lastWakePins ? 0U : durationMs;
+    wakeCause =
+        m_stats.lastWakePins ? r::kRtcWakeGpio : wakeCfg.wakeupEnableMask & r::kRtcWakeTimer;
 #endif
+    if (wakeCause == 0U)
+    {
+        ++m_stats.sleepRejectCount;
+        return 0U;
+    }
     ++m_stats.lightSleepEntries;
-    m_stats.totalLightSleepMs += static_cast<u64>(durationMs);
+    m_stats.totalLightSleepMs += elapsedMs;
     m_stats.lastWakeCause = wakeCause;
     return wakeCause;
 }

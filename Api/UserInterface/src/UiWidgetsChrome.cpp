@@ -92,7 +92,10 @@ void PaintStatusHeader(const UiTree& tree, const UiNode& node, Rgb565Canvas& can
         R::DrawTextVertCentered(canvas, 263, 5, 13, uw.view(), R::C565(0xFFFFU), F::Small13, 16,
                                 A::Center);
     }
-    DrawBatteryWidget(canvas, node.i1, ink);
+    if ((node.i2 & kStatusBatteryUnknown) != 0)
+        R::DrawText(canvas, 304, 17, "?", ink, F::Title16, 13);
+    else
+        DrawBatteryWidget(canvas, node.i1, (node.i2 & kStatusBatteryLow) ? R::C565(0xF800U) : ink);
     if ((extras & 0x200U) != 0U)
     {
         R::DrawLine(canvas, 304, 7, 300, 11, R::C565(0xFFE0U), 1);
