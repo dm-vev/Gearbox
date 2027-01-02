@@ -44,6 +44,12 @@ void BuildDirectoryBrowser(const DesktopShell& shell, const FilesViewState& st, 
     auto& cn = b.Tree().Node(cl);
     cn.wMode = UiSizeMode::Fixed, cn.fixedW = 78, cn.font = E72FontFace::Title16,
     cn.align = E72TextAlign::End, b.SetTexts(cl, sc.labels[7U].view());
+    if (!total)
+    {
+        const NodeId empty = b.AddNode(fg, UiNodeKind::Label, 40, UiSizeMode::Fixed);
+        b.Tree().Node(empty).align = E72TextAlign::Center;
+        return b.SetTexts(empty, shell.Tr("Empty folder", "Папка пуста"));
+    }
     const NodeId list = b.AddNode(fg, UiNodeKind::VStack, 0, UiSizeMode::Fill);
     for (std::size_t row = 0U; row < kVisible && (top + row) < total; ++row)
     {

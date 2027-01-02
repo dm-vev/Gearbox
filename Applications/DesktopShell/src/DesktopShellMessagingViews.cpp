@@ -164,9 +164,6 @@ void HandleChatsInput(DesktopShell& shell, MeshLiveBox& box, const ShellInputEve
 void BuildSmsNodes(UiBuilder& b, NodeId body, std::string_view recipient, std::string_view message,
                    bool editingBody) noexcept
 {
-    auto& icon = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Icon, 28, -3, 24, 24));
-    icon.icon = E72IconId::Messaging;
-    icon.iconSize = E72IconSize::S24;
     const auto id = b.AddAbsolute(body, UiNodeKind::TextInput, 0, 21, 320, 198);
     b.Tree().Node(id).icon = E72IconId::Messaging;
     b.Tree().Node(id).flags |= kFlagActive | (editingBody ? kFlagSelected : kFlagNone);

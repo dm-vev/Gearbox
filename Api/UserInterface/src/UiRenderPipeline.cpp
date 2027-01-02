@@ -161,7 +161,22 @@ void PaintNode(const UiTree& tree, NodeId id, graphics::Rgb565Canvas& canvas,
     if (node.kind != UiNodeKind::VStack && node.kind != UiNodeKind::HStack &&
         node.kind != UiNodeKind::Overlay)
     {
+        // Text bearings and decorations must respect the same bounds used for dirty culling.
+        const bool bounded = node.kind == UiNodeKind::Label || node.kind == UiNodeKind::ListRow ||
+                             node.kind == UiNodeKind::InfoRow ||
+                             node.kind == UiNodeKind::ChatMessage ||
+                             node.kind == UiNodeKind::TextInput;
+        if (bounded)
+        {
+            if (node.w <= 0 || node.h <= 0)
+                return;
+            canvas.SetClipRect(
+                clip.intersection({node.x, node.y, static_cast<std::uint16_t>(node.w),
+                                   static_cast<std::uint16_t>(node.h)}));
+        }
         PaintNodeSelf(tree, node, canvas, clip);
+        if (bounded)
+            canvas.SetClipRect(clip);
     }
     for (NodeId c = node.firstChild; c != kInvalidNode; c = tree.Node(c).nextSibling)
     {

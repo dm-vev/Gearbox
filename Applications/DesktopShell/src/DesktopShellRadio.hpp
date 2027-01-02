@@ -36,8 +36,7 @@ inline void BuildLiveMesh(const DesktopShell& sh, const MeshChatController& mesh
                ctx.meshStatus.empty() ? (!ctx.meshReceiving   ? "Radio offline"
                                          : mesh.ThreadCount() ? "Up/down selects peer"
                                                               : "No chat selected")
-                                      : ctx.meshStatus.view(),
-               false, true);
+                                      : ctx.meshStatus.view());
     const auto selected = mesh.SelectedThreadIndex();
     const auto first = selected > 1U ? selected - 1U : 0U;
     for (auto i = first; i < mesh.ThreadCount() && i < first + 3U; ++i)
