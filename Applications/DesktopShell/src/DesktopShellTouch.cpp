@@ -1,14 +1,14 @@
 // Gearbox6 OS - desktop touch gestures and menu hit testing.
 #include "DesktopShellActions.hpp"
+#include "DesktopShellHitTest.hpp"
 #include "DesktopShellMapsState.hpp"
 #include "DesktopShellMediaState.hpp"
+#include "DesktopShellMenuDefs.hpp"
 #include "gbx/Api/UserInterface/UiGestureRouter.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdlib>
-
-#include "DesktopShellMenuDefs.hpp"
 
 namespace gbx::apps::desktop_shell
 {
@@ -18,36 +18,12 @@ using K = api::input::TouchGestureKind;
 using SK = ShellKey;
 using Ev = api::input::TouchGestureEvent;
 using namespace e72_ui;
+using namespace touch_detail;
 using i32 = std::int32_t;
 using sz = std::size_t;
 using u8 = std::uint8_t;
 using u64 = std::uint64_t;
 
-[[nodiscard]] constexpr bool IsTap(K k) noexcept
-{
-    return k == K::Tap || k == K::DoubleTap;
-}
-[[nodiscard]] constexpr bool InRect(i32 x, i32 y, i32 x0, i32 y0, i32 x1, i32 y1) noexcept
-{
-    return x >= x0 && x <= x1 && y >= y0 && y <= y1;
-}
-[[nodiscard]] constexpr sz ClampSz(i32 v, i32 hi) noexcept
-{
-    return static_cast<sz>(std::clamp<i32>(v, 0, hi));
-}
-[[nodiscard]] constexpr bool IsEdgeOrigin(const Ev& g) noexcept
-{
-    return g.startX <= api::input::TouchGestureRecognizer::kEdgeRightStartMaxX ||
-           g.startY >= api::input::TouchGestureRecognizer::kEdgeUpStartMinY;
-}
-constexpr sz FolderSlotCount(E72FolderId f) noexcept
-{
-    return f == E72FolderId::ControlPanel ? menu_defs::kControlFolder.size()
-           : f == E72FolderId::Office     ? 6U
-           : f == E72FolderId::Media      ? 4U
-           : f == E72FolderId::Games      ? 3U
-                                          : 12U;
-}
 void SendKey(DesktopShell& sh, SK key, char ch, u64 nowMs) noexcept
 {
     sh.HandleInput(ShellInputEvent{key, ch, true}, nowMs);
@@ -72,12 +48,18 @@ struct TouchDispatch
         const bool modal = sh.m_modalKind != MenuModalKind::None;
         const bool tasks = sh.m_viewMode == ShellViewMode::TaskSwitcher;
         if (x < 106 || x >= 213)
+        {
             return SendKey(sh, x >= 213 ? SK::Back : (modal || tasks ? SK::Enter : SK::Menu), 0,
                            nowMs);
+        }
         if (modal)
+        {
             return;
+        }
         if (tasks)
+        {
             return sh.ReturnHome();
+        }
         sh.m_taskCursor = 0;
         sh.m_viewMode = ShellViewMode::TaskSwitcher;
     }
@@ -85,9 +67,13 @@ struct TouchDispatch
     static void Modal(DesktopShell& sh, const Ev& g, u64 nowMs) noexcept
     {
         if (g.kind == K::EdgeSwipeRight)
+        {
             return SendKey(sh, SK::Back, 0, nowMs);
+        }
         if (!IsTap(g.kind))
+        {
             return ScrollVertical(sh, g, nowMs);
+        }
         const auto& tree = DesktopShell::LastUiTree();
         const auto hit = api::user_interface::tree::UiGestureRouter::HitTestTree(tree, g.x, g.y);
         if (hit.m_kind == api::user_interface::tree::UiNodeKind::PopupMenu &&
@@ -95,7 +81,7 @@ struct TouchDispatch
         {
             if (hit.m_subIndex >= 0)
             {
-                sh.m_modalCursor = static_cast<sz>(hit.m_subIndex);
+                sh.m_modalCursor = static_cast<u8>(hit.m_subIndex);
                 SendKey(sh, SK::Enter, 0, nowMs);
             }
             return;
@@ -127,7 +113,9 @@ struct TouchDispatch
                     mode == E72HomeMode::Business ? E72HomeMode::Personal : E72HomeMode::Business;
             }
             if ((!sh.m_liveCtx || sh.m_liveClock.synced) && InRect(x, g.y, 3, 26, 60, 82))
+            {
                 return sh.OpenApp(ActiveAppId::Clock, nowMs);
+            }
             if ((!sh.m_liveCtx || sh.m_statusBar.m_unreadCount) &&
                 InRect(x, g.y, 234, 196, 309, 218))
             {
@@ -164,7 +152,9 @@ struct TouchDispatch
             const bool settings = sh.m_activeFolder == E72FolderId::ControlPanel;
             const bool grid = !settings && sh.m_menuStyle == E72MenuStyle::Grid;
             if (settings && (g.y == 87 || g.y == 148))
+            {
                 return;
+            }
             if (grid && sh.m_animator.MenuProgressQ8() != 256 && sh.m_hasFullFrameRendered)
             {
                 const auto& tree = DesktopShell::LastUiTree();
@@ -173,10 +163,14 @@ struct TouchDispatch
                 {
                     const auto& node = tree.Node(static_cast<DesktopShell::NodeId>(i));
                     if (node.kind != api::user_interface::tree::UiNodeKind::MenuGridItem)
+                    {
                         continue;
+                    }
                     if (node.alpha &&
                         InRect(g.x, g.y, node.x, node.y, node.x + node.w - 1, node.y + node.h - 1))
+                    {
                         sh.m_homeCursor = slot;
+                    }
                     ++slot;
                 }
                 const auto hit =
@@ -184,9 +178,13 @@ struct TouchDispatch
                 if (slot == count &&
                     hit.m_kind == api::user_interface::tree::UiNodeKind::MenuGridItem &&
                     tree.Node(hit.m_nodeId).alpha)
+                {
                     return sh.ActivateMenuSlot(sh.m_homeCursor, nowMs);
+                }
                 if (slot == count)
+                {
                     return;
+                }
             }
             const sz last = settings ? 2 : 4;
             const sz first = std::max(sh.m_homeCursor, last) - last;
@@ -218,13 +216,21 @@ struct TouchDispatch
         if (sh.m_viewMode == ShellViewMode::TaskSwitcher)
         {
             if (g.kind == K::SwipeLeft || g.kind == K::SwipeRight)
+            {
                 return SendKey(sh, g.kind == K::SwipeLeft ? SK::Right : SK::Left, 0, nowMs);
+            }
             if (!IsTap(g.kind))
+            {
                 return;
+            }
             if (!InRect(g.x, g.y, 22, 58, 297, 177))
+            {
                 return SendKey(sh, SK::Back, 0, nowMs);
+            }
             if (!InRect(g.x, g.y, 28, 87, 291, 168) || (g.x - 28) % 66 >= 64)
+            {
                 return;
+            }
             const auto idx = static_cast<sz>((g.x - 28) / 66);
             if (sh.m_recentApps[idx] != ActiveAppId::None)
             {
@@ -234,9 +240,13 @@ struct TouchDispatch
             return;
         }
         if (!IsTap(g.kind))
+        {
             return ScrollVertical(sh, g, nowMs);
+        }
         if (!InRect(g.x, g.y, 4, 28, 315, 181) || (g.y - 28) % 26 >= 24)
+        {
             return;
+        }
         const auto row = (sh.m_searchCursor > 5U ? sh.m_searchCursor - 5U : 0U) +
                          static_cast<sz>((g.y - 28) / 26);
         std::array<launcher::SearchResult, launcher::LauncherModel::kCatalogSize> hits{};
@@ -258,7 +268,9 @@ struct TouchDispatch
         }
         if (st->browsing || st->editing || st->confirmDelete || st->popupOpen ||
             (st->tab == mp::kTabPins && g.y >= 46))
+        {
             return mp::MapListTouch(sh, *st, tap, g.x, g.y, nowMs);
+        }
         if (tap && InRect(g.x, g.y, 0, 22, 319, 45))
         {
             st->tab = static_cast<u8>(ClampSz(g.x / 80, 3));

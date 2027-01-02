@@ -5,9 +5,8 @@
  * Layer:  System Image — LilyGO T-Deck Plus Integration | Module: gbx_tdeck_os
  * File:   TDeckRuntimeAssembly.hpp
  *
- * Disjoint PSRAM placement (zero DRAM overlap): reservedMargin (Brokers + BridgeSync),
- * mapTileCache (RadioAudio + DaemonExec + WifiLink), PID 1 arena (ShellBridge + 18).
- * Core 0 (32 KiB) runs audio decode; Core 1 (8 KiB) runs SX1262 LoRa + WDT.
+ * The shell and bridge scratch space share the PID 1 arena. Core 0 decodes audio
+ * while Core 1 services the SX1262 even when the ES7210 is unavailable.
  */
 #pragma once
 #include <atomic>
@@ -136,11 +135,15 @@ public:
     }
     [[nodiscard]] bool StartRadioCore1(TDeckKernelRuntime& kernel) noexcept
     {
-        if (m_radioAudio == nullptr || m_services == nullptr)
+        if (m_radioAudio == nullptr || m_services == nullptr || !kernel.DualCore().IsCore1Running())
         {
             return false;
         }
-        const bool ok = m_radioAudio->Initialize().is_ok();
+        const auto status = m_radioAudio->Initialize();
+        // A missing ES7210 also reports DeviceOffline. Keep a healthy SX1262 on Core 1.
+        if (!m_radioAudio->RadioReady() ||
+            (!status.is_ok() && status.code() != foundation::StatusCode::DeviceOffline))
+            return false;
         if (m_shellBridge)
         {
             m_shellBridge->StartRadio();
@@ -149,7 +152,7 @@ public:
         m_kernel = &kernel;
         m_core1Ready.store(true, std::memory_order_release);
         kernel.SetCore1WorkCallback(&TDeckRuntimeAssembly::Core1WorkCallback, this);
-        return ok;
+        return status.is_ok();
     }
     void TickCore0(std::uint64_t nowMs, bool telemetryDue = true) noexcept;
     void PumpAudio(std::uint64_t nowMs) noexcept

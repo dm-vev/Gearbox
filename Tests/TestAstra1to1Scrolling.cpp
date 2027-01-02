@@ -3,9 +3,8 @@
  * Copyright (c) 2026 Gearbox6 Project
  *
  * Layer:  Host Verification Suite
- * Module: TestAstra1to1Scrolling
  * File:   TestAstra1to1Scrolling.cpp
- *
+ * Astra 1:1 ASan/UBSan checks for scrolling, Back and touch across 17 apps.
  * Invariants:
  *   - Every interactive list/feed/reader/lap view responds to Up/Down/touch drag.
  *   - Dragging finger UP (negative deltaY) scrolls list/feed DOWN cleanly without
@@ -32,7 +31,6 @@
 
 namespace
 {
-
 using gbx::api::graphics::Point;
 using gbx::api::graphics::Rgb565Canvas;
 using gbx::api::input::TouchEvent;
@@ -194,10 +192,12 @@ bool TestAiRssMapsMediaBooks() noexcept
     Key(ShellKey::Back, '\0', 5320ULL);
     if (!Expect(afterTap0 != lib0 && g_shell.CurrentApp() == ActiveAppId::MediaPlayer &&
                     g_shell.ViewMode() == ShellViewMode::ActiveApp && RenderCrc() == lib0,
-                "Music Library row 0 opens a track and Back restores Library"))
+                "Music Library row 0 opens Playing and Back restores the library"))
+    {
         return false;
+    }
     Key(ShellKey::Back, '\0', 5330ULL);
-    if (!Expect(g_shell.ViewMode() == ShellViewMode::HomeGrid, "Back exits Music Library"))
+    if (!Expect(g_shell.ViewMode() == ShellViewMode::HomeGrid, "Back exits the music library"))
     {
         return false;
     }
@@ -423,13 +423,14 @@ bool TestRealAppsBooksMapsEmuShell() noexcept
     TypeText("nAva", 8301ULL);
     Key(ShellKey::Enter, '\0', 8305ULL);
     Key(ShellKey::Enter, '\0', 8310ULL);
-    TypeText("eZ", 8320);
+    TypeText("eZ", 8320ULL);
     Key(ShellKey::Enter, '\0', 8340ULL);
     g_shell.ReturnHome();
     g_shell.OpenApp(ActiveAppId::PocketPim, 8350ULL);
     (void)RenderCrc();
-    const bool pimOk =
-        Expect(pim.cards.writes == 2 && TreeHasText("AvaZ"), "PIM reloads the edited contact name");
+    const bool pimOk = Expect(TreeHasText("AvaZ") && pim.cards.writes == 2U &&
+                                  pim.cards.data.find("FN:AvaZ") != std::string_view::npos,
+                              "Contact edit persists in the vCard and reloads in PocketPim");
     g_shell.BindLiveContext(nullptr), g_shell.ReturnHome();
     return emptyBk && liveBk && mapsOk && fmOk && pimOk;
 }

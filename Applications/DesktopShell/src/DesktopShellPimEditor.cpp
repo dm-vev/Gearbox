@@ -111,7 +111,7 @@ void Preview(UiBuilder& b, NodeId body, const Field& field, bool editing) noexce
             }
             const auto end = Next(value, start);
             const auto part = value.substr(start, end - start);
-            line.write(part == "\n" ? " ↵ " : part);
+            line.write(part == "\n" ? " ←" : part);
             start = end;
         }
         const auto label = b.AddNode(body, UiNodeKind::Label, 20, UiSizeMode::Fixed);

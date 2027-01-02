@@ -42,6 +42,13 @@ inline constexpr std::uintptr_t kAppPsramBase = 0x3C900000U;
 /// @brief Exact size of the app arena PSRAM window (112 x 64 KiB pages).
 inline constexpr std::size_t kAppPsramBytes = 7U * 1024U * 1024U;
 
+/// The binding table must outlive the shell that references it.
+struct ShellWorkspace
+{
+    apps::desktop_shell::DesktopShellLiveContext live{};
+    apps::desktop_shell::DesktopShell shell{};
+};
+
 /// @brief Exact byte layout of the 1.0 MiB OPI PSRAM system workspace at `0x3C800000`.
 ///
 /// Every sub-region is strictly non-overlapping and aligned for 32-byte cache lines or
@@ -62,7 +69,7 @@ struct alignas(32) SystemPsramWorkspace
     alignas(32) std::array<std::uint8_t, kFramebufferBytes> framebuffer;
     /// +0x027000 (156 KiB): Cached wallpaper bitmap attached to `WallpaperCache`.
     alignas(32) std::array<std::uint8_t, kWallpaperBytes> wallpaperBuf;
-    /// +0x04E000 (88 KiB): Placement-new storage for `DesktopShell` (`<= 86,016 B`).
+    /// +0x04E000 (88 KiB): Placement-new storage for the shell and its live context.
     alignas(16) std::array<std::uint8_t, kShellStorageBytes> shellStorage;
     /// +0x064000 (128 KiB): Wi-Fi control pool, TCP windows, TLS 1.3 & CBOR scratch.
     alignas(32) std::array<std::uint8_t, kWifiNetScratchBytes> wifiNetScratch;
@@ -100,8 +107,10 @@ static_assert(offsetof(SystemPsramWorkspace, loaderSnapshotScratch) == 0x084000U
 static_assert(offsetof(SystemPsramWorkspace, mapTileCache) == 0x0C4000U);
 static_assert(offsetof(SystemPsramWorkspace, audioStreamScratch) == 0x0D4000U);
 static_assert(offsetof(SystemPsramWorkspace, reservedMargin) == 0x0E4000U);
-static_assert(sizeof(apps::desktop_shell::DesktopShell) <= SystemPsramWorkspace::kShellStorageBytes,
-              "DesktopShell exceeds reserved PSRAM shellStorage slot");
+static_assert(sizeof(ShellWorkspace) <= SystemPsramWorkspace::kShellStorageBytes,
+              "Shell and live context exceed the reserved PSRAM shellStorage slot");
+static_assert(alignof(ShellWorkspace) <= alignof(SystemPsramWorkspace));
+static_assert(offsetof(SystemPsramWorkspace, shellStorage) % alignof(ShellWorkspace) == 0U);
 static_assert(apps::desktop_shell::DesktopShell::kFramebufferPixels * sizeof(std::uint16_t) <=
                   SystemPsramWorkspace::kFramebufferBytes,
               "RGB565 framebuffer exceeds reserved PSRAM framebuffer slot");

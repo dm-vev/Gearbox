@@ -135,6 +135,7 @@ void BuildLiveBrowser(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcep
         const auto* rom = lib && i >= 2 ? lib->RomAt(i - 2) : nullptr;
         const auto id = b.AddNode(list, UiNodeKind::ListRow, 28, UiSizeMode::Fixed);
         auto& node = b.Tree().Node(id);
+        node.i1 = 1;
         node.icon = E72IconId::Games;
         node.iconSize = E72IconSize::S24;
         node.font = E72FontFace::Row17;

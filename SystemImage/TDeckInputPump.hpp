@@ -142,20 +142,6 @@ inline void UpdateKeyboardLight(bootloader::esp32s3::InputTDeck& input, TDeckLiv
                                 static_cast<bootloader::u32>(nowMs));
 }
 
-inline void IdleUntilInput(bootloader::esp32s3::InputTDeck& input,
-                           bootloader::esp32s3::HardwareBringup& hw, bootloader::u32 raw) noexcept
-{
-    const auto budget = input.IsI2cSuspended()
-                            ? raw
-                            : std::min<bootloader::u32>({raw, input.I2cPollIntervalMs(), 2U});
-    for (bootloader::u32 i = 0U; i < budget && !input.HasAnyTrackballActivity() &&
-                                 hw.ReadGpio(bootloader::esp32s3::regs::kPinTouchIrq);
-         ++i)
-    {
-        hw.DelayUs(1000U);
-    }
-}
-
 inline hardware::controllers::Es7210Capture
 Microphone(bootloader::esp32s3::InputTDeck& bus) noexcept
 {
@@ -293,6 +279,15 @@ inline void SleepOrIdle(TDeckPowerSupervisor& power, TDeckKernelRuntime& kernel,
                             !hw.ReadGpio(bootloader::esp32s3::regs::kPinLoraDio1);
         return;
     }
-    IdleUntilInput(input, hw, target.inputPollIntervalMs);
+    if (!input.HasAnyTrackballActivity() && hw.ReadGpio(bootloader::esp32s3::regs::kPinTouchIrq))
+    {
+        // IdleCore0 bounds the poll interval by the next scheduler deadline.
+        const auto pollMs = target.inputPollIntervalMs;
+        const auto budget =
+            target.displaySleep && input.IsI2cSuspended()
+                ? pollMs
+                : std::min<bootloader::u32>({pollMs, input.I2cPollIntervalMs(), 2U});
+        kernel.IdleCore0(budget);
+    }
 }
 } // namespace gbx::system_image::detail

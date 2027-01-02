@@ -99,12 +99,23 @@ public:
     RouteInfo(KernelTopicRouteKind routeKind) const noexcept;
 
     [[nodiscard]] std::uint8_t ConsumePendingCoreMask() noexcept;
-    [[nodiscard]] IpcDispatcherStats Stats() const noexcept { return m_stats; }
-    [[nodiscard]] bool CoreTopicsReady() const noexcept { return m_coreTopicsReady; }
+    [[nodiscard]] IpcDispatcherStats Stats() const noexcept
+    {
+        foundation::ScopedInterruptLock guard(m_lock);
+        return m_stats;
+    }
+    [[nodiscard]] bool CoreTopicsReady() const noexcept
+    {
+        foundation::ScopedInterruptLock guard(m_lock);
+        return m_coreTopicsReady;
+    }
 
     void Reset() noexcept;
 
 private:
+    mutable foundation::InterruptSafeSpinLock m_lock{};
+    void Notify(std::uint8_t core, std::uint32_t tag, bool rpc) noexcept;
+    void ClearRoutesLocked() noexcept;
     PubSubBroker& m_pubSub;
     RpcChannelBroker& m_rpc;
     CoreNotifyFn m_notifyFn{nullptr};
