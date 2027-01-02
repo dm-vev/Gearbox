@@ -21,7 +21,7 @@ namespace fnd = foundation;
 
 void MeshDaemon::AcceptIncomingText(mr::MeshProtocolKind proto, std::uint32_t sender,
                                     std::uint32_t pktId, std::string_view text, bool wantAck,
-                                    const PipeRxFrame& frame, std::uint8_t hops,
+                                    bool broadcast, const PipeRxFrame& frame, std::uint8_t hops,
                                     std::uint64_t nowMs) noexcept
 {
     auto& dedup = (proto == mr::MeshProtocolKind::MeshCore) ? m_meshCoreDedup : m_meshtasticDedup;
@@ -37,7 +37,7 @@ void MeshDaemon::AcceptIncomingText(mr::MeshProtocolKind proto, std::uint32_t se
     rec.last_heard_utc = api::system::UtcTimestamp{static_cast<std::int64_t>(nowMs / 1000ULL)};
     rec.last_rssi_dbm = frame.rssiDbm;
     rec.last_snr_quarter_db = frame.snrQuarterDb;
-    MeshReceivedText msg{proto, pktId,   sender, frame.rssiDbm, frame.snrQuarterDb,
+    MeshReceivedText msg{proto, pktId,   sender, broadcast, frame.rssiDbm, frame.snrQuarterDb,
                          hops,  wantAck, {}};
     if (!msg.utf8Text.assign(text))
     {
@@ -49,8 +49,7 @@ void MeshDaemon::AcceptIncomingText(mr::MeshProtocolKind proto, std::uint32_t se
     // Queue an immediate ACK only for unicast frames requesting confirmation.
     if (wantAck && m_txCount < kMaxTxQueue)
     {
-        m_txQueue[m_txCount++] =
-            MeshQueuedTx{proto, pktId, sender, 3U, false, true, 0U, 20U, nowMs, {}};
+        m_txQueue[m_txCount++] = MeshQueuedTx{proto, pktId, sender, 3U, false, true, 0U, nowMs, {}};
     }
 }
 
@@ -63,14 +62,16 @@ void MeshDaemon::HandleMeshCoreRx(const PipeRxFrame& frame, std::uint64_t nowMs)
         ++m_rxCrcErrors;
         return;
     }
-    if (env->recipientNode32 != m_localNodeNum)
+    const bool broadcast = env->recipientNode32 == mr::kBroadcastNodeNumber32;
+    if (env->recipientNode32 != m_localNodeNum && (!broadcast || env->IsAck()))
     {
         return;
     }
     if (!env->IsAck())
     {
         AcceptIncomingText(mr::MeshProtocolKind::MeshCore, env->senderNode32, env->packetId,
-                           env->TextView(), env->WantAck(), frame, hops, nowMs);
+                           env->TextView(), env->WantAck() && !broadcast, broadcast, frame, hops,
+                           nowMs);
         return;
     }
     if (const auto rcpt = m_ackTracker.Acknowledge(
@@ -97,7 +98,7 @@ void MeshDaemon::HandleMeshtasticRx(const PipeRxFrame& frame, std::uint64_t nowM
     {
         return;
     }
-    if (port == mr::MeshtasticCodec::kPortRoutingAck)
+    if (port == mr::MeshtasticCodec::kPortRoutingAck && pkt.toNode == m_localNodeNum)
     {
         if (const auto rcpt = m_ackTracker.Acknowledge(
                 mr::PacketId{pkt.packetId}, mr::NodeIdentity::from_node_number32(pkt.fromNode),
@@ -111,7 +112,8 @@ void MeshDaemon::HandleMeshtasticRx(const PipeRxFrame& frame, std::uint64_t nowM
     {
         AcceptIncomingText(mr::MeshProtocolKind::Meshtastic, pkt.fromNode, pkt.packetId,
                            {reinterpret_cast<const char*>(body->data()), body->size()},
-                           pkt.flags.wantAck && pkt.toNode == m_localNodeNum, frame, hops, nowMs);
+                           pkt.flags.wantAck && pkt.toNode == m_localNodeNum,
+                           pkt.toNode == mr::kBroadcastNodeNumber32, frame, hops, nowMs);
     }
 }
 
@@ -135,7 +137,7 @@ void MeshDaemon::ProcessRxQueue(std::uint64_t nowMs) noexcept
     }
 }
 
-fnd::Status MeshDaemon::Pump(std::uint64_t nowMs) noexcept
+fnd::Status MeshDaemon::Pump(std::uint64_t nowMs, MeshTxSink sink) noexcept
 {
     if (const auto st = CheckCapability(); !st.is_ok())
     {
@@ -154,7 +156,7 @@ fnd::Status MeshDaemon::Pump(std::uint64_t nowMs) noexcept
             PushRing(m_receipts, m_receiptHead, m_receiptCount, rcpt);
         }
     }
-    const auto txSt = ProcessNextTx(nowMs);
+    const auto txSt = ProcessNextTx(nowMs, sink);
     ProcessRxQueue(nowMs);
     return txSt;
 }

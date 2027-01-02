@@ -140,6 +140,9 @@ public:
 
     /// @brief Maps current `WifiBurstFsm` / audio / USB activity bitmask for `PowerSupervisor`.
     [[nodiscard]] bool IsWifiBurstActive() const noexcept;
+    [[nodiscard]] foundation::Status GnssStatus() const noexcept { return m_gnssStatus; }
+    void ApplyGnssPower(bool backup, std::uint32_t nowMs) noexcept;
+    void SetAudioActive(bool active) noexcept { m_audioStreamPlaying = active; }
     [[nodiscard]] bool IsAudioStreamActive() const noexcept;
     [[nodiscard]] bool IsUsbMscActive() const noexcept;
 
@@ -219,6 +222,7 @@ private:
     static std::uint64_t HookOsiNowUs(void* ctx) noexcept;
 
     [[nodiscard]] bool RegisterAllDaemons() noexcept;
+
     void PumpGnssClock(std::uint64_t nowMs) noexcept;
 
     TDeckStorageClock& m_storageClock;
@@ -267,6 +271,8 @@ private:
     environment::navigation_service::NavigationBroker m_navigation{};
     hardware::realizations::Esp32S3UsbModeController m_usb{};
 
+    foundation::Status m_gnssStatus{};
+    std::uint32_t m_gnssRetryMs{};
     bool m_audioStreamPlaying{false};
     bool m_hasDaemonCallbacks{false};
     bool m_externalMeshPump{false};
