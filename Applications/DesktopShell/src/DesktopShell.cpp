@@ -243,11 +243,27 @@ void DesktopShell::SyncStatusBar(std::uint64_t nowMs) noexcept
     m_statusBar.m_batteryPercent = m_liveCtx && !m_batteryKnown ? 0U : m_batteryPercent;
     m_statusBar.m_charging = m_charging;
     m_statusBar.m_lowWarning = (!m_charging && m_batteryPercent <= 15U);
-    static_cast<void>(m_statusBar.m_localeBadge.assign(IsRussian() ? "RU" : "EN"));
+    const bool russian = m_inputLanguage ? m_inputLanguage == 'R' : IsRussian();
+    static_cast<void>(m_statusBar.m_localeBadge.assign(russian ? "RU" : "EN"));
     static_cast<void>(m_statusBar.m_profileLabel.assign(IsRussian() ? pol.nameRu : pol.nameEn));
 }
+void DesktopShell::SaveRadioRegion(std::uint8_t region) noexcept
+{
+    m_security.m_oobe.m_loraRegion = static_cast<LoraRegionId>(region);
+    NotifySettingsChanged();
+}
+
+void DesktopShell::SetInputLayout(bool russian) noexcept
+{
+    m_inputLanguage = russian ? 'R' : 'E';
+    SyncStatusBar(m_lastNowMs);
+    MarkDirty();
+}
+
 void DesktopShell::HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
+    if (!m_touch.scrolling && m_touch.router.IsCoasting())
+        m_touch.router.Reset();
     m_lastNowMs = nowMs;
     TickSecurity(nowMs, ev.pressed && ev.key != ShellKey::None);
     if (ev.key == ShellKey::Power)

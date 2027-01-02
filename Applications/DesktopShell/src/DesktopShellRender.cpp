@@ -293,7 +293,8 @@ void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
 
 bool DesktopShell::NeedsContinuousTick() const noexcept
 {
-    return (m_viewMode == ShellViewMode::ActiveApp &&
+    return m_touch.router.IsTracking() || m_touch.router.IsCoasting() ||
+           (m_viewMode == ShellViewMode::ActiveApp &&
             (m_activeApp == ActiveAppId::Terminal ||
              (m_activeApp == ActiveAppId::Shell && m_liveCtx && m_liveCtx->shell &&
               m_liveCtx->shell->Pending()) ||

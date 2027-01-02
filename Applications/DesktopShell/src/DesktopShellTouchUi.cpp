@@ -11,11 +11,6 @@ namespace
 
 using namespace api::user_interface::tree;
 
-UiGestureRouter g_gestureRouter{};
-std::int32_t g_scrollAccumPx{0};
-ActiveAppId g_scrollApp{ActiveAppId::None};
-bool g_dragEmittedScroll{false};
-
 void SendKey(DesktopShell& sh, ShellKey key, std::uint64_t nowMs) noexcept
 {
     sh.HandleInput(ShellInputEvent{key, '\0', true}, nowMs);
@@ -248,94 +243,6 @@ bool DesktopShell::HandleTreeTouchOverlay(const api::input::TouchGestureEvent& g
     return (m_viewMode == ShellViewMode::ActiveApp && isTap)
                ? HandleActiveAppTreeTap(*this, g, nowMs)
                : false;
-}
-
-api::user_interface::tree::UiGestureEvent
-DesktopShell::HandleTouch(const api::input::TouchEvent& touch) noexcept
-{
-    const auto p =
-        (touch.contact_count > 0U) ? touch.contacts[0U].phase : api::input::TouchPhase::Cancelled;
-    if (p == api::input::TouchPhase::Began || p == api::input::TouchPhase::Cancelled)
-    {
-        g_scrollAccumPx = 0;
-        g_dragEmittedScroll = false;
-    }
-    const auto gest = g_gestureRouter.FeedTouch(touch, LastUiTree());
-    ApplyTouchGesture(gest, touch.timestamp.nanoseconds() / 1'000'000ULL);
-    return gest;
-}
-
-void DesktopShell::StepTouchGestures(std::uint64_t nowMs) noexcept
-{
-    ApplyTouchGesture(g_gestureRouter.Tick(nowMs, LastUiTree()), nowMs);
-}
-
-void DesktopShell::ApplyTouchGesture(const api::user_interface::tree::UiGestureEvent& gest,
-                                     std::uint64_t nowMs) noexcept
-{
-    const auto k = gest.m_kind;
-    if (k == UiGestureKind::None)
-    {
-        return;
-    }
-    if (m_viewMode == ShellViewMode::LockScreen && m_security.m_lock.m_pocketGuardArmed)
-    {
-        if (k == UiGestureKind::EdgeSwipeBack || k == UiGestureKind::SwipeRight)
-        {
-            m_security.m_lock.m_pocketGuardArmed = m_security.m_lock.m_pocketFirstKeySeen = false;
-            m_dirty = true;
-        }
-        return;
-    }
-    if (k == UiGestureKind::EdgeSwipeBack || k == UiGestureKind::LongPress)
-    {
-        return SendKey(*this, (k == UiGestureKind::EdgeSwipeBack) ? ShellKey::Back : ShellKey::Menu,
-                       nowMs);
-    }
-    if (k == UiGestureKind::ScrollStep || k == UiGestureKind::InertialScroll)
-    {
-        g_scrollAccumPx = (m_activeApp != g_scrollApp) ? 0 : g_scrollAccumPx;
-        g_scrollApp = m_activeApp;
-        g_dragEmittedScroll = g_dragEmittedScroll || (k == UiGestureKind::ScrollStep);
-        for (g_scrollAccumPx += gest.m_deltaY; g_scrollAccumPx <= -22; g_scrollAccumPx += 22)
-        {
-            SendKey(*this, ShellKey::Down, nowMs);
-        }
-        for (; g_scrollAccumPx >= 22; g_scrollAccumPx -= 22)
-        {
-            SendKey(*this, ShellKey::Up, nowMs);
-        }
-        return;
-    }
-    if (k >= UiGestureKind::SwipeLeft && k <= UiGestureKind::SwipeDown)
-    {
-        const bool skip =
-            g_dragEmittedScroll && (k == UiGestureKind::SwipeUp || k == UiGestureKind::SwipeDown);
-        g_dragEmittedScroll = false;
-        g_scrollAccumPx = 0;
-        static constexpr std::array<ShellKey, 4U> kD{ShellKey::Right, ShellKey::Left,
-                                                     ShellKey::Down, ShellKey::Up};
-        const auto idx =
-            static_cast<std::size_t>(k) - static_cast<std::size_t>(UiGestureKind::SwipeLeft);
-        return skip ? void() : SendKey(*this, kD[idx], nowMs);
-    }
-    if (k == UiGestureKind::Tap || k == UiGestureKind::DoubleTap)
-    {
-        if (m_viewMode == ShellViewMode::LockScreen)
-        {
-            return HandleLockScreenTap(gest.m_hit, nowMs);
-        }
-        const bool isPopup =
-            (gest.m_hit.m_kind == UiNodeKind::PopupMenu && gest.m_hit.m_subIndex >= 0);
-        if (isPopup)
-        {
-            const auto i = static_cast<std::uint8_t>(gest.m_hit.m_subIndex);
-            (m_modalKind == MenuModalKind::PowerMenu) ? (m_security.m_powerCursor = i, void())
-                                                      : (m_modalCursor = i, void());
-            return SendKey(*this, ShellKey::Enter, nowMs);
-        }
-        DispatchTapHit(*this, gest.m_hit, nowMs);
-    }
 }
 
 } // namespace gbx::apps::desktop_shell

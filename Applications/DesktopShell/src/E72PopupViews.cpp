@@ -14,6 +14,7 @@
 
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 
+#include "gbx/Foundation/Utf8.hpp"
 #include <algorithm>
 #include <array>
 
@@ -130,11 +131,24 @@ void DesktopShell::HandleSearchInput(const ShellInputEvent& ev, std::uint64_t no
                              ? (m_searchCursor > 0U ? m_searchCursor - 1U : 0U)
                              : (m_searchCursor + 1U < n ? m_searchCursor + 1U : m_searchCursor);
     }
+    else if (ev.edit.apply && !(ev.key == ShellKey::Backspace && m_searchQuery.empty()))
+    {
+        std::array<char, kMaxSearchQueryBytes + 1U> text{};
+        const auto query = m_searchQuery.view();
+        auto length = query.size();
+        std::copy_n(query.data(), length, text.data());
+        if (ev.edit.apply(ev.edit.context, text.data(), text.size(), length, query.data(), nullptr))
+        {
+            (void)m_searchQuery.assign({text.data(), length});
+            m_searchCursor = 0U;
+        }
+    }
     else if (ev.key == ShellKey::Backspace)
     {
         const auto v = m_searchQuery.view();
         v.empty() ? (m_viewMode = ShellViewMode::HomeGrid, false)
-                  : m_searchQuery.assign(v.substr(0U, v.size() - 1U));
+                  : m_searchQuery.assign(
+                        v.substr(0U, foundation::utf8::safe_prefix_length(v, v.size() - 1U)));
         m_searchCursor = 0U;
     }
     else if (ev.key == ShellKey::Char && ev.ascii >= 32 && ev.ascii <= 126)

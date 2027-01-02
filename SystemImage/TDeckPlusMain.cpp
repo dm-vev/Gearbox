@@ -125,6 +125,8 @@ private:
     {
         auto* services =
             new (m_svcBuf.data()) TDeckLiveServices(m_kernel, m_storageClock, *m_psram);
+        m_shell->SetInputLayout(
+            api::input::KeyboardLayout::is_russian(services->Ime().ActiveLayout()));
         services->SetFastbootLatchCallback(&TDeckOsRunner::OnFastbootLatch, this);
         const auto aRep =
             m_assembly.Initialize(m_kernel, m_storageClock, *services, *m_psram, m_liveCtx);
@@ -170,6 +172,8 @@ private:
                 {
                 }
             }
+            detail::UpdateKeyboardLight(m_input, services, shell, target.targetKeyboardBacklight,
+                                        nowMs);
             ApplyPowerTarget(shell, target, br);
             TickRender(shell, services, target, nowMs);
             SleepOrIdle(shell, target, nowMs);
@@ -192,7 +196,7 @@ private:
             const esp::BatteryReading br = m_battery.Sample();
             shell.SetBatteryState(br.percent, br.charging);
         }
-        if (detail::PumpShellInputs(m_input, m_touch, m_gesture, services, shell, nowMs))
+        if (detail::PumpShellInputs(m_input, m_touch, m_keyboard, services, shell, nowMs))
         {
             m_lastInputMs = nowMs;
             BoostCpu240();
@@ -236,7 +240,7 @@ private:
             (void)m_power.SetCpuFrequency(cpu);
         }
         detail::ApplyDisplaySleepState(m_storageClock, t.displaySleep, t.targetBacklightPercent,
-                                       m_display, m_periph, m_input, m_gesture, shell);
+                                       m_display, m_periph, m_input, m_touch, m_keyboard, shell);
         if (!t.displaySleep && m_display.BacklightPercent() != t.targetBacklightPercent)
         {
             m_lastBacklightPercent = t.targetBacklightPercent;
@@ -265,28 +269,23 @@ private:
         if (target.enterLightSleep && target.lightSleepSliceMs > 0U &&
             !m_powerSup.IsSleepInhibited())
         {
-            (void)m_powerSup.TryEnterLightSleep(target, &m_kernel);
+            const auto wake = m_powerSup.TryEnterLightSleep(target, &m_kernel);
+            m_keyboard.wakeOnly =
+                (wake & esp::regs::kRtcWakeGpio) && !m_hw.ReadGpio(esp::regs::kPinLoraDio1);
             return;
         }
-        const bl::u32 raw = static_cast<bl::u32>(target.inputPollIntervalMs);
-        const bl::u32 budget = (target.tier == pwr::PowerTier::Active && raw > 8U) ? 8U : raw;
-        for (bl::u32 i = 0U; i < budget && !m_input.HasAnyTrackballActivity() &&
-                             m_hw.ReadGpio(esp::regs::kPinTouchIrq);
-             ++i)
-        {
-            m_hw.DelayUs(1000U);
-        }
+        detail::IdleUntilInput(m_input, m_hw, target.inputPollIntervalMs);
     }
     void EnterImmediateSleep() noexcept
     {
         detail::ApplyDisplaySleepState(m_storageClock, true, m_lastBacklightPercent, m_display,
-                                       m_periph, m_input, m_gesture, *m_shell);
+                                       m_periph, m_input, m_touch, m_keyboard, *m_shell);
         pwr::PowerTargetState st{pwr::PowerTier::ScreenOffLightSleep};
         st.displaySleep = st.enterLightSleep = true;
         st.lightSleepSliceMs = 60000U;
         (void)m_powerSup.TryEnterLightSleep(st, &m_kernel);
         detail::ApplyDisplaySleepState(m_storageClock, false, m_lastBacklightPercent, m_display,
-                                       m_periph, m_input, m_gesture, *m_shell);
+                                       m_periph, m_input, m_touch, m_keyboard, *m_shell);
         m_lastInputMs = static_cast<std::uint64_t>(m_hw.MonotonicMs());
     }
     static void OnPersistSettings(void* ctx, const LiveSettingsSnapshot& snap) noexcept
@@ -317,7 +316,7 @@ private:
     esp::DisplaySt7789 m_display{};
     esp::InputTDeck m_input{};
     esp::TouchGt911 m_touch{};
-    gbx::api::input::TouchGestureRecognizer m_gesture{};
+    detail::TDeckKeyboardState m_keyboard{};
     bl::BootMetadataStore m_store;
     TDeckKernelRuntime m_kernel{};
     TDeckStorageClock m_storageClock;

@@ -168,6 +168,21 @@ void Edit(DesktopShell& sh, State& st, const ShellInputEvent& ev) noexcept
         st.focus = Step(st.focus, ev.key == Key::Tab ? Key::Down : ev.key, st.count);
         break;
     default:
+        if (ev.edit.apply)
+        {
+            const bool replace = field.replace && ev.key == Key::Char;
+            std::size_t len = replace ? 0U : field.length;
+            std::size_t caret = replace ? 0U : field.cursor;
+            const auto cap = std::min<std::size_t>(field.limit + 1U, field.bytes.size());
+            if (ev.edit.apply(ev.edit.context, field.bytes.data(), cap, len, field.bytes.data(),
+                              &caret))
+            {
+                field.replace = false;
+                field.length = static_cast<decltype(field.length)>(len);
+                field.cursor = static_cast<decltype(field.cursor)>(caret);
+            }
+            break;
+        }
         Input(st, field, ev.key, ev.ascii);
         break;
     }

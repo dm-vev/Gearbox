@@ -6,10 +6,6 @@
  * Module: TestAstra1to1Scrolling
  * File:   TestAstra1to1Scrolling.cpp
  *
- * Comprehensive host ASan+UBSan verification of Astra 1:1 visual invariants,
- * real scrolling, Back-key popup dismissal, and natural touch drag/tap routing
- * across all 17 DesktopShell applications.
- *
  * Invariants:
  *   - Every interactive list/feed/reader/lap view responds to Up/Down/touch drag.
  *   - Dragging finger UP (negative deltaY) scrolls list/feed DOWN cleanly without
@@ -23,6 +19,7 @@
 #include <cstdio>
 
 #include "../Applications/DesktopShell/src/DesktopShellSeeds.hpp"
+#include "PocketPimPort.hpp"
 #include "Stage4LiveTestHarness.hpp"
 #include "gbx/Api/Graphics/Point.hpp"
 #include "gbx/Api/Graphics/Rgb565Canvas.hpp"
@@ -195,8 +192,12 @@ bool TestAiRssMapsMediaBooks() noexcept
     g_shell.HandleTouchGesture({TouchGestureKind::Tap, 120, 34, 120, 34, 0, 0}, 5310ULL);
     const std::uint32_t afterTap0 = RenderCrc();
     Key(ShellKey::Back, '\0', 5320ULL);
-    if (!Expect(afterTap0 != lib0 && g_shell.ViewMode() == ShellViewMode::HomeGrid,
-                "Music Library row 0 tap opens track and Back exits"))
+    if (!Expect(afterTap0 != lib0 && g_shell.CurrentApp() == ActiveAppId::MediaPlayer &&
+                    g_shell.ViewMode() == ShellViewMode::ActiveApp && RenderCrc() == lib0,
+                "Music Library row 0 opens a track and Back restores Library"))
+        return false;
+    Key(ShellKey::Back, '\0', 5330ULL);
+    if (!Expect(g_shell.ViewMode() == ShellViewMode::HomeGrid, "Back exits Music Library"))
     {
         return false;
     }
@@ -416,10 +417,16 @@ bool TestRealAppsBooksMapsEmuShell() noexcept
     (void)RenderCrc();
     const bool fmOk = Expect(TreeHasText("RealFileLine1") && !TreeHasText("Bridge Share"),
                              "FileManager previews real VFS file without Bridge Share");
+    gbx::test::pim::Port pim{};
+    live.pimPort = &pim;
     g_shell.OpenApp(ActiveAppId::PocketPim, 8300ULL);
-    Key(ShellKey::Enter, '\0', 8310ULL), Key(ShellKey::Char, 'e', 8320ULL);
-    Key(ShellKey::Up, '\0', 8325ULL), Key(ShellKey::Char, 'Z', 8330ULL);
+    TypeText("nA", 8301);
+    Key(ShellKey::Enter, '\0', 8305ULL);
+    Key(ShellKey::Enter, '\0', 8310ULL);
+    TypeText("eZ", 8320);
     Key(ShellKey::Enter, '\0', 8340ULL);
+    g_shell.ReturnHome();
+    g_shell.OpenApp(ActiveAppId::PocketPim, 8350ULL);
     (void)RenderCrc();
     const bool pimOk = Expect(TreeHasText("Z"), "PIM Contact Edit persists Name change");
     g_shell.BindLiveContext(nullptr), g_shell.ReturnHome();

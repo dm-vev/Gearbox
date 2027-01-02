@@ -162,8 +162,18 @@ TouchGestureEvent TouchGestureRecognizer::ClassifyRelease(const TouchPointSample
     }
 
     const std::int32_t finalDrift = std::max(m_maxDriftPx, std::max(absDx, absDy));
+    if (!m_dragged && finalDrift >= kDragStepPx)
+    {
+        m_hasLastTap = false;
+        return {TouchGestureKind::DragStep, sample.x, sample.y, m_startX, m_startY, dxi, dyi};
+    }
     if (!m_dragged && finalDrift < kTapSlopPx)
     {
+        if (sample.timestampMs >= m_downMs && sample.timestampMs - m_downMs >= kLongPressMs)
+        {
+            m_hasLastTap = false;
+            return {TouchGestureKind::LongPress, sample.x, sample.y, m_startX, m_startY, dxi, dyi};
+        }
         const bool isDouble =
             m_hasLastTap && sample.timestampMs >= m_lastTapMs &&
             (sample.timestampMs - m_lastTapMs) <= kDoubleTapWindowMs &&

@@ -66,7 +66,9 @@ public:
                                     bool* outNack = nullptr) noexcept;
     /// Latches pending GPIO trackball Hall-sensor transitions into the queue.
     void CaptureTrackballEdges(u32 nowMs) noexcept;
-    /// Injects a synthetic or ISR-captured trackball edge with debouncing.
+    // Bits 0..3 correspond to Up, Down, Left, Right. Only raw samples need filtering.
+    void SampleTrackball(u8 edges, bool clickPressed, u32 nowMs) noexcept;
+    /// Injects an already decoded event (host playback).
     bool InjectTrackballEdge(BootInputKey key, bool pressed, u32 nowMs) noexcept;
     /// Computes deterministic I2C0 register timing values for `busKhz`.
     [[nodiscard]] static I2c0TimingConfig ComputeI2c0Timing(u32 busKhz) noexcept;
@@ -80,6 +82,11 @@ public:
     }
     /// Sets the keyboard backlight PWM level via the I2C keyboard controller.
     void SetKeyboardBacklight(u8 level) noexcept;
+    void SyncKeyboardBacklight(u8 level, u32 nowMs) noexcept;
+    void ResetTrackball() noexcept;
+#if !defined(__XTENSA__)
+    void SetHostBacklightAck(bool ack) noexcept { m_hostBacklightAck = ack; }
+#endif
     /// Suspends or resumes I2C0 polling transactions.
     void SetI2cSuspended(bool suspended) noexcept;
 
@@ -93,6 +100,7 @@ public:
 
 private:
     void InitI2c0() noexcept;
+    [[nodiscard]] static u32 LatchedTrackballPins() noexcept;
     void ConfigureTrackballEdgeLatches() noexcept;
     bool PushTrackballEvent(const BootInputEvent& ev) noexcept;
     bool PopTrackballEvent(BootInputEvent& outEv) noexcept;
@@ -103,6 +111,9 @@ private:
     [[nodiscard]] bool ReadKeyboardByte(u8& outChar) noexcept;
     [[nodiscard]] static BootInputKey MapAsciiToKey(u8 ch) noexcept;
 
+#if !defined(__XTENSA__)
+    bool m_hostBacklightAck{true};
+#endif
     bool m_i2cEnabled{false};
     bool m_i2cSuspended{false};
     u8 m_keyboardBacklightLevel{0};
@@ -112,7 +123,11 @@ private:
     u32 m_droppedPulses{0};
     std::array<bool, 4> m_prevHallLevels{};
     std::array<u32, 4> m_lastAxisPulseMs{};
-    u32 m_lastVerticalPulseMs{0};
+    u32 m_lastBacklightAttemptMs{};
+    u8 m_seenAxes{};
+    u8 m_lastAxis{};
+    bool m_clickCandidate{};
+    bool m_retryBacklight{};
     bool m_clickPressed{false};
     u32 m_lastClickChangeMs{0};
     BootInputKey m_pendingReleaseKey{BootInputKey::None};

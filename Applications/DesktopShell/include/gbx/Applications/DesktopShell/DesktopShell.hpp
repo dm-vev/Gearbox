@@ -27,6 +27,7 @@
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 #include "gbx/Api/UserInterface/UiTree.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellIndicators.hpp"
+#include "gbx/Applications/DesktopShell/DesktopShellTouchState.hpp"
 #include "gbx/Applications/DesktopShell/E72Animator.hpp"
 #include "gbx/Applications/DesktopShell/E72State.hpp"
 #include "gbx/Applications/DesktopShell/ShellSecurityState.hpp"
@@ -96,12 +97,9 @@ public:
     void ScrubClipboard() noexcept;
     bool CopySensitive(std::string_view text, std::uint64_t nowMs) noexcept;
     VaultAttempts& Attempts() noexcept { return m_security.vaultAttempts; }
-    void SaveRadioRegion(std::uint8_t region) noexcept
-    {
-        m_security.m_oobe.m_loraRegion = static_cast<LoraRegionId>(region);
-        NotifySettingsChanged();
-    }
-
+    void SaveRadioRegion(std::uint8_t region) noexcept;
+    void SetInputLayout(bool russian) noexcept;
+    [[nodiscard]] bool IsTouchScrolling() const noexcept { return m_touch.scrolling; }
     void HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
     void HandleTouchGesture(const api::input::TouchGestureEvent& gesture,
                             std::uint64_t nowMs) noexcept;
@@ -300,6 +298,8 @@ private:
     ProfileModel m_profiles{};
     ThemePalette m_theme{};
     StatusBarState m_statusBar{};
+    ShellTouchState m_touch{};
+    char m_inputLanguage{};
     ShellSecurityBundle m_security{};
     foundation::StaticString<kMaxSearchQueryBytes> m_searchQuery{};
     std::size_t m_searchCursor{0U};

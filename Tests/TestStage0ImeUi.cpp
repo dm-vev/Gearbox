@@ -81,6 +81,8 @@ ImeRouteResult TapKey(ImeRouter& ime, PhysicalKeyCode key, std::uint64_t ms) noe
     return r;
 }
 
+#include "InputPolishChecks.hpp"
+
 bool TestImeLayoutsLayers() noexcept
 {
     ImeRouter ime{KeyboardLayoutId::EnglishQwerty, KeyboardLayoutId::RussianJcuken};
@@ -432,9 +434,10 @@ bool TestPowerMenuOobe() noexcept
 
 int main()
 {
-    if (!TestImeLayoutsLayers() || !TestImeRepeatBacklight() || !TestFastRenderDirtyRects() ||
-        !TestUiGestureRouterTouch() || !TestTelegramScrollAppTouch() ||
-        !TestTouchKeypadTabStripScrub() || !TestLockScreenBackoffPanic() || !TestPowerMenuOobe())
+    if (!TestImePolish() || !TestGesturePolish() || !TestImeLayoutsLayers() ||
+        !TestImeRepeatBacklight() || !TestFastRenderDirtyRects() || !TestUiGestureRouterTouch() ||
+        !TestTelegramScrollAppTouch() || !TestTouchKeypadTabStripScrub() ||
+        !TestLockScreenBackoffPanic() || !TestPowerMenuOobe())
     {
         return 1;
     }

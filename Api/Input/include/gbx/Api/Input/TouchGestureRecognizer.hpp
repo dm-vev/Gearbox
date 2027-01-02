@@ -59,7 +59,8 @@ struct TouchGestureEvent
 class TouchGestureRecognizer
 {
 public:
-    static constexpr std::int32_t kTapSlopPx = 14;
+    static constexpr std::int32_t kDragStepPx = 18;
+    static constexpr std::int32_t kTapSlopPx = kDragStepPx;
     static constexpr std::uint64_t kDoubleTapWindowMs = 320ULL;
     static constexpr std::int32_t kDoubleTapRadiusPx = 22;
     static constexpr std::uint64_t kLongPressMs = 420ULL;
@@ -68,7 +69,6 @@ public:
     static constexpr std::int32_t kEdgeRightMinDx = 40;
     static constexpr std::int32_t kEdgeUpStartMinY = 210;
     static constexpr std::int32_t kEdgeUpMinDy = -32;
-    static constexpr std::int32_t kDragStepPx = 18;
 
     constexpr TouchGestureRecognizer() noexcept = default;
 

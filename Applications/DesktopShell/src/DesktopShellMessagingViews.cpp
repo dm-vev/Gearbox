@@ -207,7 +207,11 @@ void HandleChatsInput(DesktopShell& shell, MeshLiveBox& box, const ShellInputEve
         std::array<char, mesh_communicator::MeshThreadRecord::kMaxDraftBytes + 1U> buf{};
         std::size_t len = th->draftUtf8.size();
         std::copy_n(th->draftUtf8.view().data(), len, buf.data());
-        if (EditLineInput(buf.data(), buf.size(), len, ev))
+        const bool changed = ev.edit.apply
+                                 ? ev.edit.apply(ev.edit.context, buf.data(), buf.size(), len,
+                                                 th->draftUtf8.view().data(), nullptr)
+                                 : EditLineInput(buf.data(), buf.size(), len, ev);
+        if (changed)
         {
             (void)mesh.SetThreadDraft(sel, {buf.data(), len});
         }

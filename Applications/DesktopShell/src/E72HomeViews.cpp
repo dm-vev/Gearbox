@@ -175,9 +175,10 @@ void DesktopShell::HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowM
     else if (ev.key == ShellKey::Char && ev.ascii >= 33 && ev.ascii <= 126)
     {
         m_searchQuery.clear();
-        static_cast<void>(m_searchQuery.append_char(ev.ascii));
+
         m_searchCursor = 0U;
         m_viewMode = ShellViewMode::UniversalSearch;
+        HandleSearchInput(ev, nowMs);
     }
 }
 
