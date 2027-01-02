@@ -177,6 +177,8 @@ public:
     [[nodiscard]] static bool ShouldDisplayYieldCallback(void* ctx) noexcept;
 
     [[nodiscard]] bool IsFlashMounted() const noexcept { return m_flashMounted; }
+    [[nodiscard]] foundation::Status BeginSdExport() noexcept;
+    [[nodiscard]] foundation::Status EndSdExport() noexcept;
     [[nodiscard]] bool IsSdMounted() const noexcept { return m_sdMounted; }
     [[nodiscard]] hardware::abstract::IBlockStorageDevice* ActiveSdDevice() const noexcept
     {

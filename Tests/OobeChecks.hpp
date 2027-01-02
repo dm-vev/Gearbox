@@ -58,18 +58,23 @@ bool TestSetupFields() noexcept
     key(K::Up);
     type("192.0.2.9:443");
     key(K::Enter);
+    gbx::tests::SetupEntropy entropy;
     key(K::Enter);
-    ok &= Expect(g_shell.IsOobeActive() && !g_shell.BuildSettingsSnapshot().oobeCompleted &&
-                     !live.settingsSaved,
+    ok &= Expect(!g_shell.Security().pins.configured && g_shell.IsOobeActive() &&
+                     !g_shell.BuildSettingsSnapshot().oobeCompleted && !live.settingsSaved,
                  "Failed write is retryable");
     live.persistSettings = [](void* ptr, const LiveSettingsSnapshot& s) noexcept
     {
         static_cast<DesktopShellLiveContext*>(ptr)->settingsSaved =
-            s.oobeCompleted && ValidSetupPins(s.unlockPin.view(), s.panicPin.view());
+            s.oobeCompleted && s.finishingSetup && s.pins.configured && s.pins.panicEnabled &&
+            s.unlockPin.empty() && s.panicPin.empty();
     };
     key(K::Enter);
+    const auto& state = g_shell.Security();
+    ok &= Expect(!g_shell.IsOobeActive() && g_shell.BuildSettingsSnapshot().oobeCompleted &&
+                     g_shell.ViewMode() == ShellViewMode::HomeGrid && state.pins.configured &&
+                     state.m_oobe.m_pin.empty() && state.m_oobe.m_panicDraft.empty(),
+                 "Completion after successful retry scrubs drafts");
     g_shell.BindLiveContext(nullptr);
-    return ok && Expect(!g_shell.IsOobeActive() && g_shell.BuildSettingsSnapshot().oobeCompleted &&
-                            g_shell.ViewMode() == ShellViewMode::HomeGrid,
-                        "Completion after successful retry");
+    return ok;
 }

@@ -1,11 +1,4 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 2 — Platform API (World1)
- * Module: GbxApiUserInterface
- * File:   UiWidgetsMaps.cpp
- * Offline OSM tile viewport, E72 Ovi Maps chrome, route overlay, and compass.
- */
+// Gearbox6 OS | UserInterface | Map viewport, route and compass.
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 
 #include <algorithm>
@@ -164,11 +157,15 @@ void PaintMapRoute(const UiNode& node, const MapOverlayData* overlay, Rgb565Canv
     {
         const auto& a = overlay->route[i];
         const auto& b = overlay->route[i + 1U];
+        if (overlay->routeBreaks & (1U << (i + 1U)))
+            continue;
         R::DrawLine(canvas, node.x + a.x, node.y + a.y, node.x + b.x, node.y + b.y,
                     R::C565(0x028FU), 9);
         R::DrawLine(canvas, node.x + a.x, node.y + a.y, node.x + b.x, node.y + b.y,
                     R::C565(0x05BFU), 6);
     }
+    if (overlay->readTileRow)
+        return;
     static constexpr std::array<std::string_view, 5U> kStepLbl{"0", "3", "5", "6", "7"};
     for (std::size_t i = 0U; i < n && i < kStepLbl.size(); ++i)
     {
@@ -209,6 +206,7 @@ void PaintMapOverlay(const UiTree& tree, const UiNode& node, const MapOverlayDat
                              2U);
         return;
     }
+    PaintMapRoute(node, overlay, canvas);
     PaintMapPins(node, overlay, canvas);
     R::FillRectAlpha(canvas, node.x, node.y, node.w, 14, R::C565(0x2104U), 215U);
     R::DrawTextVertCentered(canvas, node.x + 6, node.y, 14, tree.TextOf(node.text0),
@@ -218,6 +216,9 @@ void PaintMapOverlay(const UiTree& tree, const UiNode& node, const MapOverlayDat
                             R::C565(0xDEFB), F::Small13, 130, A::End);
     DrawE72Reticle(canvas, node.x + node.w / 2, node.y + node.h / 2,
                    overlay != nullptr && overlay->gpsLocked);
+    if (overlay && overlay->readTileRow)
+        DrawSignalCacheMeter(canvas, node.x + node.w - 26, node.y + node.h - 4, overlay->cacheSize,
+                             2);
     DrawZoomPill(canvas, node.x + node.w - 15, node.y + 18, node.h - 43, zoom, true);
     DrawGeodeticScaleBar(canvas, node.x, node.y + node.h - 21, node.w, tree.TextOf(node.text2));
 }
@@ -313,12 +314,11 @@ void PaintMapNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
         {
             continue;
         }
-        bool loaded = false;
-        if (loaded ||
-            (overlay && overlay->readTileRow &&
-             overlay->readTileRow(overlay->tileCtx, zoom, panX, panY + ry, rowBuf.data(), drawW)))
+        if (overlay && overlay->readTileRow)
         {
-            loaded = true;
+            if (!overlay->readTileRow(overlay->tileCtx, zoom, panX, panY + ry, rowBuf.data(),
+                                      drawW))
+                rowBuf.fill(0xF79E);
         }
         else
         {

@@ -101,6 +101,8 @@ SoftKeySpec ResolveSoftKeys(const DesktopShell& sh, std::string_view clk) noexce
     default:
     {
         const ActiveAppId app = sh.CurrentApp();
+        if (app == ActiveAppId::SecurityVault)
+            return {sh.Tr("Select", "Выбрать"), clk, sh.Tr("Back", "Назад"), false, false};
         const bool dark = (app == ActiveAppId::MailClient || app == ActiveAppId::PocketPim ||
                            app == ActiveAppId::BookReader || app == ActiveAppId::RssReader);
         return {sh.Tr("Options", "Функции"), clk, sh.Tr("Back", "Назад"), dark, false};
@@ -157,7 +159,7 @@ void BuildSceneBody(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 void ResolveFrameDirtyRects(UiDirtyTracker& tracker, bool hasFullFrame, bool animating, bool dirty,
                             bool continuousTick, ShellViewMode viewMode) noexcept
 {
-    if (!hasFullFrame || animating || (tracker.Empty() && dirty))
+    if (!hasFullFrame || animating || dirty)
     {
         tracker.MarkFullScreen(DesktopShell::kDisplayWidth, DesktopShell::kDisplayHeight);
     }
@@ -223,29 +225,6 @@ std::string_view FormatIsoDate(const LiveWallClockSnapshot& clk, std::span<char,
     w.write(clk.month < 10U ? "-0" : "-").write_u64(clk.month ? clk.month : 1U);
     return w.write(clk.day < 10U ? "-0" : "-").write_u64(clk.day ? clk.day : 1U).view();
 }
-std::array<std::uint8_t, 16U> DeriveVaultSalt(std::uint64_t epochSec, std::uint64_t nowMs) noexcept
-{
-    std::array<std::uint8_t, 16U> salt{};
-    const std::uint64_t s0 = epochSec ^ 0x9E3779B97F4A7C15ULL;
-    const std::uint64_t s1 = nowMs ^ 0xBF58476D1CE4E5B9ULL;
-    for (std::size_t i = 0U; i < 8U; ++i)
-    {
-        salt[i] = static_cast<std::uint8_t>((s0 >> (i * 8U)) & 0xFFU);
-        salt[i + 8U] = static_cast<std::uint8_t>((s1 >> (i * 8U)) & 0xFFU);
-    }
-    return salt;
-}
-void FormatTotpDigits(std::uint32_t rawCode, std::span<char, 16U> out) noexcept
-{
-    std::uint32_t v = rawCode % 1000000U;
-    std::array<char, 6U> d{};
-    for (std::size_t i = 0U; i < 6U; ++i)
-    {
-        d[5U - i] = static_cast<char>('0' + (v % 10U));
-        v /= 10U;
-    }
-    foundation::BufferWriter{out}.write({d.data(), 3U}).write(" ").write({d.data() + 3U, 3U});
-}
 } // namespace views
 
 const api::user_interface::tree::UiTree& DesktopShell::LastUiTree() noexcept
@@ -257,20 +236,15 @@ void DesktopShell::AttachExternalUiTree(api::user_interface::tree::UiTree* exter
     g_uiTreePtr = (externalTree != nullptr) ? externalTree : g_uiTreePtr;
 }
 
-void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
+void DesktopShell::BuildScene() noexcept
 {
-    if (framebuffer320x240.size() < kFramebufferPixels || g_uiTreePtr == nullptr)
-    {
-        return;
-    }
     UiTree& uiTree = ActiveUiTree();
-    uiTree.Reset();
+    uiTree.Reset(this);
     UiBuilder b{uiTree, m_e72Theme};
     const NodeId screen = b.BeginScreen();
     std::array<char, 16U> clkBuf{};
     if (m_liveCtx)
     {
-        SyncStatusBar(m_lastNowMs);
         RefreshCalendar();
     }
     const auto clk = chrome::AddHeader(*this, b, screen, clkBuf);
@@ -292,14 +266,33 @@ void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
     }
     ApplyPopupSoftKeyOverride(uiTree, IsRussian());
     UiLayoutEngine::ComputeLayout(uiTree, {0, 0, kDisplayWidth, kDisplayHeight});
-    ResolveFrameDirtyRects(m_dirtyTracker, m_hasFullFrameRendered, m_animator.IsAnimating(),
-                           m_dirty, NeedsContinuousTick(), m_viewMode);
+}
+void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
+{
+    if (framebuffer320x240.size() < kFramebufferPixels || g_uiTreePtr == nullptr)
+    {
+        return;
+    }
+    auto& uiTree = ActiveUiTree();
+    if (m_liveCtx)
+    {
+        SyncStatusBar(m_lastNowMs);
+    }
+    if (!UpdateRetained(uiTree))
+    {
+        const bool invalid = !uiTree.OwnedBy(this) || m_focusDamage || m_dirty ||
+                             (m_liveCtx && m_liveCtx->commsDirty);
+        BuildScene();
+        ResolveFrameDirtyRects(m_dirtyTracker, m_hasFullFrameRendered, m_animator.IsAnimating(),
+                               invalid, NeedsContinuousTick(), m_viewMode);
+    }
+    m_focusDamage = false;
     Rgb565Canvas canvas{framebuffer320x240, kDisplayWidth, kDisplayHeight};
     for (const auto& rect : m_dirtyTracker.Rects())
     {
         UiRenderPipeline::RenderRegion(uiTree, canvas, rect);
     }
-    m_lastRenderedDirtyRect = m_dirtyTracker.BoundingRect();
+    m_rendered = m_dirtyTracker;
     m_dirtyTracker.Reset();
     if (m_liveCtx != nullptr)
     {
@@ -312,30 +305,4 @@ void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
     ++m_frameCounter;
 }
 
-bool DesktopShell::NeedsContinuousTick() const noexcept
-{
-    return (m_viewMode == ShellViewMode::ActiveApp &&
-            (m_activeApp == ActiveAppId::Terminal ||
-             (m_activeApp == ActiveAppId::Shell && m_liveCtx && m_liveCtx->shell &&
-              m_liveCtx->shell->Pending()) ||
-             (m_activeApp == ActiveAppId::Emulators && m_activeSubTab != 1U) ||
-             m_activeApp == ActiveAppId::NativeGames || m_activeApp == ActiveAppId::Roguelike ||
-             m_activeApp == ActiveAppId::MediaPlayer || m_activeApp == ActiveAppId::Clock ||
-             m_activeApp == ActiveAppId::SecurityVault)) ||
-           (m_viewMode == ShellViewMode::LockScreen &&
-            m_security.m_lock.m_lockoutUntilMs > m_lastNowMs) ||
-           m_security.m_powerHeld;
-}
-bool DesktopShell::NeedsRender(std::uint64_t nowMs) const noexcept
-{
-    if ((m_liveCtx && m_liveCtx->commsDirty) || m_dirty || m_animator.IsAnimating() ||
-        (nowMs / 60000ULL) != m_lastRenderedMinute)
-    {
-        return true;
-    }
-    const std::uint64_t intervalMs = (m_activeApp == ActiveAppId::SecurityVault) ? 1000ULL : 16ULL;
-    if (m_activeApp == ActiveAppId::Terminal && m_viewMode == ShellViewMode::ActiveApp)
-        return nowMs - m_lastRealtimeRenderMs >= 500U;
-    return NeedsContinuousTick() && (nowMs - m_lastRealtimeRenderMs) >= intervalMs;
-}
 } // namespace gbx::apps::desktop_shell

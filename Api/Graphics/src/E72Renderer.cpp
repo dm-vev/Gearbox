@@ -66,22 +66,15 @@ void DecodeSpriteIndices(const E72SpriteSlice& sl, IconIndices& out) noexcept
 
 struct ClipRect
 {
-    std::int32_t x0;
-    std::int32_t y0;
-    std::int32_t x1;
-    std::int32_t y1;
+    std::int32_t x0, y0, x1, y1;
 };
 
 [[nodiscard]] ClipRect ClipToCanvas(const Rgb565Canvas& canvas, std::int32_t x, std::int32_t y,
                                     std::int32_t w, std::int32_t h) noexcept
 {
     const auto clip = canvas.ClipRect();
-    const std::int32_t clipX0 = std::max<std::int32_t>(clip.x, 0);
-    const std::int32_t clipY0 = std::max<std::int32_t>(clip.y, 0);
-    const std::int32_t clipX1 = std::min<std::int32_t>(clip.x + clip.width, canvas.Width());
-    const std::int32_t clipY1 = std::min<std::int32_t>(clip.y + clip.height, canvas.Height());
-    return {std::max(x, clipX0), std::max(y, clipY0), std::min(x + w, clipX1),
-            std::min(y + h, clipY1)};
+    return {std::max(x, clip.left()), std::max(y, clip.top()), std::min(x + w, clip.right()),
+            std::min(y + h, clip.bottom())};
 }
 
 struct Sprite
@@ -168,6 +161,33 @@ void E72Renderer::FillRectAlpha(Rgb565Canvas& canvas, std::int32_t x, std::int32
     const ClipRect r = ClipToCanvas(canvas, x, y, w, h);
     if (r.x0 >= r.x1 || r.y0 >= r.y1)
     {
+        return;
+    }
+    // Exact per-channel /255 rounding, amortized over large translucent surfaces.
+    if ((r.x1 - r.x0) * (r.y1 - r.y0) >= 512)
+    {
+        std::uint16_t red[32], green[64], blue[32];
+        const auto mix = [alpha](unsigned a, unsigned b)
+        { return (a * (255U - alpha) + b * alpha + 127U) / 255U; };
+        for (unsigned i = 0; i < 64; ++i)
+        {
+            green[i] = static_cast<std::uint16_t>(mix(i, color.g6()) << 5);
+            if (i < 32)
+            {
+                red[i] = static_cast<std::uint16_t>(mix(i, color.r5()) << 11);
+                blue[i] = static_cast<std::uint16_t>(mix(i, color.b5()));
+            }
+        }
+        for (int py = r.y0; py < r.y1; ++py)
+        {
+            auto* row = canvas.MutableRowPixels(static_cast<std::uint16_t>(py)).data();
+            for (int px = r.x0; px < r.x1; ++px)
+            {
+                const auto v = row[px];
+                row[px] = static_cast<std::uint16_t>(red[v >> 11] | green[(v >> 5) & 63U] |
+                                                     blue[v & 31U]);
+            }
+        }
         return;
     }
     for (std::int32_t py = r.y0; py < r.y1; ++py)

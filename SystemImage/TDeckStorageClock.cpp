@@ -197,21 +197,6 @@ bool TDeckStorageClock::InitializeSpi2() noexcept
     return true;
 }
 
-// Empty superblocks identify an unprovisioned volume. I/O failure is never a format request.
-static bool IsVirginFlash(hardware::realizations::Esp32S3FlashBlockDevice& flash) noexcept
-{
-    alignas(4) std::array<std::uint8_t, 256> chunk{};
-    for (std::uint32_t off = 0; off < 2U * flash.kDefaultSectorBytes; off += chunk.size())
-    {
-        if (!flash.ReadRaw(off, chunk).is_ok())
-            return false;
-        for (const auto byte : chunk)
-            if (byte != 0xFF)
-                return false;
-    }
-    return true;
-}
-
 bool TDeckStorageClock::MountFlashVolume(const StorageClockConfig& config,
                                          StorageMountReport& report) noexcept
 {
@@ -224,8 +209,8 @@ bool TDeckStorageClock::MountFlashVolume(const StorageClockConfig& config,
     auto mountSt = m_littleFs.Mount(m_flashDevice);
     if (!mountSt.is_ok())
     {
-        if (mountSt.code() != foundation::StatusCode::CheckpointCorrupt ||
-            !IsVirginFlash(m_flashDevice) || !m_littleFs.Format(m_flashDevice).is_ok())
+        if (mountSt != foundation::StatusCode::CheckpointCorrupt ||
+            !m_littleFs.FormatIfErased(m_flashDevice).is_ok())
         {
             return false;
         }

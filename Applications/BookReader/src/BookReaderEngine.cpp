@@ -12,6 +12,7 @@
 
 #include "gbx/Applications/BookReader/BookReaderEngine.hpp"
 
+#include "gbx/Applications/BookReader/BookStreamSession.hpp"
 #include <cstring>
 
 #include "gbx/Foundation/AsciiText.hpp"
@@ -71,6 +72,7 @@ Status BookReaderEngine::LoadDocument(std::string_view title, std::string_view c
     {
         return Status{StatusCode::OutOfMemory};
     }
+    m_stream = nullptr;
     m_sourceBytes = foundation::utf8::safe_prefix_length(contentUtf8, kMaxSourceBytes);
     if (m_sourceBytes > 0U)
     {
@@ -113,7 +115,7 @@ void BookReaderEngine::RecordChapterIfHeading(std::size_t lineStart, std::size_t
     ChapterEntry& ch = m_chapters[m_chapterCount++];
     (void)ch.title.assign(heading);
     ch.startByte = static_cast<std::uint32_t>(lineStart);
-    ch.pageIndex = static_cast<std::uint16_t>(pageIndex);
+    ch.pageIndex = static_cast<std::uint32_t>(pageIndex);
 }
 
 void BookReaderEngine::Paginate() noexcept
@@ -169,7 +171,7 @@ foundation::Expected<std::uint32_t> BookReaderEngine::AddBookmark(std::size_t pa
     }
     BookmarkEntry& bm = m_bookmarks[m_bookmarkCount++];
     bm.id = m_nextBookmarkId++;
-    bm.pageIndex = static_cast<std::uint16_t>(pageIndex);
+    bm.pageIndex = static_cast<std::uint32_t>(pageIndex);
     (void)bm.label.assign(label);
     return bm.id;
 }
@@ -201,19 +203,24 @@ BookReaderEngine::SaveCheckpoint(std::span<std::uint8_t> destination) const noex
     foundation::BinaryWriter w{destination.subspan(kHdrBytes)};
     bool ok = w.WriteU32(m_documentCrc32).is_ok() && w.WriteU16(m_charsPerLine).is_ok() &&
               w.WriteU16(m_linesPerPage).is_ok() &&
-              w.WriteU16(static_cast<std::uint16_t>(m_currentPage)).is_ok() &&
+              (m_stream ? w.WriteU32(static_cast<std::uint32_t>(m_currentPage))
+                        : w.WriteU16(static_cast<std::uint16_t>(m_currentPage)))
+                  .is_ok() &&
               w.WriteU32(m_nextBookmarkId).is_ok() &&
               w.WriteU8(static_cast<std::uint8_t>(m_bookmarkCount)).is_ok();
     for (std::size_t i = 0U; ok && i < m_bookmarkCount; ++i)
     {
         ok = w.WriteU32(m_bookmarks[i].id).is_ok() &&
-             w.WriteU16(m_bookmarks[i].pageIndex).is_ok() &&
+             (m_stream ? w.WriteU32(m_bookmarks[i].pageIndex)
+                       : w.WriteU16(static_cast<std::uint16_t>(m_bookmarks[i].pageIndex)))
+                 .is_ok() &&
              w.WriteLengthPrefixedString(m_bookmarks[i].label.view()).is_ok();
     }
     const auto crc =
         ok ? foundation::Crc32::Compute(destination.subspan(kHdrBytes, w.BytesWritten())) : 0U;
     foundation::BinaryWriter h{destination.subspan(0U, kHdrBytes)};
-    if (!ok || !h.WriteU32(kCheckpointMagic).is_ok() || !h.WriteU32(kSchemaVersion).is_ok() ||
+    if (!ok || !h.WriteU32(kCheckpointMagic).is_ok() ||
+        !h.WriteU32(m_stream ? 2U : kSchemaVersion).is_ok() ||
         !h.WriteU32(static_cast<std::uint32_t>(w.BytesWritten())).is_ok() ||
         !h.WriteU32(crc).is_ok())
     {
@@ -224,7 +231,8 @@ BookReaderEngine::SaveCheckpoint(std::span<std::uint8_t> destination) const noex
 
 Status BookReaderEngine::RestoreCheckpoint(std::span<const std::uint8_t> env) noexcept
 {
-    const auto pl = foundation::CheckpointEnvelope::Verify(kCheckpointMagic, kSchemaVersion, env);
+    const auto pl = foundation::CheckpointEnvelope::Verify(kCheckpointMagic,
+                                                           m_stream ? 2U : kSchemaVersion, env);
     if (!pl.has_value())
     {
         return pl.error();
@@ -233,7 +241,16 @@ Status BookReaderEngine::RestoreCheckpoint(std::span<const std::uint8_t> env) no
     const auto docCrc = r.ReadU32();
     const auto cpl = r.ReadU16();
     const auto lpp = r.ReadU16();
-    const auto curPage = r.ReadU16();
+    auto readPage = [&]() noexcept -> foundation::Expected<std::uint32_t>
+    {
+        if (m_stream)
+            return r.ReadU32();
+        auto n = r.ReadU16();
+        if (!n)
+            return foundation::unexpected(n.error());
+        return static_cast<std::uint32_t>(*n);
+    };
+    const auto curPage = readPage();
     const auto nextBmId = r.ReadU32();
     const auto bmCount = r.ReadU8();
     if (!docCrc || !cpl || !lpp || !curPage || !nextBmId || !bmCount || *cpl == 0U || *lpp == 0U ||
@@ -249,7 +266,7 @@ Status BookReaderEngine::RestoreCheckpoint(std::span<const std::uint8_t> env) no
     for (std::size_t i = 0U; i < *bmCount; ++i)
     {
         const auto id = r.ReadU32();
-        const auto pg = r.ReadU16();
+        const auto pg = readPage();
         const auto lbl = r.ReadLengthPrefixedString();
         if (!id || !pg || !lbl)
         {
@@ -264,9 +281,12 @@ Status BookReaderEngine::RestoreCheckpoint(std::span<const std::uint8_t> env) no
         return Status{StatusCode::CheckpointCorrupt};
     }
     const std::uint16_t prevCpl = m_charsPerLine, prevLpp = m_linesPerPage;
+    if (m_stream && (*cpl != prevCpl || *lpp != prevLpp))
+        return StatusCode::CheckpointCorrupt;
     m_charsPerLine = *cpl;
     m_linesPerPage = *lpp;
-    Paginate();
+    if (!m_stream)
+        Paginate();
     bool valid = (*curPage < m_pageCount);
     for (std::size_t i = 0U; valid && i < *bmCount; ++i)
     {
@@ -277,10 +297,12 @@ Status BookReaderEngine::RestoreCheckpoint(std::span<const std::uint8_t> env) no
     {
         m_charsPerLine = prevCpl;
         m_linesPerPage = prevLpp;
-        Paginate();
+        if (!m_stream)
+            Paginate();
         return Status{StatusCode::CheckpointCorrupt};
     }
-    m_currentPage = *curPage;
+    if (auto st = GoToPage(*curPage); !st.is_ok())
+        return st;
     m_nextBookmarkId = *nextBmId;
     m_bookmarks = tmp;
     m_bookmarkCount = *bmCount;

@@ -91,7 +91,10 @@ VfsStorageFileAdapter::ReadFile(std::string_view absolutePath,
         return foundation::unexpected(fd.error());
     }
     const auto bytes = m_vfs.Read(fd.value(), caller.processId, 0ULL, outBuffer);
-    (void)m_vfs.Close(fd.value(), caller.processId);
+    if (const auto st = m_vfs.Close(fd.value(), caller.processId); bytes && !st.is_ok())
+    {
+        return foundation::unexpected(st);
+    }
     return bytes;
 }
 
@@ -171,6 +174,47 @@ foundation::Status RtcClockAdapter::ArmWakeAfterUs(std::uint64_t deltaUs) noexce
 foundation::Status RtcClockAdapter::CancelWake() noexcept
 {
     return m_rtc.CancelWakeup();
+}
+
+// Called by the Core 0 service loop before exposing the raw LUN.
+foundation::Status TDeckStorageClock::BeginSdExport() noexcept
+{
+    if (!m_sdMounted || !m_activeSdDevice)
+    {
+        return foundation::StatusCode::DeviceOffline;
+    }
+    if (m_fat32.HasOpenFiles())
+    {
+        return foundation::StatusCode::DeviceBusy;
+    }
+    if (const auto st = m_storage.BeginSafeSdEject(); !st.is_ok())
+    {
+        return st;
+    }
+    const auto synced = m_storage.CompleteSafeSdEject();
+    if (m_storage.IsSdMounted())
+    {
+        return foundation::StatusCode::DeviceBusy;
+    }
+    m_sdMounted = false;
+    const auto detached = m_mountTable.Unmount("/sd");
+    m_fat32.DetachMedia();
+    return synced.is_ok() ? detached : synced;
+}
+
+foundation::Status TDeckStorageClock::EndSdExport() noexcept
+{
+    if (m_sdMounted || m_activeSdDevice == nullptr)
+    {
+        return foundation::Status::ok();
+    }
+    StorageClockConfig config{};
+    config.sdDeviceOverride = m_activeSdDevice;
+    if (!MountSdVolume(config))
+    {
+        return foundation::StatusCode::DeviceOffline;
+    }
+    return foundation::Status::ok();
 }
 
 kernel::core::MinidumpStorageHooks
