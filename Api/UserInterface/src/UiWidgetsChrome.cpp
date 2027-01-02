@@ -117,15 +117,19 @@ void PaintAnalogClock(const UiNode& node, Rgb565Canvas& canvas) noexcept
 {
     const std::int32_t w = (node.w >= 80) ? node.w : 58;
     const std::int32_t h = (node.h >= 80) ? node.h : 57;
-    constexpr R::Stops slate{0xB4AFB5, 0x858189, 0x575359, 0x49454A, 0x3E3A40};
+    // Sample the upper reflection and lower slate separately from the dark inner rim.
+    constexpr R::Stops slate{0xABA6AA, 0x938E93, 0x706B71, 0x514D51, 0x494749};
     R::FillRoundRect(canvas, node.x, node.y, w, h, 4, R::C565(0xFFFFU));
     R::FillSheen(canvas, node.x + 1, node.y + 1, w - 2, h - 2, 3, slate);
+    R::StrokeRoundRect(canvas, node.x + 1, node.y + 1, w - 2, h - 2, 3,
+                       ColorRgb565::from_hex(0x252328), 178);
     const int cx = node.x + w / 2, cy = node.y + h / 2, halfSpan = w / 2 - 5;
     for (std::uint32_t i = 0U; i < 12U; ++i)
     {
         const std::int32_t sx = Sin60Q7(i * 5U), cyv = -Sin60Q7(i * 5U + 15U);
         const std::int32_t maxC = std::max(std::abs(sx), std::abs(cyv));
-        const std::int32_t tx = (sx * halfSpan) / maxC, ty = (cyv * halfSpan) / maxC;
+        const auto tick = [=](int v) { return (v * halfSpan + (v < 0 ? -maxC : maxC) / 2) / maxC; };
+        const int tx = tick(sx), ty = tick(cyv);
         const std::int32_t sz = ((i % 3U) == 0U) ? ((w >= 80) ? 5 : 4) : ((w >= 80) ? 3 : 2);
         R::FillRect(canvas, cx + tx - sz / 2, cy + ty - sz / 2, sz, sz, R::C565(0xFFFFU));
     }
@@ -202,8 +206,10 @@ void DrawSelectionCard(Rgb565Canvas& canvas, std::int32_t x, std::int32_t y, std
         return;
     }
     constexpr R::Stops pearl{0xFFFFFF, 0xF9F6FC, 0xFFFCFF, 0xF2EEF5, 0xECE8EE};
-    R::StrokeRoundRect(canvas, x, y, w, h, 4, R::C565(theme.rim), alpha);
-    R::StrokeRoundRect(canvas, x + 1, y + 1, w - 2, h - 2, 3, R::C565(theme.inner), alpha);
+    // Back opaque AA corners with the layer beneath. Do not stack alpha during zoom.
+    const auto border = alpha == 255 ? R::FillRoundRect : R::StrokeRoundRect;
+    border(canvas, x, y, w, h, 4, R::C565(theme.rim), alpha);
+    border(canvas, x + 1, y + 1, w - 2, h - 2, 3, R::C565(theme.inner), alpha);
     R::FillSheen(canvas, x + 2, y + 2, w - 4, h - 4, 2, pearl, alpha);
 }
 
@@ -233,9 +239,9 @@ void DrawScrollbar(Rgb565Canvas& canvas, const E72ThemePalette& theme, std::int3
     }
     R::FillRoundRect(canvas, x, y, 6, h, 3, ColorRgb565::from_hex(0xAAA5AB), 153);
     const auto vis = std::min(visible, total);
-    const auto travel = std::max<std::size_t>(1, total - vis);
+    const auto travel = total - vis;
     const auto thumb = std::clamp<std::size_t>((h * vis + total / 2) / total, 1, h);
-    const auto dy = ((h - thumb) * std::min(first, travel) + travel / 2) / travel;
+    const auto dy = travel ? ((h - thumb) * std::min(first, travel) + travel / 2) / travel : 0;
     R::FillRoundRect(canvas, x, y + static_cast<int>(dy), 6, static_cast<int>(thumb), 3,
                      ColorRgb565::from_hex(theme.isLight ? 0x65616B : 0xFFFFFF));
 }
@@ -282,13 +288,15 @@ void PaintStandbyIcon(const UiNode& node, Rgb565Canvas& canvas) noexcept
     {
         R::FillRoundRect(canvas, x + 1, y + 2, 20, 16, 8, ColorRgb565::from_hex(0x0B2180));
         R::StrokeRoundRect(canvas, x + 1, y + 2, 20, 16, 8, white);
-        R::DrawTextCentered(canvas, x + 11, y + 15, "@", white, F::Small13, 18);
+        R::DrawTextCentered(canvas, x + 11, y + 15, "@", white, F::Row17, 18);
     }
     else if (node.icon == E72IconId::Messaging)
     {
         const auto red = ColorRgb565::from_hex(0xDF3018);
         R::FillRoundRect(canvas, x + 1, y + 3, 18, 14, 1, white);
         R::StrokeRoundRect(canvas, x + 1, y + 3, 18, 14, 1, red);
+        R::DrawLineAA(canvas, x + 3, y + 5, x + 3, y + 16, red, 512);
+        R::DrawLineAA(canvas, x + 17, y + 5, x + 17, y + 16, red, 512);
         R::DrawLineAA(canvas, x + 3, y + 5, x + 10, y + 12, red, 512);
         R::DrawLineAA(canvas, x + 10, y + 12, x + 17, y + 5, red, 512);
     }

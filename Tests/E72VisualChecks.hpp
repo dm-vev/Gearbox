@@ -86,7 +86,8 @@ inline std::uint16_t Pixel(int x, int y)
     return frame[320 * y + x];
 }
 
-inline void Dump(const char* folder, const char* name)
+inline void Dump(const char* folder, const char* name,
+                 const std::array<std::uint16_t, 320 * 240>& pixels = frame)
 {
     if (!folder)
     {
@@ -98,13 +99,79 @@ inline void Dump(const char* folder, const char* name)
     auto* file = std::fopen(path.data(), "wb");
     Check(file != nullptr, "open PPM");
     std::fprintf(file, "P6\n320 240\n255\n");
-    for (const auto word : frame)
+    for (const auto word : pixels)
     {
         const auto c = R::C565(word);
         const std::array<unsigned char, 3> rgb{c.r8(), c.g8(), c.b8()};
         Check(std::fwrite(rgb.data(), 1, 3, file) == 3, "write PPM");
     }
     Check(std::fclose(file) == 0, "finish PPM");
+}
+
+// Keep classic E72 content separate from the real shell captures used for metrics.
+inline void DumpClassic(const char* folder, const char* name)
+{
+    if (!folder)
+    {
+        return;
+    }
+    using Icon = gbx::api::graphics::e72::E72IconId;
+    auto tree = shell.LastUiTree();
+    const bool settings = Count(K::SettingRow) != 0;
+    int row = 0;
+    for (NodeId id = 0; id < tree.NodeCount(); ++id)
+    {
+        auto& n = tree.Node(id);
+        if (n.kind == K::ListRow || n.kind == K::MenuGridItem)
+        {
+            struct Entry
+            {
+                Icon source, target;
+                std::string_view label;
+            };
+            constexpr Entry classic[]{{Icon::Mesh, Icon::Log, "Log"},
+                                      {Icon::Telegram, Icon::Internet, "Internet"},
+                                      {Icon::Aichat, Icon::Store, "Store"},
+                                      {Icon::Terminal, Icon::Help, "Help"}};
+            for (const auto& entry : classic)
+            {
+                if (n.icon == entry.source)
+                {
+                    n.icon = entry.target;
+                    n.text0 = tree.InternText(entry.label);
+                }
+            }
+        }
+        else if (n.kind == K::StandbyRow && n.icon == Icon::ChatIcon)
+        {
+            n.text0 = tree.InternText("Set up Chat");
+        }
+        else if (n.kind == K::SettingRow)
+        {
+            constexpr std::array labels{"Contacts to display", "Default saving memory",
+                                        "Name display"};
+            Check(row < 3, "settings fixture bounds");
+            n.text0 = tree.InternText(labels[row]);
+            n.text1 = tree.InternText(row++ == 2 ? "First name last name" : "Phone memory");
+        }
+        else if (settings && n.kind == K::Scrollbar)
+        {
+            n.i1 = 4;
+        }
+        else if (settings && n.kind == K::StatusHeader)
+        {
+            n.text0 = tree.InternText("Settings");
+        }
+        else if (settings && n.kind == K::SoftKeyBar)
+        {
+            n.text2 = tree.InternText("Back");
+            n.i0 = 0;
+        }
+    }
+    decltype(frame) pixels{};
+    Rgb565Canvas canvas{pixels, 320, 240};
+    UiRenderPipeline::RenderRegion(tree, canvas, {0, 0, 320, 240});
+    Dump(folder, name, pixels);
 }
 
 inline void Clock(unsigned hour, unsigned minute)
@@ -162,6 +229,7 @@ inline void Home(const char* path)
     shell.MutableProfiles().SetProfile(gbx::apps::profiles::ProfileId::Airplane);
     Render();
     Dump(path, "Home");
+    DumpClassic(path, "HomeClassic");
     Rect(K::AnalogClock, 3, 26, 58, 57);
     Rect(K::Panel, 65, 63, 254, 112);
     Rect(K::SelectionCard, 76, 24, 39, 35);
@@ -192,9 +260,16 @@ inline void Menu(const char* path)
     Render(45);
     Check(At(K::MenuGridItem).scaleQ8 > 82 && At(K::MenuGridItem).scaleQ8 < 240,
           "Kastor interpolation");
-    Render();
+    shell.Tick(now + 200);
+    Check(!shell.IsAnimating() && shell.NeedsRender(now + 200), "final zoom requests paint");
+    shell.Render(frame);
     Chrome();
+    decltype(frame) expected{};
+    Rgb565Canvas full{expected, 320, 240};
+    UiRenderPipeline::RenderRegion(shell.LastUiTree(), full, {0, 0, 320, 240});
+    Check(frame == expected, "settled grid matches full repaint");
     Dump(path, "Grid");
+    DumpClassic(path, "GridClassic");
     Rect(K::SelectionCard, 1, 87, 78, 64);
     Check(Count(K::MenuGridItem) == 12 && At(K::MenuGridItem).scaleQ8 == 256, "settled grid");
     for (int i = 0; i < 12; ++i)
@@ -222,6 +297,7 @@ inline void Menu(const char* path)
     Render();
     Chrome();
     Dump(path, "List");
+    DumpClassic(path, "ListClassic");
     for (int i = 0; i < 5; ++i)
     {
         Rect(K::ListRow, 2, 27 + 36 * i, 307, 36, i);
@@ -243,6 +319,7 @@ inline void Settings(const char* path)
     shell.SetBatteryState(25, false);
     Render();
     Dump(path, "Settings");
+    DumpClassic(path, "SettingsClassic");
     Check(Count(K::SettingRow) == 3 && !Count(K::MenuGridItem), "control panel list");
     for (int i = 0; i < 3; ++i)
     {
