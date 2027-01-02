@@ -138,8 +138,10 @@ inline void WriteLines(Canvas& canvas, Text text, int x, int y, int width, int c
         R::DrawText(canvas, x, y, line, ink, F::Title16, width);
         if (cursor && i == last)
         {
-            R::FillRect(canvas, x + std::min(width - 1, R::MeasureText(line, F::Title16)), y - 15,
-                        1, 19, ink);
+            R::FillRect(
+                canvas,
+                x + std::min<int>(width - 1, static_cast<int>(R::MeasureText(line, F::Title16))),
+                y - 15, 1, 19, ink);
         }
     }
 }

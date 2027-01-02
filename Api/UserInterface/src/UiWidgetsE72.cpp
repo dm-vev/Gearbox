@@ -182,8 +182,10 @@ void DrawNowPlayingDeck(const UiTree& tree, const UiNode& node, Rgb565Canvas& ca
     const std::uint32_t vol = packed & 0x7FU, posSec = (packed >> 7U) & 0x3FFU;
     const std::uint32_t durSec = std::max<std::uint32_t>((packed >> 17U) & 0x3FFU, 1U);
     std::array<char, 8U> t0{}, t1{};
-    std::snprintf(t0.data(), t0.size(), "%02u:%02u", posSec / 60U, posSec % 60U);
-    std::snprintf(t1.data(), t1.size(), "%02u:%02u", durSec / 60U, durSec % 60U);
+    std::snprintf(t0.data(), t0.size(), "%02u:%02u", static_cast<unsigned>(posSec / 60U),
+                  static_cast<unsigned>(posSec % 60U));
+    std::snprintf(t1.data(), t1.size(), "%02u:%02u", static_cast<unsigned>(durSec / 60U),
+                  static_cast<unsigned>(durSec % 60U));
     const std::int32_t barY = node.y + 114;
     R::DrawTextVertCentered(canvas, node.x + 10, barY - 2, 16, t0.data(), R::C565(0xFFFFU),
                             F::Small13, 42);
