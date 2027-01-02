@@ -19,6 +19,7 @@ struct BridgeWire
     std::array<std::uint8_t, 768> payload{};
     std::size_t length{}, used{};
     std::uint16_t port{};
+    fnd::StaticString<48> client{};
     std::uint32_t seq{};
     std::uint64_t now{50000};
 
@@ -52,6 +53,18 @@ struct BridgeWire
                 ct == net::TlsContentType::ApplicationData)
             {
                 seq = frame->seqId;
+                if (type == FrameType::OutboxPush)
+                {
+                    wire::CborReader fields{frame->payload};
+                    const auto count = fields.ReadMapHeader().value_or(0);
+                    for (std::size_t i = 0; i < count; ++i)
+                    {
+                        if (fields.ReadText().value_or("") == "client_msg_id")
+                            (void)client.assign(fields.ReadText().value_or(""));
+                        else
+                            (void)fields.SkipValue();
+                    }
+                }
                 return *frame;
             }
         }
@@ -75,7 +88,7 @@ struct BridgeWire
         {
             const auto ack = tcp.HandleSegment(kSrvIp, kLanIp,
                                                std::span{segment}.first(n.value_or(0)), now, reply);
-            Check(ack && (i == 0 || !*ack), "TCP accepts each byte once");
+            Check(ack && (i == 0 || *ack == 20), "Duplicate data gets a cumulative ACK");
             pump.DrainTcp(now, 1700000000, true);
             Check(!tcp.RxBufferedBytes(), "TCP receive ring drained");
         }
@@ -92,8 +105,12 @@ struct BridgeWire
                   .is_ok(),
               "Configure synthetic pairing");
         Tick();
+        AcceptSyn();
+    }
+    void AcceptSyn() noexcept
+    {
         Check(length == 20 && pump.Tcp().State() == net::TcpState::SynSent,
-              "Active SYN without outbox");
+              "Active SYN starts a new connection");
         port = fnd::read_big_endian_u16(sent.data());
         Tcp({}, true);
         server.Wipe();
@@ -117,6 +134,9 @@ struct BridgeWire
     void Ack(Text op, unsigned count = 0, std::uint64_t remote = 0) noexcept
     {
         wire::CborWriter w{payload};
+        const bool receipt = op == "tg_send" || op == "mail_send";
+        if (receipt && !remote)
+            remote = 1;
         (void)w.WriteMapHeader(remote ? 4 : 3);
         (void)w.WriteText("ok");
         (void)w.WriteBool(true);
@@ -126,9 +146,18 @@ struct BridgeWire
         (void)w.WriteUInt(count);
         if (remote)
         {
-            (void)w.WriteText(op == "tg_send" ? "receipt" : "feed");
-            (void)w.WriteMapHeader(1);
-            (void)w.WriteText(op == "tg_send" ? "message_id" : "feed_id");
+            (void)w.WriteText(receipt ? "receipt" : "feed");
+            (void)w.WriteMapHeader(receipt ? 3 : 1);
+            if (receipt)
+            {
+                (void)w.WriteText("ok");
+                (void)w.WriteBool(true);
+                (void)w.WriteText("client_msg_id");
+                (void)w.WriteText(client.view());
+            }
+            (void)w.WriteText(op == "mail_send" ? "message_uid"
+                              : receipt         ? "message_id"
+                                                : "feed_id");
             (void)w.WriteUInt(remote);
         }
         Add(FrameType::OutboxAck, w.WrittenSpan());
@@ -146,6 +175,7 @@ struct BridgeWire
         used = 0;
         if (!fragmented)
         {
+            Tcp({});
             return pump.ProcessInboundTcpPayload(Seal(data), now).is_ok();
         }
         auto first = Seal(data.first(7));
@@ -260,7 +290,7 @@ void CheckBridgePulls(BridgeWire& w, ui_apps::DesktopShellLiveContext& live) noe
     Check(w.pump.RequestRssRefresh(0).is_ok(), "Request RSS refresh");
     auto frame = w.Take(FrameType::RssItem);
     wire::CborReader r{frame.payload};
-    Check(r.ReadMapHeader().value_or(0) == 3 && r.ReadText().value_or("") == "refresh" &&
+    Check(r.ReadMapHeader().value_or(0) == 4 && r.ReadText().value_or("") == "refresh" &&
               r.ReadBool().value_or(false),
           "All-feeds refresh transmitted without filter");
     wire::RssItemMessage item{kFeed, kMessage, 42, 2};

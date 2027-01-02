@@ -118,6 +118,7 @@ fnd::Status TDeckRadioAudioPump::ResumePlayback() noexcept
     }
     m_silenceSlots = 2U;
     m_playing = true;
+    m_services.SetAudioActive(true);
     return fnd::Status::ok();
 }
 
@@ -128,15 +129,14 @@ fnd::Status TDeckRadioAudioPump::PausePlayback() noexcept
     if (auto st = m_services.AudioMixer().SetStreamActive(0U, false); !st.is_ok())
         return st;
     m_playing = false;
+    m_services.SetAudioActive(false);
     return m_services.AudioOut().set_amplifier_muted(true, true);
 }
 
 fnd::Status TDeckRadioAudioPump::StopPlayback() noexcept
 {
     ClosePlaybackFile();
-    (void)m_services.AudioMixer().SetStreamActive(0U, false);
-    (void)m_services.AudioOut().set_amplifier_muted(true, true);
-    return fnd::Status::ok();
+    return m_services.AudioOut().set_amplifier_muted(true, true);
 }
 
 fnd::Status TDeckRadioAudioPump::SetMediaVolume(std::uint8_t percent, bool muted) noexcept
@@ -179,9 +179,13 @@ fnd::Status TDeckRadioAudioPump::SetEqBandGainDb(std::size_t bandIndex, std::int
 
 void TDeckRadioAudioPump::PumpAudio(std::uint64_t nowMs) noexcept
 {
-    if (m_playing)
+    // Fill the tail of a descriptor across codec frame boundaries.
+    for (unsigned pass = 0; pass < 2 && m_playing; ++pass)
     {
+        const auto before = m_trackSamples;
         PumpAudioPlayback();
+        if (m_pendingSamples || before == m_trackSamples)
+            break;
     }
     if (m_recording)
     {
@@ -190,7 +194,7 @@ void TDeckRadioAudioPump::PumpAudio(std::uint64_t nowMs) noexcept
     // Refill both slots with silence after pause, stop or EOF.
     if (m_playing || m_silenceSlots || m_services.AudioOut().PendingTxBytes() > 0U)
     {
-        if (m_services.AudioOut().ServiceTxDmaSlot() && !m_playing && m_silenceSlots)
+        if (m_services.AudioOut().ServiceTxDmaSlot(!m_playing) && !m_playing && m_silenceSlots)
             --m_silenceSlots;
     }
 }
@@ -209,6 +213,7 @@ void TDeckRadioAudioPump::ClosePlaybackFile() noexcept
 {
     CloseVfsFd(m_storageClock, m_playFd);
     m_playing = false;
+    m_services.SetAudioActive(false);
     m_activeCodec = ActiveAudioCodec::None;
     m_pendingSamples = 0U;
     (void)m_services.AudioMixer().SetStreamActive(0U, false);
@@ -217,6 +222,7 @@ void TDeckRadioAudioPump::CloseRecordingFile() noexcept
 {
     CloseVfsFd(m_storageClock, m_recFd);
     m_recording = false;
+    m_services.SetAudioActive(false);
 }
 
 std::size_t TDeckRadioAudioPump::DecodeAudio(std::span<std::int16_t> pcm) noexcept

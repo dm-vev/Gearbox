@@ -267,16 +267,15 @@ BareMetalTcpConnection::HandleSegment(Ipv4Address srcIp, Ipv4Address dstIp,
             return std::size_t{0U};
         }
     }
-    bool needAck = false;
     const bool canRx = (m_state == TcpState::Established || m_state == TcpState::FinWait1 ||
                         m_state == TcpState::FinWait2);
-    if (!seg.payload.empty() && seg.seqNum == m_rcvNxt && canRx)
+    bool needAck = canRx && !seg.payload.empty();
+    if (needAck && seg.seqNum == m_rcvNxt)
     {
         const std::size_t space = (m_rxBuf.size() > m_rxCount) ? (m_rxBuf.size() - m_rxCount) : 0U;
         const std::size_t accept = (seg.payload.size() < space) ? seg.payload.size() : space;
         AppendRxBytes(seg.payload.subspan(0U, accept));
         m_rcvNxt = static_cast<std::uint32_t>(m_rcvNxt + static_cast<std::uint32_t>(accept));
-        needAck = true;
     }
     const std::uint32_t finSeq =
         static_cast<std::uint32_t>(seg.seqNum + static_cast<std::uint32_t>(seg.payload.size()));

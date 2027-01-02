@@ -24,8 +24,6 @@ namespace fnd = gbx::foundation;
 namespace net = gbx::api::networking;
 
 constexpr net::MacAddress kBroadcastMac{0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU};
-constexpr net::Ipv4Address kZeroIp{0U, 0U, 0U, 0U};
-constexpr net::Ipv4Address kBroadcastIp{255U, 255U, 255U, 255U};
 
 [[nodiscard]] net::MacAddress ToMac(const std::array<std::uint8_t, 6>& bytes) noexcept
 {
@@ -61,6 +59,8 @@ fnd::Status TDeckWifiLinkPump::Start(std::uint64_t nowMs) noexcept
     m_hasGatewayMac = false;
     m_gatewayMac = {};
     m_nextRssiMs = 0;
+    m_attempts = 0;
+    m_renewAt = 0;
     m_lastRetryMs = 0ULL;
     m_lastNowMs = nowMs;
     m_nextStartMs = nowMs + 10000ULL;
@@ -119,40 +119,7 @@ void TDeckWifiLinkPump::Tick(std::uint64_t nowMs, std::uint64_t utcEpochSeconds,
         }
     }
     DrainInboundFrames(nowMs, utcEpochSeconds, clockSynced);
-    if ((m_phase == WifiLinkPhase::DhcpDiscover || m_phase == WifiLinkPhase::DhcpRequest) &&
-        (m_lastRetryMs == 0ULL || (nowMs - m_lastRetryMs) >= kDhcpRetryMs))
-    {
-        m_lastRetryMs = nowMs;
-        (void)SendDhcpFrame(m_phase == WifiLinkPhase::DhcpRequest, nowMs);
-    }
-    else if (m_phase == WifiLinkPhase::ResolvingGateway &&
-             (m_lastRetryMs == 0ULL || (nowMs - m_lastRetryMs) >= kArpRetryMs))
-    {
-        m_lastRetryMs = nowMs;
-        (void)SendArpRequest(m_dhcp.Lease().routerIp, nowMs);
-    }
-}
-fnd::Status TDeckWifiLinkPump::SendDhcpFrame(bool isRequest, std::uint64_t nowMs) noexcept
-{
-    const auto dhcpLen =
-        isRequest ? m_dhcp.BuildRequest(m_dhcpScratch) : m_dhcp.BuildDiscover(m_dhcpScratch);
-    if (!dhcpLen.has_value())
-    {
-        return dhcpLen.error();
-    }
-    net::UdpDatagram udp{};
-    udp.srcPort = net::BareMetalDhcpClient::kClientPort;
-    udp.dstPort = net::BareMetalDhcpClient::kServerPort;
-    udp.payload = std::span<const std::uint8_t>{m_dhcpScratch.data(), dhcpLen.value()};
-    const auto udpLen = net::BareMetalNetif::EncodeUdp(kZeroIp, kBroadcastIp, udp,
-                                                       std::span<std::uint8_t>{m_ipScratch});
-    if (!udpLen.has_value())
-    {
-        return udpLen.error();
-    }
-    return WrapTransmitIp(kZeroIp, kBroadcastIp, net::IpProtocol::Udp,
-                          std::span<const std::uint8_t>{m_ipScratch.data(), udpLen.value()},
-                          kBroadcastMac, nowMs);
+    AdvanceLease(nowMs);
 }
 
 fnd::Status TDeckWifiLinkPump::SendArpRequest(net::Ipv4Address targetIp,
@@ -274,40 +241,6 @@ void TDeckWifiLinkPump::HandleInboundIpv4(std::span<const std::uint8_t> ipBytes,
     else if (ipHdr.protocol == net::IpProtocol::Tcp && ipHdr.srcIp == m_bridgeSync.ServerIp())
     {
         HandleInboundTcp(ipHdr, l4.value(), nowMs, utcEpochSeconds, clockSynced);
-    }
-}
-
-void TDeckWifiLinkPump::HandleInboundDhcp(std::span<const std::uint8_t> udpPayload,
-                                          std::uint64_t nowMs) noexcept
-{
-    const auto st = m_dhcp.HandleServerPacket(udpPayload, nowMs);
-    if (!st.is_ok())
-    {
-        return;
-    }
-    if (m_dhcp.State() == net::DhcpState::Selecting && !m_dhcp.Lease().offeredIp.is_unspecified())
-    {
-        m_phase = WifiLinkPhase::DhcpRequest;
-        m_lastRetryMs = 0ULL;
-    }
-    else if (m_dhcp.State() == net::DhcpState::Bound)
-    {
-        const net::DhcpLease& lease = m_dhcp.Lease();
-        net::NetifConfig cfg = m_bridgeSync.Netif().Config();
-        cfg.localIp = lease.offeredIp;
-        cfg.netmask = lease.subnetMask;
-        cfg.gateway = lease.routerIp;
-        cfg.dnsServer = lease.dnsServerIp;
-        m_bridgeSync.Netif().Configure(cfg);
-        m_phase = m_bridgeSync.Netif().LookupArpEntry(lease.routerIp, nowMs, m_gatewayMac)
-                      ? WifiLinkPhase::Ready
-                      : WifiLinkPhase::ResolvingGateway;
-        m_hasGatewayMac = (m_phase == WifiLinkPhase::Ready);
-        if (m_hasGatewayMac)
-        {
-            m_bridgeSync.UpdateWifiLink(true, m_radio.RssiDbm(), lease.offeredIp, lease.routerIp);
-        }
-        m_lastRetryMs = 0ULL;
     }
 }
 

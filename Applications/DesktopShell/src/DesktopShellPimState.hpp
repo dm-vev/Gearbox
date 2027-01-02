@@ -122,6 +122,8 @@ void ShowText(const State& st, Kind kind, UiBuilder& b, NodeId body) noexcept;
 void ToggleTask(DesktopShell& sh, State& st, std::size_t index) noexcept;
 void EventForm(State& st, std::size_t index) noexcept;
 void SaveEvent(DesktopShell& sh, State& st) noexcept;
+void TapCalendar(DesktopShell& sh, State& st, const api::user_interface::tree::UiNode& grid, int x,
+                 int y, std::uint64_t nowMs) noexcept;
 void ShowCalendar(const DesktopShell& sh, const State& st, UiBuilder& b, NodeId body) noexcept;
 std::size_t Events(const State& st, Hits& hits) noexcept;
 bool Navigate(State& st, Key key, char ch) noexcept;

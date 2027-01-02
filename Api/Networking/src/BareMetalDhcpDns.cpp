@@ -25,6 +25,63 @@ namespace
 
 constexpr std::array<std::uint8_t, 4U> kDhcpMagicCookie{99U, 130U, 83U, 99U};
 
+fnd::Status ParseOptions(std::span<const std::uint8_t> udpPayload, DhcpLease& parsed,
+                         std::uint8_t& msgType) noexcept
+{
+
+    for (std::size_t off = BareMetalDhcpClient::kMinBootpBytes; off < udpPayload.size();)
+    {
+        const std::uint8_t opt = udpPayload[off++];
+        if (opt == 0U)
+        {
+            continue;
+        }
+        if (opt == 255U)
+        {
+            break;
+        }
+        if (off >= udpPayload.size())
+        {
+            return fnd::StatusCode::MalformedPayload;
+        }
+        const std::uint8_t len = udpPayload[off++];
+        if (len > (udpPayload.size() - off))
+        {
+            return fnd::StatusCode::MalformedPayload;
+        }
+        if (opt == 53U && len == 1U)
+        {
+            msgType = udpPayload[off];
+        }
+        else if (opt == 1U && len == 4U)
+        {
+            parsed.subnetMask = Ipv4Address{udpPayload[off], udpPayload[off + 1U],
+                                            udpPayload[off + 2U], udpPayload[off + 3U]};
+        }
+        else if (opt == 3U && len >= 4U)
+        {
+            parsed.routerIp = Ipv4Address{udpPayload[off], udpPayload[off + 1U],
+                                          udpPayload[off + 2U], udpPayload[off + 3U]};
+        }
+        else if (opt == 6U && len >= 4U)
+        {
+            parsed.dnsServerIp = Ipv4Address{udpPayload[off], udpPayload[off + 1U],
+                                             udpPayload[off + 2U], udpPayload[off + 3U]};
+        }
+        else if (opt == 51U && len == 4U)
+        {
+            parsed.leaseSeconds = fnd::read_big_endian_u32(udpPayload.data() + off);
+        }
+        else if (opt == 54U && len == 4U)
+        {
+            parsed.serverId = Ipv4Address{udpPayload[off], udpPayload[off + 1U],
+                                          udpPayload[off + 2U], udpPayload[off + 3U]};
+        }
+        off += len;
+    }
+
+    return fnd::Status::ok();
+}
 } // namespace
 
 BareMetalDhcpClient::BareMetalDhcpClient(const MacAddress& clientMac, std::uint32_t xid) noexcept
@@ -100,14 +157,25 @@ BareMetalDhcpClient::BuildDiscover(std::span<std::uint8_t> destination) noexcept
 fnd::Expected<std::size_t>
 BareMetalDhcpClient::BuildRequest(std::span<std::uint8_t> destination) noexcept
 {
-    if (m_state != DhcpState::Selecting || m_lease.offeredIp.is_unspecified())
+    const bool renew = m_state == DhcpState::Bound || m_state == DhcpState::Renewing;
+    if ((!renew && m_state != DhcpState::Selecting && m_state != DhcpState::Requesting) ||
+        m_lease.offeredIp.is_unspecified())
     {
         return fnd::unexpected(fnd::Status{fnd::StatusCode::InvalidState});
     }
-    const auto len = WriteCommonHeader(kMsgRequest, true, destination);
+    const auto len = WriteCommonHeader(kMsgRequest, !renew, destination);
     if (len.has_value())
     {
-        m_state = DhcpState::Requesting;
+        if (m_state == DhcpState::Bound)
+        {
+            fnd::write_big_endian_u32(destination.data() + 4, ++m_xid);
+        }
+        if (renew)
+        {
+            const auto ip = m_lease.offeredIp.octets();
+            std::memcpy(destination.data() + 12, ip.data(), ip.size());
+        }
+        m_state = renew ? DhcpState::Renewing : DhcpState::Requesting;
     }
     return len;
 }
@@ -127,65 +195,23 @@ fnd::Status BareMetalDhcpClient::HandleServerPacket(std::span<const std::uint8_t
     DhcpLease parsed = m_lease;
     parsed.offeredIp =
         Ipv4Address{udpPayload[16U], udpPayload[17U], udpPayload[18U], udpPayload[19U]};
-    std::uint8_t msgType = 0U;
-
-    for (std::size_t off = kMinBootpBytes; off < udpPayload.size();)
-    {
-        const std::uint8_t opt = udpPayload[off++];
-        if (opt == 0U)
-        {
-            continue;
-        }
-        if (opt == 255U)
-        {
-            break;
-        }
-        if (off >= udpPayload.size())
-        {
-            return fnd::StatusCode::MalformedPayload;
-        }
-        const std::uint8_t len = udpPayload[off++];
-        if (len > (udpPayload.size() - off))
-        {
-            return fnd::StatusCode::MalformedPayload;
-        }
-        if (opt == 53U && len == 1U)
-        {
-            msgType = udpPayload[off];
-        }
-        else if (opt == 1U && len == 4U)
-        {
-            parsed.subnetMask = Ipv4Address{udpPayload[off], udpPayload[off + 1U],
-                                            udpPayload[off + 2U], udpPayload[off + 3U]};
-        }
-        else if (opt == 3U && len >= 4U)
-        {
-            parsed.routerIp = Ipv4Address{udpPayload[off], udpPayload[off + 1U],
-                                          udpPayload[off + 2U], udpPayload[off + 3U]};
-        }
-        else if (opt == 6U && len >= 4U)
-        {
-            parsed.dnsServerIp = Ipv4Address{udpPayload[off], udpPayload[off + 1U],
-                                             udpPayload[off + 2U], udpPayload[off + 3U]};
-        }
-        else if (opt == 51U && len == 4U)
-        {
-            parsed.leaseSeconds = fnd::read_big_endian_u32(udpPayload.data() + off);
-        }
-        else if (opt == 54U && len == 4U)
-        {
-            parsed.serverId = Ipv4Address{udpPayload[off], udpPayload[off + 1U],
-                                          udpPayload[off + 2U], udpPayload[off + 3U]};
-        }
-        off += len;
-    }
-
+    std::uint8_t msgType{};
+    if (auto st = ParseOptions(udpPayload, parsed, msgType); !st.is_ok())
+        return st;
     if (m_state == DhcpState::Selecting && msgType == kMsgOffer)
     {
         m_lease = parsed;
         return fnd::StatusCode::Ok;
     }
-    if (m_state == DhcpState::Requesting && msgType == kMsgAck)
+    const bool requesting = m_state == DhcpState::Requesting || m_state == DhcpState::Renewing;
+    if (requesting && msgType == kMsgNak)
+    {
+        Reset(m_xid + 1);
+        return fnd::StatusCode::Ok;
+    }
+    if (m_state == DhcpState::Renewing && parsed.offeredIp.is_unspecified())
+        parsed.offeredIp = m_lease.offeredIp;
+    if (requesting && msgType == kMsgAck && !parsed.offeredIp.is_unspecified())
     {
         parsed.acquiredAtMs = nowMs;
         m_lease = parsed;

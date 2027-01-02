@@ -44,7 +44,7 @@ inline constexpr std::array<SV, 5U> kRssFeedNames{
 };
 inline constexpr std::array<std::uint8_t, 5U> kRssFeedExtra{2U, 7U, 1U, 3U, 1U};
 inline constexpr std::array<SV, 7U> kRssOpts{
-    "Read article", "Save offline",  "Open link", "Mark all read",
+    "Read article", "Toggle saved",  "Show feeds", "Mark all read",
     "Add feed",     "Refresh feeds", "Remove",
 };
 

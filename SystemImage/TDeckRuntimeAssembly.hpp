@@ -2,8 +2,7 @@
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
  * Copyright (c) 2026 Gearbox6 Project
  *
- * Layer:  System Image — LilyGO T-Deck Plus Integration
- * Module: gbx_tdeck_os
+ * Layer:  System Image — LilyGO T-Deck Plus Integration | Module: gbx_tdeck_os
  * File:   TDeckRuntimeAssembly.hpp
  *
  * Disjoint PSRAM placement (zero DRAM overlap): reservedMargin (Brokers + BridgeSync),
@@ -11,7 +10,6 @@
  * Core 0 (32 KiB) runs audio decode; Core 1 (8 KiB) runs SX1262 LoRa + WDT.
  */
 #pragma once
-
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -267,19 +265,18 @@ private:
         auto arenaExp =
             m_psramPool->AllocateProcessArena(Wave5PsramLayout::kShellBridgeOwnerPid,
                                               Wave5PsramLayout::kShellBridgeArenaBytes, 0ULL, true);
-        if (!arenaExp.has_value() || arenaExp.value() == nullptr)
-        {
-            return false;
-        }
         constexpr auto scratch = TDeckBridgeSyncPump::kMinPsramScratchBytes;
-        if (shellBytes > Wave5PsramLayout::kShellBridgeArenaBytes - scratch)
-        {
+        if (!arenaExp || !*arenaExp ||
+            shellBytes > Wave5PsramLayout::kShellBridgeArenaBytes - scratch)
             return false;
-        }
-        // Separate TLSF requests avoid rounding the combined size past the last free bucket.
-        auto* raw = static_cast<std::uint8_t*>(arenaExp.value()->Allocate(shellBytes, 16U));
-        auto* buffer = static_cast<std::uint8_t*>(arenaExp.value()->Allocate(scratch, 16U));
-        if (!raw || !buffer || !m_bridgeSync->BindPsramScratch({buffer, scratch}).is_ok())
+
+        // A combined TLSF request can round up to the full arena size class,
+        // which excludes the free block once allocator metadata is reserved.
+        auto* raw = static_cast<std::uint8_t*>((*arenaExp)->Allocate(shellBytes, 16U));
+        if (!raw)
+            return false;
+        auto* buffer = static_cast<std::uint8_t*>((*arenaExp)->Allocate(scratch, 16U));
+        if (!buffer || !m_bridgeSync->BindPsramScratch({buffer, scratch}).is_ok())
             return false;
         m_shellBridge = TDeckShellBridge::PlacementCreateInPsram(
             std::span<std::uint8_t>(raw, shellBytes), storageClock, services, *m_radioAudio,

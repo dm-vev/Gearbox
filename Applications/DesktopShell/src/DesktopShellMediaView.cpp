@@ -73,8 +73,6 @@ void HandleMediaInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t
     }
     if (ev.key == K::Back && st->tab != kTabLibrary)
     {
-        if (!st->liveMode && st->tab == kTabPlaying)
-            return sh.ReturnHome();
         st->tab = kTabLibrary;
         return sh.SetActiveCursor(0U);
     }
@@ -191,19 +189,23 @@ void DrawE72CalcScreen(const void* raw, api::graphics::Rgb565Canvas& c, i32, i32
         R::DrawTextVertCentered(c, 248, kY[r], 22, vl, blk, F::Row17, 210, TA::End);
         !eq ? R::FillRect(c, 13, r ? 104 : 58, 238, 1, R::C565(0x7126U)) : void();
     }
-    static constexpr sv kSym[10]{"+", "=", "−", "C", "×", "=", "/", "C", "±", "="};
+    static constexpr sv kSym[10]{"+", "=", "−", "", "×", "%", "/", "x2", "±", "C"};
     for (sz i = 0U, foc = st->foc % 10U; i < 10U; ++i)
     {
         const i32 bx = (i & 1U) ? 291 : 264, by = 37 + i32(i >> 1U) * 24;
-        const bool dim = i == 3U || i == 7U;
         i == foc ? (R::FillRoundRect(c, bx - 4, by - 4, 26, 22, 2, R::C565(0xEF7DU)),
                     R::StrokeRoundRect(c, bx - 4, by - 4, 26, 22, 2, w))
                  : void();
-        R::FillRoundGradV(c, bx, by, 18, 14, 1, R::C565(dim ? 0x8410U : 0xFFFFU),
-                          R::C565(dim ? 0x528AU : 0xAD55U));
+        R::FillRoundGradV(c, bx, by, 18, 14, 1, w, R::C565(0xAD55U));
         R::StrokeRoundRect(c, bx, by, 18, 14, 1, R::C565(0x3186U));
-        const auto ink = R::C565(dim ? 0xFFFFU : 0U);
-        R::DrawTextVertCentered(c, bx + 9, by, 14, kSym[i], ink, F::Small13, 16, TA::Center);
+        if (i == 3U)
+        {
+            R::DrawLine(c, bx + 4, by + 8, bx + 7, by + 11, blk, 1);
+            R::DrawLine(c, bx + 7, by + 11, bx + 10, by + 4, blk, 1);
+            R::FillRect(c, bx + 10, by + 4, 5, 1, blk);
+        }
+        else
+            R::DrawTextVertCentered(c, bx + 9, by, 14, kSym[i], blk, F::Small13, 16, TA::Center);
     }
     R::FillRect(c, 4, 164, 312, 42, R::C565(0x6B4DU)), R::StrokeRoundRect(c, 4, 164, 312, 42, 0, w);
     R::FillRect(c, 26, 182, 11, 2, w), R::FillRect(c, 26, 187, 11, 2, w);

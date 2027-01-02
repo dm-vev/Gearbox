@@ -100,7 +100,7 @@ void ExecuteMapOption(DesktopShell& shell, MapsViewState& st, std::uint64_t nowM
     }
     else if (st.popupCursor == 1U)
     {
-        st.routeActive = true;
+        st.routeActive = st.tab != kTabRoute;
         st.tab = (st.tab == kTabRoute) ? kTabMap : kTabRoute;
     }
     else if (st.popupCursor == 2U)

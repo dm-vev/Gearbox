@@ -1,11 +1,4 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   E72MenuViews.cpp
- * Main menu grid/list rendering, folder navigation, and Kastor animation.
- */
+// Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 
 #include "DesktopShellMenuDefs.hpp"
@@ -114,11 +107,12 @@ void DesktopShell::ActivateMenuSlot(std::size_t index, std::uint64_t nowMs) noex
         OpenApp(slot.app, nowMs);
         if (slot.app == ActiveAppId::Emulators)
             return;
-        const bool officeSub =
-            (m_activeFolder == E72FolderId::Office && (index == 1U || index == 5U));
+        const bool office = m_activeFolder == E72FolderId::Office;
         m_activeSubTab = (m_activeFolder == E72FolderId::Root && index == 0U)
                              ? 3U
-                             : (officeSub ? (index == 5U ? 2U : 1U) : 0U);
+                             : (office && index == 5U   ? 2U
+                                : office && index == 1U ? 1U
+                                                        : 0U);
         return;
     }
     if (slot.folder != E72FolderId::Root)
@@ -152,7 +146,7 @@ void DesktopShell::HandleMenuInput(const ShellInputEvent& ev, std::uint64_t nowM
                                                       : ((n - 1U) / 4U * 4U + (m_homeCursor % 4U)));
         if (m_homeCursor >= n)
         {
-            m_homeCursor = n - 1U;
+            m_homeCursor -= 4U;
         }
         break;
     case ShellKey::Down:
@@ -164,7 +158,8 @@ void DesktopShell::HandleMenuInput(const ShellInputEvent& ev, std::uint64_t nowM
         ActivateMenuSlot(m_homeCursor, nowMs);
         return;
     case ShellKey::Tab:
-        ToggleMenuStyle();
+        if (m_activeFolder != E72FolderId::ControlPanel)
+            ToggleMenuStyle();
         return;
     case ShellKey::Menu:
         m_modalKind = MenuModalKind::MainMenu;
@@ -174,8 +169,11 @@ void DesktopShell::HandleMenuInput(const ShellInputEvent& ev, std::uint64_t nowM
     case ShellKey::Back:
         if (m_activeFolder != E72FolderId::Root)
         {
+            m_homeCursor = static_cast<std::size_t>(
+                std::find_if(kRootMenu.begin(), kRootMenu.end(),
+                             [&](const auto& s) { return s.folder == m_activeFolder; }) -
+                kRootMenu.begin());
             m_activeFolder = E72FolderId::Root;
-            m_homeCursor = 0U;
             m_animator.StartFolderZoom(160, 117, false, nowMs);
         }
         else

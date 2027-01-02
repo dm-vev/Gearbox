@@ -120,17 +120,18 @@ RssSyncBackend::BuildRefreshFrame(std::uint32_t seqId, bool filterFeed, std::uin
 fnd::Expected<std::size_t>
 RssSyncBackend::BuildSyncItemsFrame(std::uint32_t seqId, bool filterFeed, std::uint64_t feedId,
                                     bool refresh, std::uint64_t sinceArticleId, std::uint16_t limit,
-                                    std::span<std::uint8_t> outFrame) noexcept
+                                    std::span<std::uint8_t> outFrame, std::uint64_t after) noexcept
 {
     std::array<std::uint8_t, 128U> cbor{};
     api::companion::CborWriter w{cbor};
-    const std::size_t fields = filterFeed ? 4U : 3U;
+    const std::size_t fields = (filterFeed ? 4U : 3U) + (after != UINT64_MAX);
     const bool ok =
         w.WriteMapHeader(fields).is_ok() &&
         (!filterFeed || (w.WriteText("feed_id").is_ok() && w.WriteUInt(feedId).is_ok())) &&
         w.WriteText("refresh").is_ok() && w.WriteBool(refresh).is_ok() &&
         w.WriteText("since_article_id").is_ok() && w.WriteUInt(sinceArticleId).is_ok() &&
-        w.WriteText("limit").is_ok() && w.WriteUInt(limit).is_ok();
+        w.WriteText("limit").is_ok() && w.WriteUInt(limit).is_ok() &&
+        (after == UINT64_MAX || (w.WriteText("after").is_ok() && w.WriteUInt(after).is_ok()));
     if (!ok)
     {
         return fnd::unexpected(w.GetStatus());

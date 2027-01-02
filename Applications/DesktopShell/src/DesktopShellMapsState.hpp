@@ -44,7 +44,7 @@ inline constexpr std::int32_t kSeedLonE7 = 376173000;
 inline constexpr std::uint8_t kSeedZoom = 14U;
 
 inline constexpr std::array<std::string_view, 6U> kMapOptions{
-    "Center GPS", "Toggle route", "Add waypoint", "Clear route", "Switch layer", "SD tile info"};
+    "Center GPS", "Toggle route", "Add waypoint", "Clear route", "Switch layer", "GPS details"};
 
 inline constexpr std::array<std::string_view, 6> kLiveOptions{
     "Center GPS", "Toggle route", "Add waypoint", "Clear route", "Browse GPX", "SD tile info"};

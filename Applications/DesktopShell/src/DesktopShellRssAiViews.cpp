@@ -33,6 +33,7 @@ constexpr auto& kFeedNames = app_seeds::kRssFeedNames;
 constexpr auto& kFeedExtra = app_seeds::kRssFeedExtra;
 constexpr auto& kArts = app_seeds::kRssArts;
 constexpr auto& kRssOpts = app_seeds::kRssOpts;
+constexpr std::size_t kArticlePageRows = 7U;
 
 using namespace rss_detail;
 [[nodiscard]] std::size_t SeedOf(const RssViewState& st, std::uint32_t id) noexcept
@@ -90,13 +91,14 @@ void BuildRssReader(const RssViewState& st, UiBuilder& b, NodeId body,
     auto& rn = b.Tree().Node(b.AddNode(col, UiNodeKind::Panel, 1, UiSizeMode::Fixed));
     rn.flags |= kFlagDarkBg, rn.alpha = 56U;
     const auto page = ArticleLines(st, art);
-    const auto first = std::min<std::size_t>(st.readerScroll, page.MaxScroll(7));
-    for (auto i = first; i < page.count && i < first + 7; ++i)
+    st.maxScroll = page.MaxScroll(kArticlePageRows);
+    const auto first = std::min(st.readerScroll, st.maxScroll);
+    for (auto i = first; i < page.count && i < first + kArticlePageRows; ++i)
     {
         const auto line = page.lines[i];
         AddLbl(b, col, line.empty() ? 6 : 18, line, E72FontFace::Title16);
     }
-    AddAppScrollbar(b, body, 26, 188, 7, page.count, first);
+    AddAppScrollbar(b, body, 26, 188, kArticlePageRows, page.count, first);
 }
 void BuildRssList(const DesktopShell& sh, const RssViewState& st, UiBuilder& b, NodeId body,
                   std::span<const std::uint32_t> ids, std::size_t n) noexcept
@@ -217,7 +219,8 @@ void HandleRssAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t
     }
     if (st->editing)
     {
-        return EditSubscription(sh, *st, ev);
+        return EditSubscription(
+            sh, *st, ev.key == ShellKey::Menu ? ShellInputEvent{ShellKey::Enter, 0, true} : ev);
     }
     st->notice = {};
     const K k = ev.key;
@@ -238,6 +241,7 @@ void HandleRssAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t
         if (k == K::Enter && (st->optCursor == 1 || st->optCursor == 3 || st->optCursor == 6))
         {
             st->Save(sh);
+            sh.SetActiveCursor(0);
         }
         return;
     }
@@ -250,6 +254,9 @@ void HandleRssAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t
     if (opt || k == K::Back || sh.ActiveDetailOpen())
     {
         const std::size_t sc = st->readerScroll;
+        // Enter and Down can arrive before the first reader frame updates the scroll limit.
+        if (k == K::Down && a && sc == 0U)
+            st->maxScroll = ArticleLines(*st, *a).MaxScroll(kArticlePageRows);
         opt ? static_cast<void>(st->optionsOpen = true, st->optCursor = 0U)
         : (k == K::Back)
             ? (sh.ActiveDetailOpen()
@@ -257,10 +264,9 @@ void HandleRssAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t
                    : (st->filterFeedId != 0U
                           ? static_cast<void>(st->filterFeedId = 0U, sh.SetActiveCursor(0U))
                           : sh.ReturnHome()))
-        : (k == K::Up && sc) ? static_cast<void>(--st->readerScroll)
-        : (k == K::Down && a && sc < ArticleLines(*st, *a).MaxScroll(7))
-            ? static_cast<void>(++st->readerScroll)
-            : static_cast<void>(0);
+        : (k == K::Up && sc)                        ? static_cast<void>(--st->readerScroll)
+        : (k == K::Down && a && sc < st->maxScroll) ? static_cast<void>(++st->readerScroll)
+                                                    : static_cast<void>(0);
         return;
     }
 

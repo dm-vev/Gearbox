@@ -27,9 +27,9 @@ namespace gbx::apps::desktop_shell::views::seeds
 
 using SV = std::string_view;
 
-inline constexpr std::array<SV, 7U> kShellOptions{
-    "New tab",      "Send Ctrl+C",  "Send Esc",       "Font size",
-    "Color scheme", "Clear buffer", "Save log to SD",
+inline constexpr std::array<SV, 8U> kShellOptions{
+    "Next tab",     "Cancel input", "Clear input",    "Font size",
+    "Color scheme", "Clear buffer", "Save log to SD", "History",
 };
 
 inline constexpr std::array<SV, 7U> kSshSeedLines{
@@ -61,7 +61,7 @@ inline constexpr std::array<std::pair<SV, SV>, 8U> kAiReplies{{
 
 inline constexpr std::array<SV, 7U> kAiOpts{
     "New chat",     "Switch model ▸", "Go offline",  "Clear context",
-    "Save as Note", "Copy reply",     "Token stats",
+    "Save as Note", "Prompts",        "Token stats",
 };
 
 inline constexpr std::array<SV, 16U> kCalcKeys{
@@ -81,7 +81,7 @@ inline constexpr std::array<SV, 7U> kConvOpts{
 };
 
 inline constexpr std::array<SV, 7U> kMailOpts{
-    "Reply", "Reply all", "Forward", "New email", "Mark unread", "Delete", "Sync now",
+    "Reply", "Folders", "Forward", "New email", "Toggle read", "Archive", "Save locally",
 };
 
 inline constexpr std::array<std::int64_t, 10U> kDbmTable{
@@ -264,7 +264,7 @@ struct CalcStateData
     std::int64_t ent{320}, sto{12450}, res{39840}, mem{4820}, amt{1250};
     char op{'*'};
     bool hasS{false}, fresh{true}, err{false}, memA{true}, dec{false}, swap{false}, optO{false};
-    std::uint8_t dSc{10U}, foc{17U}, mBtn{0U}, cTyp{0U}, cRow{2U}, oCur{0U};
+    std::uint8_t dSc{10U}, foc{1U}, mBtn{0U}, cTyp{0U}, cRow{2U}, oCur{0U};
     foundation::StaticString<24U> expr{"124.5 * 3.2"};
     std::array<foundation::StaticString<24U>, 4U> tE{
         foundation::StaticString<24U>{"96.4 / 2"}, foundation::StaticString<24U>{"48.2 + 76.3"},

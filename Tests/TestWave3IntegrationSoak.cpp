@@ -167,6 +167,7 @@ void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
 #include "TDeckBridgeChecks.hpp"
 
 #include "TDeckBridgeActions.hpp"
+#include "TDeckBridgeRecovery.hpp"
 
 #include "TDeckBookMapChecks.hpp"
 #include "TDeckMediaChecks.hpp"
@@ -286,6 +287,15 @@ void CheckCartridge(SoakEnv& env, sys::TDeckStorageClock& clock, sys::TDeckLiveS
     shell.ReturnHome();
 }
 
+void CheckRadioStep(SoakEnv& env, sys::TDeckRuntimeAssembly& assembly) noexcept
+{
+    (void)assembly.StartRadioCore1(env.kernel);
+    const std::uint32_t before = assembly.Core1RadioTicks();
+    env.kernel.RunCore1Step(600ULL);
+    assembly.TickCore0(600ULL);
+    Check(assembly.Core1RadioTicks() == before + 1U, "Core 1 pumped SX1262");
+}
+
 void CheckBridgeSession(BridgeWire& wirePeer, ui_apps::DesktopShell& shell,
                         ui_apps::DesktopShellLiveContext& liveCtx, sys::TDeckStorageClock& clock,
                         sys::TDeckLiveServices& svc) noexcept
@@ -298,6 +308,8 @@ void CheckBridgeSession(BridgeWire& wirePeer, ui_apps::DesktopShell& shell,
     CheckAiActions(wirePeer, {shell}, liveCtx);
     CheckBridgeCaches(clock);
     CheckBridgeFailures(wirePeer, liveCtx, svc);
+    VerifyBridgeRecovery(wirePeer, svc, liveCtx);
+    VerifyLeaseRecovery();
 }
 
 void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
@@ -321,6 +333,11 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     sys::TDeckRuntimeAssembly assembly{};
     auto ota = SeedTelemetry(env);
     const auto rep = assembly.Initialize(env.kernel, clock, svc, *ws, liveCtx, &env.bootStore);
+    if (!rep.shellBridgeOk || !liveCtx.persistSettings)
+    {
+        Check(false, "Shell bridge must be ready before invoking its callbacks");
+        return assembly.Destroy();
+    }
     CheckTelemetry(env, clock, liveCtx.telemetry);
     if (!rep.all18Bound)
         return Check(false, "Assembly must bind all 18 live services before SD checks");
@@ -335,10 +352,6 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
               svc.StartAll(500ULL).daemonsStarted == sys::TDeckLiveServices::kDaemonCount &&
               assembly.DaemonExecutor()->Stats().daemonsRunning == 14U,
           "Assembly 18 bindings + 14 daemons + 198.244.165.114:8443");
-    if (!rep.shellBridgeOk || !liveCtx.persistSettings)
-    {
-        return;
-    }
     auto* shell = new (ws->shellStorage.data()) ui_apps::DesktopShell();
     Check(!assembly.WifiLink(), "No STA before blob attachment");
     svc.SetWifiBlobBridge(radio.get());
@@ -356,11 +369,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     auto* p = liveCtx.hostCtx;
     liveCtx.persistSettings(p, pSnap);
     CheckVerifier(clock, "7391");
-    (void)assembly.StartRadioCore1(env.kernel);
-    const std::uint32_t before = assembly.Core1RadioTicks();
-    env.kernel.RunCore1Step(600ULL);
-    assembly.TickCore0(600ULL);
-    Check(assembly.Core1RadioTicks() == before + 1U, "Core 1 pumped SX1262");
+    CheckRadioStep(env, assembly);
     CheckShellIntegration(assembly, *shell, *radio, clock);
     sys::detail::LoadPersistedSettingsIntoShell(clock, *shell, liveCtx, 730U);
     VerifySetup(*shell, liveCtx, svc, assembly);
@@ -372,10 +381,12 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     VerifyMedia(assembly, liveCtx, clock, *shell);
     VerifyMesh(assembly, liveCtx, svc, *shell);
     svc.Outbox().Clear();
+    // The refresh tick still uses the wire callback. Keep its owner alive through teardown.
     BridgeWire wirePeer{*assembly.BridgeSync()};
     CheckBridgeSession(wirePeer, *shell, liveCtx, clock, svc);
     VerifyVaultBridge(*shell, liveCtx, svc, clock);
     CheckRefresh(assembly, clock, liveCtx);
+    wirePeer.pump.AttachLinkTxCallback(nullptr, nullptr);
     shell->~DesktopShell();
     assembly.Destroy();
     Check(!liveCtx.mesh && !liveCtx.launchGbxPackage, "Assembly clears bindings");

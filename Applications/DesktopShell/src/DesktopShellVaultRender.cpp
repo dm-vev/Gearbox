@@ -31,6 +31,15 @@ Text Prompt(Mode mode) noexcept
     }
 }
 
+void FormActions(const Bundle& vb, UiBuilder& b, NodeId body, Text confirm) noexcept
+{
+    const auto row = b.AddNode(body, UiNodeKind::InfoRow, 24, UiSizeMode::Fixed);
+    if (row == kInvalidNode)
+        return;
+    b.Tree().Node(row).i0 = vb.FormActionId();
+    b.SetTexts(row, confirm, "Back cancels");
+}
+
 void Form(const DesktopShell& sh, const Bundle& vb, UiBuilder& b, NodeId body) noexcept
 {
     const auto mode = vb.mode;
@@ -53,7 +62,7 @@ void Form(const DesktopShell& sh, const Bundle& vb, UiBuilder& b, NodeId body) n
             if (vb.vault.PeekEntry(vb.Slot(sh), rec).is_ok())
                 AddInfoRow(b, body, rec.label.view(), rec.username.view());
         }
-        return AddInfoRow(b, body, "Enter confirms", "Back cancels");
+        return FormActions(vb, b, body, "Enter confirms");
     }
     const auto& d = vb.draft;
     const bool edit = mode == Mode::Editor;
@@ -88,9 +97,8 @@ void Form(const DesktopShell& sh, const Bundle& vb, UiBuilder& b, NodeId body) n
         AddInfoRow(b, body, "Failed attempts",
                    foundation::BufferWriter{n}.write_u64(a.failures).view());
     }
-    AddInfoRow(b, body,
-               edit ? (d.field == 5 ? "Enter saves" : "Enter next, Up prior") : "Enter confirms",
-               "Back cancels");
+    FormActions(vb, b, body,
+                edit ? (d.field == 5 ? "Enter saves" : "Enter next, Up prior") : "Enter confirms");
     if (!vb.message.empty())
         AddInfoRow(b, body, "", vb.message);
 }

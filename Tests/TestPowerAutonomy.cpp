@@ -158,11 +158,11 @@ void TestDisplayInputPeripheral() noexcept
     const auto gt = PeripheralPowerEsp32S3::BuildGt911SleepCommand();
     Expect(gt[0] == 0x80U && gt[1] == 0x40U && gt[2] == 0x05U, "GT911 sleep cmd");
 
-    periph.SetGpsBackupMode(true);
+    Expect(periph.SetGpsBackupMode(true), "GPS backup command");
     Expect(periph.IsGpsInBackup(), "GPS entered backup");
     periph.SetTouchSleep(true);
     Expect(periph.IsTouchSleeping(), "GT911 entered sleep");
-    periph.ConfigureLoraPowerMode(LoraHardwarePowerMode::RxDutyCycle);
+    Expect(periph.ConfigureLoraPowerMode(LoraHardwarePowerMode::RxDutyCycle), "LoRa command");
     Expect(periph.LoraPowerMode() == LoraHardwarePowerMode::RxDutyCycle, "LoRa RxDutyCycle");
 }
 

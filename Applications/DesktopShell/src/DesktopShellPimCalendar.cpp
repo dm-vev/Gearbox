@@ -1,5 +1,6 @@
 // Gearbox6 OS — civil-date calendar navigation and appointment editing.
 #include "DesktopShellPimState.hpp"
+#include "gbx/Api/UserInterface/UiCalendarLayout.hpp"
 
 namespace gbx::apps::desktop_shell::views
 {
@@ -151,6 +152,86 @@ void SaveEvent(DesktopShell& sh, State& st) noexcept
             st.Cursor() = i;
         }
     }
+}
+
+namespace
+{
+namespace layout = api::user_interface::tree::calendar_layout;
+using Overlay = api::user_interface::tree::CalendarOverlayData;
+using Grid = api::user_interface::tree::UiNode;
+
+int DayDelta(const Grid& grid, const Overlay& data, int x, int y) noexcept
+{
+    if (data.weekMode == 1)
+    {
+        for (int day = 0; day < 7; ++day)
+            if (x >= layout::Column(day, data.activeDay) &&
+                x < layout::Column(day + 1, data.activeDay))
+                return day - data.activeDay;
+    }
+    if (data.weekMode == 3 && x >= 22 && x < 176 && y >= layout::kMonthRows[0])
+    {
+        int row = 0;
+        while (row < 5 && y >= layout::kMonthRows[row + 1])
+            ++row;
+        const int day = 1 + 7 * row + (x - 22) / 22 - layout::FirstColumn(data.activeDay, grid.i1);
+        if (day >= 1 && day <= grid.i2)
+            return day - grid.i1;
+    }
+    return 0;
+}
+
+int EventAt(const Overlay& data, int x, int y) noexcept
+{
+    if (data.weekMode == 2)
+        return (y - 21) / 22;
+    if (data.weekMode == 3)
+        return x >= 180 && x < 316 && y >= 43 && (y - 43) % 43 < 42 ? (y - 43) / 43 : -1;
+    const bool week = data.weekMode == 1;
+    const int left = week ? layout::Column(data.activeDay, data.activeDay) + 4 : 41;
+    const int right = week ? layout::Column(data.activeDay + 1, data.activeDay) - 4 : 298;
+    if (x < left || x >= right)
+        return -1;
+    // The last painted event owns an overlap.
+    for (int i = data.eventCount - 1; i >= 0; --i)
+    {
+        const auto& event = data.events[i];
+        const int top = (week ? 40 : 21) + event.slot;
+        if (event.day == data.activeDay && event.span && y >= top &&
+            y < top + std::max(1, event.span - 1))
+            return i;
+    }
+    return -1;
+}
+} // namespace
+
+void TapCalendar(DesktopShell& sh, State& st, const Grid& grid, int x, int y,
+                 std::uint64_t nowMs) noexcept
+{
+    const auto* data = static_cast<const Overlay*>(grid.userData);
+    if (!data || data->activeDay >= 7 || data->eventCount > data->events.size())
+        return;
+    const bool preview = data->weekMode == 1 && x >= 10 && x < 310 && y >= 79 && y < 131 &&
+                         grid.i0 >= 0 && grid.i0 < data->eventCount &&
+                         data->events[grid.i0].day == data->activeDay;
+    const int delta = preview ? 0 : DayDelta(grid, *data, x, y);
+    if (delta)
+    {
+        if (Model::ValidDay(DayKey(Date::civil_from_days(st.selectedDay + delta))))
+        {
+            st.selectedDay += delta;
+            st.selection[3] = 0;
+            sh.SetActiveCursor(0);
+        }
+        return;
+    }
+    const int target = preview ? grid.i0 : EventAt(*data, x, y);
+    if (target < 0 || target >= data->eventCount)
+        return;
+    // The grid holds only the visible events. Move relative to the painted selection.
+    for (int i = grid.i0; i != target; i += i < target ? 1 : -1)
+        sh.HandleInput({i < target ? Key::Down : Key::Up, 0, true}, nowMs);
+    sh.HandleInput({Key::Enter, 0, true}, nowMs);
 }
 
 void ShowCalendar(const DesktopShell& sh, const State& st, UiBuilder& b, NodeId body) noexcept
