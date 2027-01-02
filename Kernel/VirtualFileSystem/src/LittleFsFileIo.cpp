@@ -186,6 +186,10 @@ Expected<std::size_t> LittleFsVolume::Write(std::uint64_t backendHandle, std::ui
         return foundation::unexpected(Status{StatusCode::NoSpaceLeft});
     }
     const FileRecord& oldRec = m_state.entries[h->entryIndex];
+    if (const auto st = VerifyFileDataCrc(oldRec); !st.is_ok())
+    {
+        return foundation::unexpected(st);
+    }
     const std::size_t newSize = ((offset + data.size()) > oldRec.sizeBytes)
                                     ? static_cast<std::size_t>(offset + data.size())
                                     : static_cast<std::size_t>(oldRec.sizeBytes);
@@ -212,11 +216,9 @@ Expected<std::size_t> LittleFsVolume::Write(std::uint64_t backendHandle, std::ui
         reserved[physBlk] = true;
         newRec.blocks[b] = physBlk;
 
-        m_sectorScratch.fill(0U);
-        if (b < oldRec.blockCount && oldRec.blocks[b] < m_totalBlocks &&
-            !m_device->read_blocks(oldRec.blocks[b], 1U, m_sectorScratch).is_ok())
+        if (const auto st = LoadWriteBlock(oldRec, b); !st.is_ok())
         {
-            return foundation::unexpected(Status{StatusCode::InputOutputError});
+            return foundation::unexpected(st);
         }
         const std::size_t blkStart = static_cast<std::size_t>(b) * kBlockSizeBytes;
         const std::size_t offSz = static_cast<std::size_t>(offset);
@@ -264,7 +266,7 @@ Status LittleFsVolume::VerifyFileDataCrc(const FileRecord& rec) noexcept
     std::size_t rem = rec.sizeBytes;
     for (std::uint8_t b = 0U; b < rec.blockCount && rem > 0U; ++b)
     {
-        if (rec.blocks[b] >= m_totalBlocks)
+        if (rec.blocks[b] < 2U || rec.blocks[b] >= m_totalBlocks)
         {
             return StatusCode::CheckpointCorrupt;
         }
@@ -278,8 +280,48 @@ Status LittleFsVolume::VerifyFileDataCrc(const FileRecord& rec) noexcept
             Crc32::Update(crcState, std::span<const std::uint8_t>{m_sectorScratch.data(), chunk});
         rem -= chunk;
     }
-    return (Crc32::Finalize(crcState) == rec.dataCrc32) ? Status::ok()
-                                                        : Status{StatusCode::ChecksumMismatch};
+    return (rem == 0U && Crc32::Finalize(crcState) == rec.dataCrc32)
+               ? Status::ok()
+               : Status{StatusCode::ChecksumMismatch};
+}
+
+Status LittleFsVolume::FormatIfErased(hardware::abstract::IBlockStorageDevice& device) noexcept
+{
+    const auto geom = device.geometry();
+    if (m_mounted || geom.block_size_bytes != kBlockSizeBytes || geom.total_blocks < kMinBlocks ||
+        geom.total_blocks > kMaxBlocks)
+    {
+        return StatusCode::InvalidState;
+    }
+    for (std::uint32_t block = 0U; block < geom.total_blocks; ++block)
+    {
+        if (const auto st = device.read_blocks(block, 1U, m_sectorScratch); !st.is_ok())
+        {
+            return st;
+        }
+        for (auto byte : m_sectorScratch)
+        {
+            if (byte != 0xFFU)
+            {
+                return StatusCode::CheckpointCorrupt;
+            }
+        }
+    }
+    return Format(device);
+}
+
+Status LittleFsVolume::LoadWriteBlock(const FileRecord& oldRec, std::uint8_t b) noexcept
+{
+    m_sectorScratch.fill(0U);
+    if (b < oldRec.blockCount)
+    {
+        if (const auto st = m_device->read_blocks(oldRec.blocks[b], 1U, m_sectorScratch);
+            !st.is_ok())
+        {
+            return st;
+        }
+    }
+    return Status::ok();
 }
 
 } // namespace gbx::kernel::virtual_file_system

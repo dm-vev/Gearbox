@@ -109,6 +109,7 @@ public:
 
     void LockScreen(std::uint64_t nowMs) noexcept;
     void OpenPowerMenu(std::uint64_t nowMs) noexcept;
+    void StartWifiPicker(std::uint64_t nowMs) noexcept;
     void StartOobe(std::uint64_t nowMs = 0ULL) noexcept;
     void ConfigurePins(std::string_view unlockPin, std::string_view panicPin) noexcept;
     void SetPocketGuardEnabled(bool enabled) noexcept

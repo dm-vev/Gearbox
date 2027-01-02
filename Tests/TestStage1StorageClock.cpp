@@ -213,6 +213,52 @@ void CheckCapacity(VfsRouter& vfs, std::string_view root, std::uint64_t expected
     CHECK(freed && before && freed->freeBytes == before->freeBytes);
 }
 
+void CheckExclusiveTemps(MountTable& mounts, std::string_view collision, std::string_view target)
+{
+    const auto caller = MakeSystemVfsCaller();
+    VfsRouter router{mounts};
+    const auto existing = router.Open(collision, GBX_OPEN_WRITE | GBX_OPEN_CREATE, caller);
+    CHECK(existing.has_value());
+    const std::array<std::uint8_t, 2U> original{13U, 42U};
+    CHECK(router.Write(*existing, caller.processId, 0U, original).has_value());
+    CHECK(router.Close(*existing, caller.processId).is_ok());
+    const std::array<std::uint8_t, 1U> replacement{7U};
+    CHECK(router.WriteFileAtomic(target, replacement, caller).is_ok());
+    const auto saved = router.Open(collision, GBX_OPEN_READ, caller);
+    CHECK(saved.has_value());
+    std::array<std::uint8_t, 2U> readback{};
+    CHECK(router.Read(*saved, caller.processId, 0U, readback).has_value());
+    CHECK(original == readback);
+    CHECK(router.Close(*saved, caller.processId).is_ok());
+    CHECK(router.Unlink(collision, caller).is_ok());
+    CHECK(router.Unlink(target, caller).is_ok());
+}
+
+void CheckFlashSafety()
+{
+    std::array<std::uint8_t, 4096U * 8U> image{};
+    image.fill(0xFFU);
+    image.back() = 0U;
+    MemoryNorFlashPort port{image};
+    Esp32S3FlashBlockDevice device{&port};
+    LittleFsVolume volume{};
+    CHECK(device.initialize().is_ok());
+    CHECK(volume.FormatIfErased(device) == StatusCode::CheckpointCorrupt);
+    CHECK(port.TotalEraseOps() == 0U);
+    image.back() = 0xFFU;
+    CHECK(volume.FormatIfErased(device).is_ok());
+    volume.Unmount();
+    unsigned calls = 0U;
+    device.SetCoreParkHooks({[](void* context) noexcept -> Status {
+                                 return ++*static_cast<unsigned*>(context) == 2U
+                                            ? Status{StatusCode::TimedOut}
+                                            : Status::ok();
+                             },
+                             [](void*) noexcept {}, &calls});
+    CHECK(volume.Mount(device) == StatusCode::TimedOut);
+    CHECK(!volume.IsMounted());
+}
+
 void TestEndToEndVfsPersistenceClock() noexcept
 {
     static std::array<std::uint8_t, 4096U * 32U> flashImg{};
@@ -242,6 +288,8 @@ void TestEndToEndVfsPersistenceClock() noexcept
     MountTable mountTable{};
     CHECK(mountTable.Mount("/flash", &flashFs, MountOptions{GBX_MOUNT_FLAG_NONE}).has_value());
     CHECK(mountTable.Mount("/sd", &sdFs, MountOptions{GBX_MOUNT_FLAG_NONE}).has_value());
+    CheckExclusiveTemps(mountTable, "/sd/.tmp_1", "/sd/test.bin");
+    CheckExclusiveTemps(mountTable, "/flash/.tmp_1", "/flash/test.bin");
     VfsRouter vfs{mountTable};
     VfsFileAdapter fileAdapter{vfs, MakeSystemVfsCaller()};
     StoragePersistenceCoordinator storage{fileAdapter};
@@ -261,6 +309,7 @@ void TestEndToEndVfsPersistenceClock() noexcept
 
 int main()
 {
+    CheckFlashSafety();
     TestPoolUsage();
     TestSpi2BusArbiter();
     TestSdSpiFat32LfnEject();

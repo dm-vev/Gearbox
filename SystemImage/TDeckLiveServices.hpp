@@ -105,6 +105,10 @@ public:
                                   void* ctx) noexcept;
 
     /// @brief Attaches external daemon lifecycle callbacks (e.g. `TDeckDaemonExecutor`).
+    [[nodiscard]] environment::init_supervisor::DaemonIpcCallbacks BuiltInServices() noexcept
+    {
+        return {this, &HookStartDaemon, &HookStopDaemon, &HookPollHeartbeat};
+    }
     void SetDaemonIpcCallbacks(const environment::init_supervisor::DaemonIpcCallbacks& cb) noexcept
     {
         m_daemonCallbacks = cb;
@@ -126,6 +130,7 @@ public:
 
     /// @brief Switches USB-C into Mass Storage mode backed by the mounted `/sd` block device.
     [[nodiscard]] foundation::Status EnableUsbMassStorageSd() noexcept;
+    [[nodiscard]] foundation::Status SetUsbMode(hardware::abstract::UsbDeviceMode mode) noexcept;
 
     /// @brief Re-runs dynamic `.gbx` package discovery across `/flash/apps` and `/sd/apps`.
     void ScanPackages() noexcept;

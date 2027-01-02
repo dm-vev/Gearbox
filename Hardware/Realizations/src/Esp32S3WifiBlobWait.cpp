@@ -19,7 +19,11 @@ template <typename Operation> bool Retry(std::uint32_t key, std::uint32_t ticks,
     auto* osi = GetBoundWifiBlobOsi();
     if (!osi)
         return false;
-    auto start = osi->Base().MonotonicTimeUs();
+    const auto start = osi->Base().MonotonicTimeUs();
+    // A synchronous request from the foreground may need a worker to run
+    // before the main loop resumes. Bound even an infinite driver timeout.
+    std::uint32_t yields = 0U;
+    constexpr std::uint32_t kMaxForegroundYields = 256U;
     for (;;)
     {
         // Core 0 owns these objects. Mask IRQs across predicate and wait registration.
@@ -29,15 +33,44 @@ template <typename Operation> bool Retry(std::uint32_t key, std::uint32_t ticks,
         const auto left = ticks == UINT32_MAX ? ticks
                           : elapsed >= ticks  ? 0U
                                               : ticks - static_cast<std::uint32_t>(elapsed);
-        const bool retry = (status == foundation::StatusCode::WouldBlock ||
-                            status == foundation::StatusCode::QueueFull ||
-                            status == foundation::StatusCode::QueueEmpty ||
-                            status == foundation::StatusCode::Busy) &&
-                           osi->Wait(key, left);
+        const bool blocked = status == foundation::StatusCode::WouldBlock ||
+                             status == foundation::StatusCode::QueueFull ||
+                             status == foundation::StatusCode::QueueEmpty ||
+                             status == foundation::StatusCode::Busy;
+        const bool parked = blocked && osi->Wait(key, left);
         Sync::restore_local_interrupts(ps);
-        if (!retry)
+        if (parked)
+            continue;
+        const auto& hooks = osi->Hooks();
+        if (!blocked || !left || !hooks.yieldWaitTick || osi->InIsr() ||
+            yields >= kMaxForegroundYields || yields >= ticks ||
+            !hooks.yieldWaitTick(hooks.context, left))
             return status == foundation::StatusCode::Ok;
+        ++yields;
     }
+}
+
+// The packet mailbox lives outside the adapter's numbered queues. Give its
+// readers and writers distinct wait keys immediately after the last slot.
+std::int32_t TransferPacket(void* queue, void* item, std::uint32_t ticks, bool send, bool front,
+                            void* woken)
+{
+    constexpr std::uint32_t writers = 0x200U + Esp32S3WifiOsiAdapter::kMaxQueues;
+    constexpr std::uint32_t readers = 0x300U + Esp32S3WifiOsiAdapter::kMaxQueues;
+    if (!item || !Retry(send ? writers : readers, ticks,
+                        [=](auto& osi)
+                        {
+                            auto& mailbox = osi.PacketQueue();
+                            if (!mailbox.Owns(queue))
+                                return foundation::StatusCode::InvalidHandle;
+                            return mailbox.Transfer(osi.Base(), item, send, front)
+                                       ? foundation::StatusCode::Ok
+                                       : foundation::StatusCode::WouldBlock;
+                        }))
+        return 0;
+    if (GetBoundWifiBlobOsi()->Signal(send ? readers : writers) && woken)
+        *static_cast<std::int32_t*>(woken) = 1;
+    return 1;
 }
 } // namespace
 
@@ -86,6 +119,8 @@ static std::int32_t Send(void* queue, void* item, std::uint32_t ticks, bool fron
 {
     if (woken)
         *static_cast<std::int32_t*>(woken) = 0;
+    if (auto* osi = GetBoundWifiBlobOsi(); osi && osi->PacketQueue().Owns(queue))
+        return TransferPacket(queue, item, ticks, true, front, woken);
     const auto h = DecodeHandle(queue);
     auto len = QueueItemSize(h);
     if (!item || !len)
@@ -115,6 +150,8 @@ std::int32_t BlobQueueSendFromIsr(void* q, void* item, void* woken)
 }
 std::int32_t BlobQueueRecv(void* q, void* item, std::uint32_t ticks)
 {
+    if (auto* osi = GetBoundWifiBlobOsi(); osi && osi->PacketQueue().Owns(q))
+        return TransferPacket(q, item, ticks, false, false, nullptr);
     const auto h = DecodeHandle(q);
     const auto len = QueueItemSize(h);
     if (!item || !len ||

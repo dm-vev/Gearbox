@@ -194,9 +194,36 @@ inline bool PumpShellInputs(bootloader::esp32s3::InputTDeck& input,
     }
     return any;
 }
-
+inline void ApplyRadioPower(TDeckStorageClock& storage,
+                            bootloader::esp32s3::PeripheralPowerEsp32S3& periph,
+                            bootloader::esp32s3::LoraHardwarePowerMode mode) noexcept
+{
+    auto& bus = storage.Arbiter();
+    if (const auto lease = bus.AcquireBus(storage.Spi2Slots().radioSlot); lease)
+    {
+        periph.ConfigureLoraPowerMode(mode);
+        if (!bus.ReleaseBus(lease->ticketId).is_ok())
+        {
+            bootloader::esp32s3::HardwareBringup::Instance().LogLine(
+                "[OS] SPI2 radio release failed");
+        }
+    }
+}
+template <typename Action>
+[[nodiscard]] inline bool WithDisplayLease(TDeckStorageClock& storage, Action action) noexcept
+{
+    auto& bus = storage.Arbiter();
+    const auto lease = bus.AcquireBus(storage.Spi2Slots().displaySlot);
+    if (!lease)
+    {
+        return false;
+    }
+    const bool ok = action();
+    return bus.ReleaseBus(lease->ticketId).is_ok() && ok;
+}
 /// @brief Coordinates display, GT911 touch, and I2C0 sleep/wake transitions.
-inline void ApplyDisplaySleepState(bool sleep, std::uint8_t backlightPct,
+inline void ApplyDisplaySleepState(TDeckStorageClock& storage, bool sleep,
+                                   std::uint8_t backlightPct,
                                    bootloader::esp32s3::DisplaySt7789& display,
                                    bootloader::esp32s3::PeripheralPowerEsp32S3& periph,
                                    bootloader::esp32s3::InputTDeck& input,
@@ -205,20 +232,35 @@ inline void ApplyDisplaySleepState(bool sleep, std::uint8_t backlightPct,
 {
     if (sleep && !display.IsSleeping())
     {
-        display.EnterSleep();
+        if (!WithDisplayLease(storage,
+                              [&]()
+                              {
+                                  display.EnterSleep();
+                                  return true;
+                              }))
+        {
+            return;
+        }
         periph.SetTouchSleep(true);
         input.SetI2cSuspended(true);
     }
     else if (!sleep && display.IsSleeping())
     {
+        if (!WithDisplayLease(storage,
+                              [&]()
+                              {
+                                  display.ExitSleep(backlightPct);
+                                  return true;
+                              }))
+        {
+            return;
+        }
         input.SetI2cSuspended(false);
         periph.SetTouchSleep(false);
         gesture.Reset();
-        display.ExitSleep(backlightPct);
         shell.MarkDirty();
     }
 }
-
 /// @brief Persists `mode` into the Boot Control Block and triggers a clean SoC reboot.
 inline void RebootWithBcbMode(bootloader::BootMetadataStore& store,
                               bootloader::esp32s3::HardwareBringup& hw,
@@ -233,7 +275,6 @@ inline void RebootWithBcbMode(bootloader::BootMetadataStore& store,
     }
     hw.Reboot();
 }
-
 /// @brief Handles `DesktopShell` system actions (sleep, panic wipe, power off, reboot modes).
 template <typename SleepFn>
 inline void
@@ -268,67 +309,42 @@ DispatchShellSystemAction(apps::desktop_shell::SystemAction action, TDeckStorage
                                                         : bootloader::BootRequestMode::Normal);
     RebootWithBcbMode(store, hw, mode);
 }
-
-/// @brief Arbitrates ST7789 TX-only GDMA blit across the shared SPI2 bus.
-inline void ArbitratedDisplayBlitRect(TDeckStorageClock& storageClock,
-                                      bootloader::esp32s3::DisplaySt7789& display,
-                                      const bootloader::u16* pixels,
-                                      bootloader::esp32s3::DirtyRect rect) noexcept
+[[nodiscard]] inline bool ArbitratedDisplayBlitRect(TDeckStorageClock& storage,
+                                                    bootloader::esp32s3::DisplaySt7789& display,
+                                                    const bootloader::u16* pixels,
+                                                    bootloader::esp32s3::DirtyRect rect) noexcept
 {
     if (!rect.valid)
     {
-        return;
+        return false;
     }
-    namespace regs = bootloader::esp32s3::regs;
-    const auto lease = storageClock.Arbiter().AcquireBus(storageClock.Spi2Slots().displaySlot);
-#if defined(__XTENSA__)
-    auto latchSpi2Update = []() noexcept
-    {
-        regs::WriteReg(regs::kSpi2CmdReg, regs::kSpiCmdUpdate);
-        for (std::uint32_t spins = 0U;
-             spins < 10000U && (regs::ReadReg(regs::kSpi2CmdReg) & regs::kSpiCmdUpdate) != 0U;
-             ++spins)
-        {
-        }
-    };
-    regs::WriteReg(regs::kSpi2UserReg, regs::kSpiUserUsrMosi);
-    latchSpi2Update();
-#endif
-    (void)display.BlitRectClipped(pixels, rect);
-#if defined(__XTENSA__)
-    regs::WriteReg(regs::kSpi2DmaConfReg, 0U);
-    regs::WriteReg(regs::kSpi2UserReg,
-                   regs::kSpiUserDoutDin | regs::kSpiUserUsrMosi | regs::kSpiUserUsrMiso);
-    latchSpi2Update();
-#endif
-    if (lease.has_value())
-    {
-        (void)storageClock.Arbiter().ReleaseBus(lease.value().ticketId);
-    }
+    return WithDisplayLease(storage,
+                            [&]()
+                            {
+                                return display.BlitRectClipped(pixels, rect) &&
+                                       display.LastDmaDiagnostics().timeoutCount == 0U;
+                            });
 }
-
 /// @brief Clips `dirty` to panel bounds and performs an arbitrated ST7789 GDMA blit.
-inline void BlitShellDirtyRegion(TDeckStorageClock& storageClock,
-                                 bootloader::esp32s3::DisplaySt7789& display,
-                                 const bootloader::u16* pixels,
-                                 const api::graphics::Rectangle& dirty) noexcept
+[[nodiscard]] inline bool BlitShellDirtyRegion(TDeckStorageClock& storageClock,
+                                               bootloader::esp32s3::DisplaySt7789& display,
+                                               const bootloader::u16* pixels,
+                                               const api::graphics::Rectangle& dirty) noexcept
 {
     const auto rect = bootloader::esp32s3::DirtyRect::Clip(
         dirty.x, dirty.y, static_cast<bootloader::i32>(dirty.width),
         static_cast<bootloader::i32>(dirty.height), bootloader::kRecoveryDisplayWidth,
         bootloader::kRecoveryDisplayHeight);
-    ArbitratedDisplayBlitRect(storageClock, display, pixels, rect);
+    return ArbitratedDisplayBlitRect(storageClock, display, pixels, rect);
 }
-
 /// @brief Arbitrates full-frame ST7789 TX-only GDMA blit across the shared SPI2 bus.
-inline void ArbitratedDisplayBlit(TDeckStorageClock& storageClock,
-                                  bootloader::esp32s3::DisplaySt7789& display,
-                                  const bootloader::u16* pixels) noexcept
+[[nodiscard]] inline bool ArbitratedDisplayBlit(TDeckStorageClock& storageClock,
+                                                bootloader::esp32s3::DisplaySt7789& display,
+                                                const bootloader::u16* pixels) noexcept
 {
-    ArbitratedDisplayBlitRect(
+    return ArbitratedDisplayBlitRect(
         storageClock, display, pixels,
         bootloader::esp32s3::DirtyRect{0U, 0U, bootloader::kRecoveryDisplayWidth - 1U,
                                        bootloader::kRecoveryDisplayHeight - 1U, true});
 }
-
 } // namespace gbx::system_image::detail

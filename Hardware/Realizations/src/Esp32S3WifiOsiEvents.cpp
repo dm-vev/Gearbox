@@ -16,6 +16,14 @@ void DrainWifiEvents(Esp32S3WifiBlobBridge& bridge) noexcept
     {
         if (std::strcmp(event.base.data(), "WIFI_EVENT") != 0)
             continue;
+        // Complete scans on Core 0 without re-entering the driver from its callback.
+        if (event.id == 1)
+        {
+            std::uint32_t status{1U};
+            if (event.size >= sizeof(status))
+                std::memcpy(&status, event.payload.data(), sizeof(status));
+            Esp32S3WifiBlobBridge::ReportScanDone(status == 0U);
+        }
         // STA_STOP, STA_CONNECTED, STA_DISCONNECTED in the blob event ABI.
         if (event.id == 3 || event.id == 5)
             bridge.MarkStaConnected(false, 0);

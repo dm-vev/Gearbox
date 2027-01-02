@@ -110,6 +110,18 @@ void TestPowerCutSdRoundTrip() noexcept
     sys::TDeckLiveServices svc(kRuntime, sc, *ws);
     Check(svc.StartAll(0ULL).packagesRegistered >= 1U && svc.EnableUsbMassStorageSd().is_ok(),
           "ScanPackages + USB-MSC LUN bound");
+    Check(!sc.IsSdMounted() && !sc.SdFs().IsMounted() && !sc.Storage().ReadSd("notes/note.txt", rb),
+          "Local SD access fenced during USB export");
+    Check(svc.SetUsbMode(gbx::hardware::abstract::UsbDeviceMode::ChargingOnly).is_ok() &&
+              sc.IsSdMounted() && sc.Settings().LoadNote(sc.Storage(), "note.txt", rb).has_value(),
+          "USB release remounts local FAT");
+    auto& bus = sc.Arbiter();
+    const auto held = bus.AcquireBus(sc.Spi2Slots().radioSlot);
+    Check(held.has_value() &&
+              bus.AcquireBus(sc.Spi2Slots().displaySlot, 1U).error() ==
+                  gbx::foundation::StatusCode::TimedOut &&
+              bus.ReleaseBus(held->ticketId).is_ok(),
+          "Frozen clock cannot strand competing display lease");
 }
 void TestWave5UsbPowerImePersistence(SoakEnv& env) noexcept
 {
@@ -163,6 +175,7 @@ void TestWave5UsbPowerImePersistence(SoakEnv& env) noexcept
     (void)snap.language.assign("ru");
     (void)snap.unlockPin.assign("4242");
     (void)snap.bridgeHost.assign("198.244.165.114:8443");
+    (void)snap.panicPin.append_unsigned(8675309U);
     snap.oobeCompleted = true;
     sys::detail::SavePersistedSettingsSnapshot(env.storageClock, liveCtx, snap);
     sys::detail::LoadPersistedSettingsIntoShell(env.storageClock, *shell, liveCtx, 100ULL);

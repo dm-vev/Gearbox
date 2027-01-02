@@ -22,6 +22,7 @@
 #include "gbx/Hardware/Realizations/Esp32S3WifiOsiAdapter.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3WifiOsiPool.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3WifiOsiTable.hpp"
+#include "gbx/Hardware/Realizations/Esp32S3WifiPacketQueue.hpp"
 
 namespace gbx::hardware::realizations
 {
@@ -81,6 +82,7 @@ public:
     [[nodiscard]] bool Post(const char* base, std::int32_t id, const void* data, std::size_t size,
                             std::uint32_t ticks) noexcept;
     [[nodiscard]] bool Pop(DriverEvent& event) noexcept;
+    Esp32S3WifiPacketQueue& PacketQueue() noexcept { return m_packetQueue; }
     [[nodiscard]] std::uint32_t ActiveTaskId() const noexcept;
     [[nodiscard]] std::uint32_t WaitYieldCount() const noexcept { return m_waitYieldCount; }
 
@@ -139,6 +141,7 @@ private:
     Esp32S3WifiOsiAdapter& m_base;
     Esp32S3CryptoAccel* m_crypto{nullptr};
     WifiOsiSchedulerHooks m_schedHooks{};
+    Esp32S3WifiPacketQueue m_packetQueue{};
     Esp32S3WifiOsiPool* m_pool{nullptr};
     std::array<RecursiveMutexSlot, kMaxRecursiveMutexes> m_recMutexes{};
     std::array<DriverEvent, 4> m_events{};

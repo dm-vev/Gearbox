@@ -61,10 +61,10 @@ enum class OobeStep : std::uint8_t
 {
     Language = 0U,
     Wifi = 1U,
-    Bridge = 2U,
-    Pin = 3U,
-    LoraRegion = 4U,
-    Timezone = 5U,
+    LoraRegion = 2U,
+    Timezone = 3U,
+    Pin = 4U,
+    Bridge = 5U,
 };
 
 enum class PinAttemptOutcome : std::uint8_t
@@ -152,13 +152,16 @@ struct OobeConfig
     foundation::StaticString<64U> m_wifiPassword{};
     foundation::StaticString<47U> m_bridgeHost{kDefaultBridgeHost};
     foundation::StaticString<47U> m_bridgeSpkiPin{kDefaultBridgeSpkiPin};
-    foundation::StaticString<15U> m_bridgeToken{};
-    foundation::StaticString<8U> m_pin{"1234"};
+    foundation::StaticString<31U> m_bridgeToken{};
+    foundation::StaticString<8U> m_pin{};
+    foundation::StaticString<8U> m_panicDraft{};
+    bool m_wifiOnly{};
+    bool m_invalid{};
     LoraRegionId m_loraRegion{LoraRegionId::Eu868};
     TimezoneId m_timezone{TimezoneId::UtcPlus3Moscow};
     std::uint8_t m_step{0U};
     std::uint8_t m_cursor{0U};
-    bool m_editingText{false};
+
     foundation::StaticString<32U> m_ssidDraft{};
     foundation::StaticString<64U> m_keyDraft{};
     bool m_wifiInvalid{false};

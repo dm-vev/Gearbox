@@ -144,6 +144,13 @@ public:
     [[nodiscard]] foundation::Expected<kernel::core::MinidumpWriteResult>
     HarvestPendingPanic() noexcept;
 
+    using ProcessReaper = bool (*)(void*, GbxProcessId) noexcept;
+    void SetProcessReaper(void* context, ProcessReaper reaper) noexcept
+    {
+        m_reaperContext = context;
+        m_reaper = reaper;
+    }
+
     /// @brief Callback invoked on Core 1 during every scheduler iteration.
     using Core1WorkFn = void (*)(std::uint64_t nowMs, void* ctx) noexcept;
 
@@ -235,6 +242,8 @@ private:
 #if !defined(__XTENSA__)
     std::array<std::uint8_t, kernel::core::kPanicSlotBytes> m_panicScratch{};
 #endif
+    void* m_reaperContext{};
+    ProcessReaper m_reaper{};
     bool m_booted{false};
     bool m_vecbaseInstalled{false};
     bool m_interruptsRouted{false};

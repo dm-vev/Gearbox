@@ -78,6 +78,7 @@ public:
         ++m_historyCursor;
         return (m_historyCursor < m_historyCount) ? HistoryAt(m_historyCursor) : std::string_view{};
     }
+    void PushHistory(std::string_view line) noexcept;
     void ResetHistoryCursor() noexcept { m_historyCursor = m_historyCount; }
 
     void SetUptimeMs(std::uint64_t uptimeMs) noexcept { m_uptimeMs = uptimeMs; }
@@ -110,7 +111,6 @@ public:
     RestoreCheckpoint(std::span<const std::uint8_t> envelopeBytes) noexcept;
 
 private:
-    void PushHistory(std::string_view line) noexcept;
     [[nodiscard]] gbx::foundation::Expected<std::size_t>
     Dispatch(std::span<const gbx::foundation::StaticString<kMaxArgBytes>> args,
              std::span<char> outBuffer) noexcept;

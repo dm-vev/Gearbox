@@ -181,16 +181,8 @@ Status LittleFsVolume::Format(hardware::abstract::IBlockStorageDevice& flashDevi
     return Status::ok();
 }
 
-Status LittleFsVolume::ReadSuperblockSlot(std::uint8_t slot, SuperblockImage& outImg) noexcept
+Status LittleFsVolume::DecodeSuperblock(SuperblockImage& outImg) noexcept
 {
-    if (m_device == nullptr || slot > 1U)
-    {
-        return StatusCode::InvalidArgument;
-    }
-    if (const Status rdSt = m_device->read_blocks(slot, 1U, m_sectorScratch); !rdSt.is_ok())
-    {
-        return rdSt;
-    }
     const std::size_t footerOffset = kBlockSizeBytes - kCommitFooterBytes;
     BinaryReader footerReader{
         std::span<const std::uint8_t>{m_sectorScratch.data() + footerOffset, kCommitFooterBytes}};
@@ -221,8 +213,8 @@ Status LittleFsVolume::ReadSuperblockSlot(std::uint8_t slot, SuperblockImage& ou
         !totalBlocks.has_value() || !rev.has_value() || !totalErases.has_value() ||
         !entryCount.has_value() || magic.value() != kSuperblockMagic ||
         version.value() != kFormatVersion || blockSize.value() != kBlockSizeBytes ||
-        totalBlocks.value() < kMinBlocks || totalBlocks.value() > kMaxBlocks ||
-        rev.value() != footerRev.value() || entryCount.value() > kMaxEntries)
+        totalBlocks.value() != m_totalBlocks || rev.value() != footerRev.value() ||
+        entryCount.value() > kMaxEntries)
     {
         return StatusCode::CheckpointCorrupt;
     }

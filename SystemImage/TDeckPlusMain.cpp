@@ -53,10 +53,6 @@ public:
     }
 
 private:
-    void RebootToMode(bl::BootRequestMode m) noexcept
-    {
-        detail::RebootWithBcbMode(m_store, m_hw, m);
-    }
     void InitHardwareKernel() noexcept
     {
         m_hw.DisableWatchdogs();
@@ -71,7 +67,7 @@ private:
         {
             m_hw.LogLine("[OS] FATAL: OPI PSRAM init failed -> Recovery");
             m_flash.Init();
-            RebootToMode(bl::BootRequestMode::Recovery);
+            detail::RebootWithBcbMode(m_store, m_hw, bl::BootRequestMode::Recovery);
         }
         m_psram = InitSystemPsramWorkspace();
         if (g_cryptoContext.Initialize())
@@ -115,12 +111,11 @@ private:
         detail::LoadPersistedSettingsIntoShell(m_storageClock, *shell, m_liveCtx,
                                                m_hw.MonotonicMs());
         shell->Render(m_psram->FramebufferPixels());
-        detail::ArbitratedDisplayBlit(
+        m_firstFrameOk = detail::ArbitratedDisplayBlit(
             m_storageClock, m_display,
             reinterpret_cast<const bl::u16*>(m_psram->framebuffer.data()));
-        m_firstFrameOk = (m_display.LastDmaDiagnostics().timeoutCount == 0U);
         m_periph.SetGpsBackupMode(!shell->NeedsGpsFix());
-        m_periph.ConfigureLoraPowerMode(esp::LoraHardwarePowerMode::RxDutyCycle);
+        detail::ApplyRadioPower(m_storageClock, m_periph, esp::LoraHardwarePowerMode::RxDutyCycle);
         return shell;
     }
     TDeckLiveServices* InitServices() noexcept
@@ -220,10 +215,13 @@ private:
                 BoostCpu240();
             }
             shell.Render(m_psram->FramebufferPixels());
-            detail::BlitShellDirtyRegion(
-                m_storageClock, m_display,
-                reinterpret_cast<const bl::u16*>(m_psram->framebuffer.data()),
-                shell.LastRenderedDirtyRect());
+            if (!detail::BlitShellDirtyRegion(
+                    m_storageClock, m_display,
+                    reinterpret_cast<const bl::u16*>(m_psram->framebuffer.data()),
+                    shell.LastRenderedDirtyRect()))
+            {
+                shell.MarkDirty();
+            }
         }
     }
     void ApplyPowerTarget(DesktopShell& shell, const pwr::PowerTargetState& t,
@@ -234,8 +232,8 @@ private:
         {
             (void)m_power.SetCpuFrequency(cpu);
         }
-        detail::ApplyDisplaySleepState(t.displaySleep, t.targetBacklightPercent, m_display,
-                                       m_periph, m_input, m_gesture, shell);
+        detail::ApplyDisplaySleepState(m_storageClock, t.displaySleep, t.targetBacklightPercent,
+                                       m_display, m_periph, m_input, m_gesture, shell);
         if (!t.displaySleep && m_display.BacklightPercent() != t.targetBacklightPercent)
         {
             m_lastBacklightPercent = t.targetBacklightPercent;
@@ -247,7 +245,7 @@ private:
         }
         if (const auto lora = detail::MapLoraMode(t.loraMode); m_periph.LoraPowerMode() != lora)
         {
-            m_periph.ConfigureLoraPowerMode(lora);
+            detail::ApplyRadioPower(m_storageClock, m_periph, lora);
         }
         const auto remTenths = static_cast<std::uint16_t>(t.estimatedRemainingMinutes / 6U);
         shell.SetPowerTelemetry({br.voltageMv, t.targetCpuFreqMhz, t.estimatedCurrentMa, remTenths,
@@ -275,14 +273,14 @@ private:
     }
     void EnterImmediateSleep() noexcept
     {
-        detail::ApplyDisplaySleepState(true, m_lastBacklightPercent, m_display, m_periph, m_input,
-                                       m_gesture, *m_shell);
+        detail::ApplyDisplaySleepState(m_storageClock, true, m_lastBacklightPercent, m_display,
+                                       m_periph, m_input, m_gesture, *m_shell);
         pwr::PowerTargetState st{pwr::PowerTier::ScreenOffLightSleep};
         st.displaySleep = st.enterLightSleep = true;
         st.lightSleepSliceMs = 60000U;
         (void)m_powerSup.TryEnterLightSleep(st, &m_kernel);
-        detail::ApplyDisplaySleepState(false, m_lastBacklightPercent, m_display, m_periph, m_input,
-                                       m_gesture, *m_shell);
+        detail::ApplyDisplaySleepState(m_storageClock, false, m_lastBacklightPercent, m_display,
+                                       m_periph, m_input, m_gesture, *m_shell);
         m_lastInputMs = static_cast<std::uint64_t>(m_hw.MonotonicMs());
     }
     static void OnPersistSettings(void* ctx, const LiveSettingsSnapshot& snap) noexcept

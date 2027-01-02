@@ -208,7 +208,10 @@ TDeckKernelRuntime::HandleWorld1Fault(const kernel::core::FaultRecord& fault,
                                       std::span<std::uint8_t> minidumpScratch) noexcept
 {
     auto teardown = [this](GbxProcessId pid) noexcept
-    { (void)m_psramPool->ReleaseProcessArena(pid, true); };
+    {
+        if (!m_reaper || !m_reaper(m_reaperContext, pid))
+            (void)m_psramPool->ReleaseProcessArena(pid, true);
+    };
     const auto encoded =
         m_callGate.HandleWorld1Fault(fault, processName, minidumpScratch, teardown);
     if (!encoded.has_value())

@@ -245,7 +245,8 @@ std::uint32_t BlobLogTimestamp()
 }
 void* BlobWifiCreateQueue(int len, int size)
 {
-    return BlobQueueCreate(static_cast<std::uint32_t>(len), static_cast<std::uint32_t>(size));
+    auto* osi = GetBoundWifiBlobOsi();
+    return osi ? osi->PacketQueue().Create(len, size) : nullptr;
 }
 void BlobCoexConditionSet(std::uint32_t, bool) {}
 int BlobCoexWifiRequest(std::uint32_t, std::uint32_t, std::uint32_t)

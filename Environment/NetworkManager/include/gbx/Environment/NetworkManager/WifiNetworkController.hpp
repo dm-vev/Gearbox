@@ -24,6 +24,16 @@
 namespace gbx::environment::network_manager
 {
 
+// Supplied by the system image. Only normalized networking types cross this boundary.
+struct WifiScanProvider
+{
+    void* context{};
+    foundation::Status (*start)(void*) noexcept {};
+    foundation::Expected<std::uint16_t> (*count)(void*) noexcept {};
+    foundation::Status (*read)(void*, api::networking::WifiScanEntry&) noexcept {};
+    void (*finish)(void*) noexcept {};
+};
+
 struct BurstScheduleConfig
 {
     std::uint64_t syncIntervalMs{900'000ULL}; // 15 min default burst interval
@@ -39,6 +49,12 @@ public:
     WifiNetworkController(WifiBurstFsm& burstFsm, WifiProfileVault& vault,
                           api::networking::BareMetalNetif& netif,
                           const BurstScheduleConfig& schedule = {}) noexcept;
+
+    [[nodiscard]] foundation::Status BeginScan(WifiScanProvider provider,
+                                               std::uint64_t nowMs) noexcept;
+    [[nodiscard]] foundation::Status PollScan(std::uint64_t nowMs) noexcept;
+    void CancelScan(std::uint64_t nowMs) noexcept;
+    [[nodiscard]] bool Scanning() const noexcept { return m_scanLease != 0U; }
 
     void SetSchedule(const BurstScheduleConfig& schedule) noexcept { m_schedule = schedule; }
     void ArmPeriodicBurst(std::uint64_t nowMs) noexcept;
@@ -63,6 +79,10 @@ public:
     [[nodiscard]] std::uint32_t CompletedBurstCycles() const noexcept { return m_completedCycles; }
 
 private:
+    void ReleaseScan(std::uint64_t nowMs) noexcept;
+    WifiScanProvider m_provider{};
+    std::uint64_t m_scanStarted{};
+    std::uint32_t m_scanLease{};
     WifiBurstFsm& m_fsm;
     WifiProfileVault& m_vault;
     api::networking::BareMetalNetif& m_netif;

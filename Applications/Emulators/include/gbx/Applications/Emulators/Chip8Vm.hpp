@@ -53,7 +53,7 @@ class Chip8Vm
 {
 public:
     static constexpr std::uint32_t kCheckpointMagic = 0x43485038U;
-    static constexpr std::uint32_t kCheckpointSchemaVersion = 1U;
+    static constexpr std::uint32_t kCheckpointSchemaVersion = 2U;
     static constexpr std::size_t kMemoryBytes = 4096U;
     static constexpr std::uint16_t kFontBaseAddress = 0x0050U;
     static constexpr std::uint16_t kProgramBaseAddress = 0x0200U;

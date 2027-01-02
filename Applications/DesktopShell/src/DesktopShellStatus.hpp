@@ -86,7 +86,8 @@ inline LiveIndicators Read(const DesktopShellLiveContext& ctx, bool receive,
     if (ctx.media)
     {
         const auto& deck = ctx.media->Deck();
-        result.mediaActive = deck.GetPlaybackState() == media_player::PlaybackState::Playing ||
+        result.mediaActive = ctx.media->MemoPlaying() ||
+                             deck.GetPlaybackState() == media_player::PlaybackState::Playing ||
                              deck.GetRecorderState() == media_player::RecorderState::Recording;
     }
     result.bridgeOnline = ctx.bridgeStatus.bridgeConnected;

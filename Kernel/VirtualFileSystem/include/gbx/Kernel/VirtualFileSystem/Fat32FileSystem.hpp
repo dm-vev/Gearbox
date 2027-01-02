@@ -74,6 +74,18 @@ public:
     [[nodiscard]] foundation::Status
     Mount(hardware::abstract::IBlockStorageDevice& device) noexcept;
     void Unmount() noexcept;
+    void DetachMedia() noexcept;
+    [[nodiscard]] bool HasOpenFiles() const noexcept
+    {
+        for (const auto& handle : m_handles)
+        {
+            if (handle.active)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     [[nodiscard]] bool IsMounted() const noexcept { return m_mounted; }
     [[nodiscard]] const Fat32BpbInfo& Bpb() const noexcept { return m_bpb; }

@@ -152,16 +152,30 @@ void Delay(void* ctx, std::uint32_t ticks) noexcept
     isa::gbx_xtensa_restore_irqs(ps);
 }
 
+bool YieldForeground(void* ctx, std::uint32_t) noexcept
+{
+    if (g_current || InInterrupt() || CurrentCpu(nullptr) != 0U)
+        return false;
+#if defined(__XTENSA__)
+    std::uint32_t ps;
+    asm volatile("rsr.ps %0" : "=a"(ps));
+    if (ps & (GBX_XTENSA_PS_INTLEVEL_MASK | GBX_XTENSA_PS_EXCM_BIT))
+        return false;
+#endif
+    static_cast<TDeckKernelRuntime*>(ctx)->IdleCore0(1U);
+    return true;
+}
+
 bool Wait(void* ctx, std::uint32_t key, std::uint32_t ticks) noexcept
 {
+    if (!g_current)
+        return false;
     const auto now = static_cast<TDeckKernelRuntime*>(ctx)->SocRuntime().ReadSystimerNanoseconds();
     const auto deadline =
         ticks == UINT32_MAX
             ? foundation::Deadline::infinite()
             : foundation::Deadline::after(foundation::MonotonicTime{now},
                                           foundation::Duration::from_milliseconds(ticks));
-    if (!g_current)
-        return false;
     const auto st = Tasks(ctx).Wait(0, key, GBX_THREAD_BLOCKED_WAITSET, deadline);
     if (st.is_ok())
         isa::gbx_xtensa_context_switch();
@@ -180,7 +194,8 @@ std::uint32_t CurrentCpu(void*) noexcept
 hardware::realizations::WifiOsiSchedulerHooks MakeWorkerHooks(TDeckKernelRuntime& rt) noexcept
 {
     isa::XtensaExceptionHandler::Active().SetIrqReturn(Select, &rt);
-    return {Current, nullptr, &rt, Start, Stop, Delay, InInterrupt, isa::gbx_xtensa_context_switch,
+    return {Current, YieldForeground, &rt,         Start,
+            Stop,    Delay,           InInterrupt, isa::gbx_xtensa_context_switch,
             Wait,    Signal};
 }
 } // namespace gbx::system_image

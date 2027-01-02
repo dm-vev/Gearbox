@@ -10,7 +10,7 @@
  *                       MMU entries 128..255)
  */
 
-ENTRY(gbx_app_main)
+ENTRY(gbx_world1_entry)
 
 MEMORY
 {

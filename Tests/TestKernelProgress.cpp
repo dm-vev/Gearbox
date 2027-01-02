@@ -231,6 +231,84 @@ bool RadioTasks() noexcept
     return true;
 }
 
+bool PacketWakeups() noexcept
+{
+    struct Reader
+    {
+        void* queue{};
+        std::uint32_t key{};
+        std::int32_t woken{};
+        unsigned waits{};
+    } reader;
+    hw::WifiOsiSchedulerHooks hooks{};
+    hooks.context = &reader;
+    hooks.signal = [](void* ctx, std::uint32_t key) noexcept
+    { return static_cast<Reader*>(ctx)->key == key; };
+    hooks.wait = [](void* ctx, std::uint32_t key, std::uint32_t ticks) noexcept
+    {
+        auto& state = *static_cast<Reader*>(ctx);
+        state.key = key;
+        std::uint64_t packet = 42;
+        return ++state.waits == 1 && ticks == 7 &&
+               hw::GetWifiOsiFuncsV9()->queueSendFromIsr(state.queue, &packet, &state.woken) == 1;
+    };
+    hw::Esp32S3WifiOsiAdapter base;
+    hw::Esp32S3WifiOsiExtended ext{base, nullptr, hooks};
+    hw::BindWifiBlobOsiRuntime(&ext);
+    auto* osi = hw::GetWifiOsiFuncsV9();
+    auto** wrapper = static_cast<void**>(osi->wifiCreateQueue(200, 8));
+    CHECK(wrapper && *wrapper);
+    reader.queue = *wrapper;
+    std::uint64_t item{};
+    CHECK(!osi->queueRecv(reader.queue, &item, 0) && reader.waits == 0);
+    CHECK(osi->queueRecv(reader.queue, &item, 7) && item == 42);
+    CHECK(reader.waits == 1 && reader.woken == 1);
+    auto* ordinary = osi->queueCreate(1, sizeof(item));
+    CHECK(ordinary && osi->queueSendFromIsr(ordinary, &item, &reader.woken));
+    CHECK(reader.woken == 0 && osi->queueMsgWaiting(reader.queue) == 0);
+    CHECK(osi->queueSendToBack(reader.queue, &item, 0));
+    item = 99;
+    CHECK(osi->queueSendToFront(reader.queue, &item, 0));
+    CHECK(osi->queueMsgWaiting(reader.queue) == 2);
+    CHECK(osi->queueRecv(reader.queue, &item, 0) && item == 99);
+    CHECK(osi->queueRecv(reader.queue, &item, 0) && item == 42);
+    osi->queueDelete(ordinary);
+    osi->wifiDeleteQueue(wrapper);
+    CHECK(!*wrapper);
+    hw::BindWifiBlobOsiRuntime(nullptr);
+    return true;
+}
+
+bool ForegroundWait() noexcept
+{
+    struct Request
+    {
+        void* semaphore{};
+        unsigned yields{};
+    } request;
+    hw::WifiOsiSchedulerHooks hooks{};
+    hooks.context = &request;
+    hooks.yieldWaitTick = [](void* ctx, std::uint32_t) noexcept
+    {
+        auto& req = *static_cast<Request*>(ctx);
+        if (++req.yields == 1U)
+            return hw::GetWifiOsiFuncsV9()->semphrGive(req.semaphore) == 1;
+        return true;
+    };
+    hw::Esp32S3WifiOsiAdapter base;
+    hw::Esp32S3WifiOsiExtended ext{base, nullptr, hooks};
+    hw::BindWifiBlobOsiRuntime(&ext);
+    auto* osi = hw::GetWifiOsiFuncsV9();
+    request.semaphore = osi->semphrCreate(1, 0);
+    CHECK(request.semaphore && !osi->semphrTake(request.semaphore, 0) && !request.yields);
+    CHECK(osi->semphrTake(request.semaphore, 4) && request.yields == 1);
+    CHECK(!osi->semphrTake(request.semaphore, 2) && request.yields == 3);
+    CHECK(!osi->semphrTake(request.semaphore, UINT32_MAX) && request.yields == 259);
+    osi->semphrDelete(request.semaphore);
+    hw::BindWifiBlobOsiRuntime(nullptr);
+    return true;
+}
+
 bool Radio() noexcept
 {
     hw::Esp32S3WifiOsiAdapter base{};
@@ -283,7 +361,7 @@ bool Watchdog() noexcept
 int main()
 {
     return SchedulerTransitions() && Messaging() && InterruptDispatch() && RadioTasks() &&
-                   Radio() && Watchdog()
+                   PacketWakeups() && ForegroundWait() && Radio() && Watchdog()
                ? 0
                : 1;
 }

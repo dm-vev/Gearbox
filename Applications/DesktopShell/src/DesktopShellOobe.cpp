@@ -6,8 +6,7 @@
  * Module: GbxApplications (DesktopShell)
  * File:   DesktopShellOobe.cpp
  *
- * Six-step First-Boot OOBE Wizard (Language RU/EN, Wi-Fi setup, CompanionBridge
- * pairing, PIN configuration, LoRa region EU868/US915, and Timezone).
+ * Six-step setup, including the shared Control Panel network picker.
  */
 
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
@@ -15,7 +14,7 @@
 #include <algorithm>
 #include <array>
 
-#include "DesktopShellWifiSetup.hpp"
+#include "DesktopShellSetupFields.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include "gbx/Foundation/Format.hpp"
 
@@ -56,17 +55,18 @@ std::size_t OptionCountForStep(OobeStep step) noexcept
 {
     return step == OobeStep::LoraRegion ? kLoraChoices.size()
            : step == OobeStep::Timezone ? kTzChoices.size()
+           : step == OobeStep::Bridge   ? 3U
                                         : 2U;
 }
 
 bool ApplySetupRegion(DesktopShell& shell, OobeConfig& ob) noexcept
 {
     const auto id = kRegionIds[ob.m_cursor];
-    if (auto* ctx = shell.LiveContext(); ctx && ctx->configureRadio)
+    if (auto* ctx = shell.LiveContext())
     {
         auto cfg = ctx->radio;
         cfg.region = static_cast<std::uint8_t>(id);
-        if (!ctx->configureRadio(ctx->hostCtx, cfg))
+        if (!ctx->configureRadio || !ctx->configureRadio(ctx->hostCtx, cfg))
         {
             (void)ctx->meshStatus.assign("Radio busy or unavailable");
             return false;
@@ -77,86 +77,65 @@ bool ApplySetupRegion(DesktopShell& shell, OobeConfig& ob) noexcept
     return true;
 }
 
-void CommitOobeStep(DesktopShell& shell, OobeConfig& ob, OobeStep step,
-                    std::uint64_t nowMs) noexcept
+void EnterStep(DesktopShell& shell, OobeConfig& ob, OobeStep step) noexcept
 {
+    ob.m_step = static_cast<std::uint8_t>(step);
+    ob.m_invalid = false;
+    ob.m_cursor = 0U;
+    if (step == OobeStep::Wifi)
+    {
+        setup::ResetDraft(ob);
+        setup::RequestScan(shell);
+    }
+    if (step == OobeStep::Language)
+    {
+        ob.m_cursor = ob.m_russianLocale ? 1U : 0U;
+    }
+    if (step == OobeStep::Timezone)
+    {
+        ob.m_cursor = static_cast<std::uint8_t>(ob.m_timezone);
+    }
+    if (step == OobeStep::LoraRegion)
+    {
+        const auto it = std::find(kRegionIds.begin(), kRegionIds.end(), ob.m_loraRegion);
+        if (it != kRegionIds.end())
+        {
+            ob.m_cursor = static_cast<std::uint8_t>(it - kRegionIds.begin());
+        }
+    }
+}
+
+bool CommitChoice(DesktopShell& shell, OobeConfig& ob, OobeStep step) noexcept
+{
+    auto* live = shell.LiveContext();
     switch (step)
     {
     case OobeStep::Language:
-        ob.m_russianLocale = (ob.m_cursor == 1U);
+        ob.m_russianLocale = ob.m_cursor == 1U;
         shell.SetLocale(ob.m_russianLocale ? DesktopShell::Locale::Russian
                                            : DesktopShell::Locale::English);
-        break;
-    case OobeStep::Wifi:
-        ob.m_wifiSsid = ob.m_ssidDraft;
-        ob.m_wifiPassword = ob.m_keyDraft;
-        break;
-    case OobeStep::Bridge:
-        if (ob.m_cursor == 1U)
-        {
-            ob.m_bridgeHost.clear();
-            ob.m_bridgeToken.clear();
-        }
-        else if (ob.m_bridgeHost.empty())
-        {
-            (void)ob.m_bridgeHost.assign(kDefaultBridgeHost);
-        }
-        (void)ob.m_bridgeSpkiPin.assign(kDefaultBridgeSpkiPin);
-        if (auto* ctx = shell.LiveContext(); ctx != nullptr)
-        {
-            (void)ctx->bridgeStatus.endpoint.assign(ob.m_bridgeHost.view());
-            if (ctx->configureBridge != nullptr)
-            {
-                (void)ctx->configureBridge(ctx->hostCtx, ob.m_bridgeHost.view(),
-                                           ob.m_bridgeToken.view());
-            }
-        }
-        break;
-    case OobeStep::Pin:
-        if (ob.m_pin.size() >= 4U)
-        {
-            const auto panic = shell.Security().m_lock.m_panicPin;
-            shell.ConfigurePins(ob.m_pin.view(), panic.view());
-        }
-        break;
+        return true;
     case OobeStep::LoraRegion:
-        if (!ApplySetupRegion(shell, ob))
-        {
-            return;
-        }
-        break;
+        return ApplySetupRegion(shell, ob);
     case OobeStep::Timezone:
-        ob.m_timezone = static_cast<TimezoneId>(ob.m_cursor % kTzChoices.size());
-        ob.m_completed = true;
-        shell.NotifySettingsChanged();
-        if (shell.LiveContext() && !shell.LiveContext()->settingsSaved)
+    {
+        const auto minutes = kTzOffsets[ob.m_cursor];
+        if (live && (!live->applyTimeZone || !live->applyTimeZone(live->hostCtx, minutes)))
         {
-            ob.m_completed = false;
-            return;
+            ob.m_invalid = true;
+            return false;
         }
-        shell.ReturnHome();
-        shell.SyncStatusBar(nowMs);
-        return;
+        ob.m_timezone = static_cast<TimezoneId>(ob.m_cursor);
+        auto clock = shell.LiveClock();
+        clock.tzOffsetMinutes = minutes;
+        shell.SetLiveWallClock(clock);
+        return true;
     }
-    if (step != OobeStep::Pin)
-    {
-        shell.NotifySettingsChanged();
-    }
-    if (shell.LiveContext() && !shell.LiveContext()->settingsSaved)
-    {
-        return;
-    }
-    ++ob.m_step;
-    ob.m_cursor = 0U;
-    if (step == OobeStep::Language)
-    {
-        setup::ResetDraft(ob);
-    }
-    if (step == OobeStep::Pin)
-    {
-        const auto it = std::find(kRegionIds.begin(), kRegionIds.end(), ob.m_loraRegion);
-        ob.m_cursor =
-            it == kRegionIds.end() ? 0U : static_cast<std::uint8_t>(it - kRegionIds.begin());
+    case OobeStep::Pin:
+        ob.m_invalid = !ValidSetupPins(ob.m_pin.view(), ob.m_panicDraft.view());
+        return !ob.m_invalid;
+    default:
+        return false;
     }
 }
 
@@ -188,13 +167,9 @@ void DesktopShell::ApplyPersistedSettings(const LiveSettingsSnapshot& s) noexcep
     auto& lk = m_security.m_lock;
     ob.m_russianLocale = (s.language.view() == "ru");
     m_launcher.SetLocale(ob.m_russianLocale ? Locale::Russian : Locale::English);
-    if (s.unlockPin.size() >= 4U && s.unlockPin.size() <= 8U)
+    if (ValidSetupPins(s.unlockPin.view(), s.panicPin.view()))
     {
-        (void)lk.m_unlockPin.assign(s.unlockPin.view()), (void)ob.m_pin.assign(s.unlockPin.view());
-    }
-    if (s.panicPin.size() >= 4U && s.panicPin.size() <= 8U &&
-        s.panicPin.view() != lk.m_unlockPin.view())
-    {
+        (void)lk.m_unlockPin.assign(s.unlockPin.view());
         (void)lk.m_panicPin.assign(s.panicPin.view());
     }
     (void)ob.m_bridgeHost.assign(s.bridgeHost.empty() ? kDefaultBridgeHost : s.bridgeHost.view());
@@ -214,72 +189,110 @@ void DesktopShell::ApplyPersistedSettings(const LiveSettingsSnapshot& s) noexcep
     SyncStatusBar(m_lastNowMs);
 }
 
+void DesktopShell::StartWifiPicker(std::uint64_t nowMs) noexcept
+{
+    auto& ob = m_security.m_oobe;
+    ob.m_wifiOnly = true;
+    EnterStep(*this, ob, OobeStep::Wifi);
+    m_viewMode = ShellViewMode::OobeWizard;
+    m_lastNowMs = nowMs;
+    MarkDirty();
+}
+
 void DesktopShell::StartOobe(std::uint64_t nowMs) noexcept
 {
     auto& ob = m_security.m_oobe;
     ob.m_completed = false;
-    ob.m_step = 0U;
-    ob.m_cursor = IsRussian() ? 1U : 0U;
-    ob.m_editingText = false;
+    ob.m_wifiOnly = false;
+    ob.m_russianLocale = IsRussian();
+    ob.m_pin.clear();
+    ob.m_panicDraft.clear();
+    EnterStep(*this, ob, OobeStep::Language);
     m_modalKind = MenuModalKind::None;
     m_viewMode = ShellViewMode::OobeWizard;
     m_lastNowMs = nowMs;
-    m_dirty = true;
+    MarkDirty();
     SyncStatusBar(nowMs);
 }
 
 void DesktopShell::HandleOobeInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
     auto& ob = m_security.m_oobe;
-    const auto step = static_cast<OobeStep>(ob.m_step % kOobeStepCount);
-
+    const auto step = static_cast<OobeStep>(ob.m_step);
+    ob.m_invalid = false;
     if (ev.key == ShellKey::Back)
     {
-        if (ob.m_step > 0U)
+        if (step == OobeStep::Wifi)
         {
-            --ob.m_step;
-            ob.m_cursor = 0U;
-            if (step == OobeStep::Bridge || step == OobeStep::Wifi)
-            {
-                setup::ResetDraft(ob);
-                if (step == OobeStep::Wifi)
-                {
-                    ob.m_cursor = ob.m_russianLocale ? 1U : 0U;
-                }
-            }
+            setup::LeaveWifi(*this);
+            setup::ResetDraft(ob);
+        }
+        if (ob.m_wifiOnly)
+        {
+            ob.m_wifiOnly = false;
+            m_viewMode = ShellViewMode::MainMenu;
+        }
+        else if (ob.m_step > 0U)
+        {
+            EnterStep(*this, ob, static_cast<OobeStep>(ob.m_step - 1U));
         }
         return;
     }
     if (step == OobeStep::Wifi)
     {
-        if (setup::HandleWifi(*this, ob, ev))
+        if (!setup::AcceptWifi(*this, ob, ev))
         {
-            CommitOobeStep(*this, ob, step, nowMs);
+            return;
+        }
+        if (ob.m_wifiOnly)
+        {
+            ob.m_wifiOnly = false;
+            m_viewMode = ShellViewMode::MainMenu;
+        }
+        else
+        {
+            EnterStep(*this, ob, OobeStep::LoraRegion);
         }
         return;
     }
-    if ((step == OobeStep::Bridge && setup::AppendOrBackspace(ob.m_bridgeToken, ev, false)) ||
-        (step == OobeStep::Pin && setup::AppendOrBackspace(ob.m_pin, ev, true)))
+    if (setup::EditFields(ob, step, ev))
     {
         return;
     }
-
-    const std::size_t count = OptionCountForStep(step);
-    if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
+    const auto count = OptionCountForStep(step);
+    if (ev.key == ShellKey::Up || ev.key == ShellKey::Down || ev.key == ShellKey::Tab)
     {
-        const std::size_t delta = (ev.key == ShellKey::Up) ? (count - 1U) : 1U;
-        ob.m_cursor = static_cast<std::uint8_t>((ob.m_cursor + delta) % count);
+        ob.m_cursor = static_cast<std::uint8_t>(
+            (ob.m_cursor + (ev.key == ShellKey::Up ? count - 1U : 1U)) % count);
         if (step == OobeStep::Language)
         {
-            ob.m_russianLocale = (ob.m_cursor == 1U);
-            SetLocale(ob.m_russianLocale ? Locale::Russian : Locale::English);
+            (void)CommitChoice(*this, ob, step);
         }
         return;
     }
-    if (ev.key == ShellKey::Enter || ev.key == ShellKey::Right || ev.key == ShellKey::Tab)
+    if (ev.key != ShellKey::Enter && ev.key != ShellKey::Right)
     {
-        CommitOobeStep(*this, ob, step, nowMs);
+        return;
     }
+    if ((step == OobeStep::Pin || step == OobeStep::Bridge) && ob.m_cursor == 0U)
+    {
+        ob.m_cursor = 1U;
+        return;
+    }
+    if (step != OobeStep::Bridge)
+    {
+        if (CommitChoice(*this, ob, step))
+        {
+            EnterStep(*this, ob, static_cast<OobeStep>(ob.m_step + 1U));
+        }
+        return;
+    }
+    if (!setup::CompleteSetup(*this, m_security))
+    {
+        return;
+    }
+    ReturnHome();
+    SyncStatusBar(nowMs);
 }
 
 void DesktopShell::BuildOobeNodes(UiBuilder& b, NodeId body) const noexcept
@@ -297,9 +310,9 @@ void DesktopShell::BuildOobeNodes(UiBuilder& b, NodeId body) const noexcept
 
     const NodeId prog = b.AddNode(body, UiNodeKind::ProgressBar, 34, UiSizeMode::Fixed);
     tr.Node(prog).flags |= kFlagExpanded;
-    tr.Node(prog).i0 = static_cast<std::int32_t>(ob.m_step + 1U);
+    tr.Node(prog).i0 = ob.m_wifiOnly ? kOobeStepCount : static_cast<std::int32_t>(ob.m_step + 1U);
     tr.Node(prog).i1 = kOobeStepCount;
-    b.SetTexts(prog, sw.view(), setup::Caption(*this, step));
+    b.SetTexts(prog, ob.m_wifiOnly ? "Wi-Fi" : sw.view(), setup::Caption(*this, step));
 
     const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
     tr.Node(paper).padX = 4;
@@ -315,22 +328,9 @@ void DesktopShell::BuildOobeNodes(UiBuilder& b, NodeId body) const noexcept
     {
         setup::BuildWifi(*this, ob, b, paper);
     }
-    else if (step == OobeStep::Bridge)
+    else if (step == OobeStep::Bridge || step == OobeStep::Pin)
     {
-        views::AddFormRow(b, paper, Tr("Host:", "Сервер:"), ob.m_bridgeHost.view(),
-                          kDefaultBridgeHost, ob.m_cursor == 0U, 54, true, 26);
-        views::AddSymbianInput(b, paper, ob.m_bridgeToken.view(),
-                               Tr("Pairing token...", "Код сопряжения..."), ob.m_cursor == 0U);
-        const NodeId skip = b.AddNode(paper, UiNodeKind::ListRow, 28, UiSizeMode::Fixed);
-        tr.Node(skip).flags |= static_cast<std::uint8_t>(
-            kFlagDarkBg | (ob.m_cursor == 1U ? kFlagSelected : kFlagNone));
-        b.SetTexts(skip, Tr("Skip Bridge Pairing", "Пропустить"));
-    }
-    else if (step == OobeStep::Pin)
-    {
-        views::AddFormRow(b, paper, "PIN:", ob.m_pin.view(), "1234", true, 54, true, 28),
-            views::AddInfoRow(b, paper, Tr("Panic PIN", "Тревож. PIN"),
-                              m_security.m_lock.m_panicPin.view(), false, true);
+        setup::BuildFields(ob, step, b, paper);
     }
     else
     {

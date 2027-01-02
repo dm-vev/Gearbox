@@ -83,7 +83,10 @@ Expected<std::uint8_t> Esp32S3SdSpiDevice::SendCommand(std::uint32_t ticketId, s
     if (cmd == kCmdStopTransmission)
     {
         std::array<std::uint8_t, 1U> stuff{};
-        (void)m_arbiter.Transfer(ticketId, {}, stuff, 0xFFU);
+        if (const auto st = m_arbiter.Transfer(ticketId, {}, stuff, 0xFFU); !st.is_ok())
+        {
+            return foundation::unexpected(st);
+        }
     }
     std::array<std::uint8_t, 1U> rx{};
     for (std::uint8_t i = 0U; i < 16U; ++i)

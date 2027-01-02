@@ -44,7 +44,7 @@ class GameBoyVm
 {
 public:
     static constexpr std::uint32_t kCheckpointMagic = 0x4742564DU; // "GBVM"
-    static constexpr std::uint32_t kCheckpointSchemaVersion = 1U;
+    static constexpr std::uint32_t kCheckpointSchemaVersion = 2U;
     static constexpr std::size_t kRomBankBytes = 16384U, kMaxRomBanks = 4U;
     static constexpr std::size_t kMaxRomBytes = kRomBankBytes * kMaxRomBanks;
     static constexpr std::size_t kVramBytes = 8192U, kWramBytes = 8192U;

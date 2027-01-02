@@ -1,19 +1,10 @@
 /*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Gearbox6 OS — LilyGO T-Deck Plus system image
  * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  System Image — LilyGO T-Deck Plus Integration
- * Module: gbx_tdeck_os
  * File:   TDeckWifiLinkPump.hpp
  *
- * Connects the bare-metal ESP32-S3 Wi-Fi STA radio bridge
- * (`Esp32S3WifiBlobBridge`) to `TDeckBridgeSyncPump` (`198.244.165.114:8443`)
- * via real Ethernet II framing, RFC 2131 DHCPv4 lease acquisition, ARP gateway
- * resolution, and bidirectional IPv4/TCP forwarding.
- *
- * Invariants:
- *   - Zero dynamic allocation; all Ethernet/IP/UDP/TCP scratch buffers live inline.
- *   - Reads SSID/password from runtime `ConfigureWifi()` or the selected persistent Wi-Fi profile.
+ * Connects Esp32S3WifiBlobBridge to TDeckBridgeSyncPump using inline frame
+ * buffers. Credentials come from ConfigureWifi() or the saved Wi-Fi profile.
  */
 
 #pragma once
@@ -28,6 +19,7 @@
 #include "gbx/Api/Networking/BareMetalDhcpDns.hpp"
 #include "gbx/Api/Networking/BareMetalNetif.hpp"
 #include "gbx/Api/Networking/BareMetalTcpEngine.hpp"
+#include "gbx/Environment/NetworkManager/WifiNetworkController.hpp"
 #include "gbx/Environment/SettingsBrokerService/PersistentSettingsRepository.hpp"
 #include "gbx/Foundation/StaticString.hpp"
 #include "gbx/Foundation/Status.hpp"
@@ -36,6 +28,7 @@
 namespace gbx::system_image
 {
 
+class NetShellPort;
 enum class WifiLinkPhase : std::uint8_t
 {
     Idle = 0U,
@@ -60,6 +53,69 @@ public:
     ~TDeckWifiLinkPump() noexcept = default;
     TDeckWifiLinkPump(const TDeckWifiLinkPump&) = delete;
     TDeckWifiLinkPump& operator=(const TDeckWifiLinkPump&) = delete;
+
+    [[nodiscard]] environment::network_manager::WifiScanProvider ScanProvider() noexcept
+    {
+        return {this,
+                [](void* ctx) noexcept -> foundation::Status
+                {
+                    auto& self = *static_cast<TDeckWifiLinkPump*>(ctx);
+                    if (self.m_phase != WifiLinkPhase::Idle && self.m_phase != WifiLinkPhase::Ready)
+                    {
+                        return foundation::StatusCode::Busy;
+                    }
+                    return self.m_radio.Scan().Start(self.m_radio.IsStaConnected());
+                },
+                [](void* ctx) noexcept
+                { return static_cast<TDeckWifiLinkPump*>(ctx)->m_radio.Scan().Count(); },
+                [](void* ctx, api::networking::WifiScanEntry& out) noexcept
+                {
+                    hardware::realizations::WifiApRecord record{};
+                    auto& scan = static_cast<TDeckWifiLinkPump*>(ctx)->m_radio.Scan();
+                    const auto st = scan.Read(record);
+                    return st.is_ok() ? DecodeAccessPoint(record, out) : st;
+                },
+                [](void* ctx) noexcept
+                { static_cast<TDeckWifiLinkPump*>(ctx)->m_radio.Scan().Finish(); }};
+    }
+
+    [[nodiscard]] static foundation::Status
+    DecodeAccessPoint(const hardware::realizations::WifiApRecord& record,
+                      api::networking::WifiScanEntry& out) noexcept
+    {
+        using Mode = api::networking::WifiSecurityMode;
+        out = {};
+        switch (record.authMode)
+        {
+        case 0U:
+            out.security_mode = Mode::Open;
+            break;
+        case 3U:
+        case 4U:
+        case 7U:
+            out.security_mode = Mode::Wpa2Psk;
+            break;
+        case 5U:
+            out.security_mode = Mode::Wpa2Enterprise;
+            break;
+        case 6U:
+            out.security_mode = Mode::Wpa3Sae;
+            break;
+        default:
+            return foundation::StatusCode::NotSupported;
+        }
+        std::size_t len{};
+        while (len < out.kMaxSsidBytes && record.ssid[len])
+        {
+            ++len;
+        }
+        (void)out.ssid.assign({record.ssid.data(), len});
+        out.hidden_ssid = len == 0;
+        out.bssid.octets = record.bssid;
+        out.channel = record.channel;
+        out.rssi_dbm = record.rssi < 0 ? record.rssi : 0;
+        return foundation::Status::ok();
+    }
 
     /// @brief Configures Wi-Fi STA credentials at runtime (zero hardcoded secrets).
     [[nodiscard]] foundation::Status ConfigureWifi(std::string_view ssid,
@@ -120,7 +176,8 @@ public:
 
     void StartIfDue(std::uint64_t nowMs) noexcept
     {
-        if (m_phase == WifiLinkPhase::Idle && !m_ssid.empty() && nowMs >= m_nextStartMs)
+        if (m_enabled && !m_radio.Scan().Active() && m_phase == WifiLinkPhase::Idle &&
+            !m_ssid.empty() && nowMs >= m_nextStartMs)
         {
             m_nextStartMs = nowMs + kDhcpRetryMs;
             (void)Start(nowMs);
@@ -130,8 +187,21 @@ public:
     [[nodiscard]] foundation::Status Start(std::uint64_t nowMs) noexcept;
 
     /// @brief Disconnects STA and resets DHCP/ARP/link state cleanly.
+    [[nodiscard]] std::string_view Ssid() const noexcept { return m_ssid.view(); }
+    [[nodiscard]] foundation::Status SetEnabled(bool enabled, std::uint64_t now) noexcept
+    {
+        m_enabled = enabled;
+        if (!enabled)
+        {
+            Stop();
+            return foundation::Status::ok();
+        }
+        return m_phase == WifiLinkPhase::Idle ? Start(now) : foundation::Status::ok();
+    }
+    void AttachShell(NetShellPort* port) noexcept { m_shell = port; }
     void Stop() noexcept
     {
+        NotifyDisconnect();
         static_cast<void>(m_radio.DisconnectSta());
         m_bridgeSync.AttachLinkTxCallback(nullptr, nullptr);
         m_bridgeSync.UpdateWifiLink(false, 0, api::networking::Ipv4Address{},
@@ -151,6 +221,23 @@ public:
     /// @brief Advances STA state, DHCPv4 lease negotiation, ARP resolution, and L2 RX/TX pump.
     void Tick(std::uint64_t nowMs, std::uint64_t utcEpochSeconds, bool clockSynced) noexcept;
 
+    [[nodiscard]] foundation::Status SendIp(api::networking::Ipv4Address destination,
+                                            api::networking::IpProtocol protocol,
+                                            std::span<const std::uint8_t> bytes,
+                                            std::uint64_t nowMs) noexcept
+    {
+        if (!IsDhcpBound())
+            return foundation::StatusCode::DeviceOffline;
+        auto& netif = m_bridgeSync.Netif();
+        const auto next = netif.ResolveNextHop(destination);
+        api::networking::MacAddress mac{};
+        if (!netif.LookupArpEntry(next, nowMs, mac))
+        {
+            auto st = SendArpRequest(next, nowMs);
+            return st.is_ok() ? foundation::Status{foundation::StatusCode::WouldBlock} : st;
+        }
+        return WrapTransmitIp(netif.Config().localIp, destination, protocol, bytes, mac, nowMs);
+    }
     [[nodiscard]] WifiLinkPhase Phase() const noexcept { return m_phase; }
     [[nodiscard]] bool IsDhcpBound() const noexcept
     {
@@ -199,19 +286,7 @@ private:
     [[nodiscard]] foundation::Status HandleOutboundTcp(std::span<const std::uint8_t> tcpBytes,
                                                        std::uint64_t nowMs) noexcept
     {
-        if (!IsDhcpBound())
-        {
-            return foundation::StatusCode::InvalidState;
-        }
-        const auto nextHop = m_bridgeSync.Netif().ResolveNextHop(m_bridgeSync.ServerIp());
-        api::networking::MacAddress dstMac{};
-        if (!m_bridgeSync.Netif().LookupArpEntry(nextHop, nowMs, dstMac))
-        {
-            static_cast<void>(SendArpRequest(nextHop, nowMs));
-            return foundation::StatusCode::WouldBlock;
-        }
-        return WrapTransmitIp(m_bridgeSync.Netif().Config().localIp, m_bridgeSync.ServerIp(),
-                              api::networking::IpProtocol::Tcp, tcpBytes, dstMac, nowMs);
+        return SendIp(m_bridgeSync.ServerIp(), api::networking::IpProtocol::Tcp, tcpBytes, nowMs);
     }
 
     void DrainInboundFrames(std::uint64_t nowMs, std::uint64_t utcEpochSeconds,
@@ -241,6 +316,9 @@ private:
                           std::span<const std::uint8_t> tcpBytes, std::uint64_t nowMs,
                           std::uint64_t utcEpochSeconds, bool clockSynced) noexcept;
 
+    void NotifyDisconnect() noexcept;
+    NetShellPort* m_shell{};
+    bool m_enabled{true};
     hardware::realizations::Esp32S3WifiBlobBridge& m_radio;
     TDeckBridgeSyncPump& m_bridgeSync;
     api::networking::BareMetalTcpConnection* m_attachedTcp{nullptr};
@@ -260,6 +338,7 @@ private:
     std::uint32_t m_txFrames{0U};
     std::uint32_t m_arpRequests{0U};
     std::uint32_t m_tcpForwarded{0U};
+    std::uint64_t m_nextRssiMs{};
     WifiLinkPhase m_phase{WifiLinkPhase::Idle};
     bool m_hasGatewayMac{false};
 };

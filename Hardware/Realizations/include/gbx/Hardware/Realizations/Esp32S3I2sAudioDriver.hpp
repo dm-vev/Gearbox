@@ -266,6 +266,9 @@ public:
 private:
     void BuildRxDescriptorRing() noexcept;
     void ConfigureI2s1Hardware() noexcept;
+    void RestartRxIfStalled() noexcept;
+    [[nodiscard]] foundation::Expected<std::size_t>
+    ReadCompletedSlot(std::span<std::int16_t> out) noexcept;
 
     Esp32S3I2sConfig m_config{};
     abstract::PcmStreamFormat m_format{};
