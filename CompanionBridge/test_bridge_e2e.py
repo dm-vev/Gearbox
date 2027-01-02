@@ -222,6 +222,40 @@ class CompanionBridgeE2ETest(unittest.TestCase):
             with self.assertRaises(BackupIntegrityError):
                 store.restore_snapshot(1)
 
+    def test_stream_pages(self) -> None:
+        from unittest.mock import patch
+        from bridge_framing import TelegramDigest, RssItem
+        from telegram_gateway import LoopbackTelegramGateway
+
+        tg = LoopbackTelegramGateway(seed_default_data=False)
+        for dialog, msg in ((1, 90), (2, 5), (3, 1)):
+            tg.push_digest(TelegramDigest(dialog, msg, 1, 0, "Sender", "Hi"))
+        first, after = tg.pull_page(0, 2)
+        last, after = tg.pull_page(after, 2)
+        self.assertEqual([d.message_id for d in first + last], [90, 5, 1])
+        self.assertEqual(tg.pull_page(after, 2), ([], after))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "feeds.json"
+            rss = RssFetcherService(path, seed_default_data=False)
+            for n in range(2):
+                fid = rss.add_feed(f"https://example.org/{n}").feed_id
+                rows = [RssItem(fid, 99 - i, i, 1, "Title", "", "") for i in range(10)]
+                with patch("rss_fetcher.parse_feed_xml", return_value=("feed", rows)):
+                    rss.ingest_feed_xml(fid, b"")
+            page, pos = rss.pull_page(0, 16)
+            self.assertEqual(len(page), 16)
+            rss.remove_feed(1)
+            remaining, end = RssFetcherService(path).pull_page(pos, 16)
+            self.assertEqual([i.article_id for i in remaining], [93, 92, 91, 90])
+            self.assertEqual(end, 20)
+        proxy = AiProxyService()
+        token = "€" * 400
+        with patch.object(proxy._provider, "stream_tokens", return_value=iter([token])):
+            chunks = proxy.stream_completion("page", 1, "Hi")
+        self.assertTrue(chunks[-1].is_final)
+        self.assertTrue(all(len(c.token_text.encode()) <= 511 for c in chunks))
+        self.assertEqual("".join(c.token_text for c in chunks), token)
+
     def test_mail_html_rfc822_and_persistence(self) -> None:
         self.assertEqual(
             html_to_plain_text("<html><head><style>p{color:red}</style></head><body><p>Hello</p><script>bad()</script><div>World</div></body></html>"),

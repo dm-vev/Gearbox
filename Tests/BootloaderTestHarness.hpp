@@ -55,9 +55,14 @@ public:
             slot.data.fill(0xFF);
         }
         m_eraseCount = 0;
-        m_writeCount = 0;
         m_failNextErase = false;
+        m_badWrite = false;
+        m_failWrite = false;
     }
+    void FailNextErase() noexcept { m_failNextErase = true; }
+    void FailNextWrite() noexcept { m_failWrite = true; }
+    void CorruptNextWrite() noexcept { m_badWrite = true; }
+    [[nodiscard]] u32 EraseCount() const noexcept { return m_eraseCount; }
 
     void CorruptByte(u32 offset) noexcept
     {
@@ -131,7 +136,11 @@ public:
             return StatusCode::OutOfRange;
         }
 
-        ++m_writeCount;
+        if (m_failWrite)
+        {
+            m_failWrite = false;
+            return StatusCode::InputOutputError;
+        }
         usize done = 0;
         while (done < len)
         {
@@ -155,10 +164,17 @@ public:
             done += take;
         }
 
+        if (m_badWrite)
+        {
+            m_badWrite = false;
+            CorruptByte(offset);
+        }
         return Status::ok();
     }
 
 private:
+    bool m_badWrite{false};
+    bool m_failWrite{false};
     struct SectorSlot
     {
         bool used{false};
@@ -199,7 +215,6 @@ private:
 
     std::array<SectorSlot, kMaxMappedSectors> m_slots{};
     u32 m_eraseCount{0};
-    u32 m_writeCount{0};
     bool m_failNextErase{false};
 };
 

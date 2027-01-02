@@ -9,6 +9,7 @@
  * Fragmented TLS and GRBX streams, authenticated dispatch and response correlation.
  */
 
+#include "TDeckBridgeAck.hpp"
 #include "TDeckBridgeEndpoint.hpp"
 #include "TDeckBridgeSyncPump.hpp"
 
@@ -53,22 +54,26 @@ void TDeckBridgeSyncPump::DrainTcp(std::uint64_t nowMs, std::uint64_t epoch, boo
             return;
         }
     }
-    if (m_tcp.State() == net::TcpState::Closed || m_tcp.State() == net::TcpState::CloseWait)
+    if (m_tcpConnecting &&
+        (m_tcp.State() == net::TcpState::Closed || m_tcp.State() == net::TcpState::CloseWait))
     {
-        Abort(nowMs);
+        CloseTransport(nowMs);
     }
 }
 
 fnd::Status TDeckBridgeSyncPump::ProcessInboundTcpPayload(bridge::Bytes bytes, std::uint64_t nowMs,
                                                           std::uint64_t epoch, bool synced) noexcept
 {
-    if (m_psramScratch.size() < kMinPsramScratchBytes || !m_linkTx)
+    // Wi-Fi drains inbound packets before the pump tick. Late bytes from a completed
+    // burst must not advance the cooldown or enter the next session.
+    if (m_psramScratch.size() < kMinPsramScratchBytes || !m_linkTx || !m_syncFsm.IsRadioActive())
     {
         return fnd::StatusCode::InvalidState;
     }
+    m_nowMs = nowMs;
     if (!m_syncFsm.Tick(nowMs).is_ok())
     {
-        Abort(nowMs);
+        CloseTransport(nowMs);
         return fnd::StatusCode::TimedOut;
     }
     const auto record = m_psramScratch.subspan(kRecord, kPlain - kRecord);
@@ -80,7 +85,7 @@ fnd::Status TDeckBridgeSyncPump::ProcessInboundTcpPayload(bridge::Bytes bytes, s
         if (total > record.size() ||
             (m_recordBytes >= Tls::kHeaderBytes && total == Tls::kHeaderBytes))
         {
-            Abort(nowMs);
+            CloseTransport(nowMs);
             return fnd::StatusCode::MalformedPayload;
         }
         const auto n = std::min(bytes.size(), total - m_recordBytes);
@@ -92,7 +97,7 @@ fnd::Status TDeckBridgeSyncPump::ProcessInboundTcpPayload(bridge::Bytes bytes, s
             const auto declared = fnd::read_big_endian_u16(record.data() + 3);
             if (!declared || declared > Tls::kMaxPlaintextBytes + 1U + Tls::kTagBytes)
             {
-                Abort(nowMs);
+                CloseTransport(nowMs);
                 return fnd::StatusCode::MalformedPayload;
             }
         }
@@ -102,7 +107,7 @@ fnd::Status TDeckBridgeSyncPump::ProcessInboundTcpPayload(bridge::Bytes bytes, s
             const auto st = OpenRecord(record.first(total), nowMs, epoch, synced);
             if (!st.is_ok())
             {
-                Abort(nowMs);
+                CloseTransport(nowMs);
                 return st;
             }
         }
@@ -119,7 +124,7 @@ fnd::Status TDeckBridgeSyncPump::OpenRecord(bridge::Bytes record, std::uint64_t 
     {
         if (m_tlsHandshake.State() == State::ClientHelloSent)
         {
-            return m_tlsHandshake.ProcessServerHello(record);
+            return FeedHello(record);
         }
         const auto st = m_tlsHandshake.ProcessServerRecord(
             record, m_pinValidator, epoch, synced, false, plain,
@@ -217,11 +222,19 @@ fnd::Status TDeckBridgeSyncPump::Dispatch(const cmp::BridgeFrame& frame,
             frame.payload.size() != banner.size() ||
             std::memcmp(frame.payload.data(), banner.data(), banner.size()) != 0)
         {
+            if (m_inbox)
+                m_inbox->Report("Bridge auth failed");
             return fnd::StatusCode::AuthenticationFailed;
         }
         const auto st = m_syncFsm.OnConnected(nowMs);
         m_bridgeConnected = st.is_ok();
         q = {};
+        if (m_prioritizeFlush && m_bridgeConnected)
+        {
+            m_prioritizeFlush = false;
+            if (m_services.Outbox().PeekReady(nowMs))
+                return m_syncFsm.OnDeltasSynced(nowMs);
+        }
         return st;
     }
     if (!m_inbox)
@@ -231,10 +244,15 @@ fnd::Status TDeckBridgeSyncPump::Dispatch(const cmp::BridgeFrame& frame,
     if (frame.msgType == Type::OutboxAck)
     {
         bridge::Ack ack{};
-        if (!bridge::DecodeAck(frame.payload, ack) ||
+        if (!bridge::DecodeAck(frame.payload, ack) || (!ack.op.empty() && ack.op != q.op) ||
+            (ack.ok && q.entry &&
+             (!ack.receipt || ack.client != q.client || ack.mailUid != (q.op == "mail_send"))) ||
+            (ack.ok && ack.next != UINT64_MAX &&
+             (ack.next < q.after || (q.count && ack.next == q.after) ||
+              (!q.count && ack.next != q.after))) ||
             (ack.ok && (ack.op != q.op || q.data == Type::AiChunk ||
                         (!q.entry && q.data != Type::OutboxAck && ack.count != q.count) ||
-                        (q.op == "rss_add_feed" && !ack.remote))))
+                        (q.op == "rss_add_feed" && (!ack.remote || ack.receipt)))))
         {
             return fnd::StatusCode::ProtocolError;
         }
@@ -267,29 +285,42 @@ fnd::Status TDeckBridgeSyncPump::FinishRequest(const bridge::Ack& ack, std::uint
     }
     else
     {
-        m_inbox->Failed(q);
+        if (q.entry)
+            ItemFailed(nowMs);
+        else
+            m_inbox->Failed(q);
+        if (!ack.error.empty() && (!q.entry || m_services.Outbox().FindById(q.entry)))
+        {
+            if (ack.error == "token_budget_exceeded")
+                m_inbox->Report("AI budget exceeded");
+            else if (ack.error == "ai_error")
+                m_inbox->Report("AI service rejected");
+            else
+                m_inbox->Report("Server rejected");
+        }
     }
     m_pending = {};
     if (q.entry)
     {
-        return ack.ok ? m_syncFsm.OnItemAcked(q.entry, nowMs)
-                      : m_syncFsm.OnItemFailed(q.entry, nowMs);
+        if (!ack.ok)
+            return fnd::Status::ok();
+        const auto st = m_syncFsm.OnItemAcked(q.entry, nowMs);
+        if (st.is_ok())
+            (void)SaveOutbox();
+        return st;
     }
     if (q.data == bridge::Type::OutboxAck)
     {
         m_skipChanges = !ack.ok;
         if (ack.ok && q.op == "rss_add_feed")
         {
-            (void)RequestRssRefresh(q.localFeed);
+            if (!RequestRssRefresh(q.localFeed).is_ok())
+                m_inbox->Report("RSS refresh full");
         }
         return fnd::Status::ok();
     }
     if (q.refresh)
     {
-        if (!ack.ok)
-        {
-            return m_syncFsm.OnDeltasSynced(nowMs);
-        }
         --m_rssRefreshCount;
         for (unsigned i = 0; i < m_rssRefreshCount; ++i)
         {

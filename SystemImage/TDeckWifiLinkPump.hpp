@@ -231,7 +231,8 @@ public:
     [[nodiscard]] WifiLinkPhase Phase() const noexcept { return m_phase; }
     [[nodiscard]] bool IsDhcpBound() const noexcept
     {
-        return m_dhcp.State() == api::networking::DhcpState::Bound;
+        return m_dhcp.State() == api::networking::DhcpState::Bound ||
+               m_dhcp.State() == api::networking::DhcpState::Renewing;
     }
     [[nodiscard]] bool HasGatewayMac() const noexcept { return m_hasGatewayMac; }
     [[nodiscard]] const api::networking::DhcpLease& Lease() const noexcept
@@ -278,24 +279,11 @@ private:
 
     void DrainInboundFrames(std::uint64_t nowMs, std::uint64_t utcEpochSeconds,
                             bool clockSynced) noexcept;
-    void HandleInboundArp(std::span<const std::uint8_t> arpBytes, std::uint64_t nowMs) noexcept
-    {
-        const auto replyLen = m_bridgeSync.Netif().HandleArpFrame(arpBytes, nowMs, m_txFrame);
-        if (replyLen.has_value() && replyLen.value() > 0U &&
-            m_radio.TransmitFrame(std::span<const std::uint8_t>{m_txFrame.data(), replyLen.value()})
-                .is_ok())
-        {
-            ++m_txFrames;
-        }
-        if (IsDhcpBound() &&
-            m_bridgeSync.Netif().LookupArpEntry(m_dhcp.Lease().routerIp, nowMs, m_gatewayMac))
-        {
-            m_hasGatewayMac = true;
-            m_phase = WifiLinkPhase::Ready;
-            m_bridgeSync.UpdateWifiLink(true, m_radio.RssiDbm(), m_dhcp.Lease().offeredIp,
-                                        m_dhcp.Lease().routerIp);
-        }
-    }
+    void HandleInboundArp(std::span<const std::uint8_t> arpBytes, std::uint64_t nowMs) noexcept;
+    void RestartDhcp() noexcept;
+    void AdvanceLease(std::uint64_t nowMs) noexcept;
+    std::uint64_t m_renewAt{};
+    unsigned m_attempts{};
     void HandleInboundIpv4(std::span<const std::uint8_t> ipBytes, std::uint64_t nowMs,
                            std::uint64_t utcEpochSeconds, bool clockSynced) noexcept;
     void HandleInboundDhcp(std::span<const std::uint8_t> udpPayload, std::uint64_t nowMs) noexcept;

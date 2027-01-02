@@ -183,6 +183,10 @@ public:
     [[nodiscard]] kernel::process::DualCoreScheduler& Scheduler() noexcept { return m_scheduler; }
     [[nodiscard]] kernel::process::DualCoreRuntime& DualCore() noexcept { return m_dualCore; }
     [[nodiscard]] kernel::core::DualCoreWatchdog& Watchdog() noexcept { return m_watchdog; }
+    [[nodiscard]] bool PanicStorageFailed() const noexcept
+    {
+        return __atomic_load_n(&m_panicStorageFailed, __ATOMIC_ACQUIRE);
+    }
     [[nodiscard]] kernel::core::MinidumpWriter& Minidump() noexcept { return m_minidump; }
     [[nodiscard]] kernel::core::WorldCallGate& CallGate() noexcept { return m_callGate; }
     [[nodiscard]] kernel::memory::ArenaManager& Arenas() noexcept { return *m_arenaManager; }
@@ -250,6 +254,7 @@ private:
     bool m_psramPoolReady{false};
     bool m_core1Booted{false};
     bool m_watchdogsArmed{false};
+    bool m_panicStorageFailed{false};
     std::atomic<bool> m_sleeping{false};
     std::atomic<bool> m_parkFault{false};
     foundation::InterruptSafeSpinLock m_workLock{};

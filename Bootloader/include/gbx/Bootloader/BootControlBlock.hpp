@@ -24,6 +24,8 @@
 namespace gbx::bootloader
 {
 
+// A one-shot fallback for a failed PSRAM boot when BCB storage is unavailable.
+inline constexpr u32 kRtcRecoveryFallback = 0x47425246U;
 inline constexpr u32 kOtaMetaPrimaryOffset = 0x010000;
 inline constexpr u32 kOtaMetaBackupOffset = 0x011000;
 inline constexpr u32 kControlBlockPrimaryOffset = 0x012000;
@@ -130,7 +132,7 @@ static_assert(alignof(BootEventLog) == 8);
 static_assert(offsetof(BootEventLog, log_crc32) == BootEventLog::kCrcPayloadBytes);
 
 /// Dual-copy persistent store for OTA metadata, BCB, and boot event logs.
-/// Performs backup-then-primary writes so power loss leaves one valid copy.
+/// Verifies the replacement before erasing the newest valid copy.
 class BootMetadataStore
 {
 public:
@@ -141,6 +143,7 @@ public:
 
     [[nodiscard]] bool LoadControlBlock(BootControlBlock& out) noexcept;
     [[nodiscard]] Status CommitControlBlock(BootControlBlock& bcb) noexcept;
+    [[nodiscard]] Status RequestBootMode(BootRequestMode mode) noexcept;
 
     [[nodiscard]] bool LoadEventLog(BootEventLog& out) noexcept;
     [[nodiscard]] Status AppendEvent(BootEventLog& log, const BootEventRecord& rec) noexcept;

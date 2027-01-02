@@ -114,9 +114,15 @@ void TDeckKernelRuntime::HookWdtPanic(std::uint8_t stalledCoreId, std::uint64_t 
     dump.reason = GBX_FAULT_WATCHDOG_TIMEOUT;
     dump.core_id = stalledCoreId;
     dump.timestamp_ns = stallMs * 1000000ULL;
-    (void)self->m_minidump.RecordWorld0Panic(dump, static_cast<std::uint32_t>(stallMs),
-                                             static_cast<std::uint32_t>(GBX_FAULT_WATCHDOG_TIMEOUT),
-                                             stalledCoreId);
+    if (!self->m_minidump
+             .RecordWorld0Panic(dump, static_cast<std::uint32_t>(stallMs),
+                                static_cast<std::uint32_t>(GBX_FAULT_WATCHDOG_TIMEOUT),
+                                stalledCoreId)
+             .has_value())
+    {
+        // Avoid additional I/O in a fault handler. Inhibit health confirmation on failure.
+        __atomic_store_n(&self->m_panicStorageFailed, true, __ATOMIC_RELEASE);
+    }
 }
 
 foundation::Status TDeckKernelRuntime::HookParkCore1ForFlash(void* ctx) noexcept
@@ -164,8 +170,13 @@ void TDeckKernelRuntime::OnXtensaException(const GbxXtensaIsaRegisters& frame,
     dump.instruction_pointer = frame.pc;
     dump.stack_pointer = frame.a[1];
     dump.fault_address = frame.excvaddr;
-    (void)self->m_minidump.RecordWorld0Panic(dump, frame.exccause,
-                                             static_cast<std::uint32_t>(reason), coreId);
+    if (!self->m_minidump
+             .RecordWorld0Panic(dump, frame.exccause, static_cast<std::uint32_t>(reason), coreId)
+             .has_value())
+    {
+        // Avoid additional I/O in a fault handler. Inhibit health confirmation on failure.
+        __atomic_store_n(&self->m_panicStorageFailed, true, __ATOMIC_RELEASE);
+    }
 }
 
 } // namespace gbx::system_image

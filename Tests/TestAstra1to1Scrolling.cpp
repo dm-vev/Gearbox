@@ -390,8 +390,8 @@ bool TestRealAppsBooksMapsEmuShell() noexcept
     { return static_cast<MemFs*>(c)->Get(p, d); };
     vh.writeFile = [](void* c, std::string_view p, std::span<const std::uint8_t> d) noexcept
     { return static_cast<MemFs*>(c)->Put(p, d); };
-    gbx::apps::desktop_shell::DesktopShellLiveContext live{};
     gbx::test::pim::Port pim{};
+    gbx::apps::desktop_shell::DesktopShellLiveContext live{};
     live.pimPort = &pim;
     live.books = &bookSess, live.maps = &maps, live.files = &fm, live.vaultHooks = &vh;
     g_shell.BindLiveContext(&live);
@@ -421,15 +421,15 @@ bool TestRealAppsBooksMapsEmuShell() noexcept
     const bool fmOk = Expect(TreeHasText("RealFileLine1") && !TreeHasText("Bridge Share"),
                              "FileManager previews real VFS file without Bridge Share");
     g_shell.OpenApp(ActiveAppId::PocketPim, 8300ULL);
-    TypeText("nA", 8301ULL);
+    TypeText("nAva", 8301ULL);
     Key(ShellKey::Enter, '\0', 8305ULL);
     Key(ShellKey::Enter, '\0', 8310ULL);
     TypeText("eZ", 8320ULL);
     Key(ShellKey::Enter, '\0', 8340ULL);
     g_shell.OpenApp(ActiveAppId::PocketPim, 8350ULL);
     (void)RenderCrc();
-    const bool pimOk = Expect(TreeHasText("AZ") && pim.cards.writes == 2U &&
-                                  pim.cards.data.find("FN:AZ") != std::string_view::npos,
+    const bool pimOk = Expect(TreeHasText("AvaZ") && pim.cards.writes == 2U &&
+                                  pim.cards.data.find("FN:AvaZ") != std::string_view::npos,
                               "Contact edit persists in the vCard and reloads in PocketPim");
     g_shell.BindLiveContext(nullptr), g_shell.ReturnHome();
     return emptyBk && liveBk && mapsOk && fmOk && pimOk;

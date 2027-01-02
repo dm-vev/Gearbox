@@ -41,21 +41,36 @@
 #if !defined(__XTENSA__)
 namespace gbx::bootloader::esp32s3
 {
-void FlashStorage::Init() noexcept
+foundation::Status FlashStorage::Init() noexcept
 {
     m_initialized = true;
-} // clang-format off
-u32 FlashStorage::TotalBytes() const noexcept { return kInternalFlashTotalBytes; }
-u32 FlashStorage::SectorBytes() const noexcept { return kDefaultFlashSectorBytes; }
-foundation::Status FlashStorage::Read(u32, u8*, usize) noexcept { return foundation::StatusCode::NotSupported; }
-foundation::Status FlashStorage::EraseSector(u32) noexcept { return foundation::StatusCode::NotSupported; }
-foundation::Status FlashStorage::Write(u32, const u8*, usize) noexcept { return foundation::StatusCode::NotSupported; } // clang-format on
+    return foundation::Status::ok();
+}
+u32 FlashStorage::TotalBytes() const noexcept
+{
+    return kInternalFlashTotalBytes;
+}
+u32 FlashStorage::SectorBytes() const noexcept
+{
+    return kDefaultFlashSectorBytes;
+}
+foundation::Status FlashStorage::Read(u32, u8*, usize) noexcept
+{
+    return foundation::StatusCode::NotSupported;
+}
+foundation::Status FlashStorage::EraseSector(u32) noexcept
+{
+    return foundation::StatusCode::NotSupported;
+}
+foundation::Status FlashStorage::Write(u32, const u8*, usize) noexcept
+{
+    return foundation::StatusCode::NotSupported;
+}
 } // namespace gbx::bootloader::esp32s3
 #endif
 
 namespace
 {
-
 namespace sys = gbx::system_image;
 namespace bl = gbx::bootloader;
 namespace esp = gbx::bootloader::esp32s3;
@@ -71,10 +86,8 @@ constexpr net::MacAddress kGwMac{0x02U, 0xAAU, 0xBBU, 0xCCU, 0xDDU, 0xEEU};
 constexpr net::MacAddress kMeMac{0x02U, 0x47U, 0x42U, 0x58U, 0x06U, 0x01U};
 constexpr net::Ipv4Address kLanGw{192U, 168U, 1U, 1U}, kLanIp{192U, 168U, 1U, 42U};
 constexpr net::Ipv4Address kSrvIp{198U, 244U, 165U, 114U};
-
 constexpr std::size_t kTestFlashBytes = 64U * 4096U;
 constexpr std::size_t kTestPsramPoolBytes = 8U * 65536U;
-
 int g_failures = 0;
 
 void Check(bool cond, const char* msg) noexcept
@@ -176,6 +189,7 @@ void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
 #include "TDeckBridgeChecks.hpp"
 
 #include "TDeckBridgeActions.hpp"
+#include "TDeckBridgeRecovery.hpp"
 
 #include "TDeckBookMapChecks.hpp"
 #include "TDeckMediaChecks.hpp"
@@ -312,14 +326,16 @@ bool CheckRuntimeBindings(SoakEnv& env, sys::TDeckStorageClock& clock, sys::TDec
     CheckSdMaps(clock, liveCtx);
     Check(ota.confirm_active_slot().is_ok() && env.bootStore.CommitOta(ota).is_ok(),
           "persist confirmation after assembly startup");
+    const auto* bridge = assembly.BridgeSync();
+    const bool restored = rep.bridgeSyncOk && bridge && bridge->HasAuthToken() &&
+                          bridge->EndpointText() == "198.244.165.114:8443";
+    Check(restored, "Bridge credentials and endpoint restored");
     const auto boot = svc.StartAll(500ULL);
-    const bool ready = assembly.BridgeSync()->HasAuthToken() && rep.bridgeSyncOk &&
-                       rep.daemonExecReady &&
-                       assembly.BridgeSync()->EndpointText() == "198.244.165.114:8443" &&
-                       boot.daemonsStarted == sys::TDeckLiveServices::kDaemonCount &&
-                       assembly.DaemonExecutor()->Stats().daemonsRunning == 14U;
-    Check(ready, "Assembly syscall backend, 14 daemons and bridge endpoint");
-    return ready;
+    const bool running = rep.daemonExecReady &&
+                         boot.daemonsStarted == sys::TDeckLiveServices::kDaemonCount &&
+                         assembly.DaemonExecutor()->Stats().daemonsRunning == 14U;
+    Check(running, "14 daemons running");
+    return restored && running;
 }
 
 std::uint64_t CheckRadioStep(SoakEnv& env, sys::TDeckRuntimeAssembly& assembly) noexcept
@@ -345,6 +361,8 @@ void CheckBridgeSession(BridgeWire& wirePeer, ui_apps::DesktopShell& shell,
     CheckAiActions(wirePeer, {shell}, liveCtx);
     CheckBridgeCaches(clock);
     CheckBridgeFailures(wirePeer, liveCtx, svc);
+    VerifyBridgeRecovery(wirePeer, svc, liveCtx);
+    VerifyLeaseRecovery();
 }
 
 void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
@@ -364,9 +382,9 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     sys::TDeckLiveServices svc(env.kernel, clock, *ws);
     auto radio = std::make_unique<hr::Esp32S3WifiBlobBridge>();
     Check(radio->Initialize(hr::BuildDefaultWifiInitConfig()).is_ok(), "Radio init");
-
     ui_apps::DesktopShellLiveContext liveCtx{};
     sys::TDeckRuntimeAssembly assembly{};
+    const auto usedBefore = env.kernel.PsramPool().Stats().usedPages;
     if (!CheckRuntimeBindings(env, clock, svc, *ws, assembly, liveCtx))
         return assembly.Destroy();
     auto* shell = new (ws->shellStorage.data()) ui_apps::DesktopShell();
@@ -403,8 +421,10 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     CheckBridgeSession(wirePeer, *shell, liveCtx, clock, svc);
     VerifyVaultBridge(*shell, liveCtx, svc, clock);
     CheckRefresh(assembly, clock, liveCtx);
+    wirePeer.pump.AttachLinkTxCallback(nullptr, nullptr);
     shell->~DesktopShell();
     assembly.Destroy();
+    Check(env.kernel.PsramPool().Stats().usedPages == usedBefore, "Assembly releases PSRAM leases");
     Check(!liveCtx.mesh && !liveCtx.launchGbxPackage, "Assembly clears bindings");
     env.kernel.RunCore1Step(nextHeartbeat + 100U);
 }
@@ -425,8 +445,6 @@ int main()
     env.reset();
     TestPowerCutSdRoundTrip();
     if (g_failures != 0)
-    {
         return (void)std::fprintf(stderr, "TestWave3IntegrationSoak: %d fail\n", g_failures), 1;
-    }
     return (void)std::printf("TestWave3IntegrationSoak: ALL CHECKS PASSED\n"), 0;
 }

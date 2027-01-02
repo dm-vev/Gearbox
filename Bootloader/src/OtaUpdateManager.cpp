@@ -17,38 +17,10 @@
 #include <cstring>
 
 #include "gbx/Bootloader/BootDecisionEngine.hpp"
+#include "gbx/Bootloader/BootImage.hpp"
 
 namespace gbx::bootloader
 {
-namespace
-{
-
-[[nodiscard]] u32 Crc32Step(u32 crc, const u8* data, usize len) noexcept
-{
-    for (usize i = 0U; i < len; ++i)
-    {
-        crc ^= static_cast<u32>(data[i]);
-        for (int b = 0; b < 8; ++b)
-        {
-            const u32 mask = static_cast<u32>(-(static_cast<i32>(crc & 1U)));
-            crc = (crc >> 1U) ^ (0xEDB88320U & mask);
-        }
-    }
-    return crc;
-}
-
-[[nodiscard]] bool IsZeroEd25519Key(const std::array<u8, kEd25519PublicKeyBytes>& key) noexcept
-{
-    u8 diff = 0U;
-    for (const u8 byte : key)
-    {
-        diff |= byte;
-    }
-    return diff == 0U;
-}
-
-} // namespace
-
 OtaUpdateManager::OtaUpdateManager(IBootFlashStorage& flash,
                                    std::span<u8, kChunkBytes> sectorBuffer,
                                    OtaUpdateHooks hooks) noexcept
@@ -71,16 +43,23 @@ Status OtaUpdateManager::Begin(u32 targetVersionCode, u32 expectedTotalBytes,
     Abort();
     if (!m_store.LoadOta(m_meta))
     {
-        m_meta = BootMetadataStore::DefaultOta();
+        return StatusCode::CheckpointCorrupt;
     }
     m_targetSlot = InactiveSlotFor(m_meta.active_slot);
     const BootPartitionEntry* part = BootSelector::PartitionForSlot(m_targetSlot);
-    if (part == nullptr || expectedTotalBytes == 0U || expectedTotalBytes > part->size_bytes)
+    if (!part || expectedTotalBytes < esp32s3::kMinImageBytes ||
+        expectedTotalBytes > part->size_bytes || m_flash.SectorBytes() != kChunkBytes ||
+        !IsRangeInPartition(m_flash.TotalBytes(), part->offset_bytes, part->size_bytes))
     {
         return StatusCode::OutOfRange;
     }
     const usize activeIdx = (m_meta.active_slot == BootSlotId::SlotB) ? 1U : 0U;
-    const u32 activeVer = m_meta.slots[activeIdx].image_version_code;
+    const auto& active = m_meta.slots[activeIdx];
+    const auto& peer = m_meta.slots[activeIdx ^ 1U];
+    if (active.health_state == BootSlotHealthState::PendingVerify ||
+        (!active.is_bootable() && peer.health_state == BootSlotHealthState::ConfirmedHealthy))
+        return StatusCode::InvalidState;
+    const u32 activeVer = active.image_version_code;
     const u32 floorVer = (activeVer > minAntiRollbackVersion) ? activeVer : minAntiRollbackVersion;
     if (targetVersionCode < floorVer)
     {
@@ -90,7 +69,6 @@ Status OtaUpdateManager::Begin(u32 targetVersionCode, u32 expectedTotalBytes,
     m_targetMaxSize = part->size_bytes;
     m_targetVersionCode = targetVersionCode;
     m_expectedTotalBytes = expectedTotalBytes;
-    m_crcAcc = 0xFFFFFFFFU;
     m_sha.Reset();
     m_hasExpectedSha = (expectedSha256 != nullptr);
     if (m_hasExpectedSha)
@@ -98,6 +76,27 @@ Status OtaUpdateManager::Begin(u32 targetVersionCode, u32 expectedTotalBytes,
         m_expectedSha = *expectedSha256;
     }
     m_active = true;
+    return Status::ok();
+}
+
+Status OtaUpdateManager::PrepareSlot() noexcept
+{
+    if (!esp32s3::ValidHeader(m_sectorBuf.first(m_bufUsed)))
+        return StatusCode::InvalidElfHeader;
+    if (m_hooks.requireEmbeddedVersion &&
+        (m_targetVersionCode == 0 ||
+         esp32s3::FirmwareVersion(m_sectorBuf.first(m_bufUsed)) != m_targetVersionCode))
+        return StatusCode::InvalidElfHeader;
+
+    // Invalidate an older image before overwriting any of its sectors.
+    auto& peer = m_meta.slots[static_cast<usize>(m_targetSlot)];
+    if (peer.health_state == BootSlotHealthState::ConfirmedHealthy ||
+        peer.health_state == BootSlotHealthState::PendingVerify)
+    {
+        peer.health_state = BootSlotHealthState::Corrupt;
+        peer.remaining_boot_attempts = 0;
+        return m_store.CommitOta(m_meta);
+    }
     return Status::ok();
 }
 
@@ -110,6 +109,11 @@ Status OtaUpdateManager::FlushSector(bool padTrailingFf) noexcept
     if (m_sectorOffset + kChunkBytes > m_targetMaxSize)
     {
         return StatusCode::OutOfRange;
+    }
+    if (m_sectorOffset == 0U)
+    {
+        if (const Status st = PrepareSlot(); !st.is_ok())
+            return st;
     }
     if (padTrailingFf && m_bufUsed < kChunkBytes)
     {
@@ -128,6 +132,15 @@ Status OtaUpdateManager::FlushSector(bool padTrailingFf) noexcept
     if (!st.is_ok())
     {
         return st;
+    }
+    alignas(4) u8 check[256]{};
+    for (u32 off = 0; off < kChunkBytes; off += sizeof(check))
+    {
+        st = m_flash.Read(flashAddr + off, check, sizeof(check));
+        if (!st.is_ok())
+            return st;
+        if (std::memcmp(check, m_sectorBuf.data() + off, sizeof(check)) != 0)
+            return StatusCode::ChecksumMismatch;
     }
     m_sectorOffset += static_cast<u32>(kChunkBytes);
     m_bufUsed = 0U;
@@ -156,7 +169,6 @@ Status OtaUpdateManager::WriteChunk(std::span<const u8> chunk) noexcept
         const usize copyLen = (chunk.size() - offset < avail) ? (chunk.size() - offset) : avail;
         std::memcpy(m_sectorBuf.data() + m_bufUsed, chunk.data() + offset, copyLen);
         m_sha.Update(chunk.data() + offset, copyLen);
-        m_crcAcc = Crc32Step(m_crcAcc, chunk.data() + offset, copyLen);
         m_bufUsed += copyLen;
         m_totalWritten += static_cast<u32>(copyLen);
         offset += copyLen;
@@ -170,65 +182,6 @@ Status OtaUpdateManager::WriteChunk(std::span<const u8> chunk) noexcept
         }
     }
     return Status::ok();
-}
-
-SignatureCheckResult OtaUpdateManager::VerifyFlashedTrailer(
-    IBootFlashStorage& flash, u32 slotOffset, u32 totalBytes, const BootControlBlock& bcb,
-    Ed25519VerifyFn verifier, usize& outPayloadLen, Sha256Digest& outPayloadSha256) noexcept
-{
-    outPayloadLen = 0U;
-    outPayloadSha256.fill(0U);
-    if (totalBytes < kBootSignatureEnvelopeBytes)
-    {
-        return SignatureCheckResult::EnvelopeMissing;
-    }
-    std::array<u8, kBootSignatureEnvelopeBytes> rawEnv{};
-    const u32 envOff = slotOffset + totalBytes - static_cast<u32>(kBootSignatureEnvelopeBytes);
-    if (!flash.Read(envOff, rawEnv.data(), rawEnv.size()).is_ok())
-    {
-        return SignatureCheckResult::EnvelopeCorrupt;
-    }
-    BootImageSignatureEnvelope env{};
-    if (!ParseSignatureEnvelopeTrailer(rawEnv.data(), rawEnv.size(), env))
-    {
-        return SignatureCheckResult::EnvelopeMissing;
-    }
-    const u32 payloadLen = totalBytes - static_cast<u32>(kBootSignatureEnvelopeBytes);
-    if (!env.VerifyCrc32() || env.payload_size_bytes != payloadLen)
-    {
-        return SignatureCheckResult::EnvelopeCorrupt;
-    }
-    Sha256 sha{};
-    std::array<u8, 256U> chunk{};
-    for (u32 done = 0U; done < payloadLen;)
-    {
-        const u32 step = (payloadLen - done < chunk.size()) ? (payloadLen - done)
-                                                            : static_cast<u32>(chunk.size());
-        if (!flash.Read(slotOffset + done, chunk.data(), step).is_ok())
-        {
-            return SignatureCheckResult::EnvelopeCorrupt;
-        }
-        sha.Update(chunk.data(), step);
-        done += step;
-    }
-    sha.Finalize(outPayloadSha256);
-    if (!DigestEquals(outPayloadSha256, env.payload_sha256))
-    {
-        return SignatureCheckResult::DigestMismatch;
-    }
-    outPayloadLen = payloadLen;
-    if (bcb.owner_key_present == 0U || IsZeroEd25519Key(bcb.ed25519_owner_pubkey))
-    {
-        return SignatureCheckResult::OwnerKeyMissing;
-    }
-    if (verifier == nullptr)
-    {
-        return SignatureCheckResult::VerifierUnavailable;
-    }
-    return verifier(bcb.ed25519_owner_pubkey.data(), outPayloadSha256.data(),
-                    outPayloadSha256.size(), env.ed25519_signature.data())
-               ? SignatureCheckResult::Verified
-               : SignatureCheckResult::SignatureInvalid;
 }
 
 Status OtaUpdateManager::Finalize(const BootControlBlock& bcb, Ed25519VerifyFn verifier,
@@ -262,17 +215,27 @@ Status OtaUpdateManager::Finalize(const BootControlBlock& bcb, Ed25519VerifyFn v
     Sha256Digest commitSha = fullDigest;
     if (mustVerifySig &&
         VerifyFlashedTrailer(m_flash, m_targetOffset, m_totalWritten, bcb, verifier, payloadLen,
-                             commitSha) != SignatureCheckResult::Verified)
+                             commitSha, m_hooks) != SignatureCheckResult::Verified)
     {
         Abort();
         return StatusCode::SignatureVerificationFailed;
+    }
+    esp32s3::ChainloadValidation image{};
+    const auto st = esp32s3::InspectImage(m_flash, m_targetOffset, static_cast<u32>(payloadLen),
+                                          image, m_hooks.feedWatchdog, m_hooks.userContext);
+    if (!st.is_ok() || image.totalImageBytes != payloadLen ||
+        (image.version != 0 && image.version != m_targetVersionCode) ||
+        (m_hooks.requireEmbeddedVersion && (!mustVerifySig || !image.version)))
+    {
+        Abort();
+        return st.is_ok() ? Status{StatusCode::ChecksumMismatch} : st;
     }
     BootSlotRecord& rec = m_meta.slots[(m_targetSlot == BootSlotId::SlotB) ? 1U : 0U];
     rec = {BootSlotHealthState::PendingVerify,
            kTrialBootAttempts,
            rec.rollback_counter,
            static_cast<u32>(payloadLen),
-           ~m_crcAcc,
+           image.crc32,
            m_targetVersionCode,
            commitSha};
     m_meta.active_slot = m_targetSlot;
@@ -293,6 +256,7 @@ Status OtaUpdateManager::ApplyFromStream(OtaStreamReadFn readFn, void* readCtx,
                                          Ed25519VerifyFn verifier, bool requireSignature,
                                          OtaCommitResult& outResult) noexcept
 {
+    outResult = {};
     if (readFn == nullptr)
     {
         return StatusCode::InvalidArgument;
@@ -341,6 +305,9 @@ Status OtaUpdateManager::ConfirmHealthyBoot(IBootFlashStorage& flash) noexcept
     {
         return StatusCode::CheckpointCorrupt;
     }
+    const auto& current = meta.slots[static_cast<usize>(meta.active_slot)];
+    if (current.health_state == BootSlotHealthState::ConfirmedHealthy && current.is_bootable())
+        return Status::ok();
     const Status st = meta.confirm_active_slot();
     return st.is_ok() ? store.CommitOta(meta) : st;
 }

@@ -12,6 +12,7 @@ INCLUDE "esp32s3_rom_symbols.ld"
 INCLUDE "esp32s3_rom_wifi_phy.ld"
 
 ENTRY(call_start_cpu0)
+PROVIDE(gbx_image_version = 1);
 EXTERN(gbx_xtensa_vector_table)
 
 MEMORY
@@ -27,6 +28,9 @@ SECTIONS
   .flash.rodata : ALIGN(16)
   {
     _rodata_start = ABSOLUTE(.);
+    /* GBXV + release code, covered by the firmware payload digest. */
+    LONG(0x56584247)
+    LONG(gbx_image_version)
     *(.rodata .rodata.* .gnu.linkonce.r.*)
     *(.srodata .srodata.*)
     *(.rodata_wlog_error .rodata_wlog_error.*)

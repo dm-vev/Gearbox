@@ -50,6 +50,7 @@ struct OtaUpdateHooks
     void* userContext{nullptr};
     OtaWatchdogFeedFn feedWatchdog{nullptr};
     OtaProgressFn onProgress{nullptr};
+    bool requireEmbeddedVersion{false};
 };
 
 /// @brief Summary returned after `OtaUpdateManager::Finalize()` commits the new slot.
@@ -93,7 +94,7 @@ public:
                                          Ed25519VerifyFn verifier, bool requireSignature,
                                          OtaCommitResult& outResult) noexcept;
 
-    /// @brief Aborts an in-progress OTA stream without altering `BootOtaMetadata`.
+    /// @brief Stops a stream. A partially programmed slot remains ineligible for boot.
     void Abort() noexcept;
 
     /// @brief Selects the inactive peer slot opposite `activeSlot`.
@@ -106,7 +107,8 @@ public:
     [[nodiscard]] static SignatureCheckResult
     VerifyFlashedTrailer(IBootFlashStorage& flash, u32 slotOffset, u32 totalBytes,
                          const BootControlBlock& bcb, Ed25519VerifyFn verifier,
-                         usize& outPayloadLen, Sha256Digest& outPayloadSha256) noexcept;
+                         usize& outPayloadLen, Sha256Digest& outPayloadSha256,
+                         OtaUpdateHooks hooks = {}) noexcept;
 
     [[nodiscard]] bool IsActive() const noexcept { return m_active; }
     [[nodiscard]] BootSlotId TargetSlot() const noexcept { return m_targetSlot; }
@@ -132,7 +134,7 @@ private:
     u32 m_totalWritten{0U};
     u32 m_sectorOffset{0U};
     usize m_bufUsed{0U};
-    u32 m_crcAcc{0xFFFFFFFFU};
+    [[nodiscard]] Status PrepareSlot() noexcept;
     bool m_active{false};
 };
 

@@ -125,7 +125,13 @@ void WifiNetworkController::ArmPeriodicBurst(std::uint64_t nowMs) noexcept
 
 fnd::Status WifiNetworkController::TickScheduler(std::uint64_t nowMs) noexcept
 {
-    if (const auto st = m_fsm.Tick(nowMs); !st.is_ok())
+    const auto st = m_fsm.Tick(nowMs);
+    if (m_activeLeaseId && !m_fsm.HasLease(m_activeLeaseId))
+    {
+        m_activeLeaseId = 0;
+        m_nextBurstMs = nowMs + m_schedule.syncIntervalMs;
+    }
+    if (!st.is_ok())
     {
         return st;
     }

@@ -139,6 +139,7 @@ struct StorageMountReport
     bool flashMounted{false};
     bool flashFormatted{false};
     bool panicHarvested{false};
+    foundation::Status panicStatus{};
     bool sdMounted{false};
     bool settingsLoaded{false};
     bool clockRestored{false};
@@ -153,7 +154,7 @@ public:
     TDeckStorageClock(const TDeckStorageClock&) = delete;
     TDeckStorageClock& operator=(const TDeckStorageClock&) = delete;
 
-    /// @brief Mounts `/flash`, harvests pending panics, probes `/sd`, loads settings & wall clock.
+    /// @brief Mounts `/flash`, probes `/sd`, harvests pending panics, loads settings & wall clock.
     [[nodiscard]] StorageMountReport MountAll(const StorageClockConfig& config) noexcept;
 
     /// @brief Builds `MinidumpStorageHooks` writing crash files into `/flash/crash/` (and `/sd`).
