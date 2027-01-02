@@ -227,6 +227,12 @@ Esp32S3WifiOsiExtended::CreateCore0Task(WifiOsiTaskEntry entry, void* arg,
             m_tasks[i] = RadioTaskSlot{entry, arg, true};
             ++m_activeTasks;
             m_base.ExitCritical(saved);
+            if (m_schedHooks.setTask && !m_schedHooks.setTask(m_schedHooks.context, i, entry, arg))
+            {
+                (void)DeleteCore0Task(i);
+                return foundation::unexpected(
+                    foundation::Status{foundation::StatusCode::OutOfMemory});
+            }
             return i;
         }
     }
@@ -245,6 +251,10 @@ foundation::Status Esp32S3WifiOsiExtended::DeleteCore0Task(std::uint32_t handle)
     m_tasks[handle] = RadioTaskSlot{};
     --m_activeTasks;
     m_base.ExitCritical(saved);
+    if (m_schedHooks.setTask)
+    {
+        (void)m_schedHooks.setTask(m_schedHooks.context, handle, nullptr, nullptr);
+    }
     return foundation::StatusCode::Ok;
 }
 

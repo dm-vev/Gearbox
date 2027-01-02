@@ -19,6 +19,7 @@
 
 #include "TDeckLiveServices.hpp"
 #include "TDeckRadioProfile.hpp"
+#include "TDeckSetupCommit.hpp"
 #include "TDeckStorageClock.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Foundation/Format.hpp"
@@ -155,129 +156,23 @@ inline void LoadPersistedSettingsIntoShell(TDeckStorageClock& sc,
     {
         (void)ParseSignedI16(tz.value(), tzMin);
     }
+    const auto tz = api::system::TimeZoneOffset::from_seconds(tzMin * 60);
+    if (!sc.Clock().SetTimeZoneOffset(tz, nullptr).is_ok())
+    {
+        tzMin = static_cast<std::int16_t>(sc.Clock().TimeZone().total_offset_minutes());
+    }
     snap.tzOffsetMinutes = tzMin;
     const auto oobe = store.Get(Scope::System, "sys.oobe_done");
-    snap.oobeCompleted = (oobe.has_value() && oobe.value() == "1");
+    snap.oobeCompleted =
+        oobe.has_value() && oobe.value() == "1" &&
+        apps::desktop_shell::ValidSetupPins(snap.unlockPin.view(), snap.panicPin.view()) &&
+        snap.loraRegion != 3U && snap.loraRegion <= 5U;
     shell.ApplyPersistedSettings(snap);
     (void)liveCtx.bridgeStatus.endpoint.assign(resolved);
     if (!snap.oobeCompleted)
     {
         shell.StartOobe(nowMs);
     }
-}
-
-inline bool
-CommitWifiProfile(TDeckStorageClock& sc, const apps::desktop_shell::DesktopShellLiveContext& live,
-                  const apps::desktop_shell::LiveSettingsSnapshot& snap,
-                  const environment::settings_broker_service::WifiProfileRecord& backup) noexcept
-{
-    using namespace environment::settings_broker_service;
-    auto& repo = sc.Settings();
-    auto& store = repo.Store();
-    const auto previous = store.Get(SettingsScope::System, "wifi.ssid");
-    foundation::StaticString<32U> oldName{};
-    if (previous.has_value() && !oldName.assign(*previous))
-    {
-        return false;
-    }
-    const auto ssid = snap.wifiSsid.view();
-    if (!store.Set(SettingsScope::System, "wifi.ssid", ssid).is_ok())
-    {
-        return false;
-    }
-    auto profile = backup;
-    profile.ssid = snap.wifiSsid;
-    profile.secret = snap.wifiPassword;
-    if (profile.secret.empty())
-    {
-        profile.security = WifiSecurityMode::Open;
-    }
-    else if (!backup.occupied || backup.security == WifiSecurityMode::Open)
-    {
-        profile.security = WifiSecurityMode::Wpa2Psk;
-        for (const auto& ap : live.wifiScan)
-        {
-            if (ap.ssid.view() == ssid &&
-                ap.security_mode == api::networking::WifiSecurityMode::Wpa3Sae)
-            {
-                profile.security = WifiSecurityMode::Wpa3Sae;
-            }
-        }
-    }
-    if ((ssid.empty() || repo.UpsertWifiProfile(profile).is_ok()) &&
-        repo.SaveFlashState(sc.Storage()).is_ok() && sc.SyncAllMounted().is_ok())
-    {
-        return true;
-    }
-    // A late radio attachment must not consume a failed save.
-    (void)store.Set(SettingsScope::System, "wifi.ssid", oldName.view());
-    if (backup.occupied)
-    {
-        (void)repo.UpsertWifiProfile(backup);
-    }
-    else if (!ssid.empty())
-    {
-        (void)repo.RemoveWifiProfile(ssid);
-    }
-    return false;
-}
-
-/// @brief Flushes a `LiveSettingsSnapshot` immediately to `/flash/config/settings.gbx`.
-inline bool
-SavePersistedSettingsSnapshot(TDeckStorageClock& sc,
-                              apps::desktop_shell::DesktopShellLiveContext& liveCtx,
-                              const apps::desktop_shell::LiveSettingsSnapshot& snap) noexcept
-{
-    using Scope = environment::settings_broker_service::SettingsScope;
-    auto& repo = sc.Settings();
-    auto& store = repo.Store();
-    using namespace environment::settings_broker_service;
-    const auto host =
-        snap.bridgeHost.empty() ? apps::desktop_shell::kDefaultBridgeHost : snap.bridgeHost.view();
-    const auto ssid = snap.wifiSsid.view();
-    const auto* old = repo.FindWifiProfile(ssid);
-    const auto backup = old ? *old : WifiProfileRecord{};
-    if (snap.loraRegion > 5U ||
-        (!snap.wifiPassword.empty() && (ssid.empty() || snap.wifiPassword.size() < 8U)) ||
-        (!old && !ssid.empty() && repo.WifiProfileCount() == repo.kMaxWifiProfiles))
-    {
-        return false;
-    }
-    std::array<char, 16U> numBuf{};
-    const auto tzStr = foundation::BufferWriter{numBuf}.write_i64(snap.tzOffsetMinutes).view();
-    const char region = static_cast<char>('0' + snap.loraRegion);
-    const auto set = [&](std::string_view key, std::string_view val) noexcept
-    { return store.Set(Scope::System, key, val).is_ok(); };
-    if (!repo.SetTheme(snap.theme.view()).is_ok() ||
-        !repo.SetLanguage(snap.language.view()).is_ok() ||
-        !set("auth.unlock_pin", snap.unlockPin.view()) ||
-        !set("auth.panic_pin", snap.panicPin.view()) || !set("bridge.host", host) ||
-        !set("bridge.token", snap.bridgeToken.view()) ||
-        !set("sys.oobe_done", snap.oobeCompleted ? "1" : "0") ||
-        !set("radio.lora_region", {&region, 1U}) || !set("sys.tz_offset_min", tzStr))
-    {
-        return false;
-    }
-    if (liveCtx.configureRadio)
-    {
-        const auto& rf = liveCtx.radio;
-        if (!set("radio.preset", foundation::BufferWriter{numBuf}
-                                     .write_u64(static_cast<std::uint8_t>(rf.preset))
-                                     .view()) ||
-            !set("radio.power", foundation::BufferWriter{numBuf}.write_i64(rf.powerDbm).view()))
-        {
-            return false;
-        }
-    }
-    if (!CommitWifiProfile(sc, liveCtx, snap, backup))
-    {
-        return false;
-    }
-    (void)liveCtx.bridgeStatus.endpoint.assign(host);
-    const auto tzOff = api::system::TimeZoneOffset::from_hours_minutes(snap.tzOffsetMinutes / 60,
-                                                                       snap.tzOffsetMinutes % 60);
-    (void)sc.Clock().SetTimeZoneOffset(tzOff, &sc.RtcAdapter());
-    return true;
 }
 
 inline void WipeFlashSecrets(TDeckStorageClock& sc,

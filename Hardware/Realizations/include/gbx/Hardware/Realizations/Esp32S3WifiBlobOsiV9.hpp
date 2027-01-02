@@ -22,6 +22,7 @@
 #include "gbx/Foundation/Status.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3WifiBlobOsiV9Types.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3WifiOsiExtended.hpp"
+#include "gbx/Hardware/Realizations/Esp32S3WifiScan.hpp"
 
 namespace gbx::hardware::realizations
 {
@@ -188,7 +189,10 @@ public:
     [[nodiscard]] std::int8_t RssiDbm() const noexcept { return m_rssiDbm; }
     [[nodiscard]] const std::array<std::uint8_t, 6>& StaMac() const noexcept { return m_staMac; }
     void SetStaMac(const std::array<std::uint8_t, 6>& mac) noexcept { m_staMac = mac; }
-    void MarkStaConnected(bool connected, std::int8_t rssiDbm = -55) noexcept
+    void RefreshRssi() noexcept;
+    [[nodiscard]] Esp32S3WifiScan& Scan() noexcept { return m_scan; }
+    static void ReportScanDone(bool success) noexcept;
+    void MarkStaConnected(bool connected, std::int8_t rssiDbm = 0) noexcept
     {
         m_staState = connected ? WifiStaState::Associated : WifiStaState::Disconnected;
         m_rssiDbm = connected ? rssiDbm : static_cast<std::int8_t>(0);
@@ -243,6 +247,7 @@ private:
     WifiStaState m_staState{WifiStaState::Idle};
     std::uint32_t m_rxFrames{0U};
     std::uint32_t m_txFrames{0U};
+    Esp32S3WifiScan m_scan{};
     bool m_initialized{false};
 };
 

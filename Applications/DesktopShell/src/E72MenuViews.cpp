@@ -81,6 +81,11 @@ void DesktopShell::ActivateMenuSlot(std::size_t index, std::uint64_t nowMs) noex
     const MenuSlot& slot = slots[index];
     if (m_activeFolder == E72FolderId::ControlPanel)
     {
+        if (index == 6U)
+        {
+            StartWifiPicker(nowMs);
+            return;
+        }
         if (index == 1U)
         {
             CycleE72Theme();
@@ -231,13 +236,15 @@ void AppendMenuListNodes(UiBuilder& b, NodeId body, std::span<const MenuSlot> sl
 void AppendSettings(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 {
     const auto& profile = sh.Profiles().ActivePolicy();
-    const std::array<std::string_view, 6> values{
+    const std::array<std::string_view, kControlFolder.size()> values{
         sh.IsRussian() ? profile.nameRu : profile.nameEn,
         menu_defs::kThemeNames[static_cast<std::size_t>(sh.E72Theme())],
         sh.ThemeEffectsEnabled() ? sh.Tr("On", "Вкл.") : sh.Tr("Off", "Выкл."),
         sh.Tr("English", "Русский"),
         sh.Tr("Open", "Открыть"),
-        sh.Tr("Open", "Открыть")};
+        sh.Tr("Open", "Открыть"),
+        sh.Security().m_oobe.m_wifiSsid.empty() ? sh.Tr("Open", "Открыть")
+                                                : sh.Security().m_oobe.m_wifiSsid.view()};
     const auto cursor = sh.HomeSelection();
     const auto first = cursor > 2 ? cursor - 2 : 0;
     for (int i = 0; i < 3; ++i)

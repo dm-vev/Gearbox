@@ -12,6 +12,7 @@
 
 #include "Esp32S3WifiBlobOsiV9Internal.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3WifiBlobOsiV9.hpp"
+#include <cstring>
 
 namespace gbx::hardware::realizations::blob_osi_detail
 {
@@ -31,8 +32,19 @@ constexpr std::uint32_t kWdevRndReg = 0x600350B0U;
 #endif
 } // namespace
 
-std::int32_t BlobEventPost(const char*, std::int32_t, void*, std::size_t, std::uint32_t)
+std::int32_t BlobEventPost(const char* base, std::int32_t event, void* data, std::size_t bytes,
+                           std::uint32_t)
 {
+    // WIFI_EVENT_SCAN_DONE is event 1. Never re-enter the driver from its event callback.
+    if (base && std::string_view{base} == "WIFI_EVENT" && event == 1)
+    {
+        std::uint32_t status{1};
+        if (data && bytes >= sizeof(status))
+        {
+            std::memcpy(&status, data, sizeof(status));
+        }
+        Esp32S3WifiBlobBridge::ReportScanDone(status == 0U);
+    }
     return 0;
 }
 std::uint32_t BlobGetFreeHeapSize()
@@ -91,29 +103,33 @@ void BlobTimerArm(void* timer, std::uint32_t tmoutMs, bool repeat)
 {
     if (auto* osi = GetBoundWifiBlobOsi(); osi != nullptr)
     {
-        static_cast<void>(osi->Base().ArmTimer(
-            DecodeHandle(timer), static_cast<std::uint64_t>(tmoutMs) * 1000ULL, repeat));
+        static_cast<void>(
+            osi->Base().ArmTimer(DecodeHandle(timer ? *static_cast<void**>(timer) : nullptr),
+                                 static_cast<std::uint64_t>(tmoutMs) * 1000ULL, repeat));
     }
 }
 void BlobTimerArmUs(void* timer, std::uint32_t us, bool repeat)
 {
     if (auto* osi = GetBoundWifiBlobOsi(); osi != nullptr)
     {
-        static_cast<void>(osi->Base().ArmTimer(DecodeHandle(timer), us, repeat));
+        static_cast<void>(osi->Base().ArmTimer(
+            DecodeHandle(timer ? *static_cast<void**>(timer) : nullptr), us, repeat));
     }
 }
 void BlobTimerDisarm(void* timer)
 {
     if (auto* osi = GetBoundWifiBlobOsi(); osi != nullptr)
     {
-        static_cast<void>(osi->Base().DisarmTimer(DecodeHandle(timer)));
+        static_cast<void>(
+            osi->Base().DisarmTimer(DecodeHandle(timer ? *static_cast<void**>(timer) : nullptr)));
     }
 }
 void BlobTimerDone(void* timer)
 {
     if (auto* osi = GetBoundWifiBlobOsi(); osi != nullptr)
     {
-        static_cast<void>(osi->Base().DestroyTimer(DecodeHandle(timer)));
+        static_cast<void>(
+            osi->Base().DestroyTimer(DecodeHandle(timer ? *static_cast<void**>(timer) : nullptr)));
     }
 }
 void BlobTimerSetfn(void* timer, void* pfunction, void* parg)
@@ -234,7 +250,8 @@ std::uint32_t BlobLogTimestamp()
 }
 void* BlobWifiCreateQueue(int len, int size)
 {
-    return BlobQueueCreate(static_cast<std::uint32_t>(len), static_cast<std::uint32_t>(size));
+    auto* osi = GetBoundWifiBlobOsi();
+    return osi ? osi->PacketQueue().Create(len, size) : nullptr;
 }
 void BlobCoexConditionSet(std::uint32_t, bool) {}
 int BlobCoexWifiRequest(std::uint32_t, std::uint32_t, std::uint32_t)

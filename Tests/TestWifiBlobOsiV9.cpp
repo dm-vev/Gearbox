@@ -274,6 +274,80 @@ void TestWpa2FourWayHandshake()
     Check(install.keyCalls == 2 && install.authDone, "PTK/GTK + authDone callbacks not invoked");
 }
 
+void TestPacketQueue()
+{
+    Esp32S3WifiOsiAdapter base{};
+    Esp32S3WifiOsiExtended ext{base};
+    BindWifiBlobOsiRuntime(&ext, {});
+    auto* funcs = GetWifiOsiFuncsV9();
+    auto** wrapper = static_cast<void**>(funcs->wifiCreateQueue(200, 8));
+    Check(wrapper && *wrapper, "Packet task queue wrapper");
+    if (wrapper && *wrapper)
+    {
+        for (std::uint64_t i = 0; i < 200; ++i)
+        {
+            Check(funcs->queueSend(*wrapper, &i, 0) == 1, "Packet queue capacity");
+        }
+        std::uint64_t item{};
+        Check(!funcs->queueSend(*wrapper, &item, 0), "Queue full");
+        for (std::uint64_t i = 0; i < 200; ++i)
+        {
+            Check(funcs->queueRecv(*wrapper, &item, 0) == 1 && i == item, "Packet FIFO order");
+        }
+        funcs->wifiDeleteQueue(wrapper);
+        Check(!*wrapper, "Packet queue reset");
+    }
+    BindWifiBlobOsiRuntime(nullptr, {});
+}
+
+void TestRadioHooks() noexcept
+{
+    using namespace gbx::hardware::realizations;
+    Esp32S3WifiOsiAdapter base{};
+    unsigned changes{};
+    WifiOsiSchedulerHooks hooks{};
+    hooks.context = &changes;
+    hooks.setTask = [](void* ptr, std::uint32_t id, WifiOsiTaskEntry entry, void* arg) noexcept
+    {
+        auto& value = *static_cast<unsigned*>(ptr);
+        if (id != 0U)
+        {
+            return false;
+        }
+        if (entry)
+        {
+            entry(arg);
+        }
+        ++value;
+        return true;
+    };
+    Esp32S3WifiOsiExtended osi{base, nullptr, hooks};
+    const auto id = osi.CreateCore0Task([](void* ptr) noexcept { ++*static_cast<unsigned*>(ptr); },
+                                        &changes, 0U);
+    Check(id.has_value() && changes == 2U && osi.DeleteCore0Task(*id).is_ok() && changes == 3U,
+          "Radio worker registration and release");
+    BindWifiBlobOsiRuntime(&osi, {});
+    auto* funcs = GetWifiOsiFuncsV9();
+    void* timer{};
+    auto fire = +[](void* ptr) noexcept { ++*static_cast<unsigned*>(ptr); };
+    funcs->timerSetfn(&timer, reinterpret_cast<void*>(fire), &changes);
+    funcs->timerArm(&timer, 1U, false);
+    Check(base.PollTimers(1000U) == 1U && changes == 4U, "Driver timer uses stored handle");
+    funcs->timerDone(&timer);
+    BindWifiBlobOsiRuntime(nullptr, {});
+}
+
+void CheckRssi(Esp32S3WifiBlobBridge& bridge) noexcept
+{
+    Check(bridge.RssiDbm() == 0, "Unmeasured host RSSI is unavailable");
+    bridge.MarkStaConnected(true, -73);
+    Check(bridge.RssiDbm() == -73, "Explicit RSSI is propagated");
+    bridge.MarkStaConnected(true);
+    Check(bridge.RssiDbm() == 0, "Association cannot invent a signal level");
+    Check(!bridge.Scan().Start(true).is_ok() && !bridge.Scan().Active(), "No fabricated host scan");
+    bridge.MarkStaConnected(true, -68);
+}
+
 void TestStaLifecycleEthBridge()
 {
     Esp32S3WifiBlobBridge bridge{};
@@ -287,10 +361,10 @@ void TestStaLifecycleEthBridge()
           "StartSta WPA2-PSK failed");
     Check(bridge.IsStaConnected(), "Host loopback STA must reach Associated");
     Check(bridge.ConfiguredSsid() == "GearboxLab", "Configured SSID mismatch");
-    Check(bridge.RssiDbm() < 0, "Expected realistic negative RSSI");
-
+    CheckRssi(bridge);
     // Verify open network acceptance and L2 Ethernet II RX/TX PopRxFrame path.
     Check(bridge.DisconnectSta().is_ok() && !bridge.IsStaConnected(), "DisconnectSta failed");
+    Check(bridge.RssiDbm() == 0, "Disconnect clears RSSI");
     Check(bridge.StartSta("OpenBench", "").is_ok() && bridge.IsStaConnected(),
           "Open STA connect failed");
 
@@ -363,6 +437,8 @@ int main()
     TestTieredAllocatorNetifBridge();
     TestPbkdf2AesKeyUnwrapKats();
     TestWpa2FourWayHandshake();
+    TestPacketQueue();
+    TestRadioHooks();
     TestStaLifecycleEthBridge();
     if (g_failures == 0)
     {

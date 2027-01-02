@@ -152,7 +152,7 @@ constexpr std::array<MenuSlot, 3U> kGamesFolder{{
      0},
 }};
 
-constexpr std::array<MenuSlot, 6U> kControlFolder{{
+constexpr std::array<MenuSlot, 7U> kControlFolder{{
     {E72IconId::Profiles, "Profiles", "Профили", ActiveAppId::Profiles, E72FolderId::Root, false, 0,
      0},
     {E72IconId::ControlPanel, "Themes", "Темы", ActiveAppId::None, E72FolderId::ControlPanel, false,
@@ -164,6 +164,8 @@ constexpr std::array<MenuSlot, 6U> kControlFolder{{
     {E72IconId::Security, "Security 2FA", "Защита 2FA", ActiveAppId::SecurityVault,
      E72FolderId::Root, false, 0, 0},
     {E72IconId::Terminal, "Shell", "Консоль", ActiveAppId::Shell, E72FolderId::Root, false, 0, 0},
+    {E72IconId::WifiOff, "Wi-Fi", "Wi-Fi", ActiveAppId::None, E72FolderId::ControlPanel, false, 0,
+     0},
 }};
 
 } // namespace gbx::apps::desktop_shell::menu_defs

@@ -1,15 +1,4 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   DesktopShellTouchUi.cpp
- *
- * UiTree-accurate touch hit-testing, inertial scroll routing, and touch support
- * for Lock Screen, Power Menu, OOBE Wizard, TabStrips, and app popups/lists.
- */
-
+// Gearbox6 OS - touch dispatch for shell, setup and applications.
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 
 #include "gbx/Api/UserInterface/UiGestureRouter.hpp"
@@ -32,9 +21,10 @@ void SendKey(DesktopShell& sh, ShellKey key, std::uint64_t nowMs) noexcept
     sh.HandleInput(ShellInputEvent{key, '\0', true}, nowMs);
 }
 
-[[nodiscard]] bool IsSelectableRow(UiNodeKind k) noexcept
+[[nodiscard]] bool IsSelectableRow(UiNodeKind k, bool setup = false) noexcept
 {
-    return k == UiNodeKind::ListRow || k == UiNodeKind::SettingRow || k == UiNodeKind::MailItemRow;
+    return (setup && k == UiNodeKind::InfoRow) || k == UiNodeKind::ListRow ||
+           k == UiNodeKind::SettingRow || k == UiNodeKind::MailItemRow;
 }
 
 [[nodiscard]] bool TreeHasOpenPopup(const UiTree& tree) noexcept
@@ -57,7 +47,7 @@ void StepActivateRowHit(DesktopShell& sh, const UiTree& tree, NodeId target,
     {
         const auto nid = static_cast<NodeId>(i);
         const UiNode& n = tree.Node(nid);
-        if (IsSelectableRow(n.kind))
+        if (IsSelectableRow(n.kind, sh.IsOobeActive()))
         {
             targetIdx = (nid == target) ? rowIdx : targetIdx;
             selectedIdx = ((n.flags & kFlagSelected) != 0U) ? rowIdx : selectedIdx;
@@ -75,6 +65,10 @@ void StepActivateRowHit(DesktopShell& sh, const UiTree& tree, NodeId target,
         {
             SendKey(sh, (d > 0) ? ShellKey::Down : ShellKey::Up, nowMs);
         }
+    }
+    if (sh.IsOobeActive() && (tree.Node(target).flags & kFlagExpanded))
+    {
+        return;
     }
     SendKey(sh, ShellKey::Enter, nowMs);
 }
@@ -123,7 +117,7 @@ void DispatchTapHit(DesktopShell& sh, const UiHitResult& hit, std::uint64_t nowM
     (hit.m_kind == UiNodeKind::TabStrip && hit.m_subIndex >= 0)
         ? SwitchTabStripTarget(sh, DesktopShell::LastUiTree().Node(hit.m_nodeId), hit.m_subIndex,
                                nowMs)
-        : (IsSelectableRow(hit.m_kind)
+        : (IsSelectableRow(hit.m_kind, sh.IsOobeActive())
                ? StepActivateRowHit(sh, DesktopShell::LastUiTree(), hit.m_nodeId, nowMs)
                : SendKey(sh, ShellKey::Enter, nowMs));
 }
