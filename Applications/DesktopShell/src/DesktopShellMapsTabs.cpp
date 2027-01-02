@@ -84,7 +84,6 @@ void PopulateMapPins(const MapsViewState& st, MapOverlayData& ov) noexcept
 void BuildMapOrRouteNodes(const MapsViewState& st, UiBuilder& b, NodeId body) noexcept
 {
     const bool routeMode = (st.tab == kTabRoute);
-    AddTabStrip(b, body, {"Map", "Route", "Pins", "GPS"}, st.tab);
     const NodeId vp = b.AddNode(body, UiNodeKind::MapViewport, 0, UiSizeMode::Fill);
     if (vp == kInvalidNode)
     {
@@ -95,6 +94,7 @@ void BuildMapOrRouteNodes(const MapsViewState& st, UiBuilder& b, NodeId body) no
     sc.mapOverlay.mode = routeMode ? 1U : 0U;
     sc.mapOverlay.gpsLocked = st.viewer.GetGpsFix().valid;
     sc.mapOverlay.sats = st.liveMode ? 0U : 9U;
+    sc.mapOverlay.headingDeg = st.headingDeg;
     sc.mapOverlay.sdBadge = FormatSdBadge(st, sc);
     sc.mapOverlay.cacheSize = st.liveMode ? "SD" : "148 MB";
     if (routeMode)
@@ -106,7 +106,7 @@ void BuildMapOrRouteNodes(const MapsViewState& st, UiBuilder& b, NodeId body) no
         else
         {
             static constexpr std::array<std::array<std::int16_t, 2U>, 5U> kPts{
-                {{74, 124}, {132, 92}, {184, 78}, {228, 114}, {244, 54}}};
+                {{148, 152}, {142, 118}, {152, 96}, {176, 62}, {184, 52}}};
             sc.mapOverlay.routeCount = st.routeActive ? 5U : 0U;
             for (std::size_t i = 0U; i < sc.mapOverlay.routeCount; ++i)
             {
@@ -116,7 +116,7 @@ void BuildMapOrRouteNodes(const MapsViewState& st, UiBuilder& b, NodeId body) no
             sc.mapOverlay.routeBanner =
                 st.routeActive ? "240 m · Turn right · Danilovsky" : "No active route";
             sc.mapOverlay.routeEta =
-                st.routeActive ? "1.8 km · 6 min · 10:19" : "Options -> Toggle route";
+                st.routeActive ? "Drive, 1.8 km, 6 min · 10:19" : "Options -> Toggle route";
         }
     }
     else
@@ -126,7 +126,8 @@ void BuildMapOrRouteNodes(const MapsViewState& st, UiBuilder& b, NodeId body) no
     auto& vn = b.Tree().Node(vp);
     vn.i0 = st.panX, vn.i1 = st.panY, vn.i2 = static_cast<std::int32_t>(st.viewer.GetZoom());
     vn.userData = &sc.mapOverlay;
-    b.SetTexts(vp, "Maps", st.liveMode ? "SD" : "148 MB", ScaleLabelForZoom(st.viewer.GetZoom()));
+    b.SetTexts(vp, st.liveMode ? "Offline Maps" : "Derbenevskaya Embankment",
+               st.liveMode ? "SD" : "148 MB", ScaleLabelForZoom(st.viewer.GetZoom()));
 }
 
 void BuildPinsTabNodes(const DesktopShell& shell, const MapsViewState& st, UiBuilder& b,
@@ -303,7 +304,6 @@ void PatchLiveMapOverlay(const DesktopShell& shell) noexcept
 
 void BuildGpsTabNodes(const MapsViewState& st, UiBuilder& b, NodeId body) noexcept
 {
-    AddTabStrip(b, body, {"Map", "Route", "Pins", "GPS"}, kTabGps);
     const NodeId vp = b.AddNode(body, UiNodeKind::MapViewport, 0, UiSizeMode::Fill);
     if (vp == kInvalidNode)
     {
