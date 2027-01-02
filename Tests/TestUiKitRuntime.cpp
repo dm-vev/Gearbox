@@ -19,6 +19,7 @@
 #include <string_view>
 
 #include "gbx/Api/Graphics/ColorRgb565.hpp"
+#include "gbx/Api/Graphics/E72Renderer.hpp"
 #include "gbx/Api/Graphics/GlyphAtlas.hpp"
 #include "gbx/Api/Graphics/Rectangle.hpp"
 #include "gbx/Api/Graphics/Rgb565Canvas.hpp"
@@ -29,6 +30,10 @@
 #include "gbx/Api/UserInterface/FocusListWidget.hpp"
 #include "gbx/Api/UserInterface/StatusBarRenderer.hpp"
 #include "gbx/Api/UserInterface/ThemePalette.hpp"
+#include "gbx/Api/UserInterface/UiFastRender.hpp"
+#include "gbx/Api/UserInterface/UiLayoutEngine.hpp"
+#include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
+#include "gbx/Api/UserInterface/UiTree.hpp"
 #include "gbx/Environment/DisplayCompositor/FrameCompositor.hpp"
 #include "gbx/Environment/InputMethodService/ImeRouter.hpp"
 
@@ -343,6 +348,40 @@ void TestImeRouterCyrillicIntegration()
     CHECK(drawn == GlyphAtlas::kAdvanceX);
 }
 
+void TestE72TextLutOpaqueWallpaperSkip()
+{
+    using gbx::api::graphics::e72::E72FontFace;
+    using gbx::api::graphics::e72::E72Renderer;
+    using gbx::api::graphics::e72::E72ThemeId;
+    using namespace gbx::api::user_interface::tree;
+
+    Rgb565Canvas canvas{g_uiBuffer, 320U, 240U};
+    canvas.Clear(ColorRgb565::from_raw(0x0000U));
+    const std::int32_t wAscii = E72Renderer::MeasureText("Gearbox6 60 FPS!", E72FontFace::Title16);
+    const std::int32_t wRu = E72Renderer::MeasureText("Привет 60", E72FontFace::Title16);
+    CHECK(wAscii > 40 && wRu > 30);
+    const std::int32_t drawn =
+        E72Renderer::DrawText(canvas, 8, 24, "Gearbox6 60 FPS!", ColorRgb565::from_raw(0xFFFFU),
+                              E72FontFace::Title16, 48);
+    CHECK(drawn > 0 && drawn <= 48);
+    E72Renderer::DrawTextCentered(canvas, 160, 48, "Centered Title", ColorRgb565::from_raw(0xFFFFU),
+                                  E72FontFace::Soft16, 120);
+    E72Renderer::DrawTextRight(canvas, 310, 72, "Right Aligned", ColorRgb565::from_raw(0xFFFFU),
+                               E72FontFace::Small13, 120);
+    CHECK(canvas.ComputeRegionCrc32(Rectangle{0, 0, 320U, 96U}) != 0U);
+
+    WallpaperCache::Instance().AttachExternalBuffer(g_backBuffer);
+    UiTree tree{};
+    UiBuilder b{tree, E72ThemeId::ZodiumGraphite};
+    const NodeId screen = b.BeginScreen();
+    (void)b.AddNode(screen, UiNodeKind::Paper, 190, UiSizeMode::Fill);
+    UiLayoutEngine::ComputeLayout(tree, {0, 0, 320U, 240U});
+    const std::uint32_t hitsBefore = WallpaperCache::Instance().CacheHits();
+    UiRenderPipeline::RenderRegion(tree, canvas, Rectangle{0, 24, 320U, 190U});
+    CHECK(WallpaperCache::Instance().CacheHits() == hitsBefore);
+    WallpaperCache::Instance().DetachExternalBuffer();
+}
+
 } // namespace
 
 int main()
@@ -354,6 +393,7 @@ int main()
     TestStatusBarFocusList();
     TestFrameCompositorLock();
     TestImeRouterCyrillicIntegration();
+    TestE72TextLutOpaqueWallpaperSkip();
     std::printf("PASS TestUiKitRuntime\n");
     return 0;
 }

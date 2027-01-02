@@ -36,12 +36,30 @@ struct TouchRawSample
 class TouchGt911
 {
 public:
+    static constexpr u32 kMinPollIntervalMs = 16U;
+    static constexpr u32 kIdlePollIntervalMs = 64U;
+
     TouchGt911() noexcept = default;
 
     /// Probes the GT911 on I2C0 (0x5D / 0x14) and validates its 4-byte product ID.
     [[nodiscard]] bool Init(InputTDeck& i2c) noexcept;
     /// Reads the latest touch point and clears the GT911 buffer-ready status byte.
     [[nodiscard]] bool Poll(InputTDeck& i2c, u32 nowMs, TouchRawSample& out) noexcept;
+    /// Returns true when an I2C0 status poll is due based on 16 ms (~60 Hz) cadence & IRQ state.
+    [[nodiscard]] static constexpr bool ShouldPollAt(u32 nowMs, u32 lastPollMs, bool hasPolled,
+                                                     bool irqActive, bool wasTouched) noexcept
+    {
+        if (!hasPolled)
+        {
+            return true;
+        }
+        const u32 elapsed = nowMs - lastPollMs;
+        if (elapsed < kMinPollIntervalMs)
+        {
+            return false;
+        }
+        return wasTouched || irqActive || (elapsed >= kIdlePollIntervalMs);
+    }
 
     /// @brief Maps raw portrait GT911 (240x320) coords into landscape ST7789 (320x240) space.
     [[nodiscard]] static bool ParsePointSample(u8 status, const u8 rx[4], u32 nowMs,
@@ -61,6 +79,8 @@ private:
     bool m_detected{false};
     u8 m_addr7{0u};
     bool m_wasTouched{false};
+    bool m_hasPolled{false};
+    u32 m_lastPollMs{0u};
     u32 m_lastContactMs{0u};
     i16 m_lastX{0};
     i16 m_lastY{0};

@@ -19,6 +19,48 @@ namespace gbx::api::user_interface::tree
 namespace
 {
 
+[[nodiscard]] bool IsOpaqueNode(const UiNode& node) noexcept
+{
+    switch (node.kind)
+    {
+    case UiNodeKind::Paper:
+    case UiNodeKind::TerminalPane:
+    case UiNodeKind::MapViewport:
+    case UiNodeKind::PixelViewport:
+        return true;
+    case UiNodeKind::Panel:
+        return node.alpha >= 252U;
+    case UiNodeKind::SoftKeyBar:
+        return (node.flags & kFlagDarkBg) != 0U;
+    default:
+        return false;
+    }
+}
+
+[[nodiscard]] bool IsClipCoveredByOpaqueNode(const UiTree& tree,
+                                             const graphics::Rectangle& clip) noexcept
+{
+    const std::int32_t cx0 = clip.x;
+    const std::int32_t cy0 = clip.y;
+    const std::int32_t cx1 = static_cast<std::int32_t>(clip.x) + clip.width;
+    const std::int32_t cy1 = static_cast<std::int32_t>(clip.y) + clip.height;
+    for (std::size_t i = 0U; i < tree.NodeCount(); ++i)
+    {
+        const UiNode& n = tree.Node(static_cast<NodeId>(i));
+        if (!IsOpaqueNode(n) || n.w <= 0 || n.h <= 0)
+        {
+            continue;
+        }
+        const std::int32_t nx1 = static_cast<std::int32_t>(n.x) + n.w;
+        const std::int32_t ny1 = static_cast<std::int32_t>(n.y) + n.h;
+        if (n.x <= cx0 && n.y <= cy0 && nx1 >= cx1 && ny1 >= cy1)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 [[nodiscard]] bool IntersectsClip(const UiNode& node, const graphics::Rectangle& clip) noexcept
 {
     if (node.kind == UiNodeKind::Screen || node.kind == UiNodeKind::VStack ||
@@ -34,28 +76,22 @@ namespace
     return !(nx1 <= clip.x || cx1 <= node.x || ny1 <= clip.y || cy1 <= node.y);
 }
 
-void PaintNode(const UiTree& tree, NodeId id, graphics::Rgb565Canvas& canvas,
-               const graphics::Rectangle& clip) noexcept
+void PaintNodeSelf(const UiTree& tree, const UiNode& node, graphics::Rgb565Canvas& canvas,
+                   const graphics::Rectangle& clip) noexcept
 {
-    if (id == kInvalidNode || id >= tree.NodeCount())
-    {
-        return;
-    }
-    const UiNode& node = tree.Node(id);
-    if (!IntersectsClip(node, clip))
-    {
-        return;
-    }
     const auto& th = detail::PaletteFor(node.theme);
     switch (node.kind)
     {
     case UiNodeKind::Screen:
-        detail::DrawWallpaper(canvas, node.theme);
-        break;
+        if (!IsClipCoveredByOpaqueNode(tree, clip))
+        {
+            detail::DrawWallpaper(canvas, node.theme);
+        }
+        return;
     case UiNodeKind::Paper:
         graphics::e72::E72Renderer::FillRect(canvas, node.x, node.y, node.w, node.h,
                                              graphics::e72::E72Renderer::C565(th.paper));
-        break;
+        return;
     case UiNodeKind::Panel:
         FastFillRectAlpha(canvas, node.x, node.y, node.w, node.h,
                           (node.flags & kFlagDarkBg) != 0U
@@ -63,7 +99,7 @@ void PaintNode(const UiTree& tree, NodeId id, graphics::Rgb565Canvas& canvas,
                               : (th.isLight ? graphics::e72::E72Renderer::C565(0xFFFFU)
                                             : graphics::e72::E72Renderer::C565(0x0000U)),
                           node.alpha);
-        break;
+        return;
     case UiNodeKind::StatusHeader:
     case UiNodeKind::SoftKeyBar:
     case UiNodeKind::Scrollbar:
@@ -78,7 +114,7 @@ void PaintNode(const UiTree& tree, NodeId id, graphics::Rgb565Canvas& canvas,
     case UiNodeKind::PopupMenu:
     case UiNodeKind::TaskCarousel:
         detail::PaintChromeNode(tree, node, canvas);
-        break;
+        return;
     case UiNodeKind::Label:
     case UiNodeKind::Icon:
     case UiNodeKind::SettingRow:
@@ -96,20 +132,34 @@ void PaintNode(const UiTree& tree, NodeId id, graphics::Rgb565Canvas& canvas,
     case UiNodeKind::MusicDeckCard:
     case UiNodeKind::PixelViewport:
         detail::PaintAppNode(tree, node, canvas);
-        break;
+        return;
     case UiNodeKind::TabStrip:
     case UiNodeKind::ActionStrip:
     case UiNodeKind::InfoRow:
     case UiNodeKind::EqMeter:
     case UiNodeKind::KeypadGrid:
         detail::PaintExtraNode(tree, node, canvas);
-        break;
+        return;
     case UiNodeKind::VStack:
     case UiNodeKind::HStack:
     case UiNodeKind::Overlay:
-        break;
+        return;
     }
+}
 
+void PaintNode(const UiTree& tree, NodeId id, graphics::Rgb565Canvas& canvas,
+               const graphics::Rectangle& clip) noexcept
+{
+    if (id == kInvalidNode || id >= tree.NodeCount())
+    {
+        return;
+    }
+    const UiNode& node = tree.Node(id);
+    if (!IntersectsClip(node, clip))
+    {
+        return;
+    }
+    PaintNodeSelf(tree, node, canvas, clip);
     for (NodeId c = node.firstChild; c != kInvalidNode; c = tree.Node(c).nextSibling)
     {
         PaintNode(tree, c, canvas, clip);

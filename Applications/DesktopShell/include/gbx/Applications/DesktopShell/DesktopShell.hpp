@@ -92,11 +92,7 @@ public:
     }
     [[nodiscard]] DesktopShellLiveContext* LiveContext() noexcept { return m_liveCtx; }
     [[nodiscard]] const DesktopShellLiveContext* LiveContext() const noexcept { return m_liveCtx; }
-    void SetLiveWallClock(const LiveWallClockSnapshot& clock) noexcept
-    {
-        m_liveClock = clock;
-        m_dirty = true;
-    }
+    void SetLiveWallClock(const LiveWallClockSnapshot& clock) noexcept;
     [[nodiscard]] const LiveWallClockSnapshot& LiveClock() const noexcept { return m_liveClock; }
     void SetLiveGnss(const LiveGnssSnapshot& gnss) noexcept { m_liveGnss = gnss; }
     [[nodiscard]] const LiveGnssSnapshot& LiveGnss() const noexcept { return m_liveGnss; }
@@ -132,8 +128,22 @@ public:
     }
     [[nodiscard]] const ShellSecurityBundle& Security() const noexcept { return m_security; }
     [[nodiscard]] static const api::user_interface::tree::UiTree& LastUiTree() noexcept;
+    static void AttachExternalUiTree(api::user_interface::tree::UiTree* externalTree) noexcept;
 
-    void MarkDirty() noexcept { m_dirty = true; }
+    void MarkDirty() noexcept
+    {
+        m_dirty = true;
+        m_dirtyTracker.MarkFullScreen(kDisplayWidth, kDisplayHeight);
+    }
+    void MarkDirtyRect(const api::graphics::Rectangle& rect) noexcept
+    {
+        m_dirty = true;
+        m_dirtyTracker.MarkDirty(rect);
+    }
+    [[nodiscard]] api::graphics::Rectangle LastRenderedDirtyRect() const noexcept
+    {
+        return m_lastRenderedDirtyRect;
+    }
     [[nodiscard]] bool NeedsContinuousTick() const noexcept;
     [[nodiscard]] bool NeedsRender(std::uint64_t nowMs) const noexcept;
     [[nodiscard]] bool NeedsGpsFix() const noexcept;
@@ -165,13 +175,7 @@ public:
         SyncStatusBar(m_lastNowMs);
     }
     void ToggleLocale() noexcept { SetLocale(IsRussian() ? Locale::English : Locale::Russian); }
-    void SetBatteryState(std::uint8_t percent, bool charging) noexcept
-    {
-        m_batteryPercent = (percent <= 100U) ? percent : 100U;
-        m_charging = charging;
-        m_dirty = true;
-        SyncStatusBar(m_lastNowMs);
-    }
+    void SetBatteryState(std::uint8_t percent, bool charging) noexcept;
     void SetE72Theme(E72ThemeId id) noexcept
     {
         m_e72Theme = id;
@@ -316,6 +320,9 @@ private:
     std::uint8_t m_batteryPercent{82U};
     bool m_charging{false};
     bool m_dirty{true};
+    bool m_hasFullFrameRendered{false};
+    api::user_interface::tree::UiDirtyTracker m_dirtyTracker{};
+    api::graphics::Rectangle m_lastRenderedDirtyRect{};
     ShellViewMode m_viewMode{ShellViewMode::HomeGrid};
     ActiveAppId m_activeApp{ActiveAppId::None};
     ShellPowerTelemetry m_powerTelemetry{};

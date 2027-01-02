@@ -1,18 +1,8 @@
 /*
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
  * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  System Image — LilyGO T-Deck Plus Integration
- * Module: gbx_tdeck_os
- * File:   TDeckPlusMain.cpp
- *
- * Exact 10-step ESP32-S3 production boot & main loop:
- *   1. Early WDT + Systimer + PowerLatch + GateUnusedPeripherals + Battery ADC
- *   2. PLL 240 MHz + Flash/PSRAM OPI 80 MHz cache (fail-safe -> Recovery BCB)
- *   3. InitSystemPsramWorkspace() (@ 0x3C800000) + CryptoAccel/HmacEfuse
- *   4. TDeckKernelRuntime::Boot() + TDeckStorageClock::MountAll()
- *   5. Display/Input/Touch + DesktopShell (PSRAM) + settings + 14 daemons
- *   6. Main tick / IME / GNSS / render / dual-core WDT / OTA / LightSleep loop
+ * Layer:  System Image — LilyGO T-Deck Plus Integration | Module: gbx_tdeck_os
+ * File:   TDeckPlusMain.cpp — Production ESP32-S3 boot & 60 FPS main loop.
  */
 
 #include <array>
@@ -29,6 +19,7 @@
 #include "TDeckStorageClock.hpp"
 #include "gbx/Bootloader/Esp32S3/BoardConfig.hpp"
 #include "gbx/Bootloader/Esp32S3/BootStartup.hpp"
+#include "gbx/Bootloader/Esp32S3/RegistersPower.hpp"
 #include "gbx/Bootloader/Esp32S3/SocBringup.hpp"
 
 namespace gbx::system_image
@@ -58,20 +49,19 @@ public:
         , m_powerSup(m_power, m_battery, m_store, m_storageClock)
     {
     }
-
     [[noreturn]] void Run() noexcept
     {
         InitHardwareKernel();
         m_shell = InitUiShell();
         auto* services = InitServices();
-        m_lastInputMs = static_cast<std::uint64_t>(m_hw.MonotonicMs());
+        m_lastInputMs = m_hw.MonotonicMs();
         RunMainLoop(*m_shell, *services);
     }
 
 private:
-    void RebootToMode(bl::BootRequestMode mode) noexcept
+    void RebootToMode(bl::BootRequestMode m) noexcept
     {
-        detail::RebootWithBcbMode(m_store, m_hw, mode);
+        detail::RebootWithBcbMode(m_store, m_hw, m);
     }
     void InitHardwareKernel() noexcept
     {
@@ -97,10 +87,9 @@ private:
         KernelRuntimeConfig kCfg{};
         kCfg.psramWorkspace = m_psram;
         kCfg.watchdogTimeoutMs = esp::board::kBootWatchdogTimeoutMs;
-        kCfg.bootNowMs = static_cast<std::uint64_t>(m_hw.MonotonicMs());
+        kCfg.bootNowMs = m_hw.MonotonicMs();
         kCfg.minidumpHooks = m_storageClock.MakeMinidumpHooks({});
         m_hw.LogLine(m_kernel.Boot(kCfg).is_ok() ? "[OS] Kernel online" : "[OS] Kernel degraded");
-        // DisplaySt7789::Init() runs before SPI2 arbiter init so it never resets USR_MISO.
         m_display.SetBusYieldCallback(&TDeckStorageClock::ShouldDisplayYieldCallback,
                                       &m_storageClock);
         m_display.Init();
@@ -114,9 +103,13 @@ private:
         m_hw.LogLine(sRep.flashMounted ? "[OS] /flash online" : "[OS] /flash failed");
         m_hw.LogLine(sRep.sdMounted ? "[OS] /sd online" : "[OS] /sd absent");
     }
-
     DesktopShell* InitUiShell() noexcept
     {
+        using UiTree = api::user_interface::tree::UiTree;
+        static_assert(Wave5PsramLayout::kBridgeSyncEnd + sizeof(UiTree) <=
+                      SystemPsramWorkspace::kReservedMarginBytes);
+        DesktopShell::AttachExternalUiTree(
+            new (m_psram->reservedMargin.data() + Wave5PsramLayout::kBridgeSyncEnd) UiTree());
         auto* shell = new (m_psram->shellStorage.data()) DesktopShell();
         shell->SetSystemActionCallback(&TDeckOsRunner::OnSystemAction, this);
         m_liveCtx.hostCtx = this;
@@ -124,7 +117,7 @@ private:
         (void)m_liveCtx.bridgeStatus.endpoint.assign(kDefaultBridgeHost);
         shell->BindLiveContext(&m_liveCtx);
         detail::LoadPersistedSettingsIntoShell(m_storageClock, *shell, m_liveCtx,
-                                               static_cast<std::uint64_t>(m_hw.MonotonicMs()));
+                                               m_hw.MonotonicMs());
         shell->Render(m_psram->FramebufferPixels());
         detail::ArbitratedDisplayBlit(
             m_storageClock, m_display,
@@ -134,11 +127,10 @@ private:
         m_periph.ConfigureLoraPowerMode(esp::LoraHardwarePowerMode::RxDutyCycle);
         return shell;
     }
-
     TDeckLiveServices* InitServices() noexcept
     {
         auto* services =
-            new (m_servicesStorage.data()) TDeckLiveServices(m_kernel, m_storageClock, *m_psram);
+            new (m_svcBuf.data()) TDeckLiveServices(m_kernel, m_storageClock, *m_psram);
         services->SetFastbootLatchCallback(&TDeckOsRunner::OnFastbootLatch, this);
         const auto aRep =
             m_assembly.Initialize(m_kernel, m_storageClock, *services, *m_psram, m_liveCtx);
@@ -150,7 +142,6 @@ private:
                 : "[OS] Live services partial");
         return services;
     }
-
     [[noreturn]] void RunMainLoop(DesktopShell& shell, TDeckLiveServices& services) noexcept
     {
         for (;;)
@@ -187,10 +178,17 @@ private:
             }
             ApplyPowerTarget(shell, target, br);
             TickRender(shell, services, target, nowMs);
-            SleepOrIdle(target);
+            SleepOrIdle(shell, target, nowMs);
         }
     }
 
+    void BoostCpu240() noexcept
+    {
+        if (m_power.CurrentFrequency() != esp::CpuFreqProfileMhz::Pll240)
+        {
+            (void)m_power.SetCpuFrequency(esp::CpuFreqProfileMhz::Pll240);
+        }
+    }
     void UpdateBatteryInputs(DesktopShell& shell, TDeckLiveServices& services,
                              std::uint64_t nowMs) noexcept
     {
@@ -203,9 +201,9 @@ private:
         if (detail::PumpShellInputs(m_input, m_touch, m_gesture, services, shell, nowMs))
         {
             m_lastInputMs = nowMs;
+            BoostCpu240();
         }
     }
-
     void TickRender(DesktopShell& shell, TDeckLiveServices& services,
                     const pwr::PowerTargetState& target, std::uint64_t nowMs) noexcept
     {
@@ -221,13 +219,17 @@ private:
         }
         if (!target.displaySleep && shell.NeedsRender(nowMs))
         {
+            if (m_lastInputMs == nowMs || shell.IsAnimating() || shell.NeedsContinuousTick())
+            {
+                BoostCpu240();
+            }
             shell.Render(m_psram->FramebufferPixels());
-            detail::ArbitratedDisplayBlit(
+            detail::BlitShellDirtyRegion(
                 m_storageClock, m_display,
-                reinterpret_cast<const bl::u16*>(m_psram->framebuffer.data()));
+                reinterpret_cast<const bl::u16*>(m_psram->framebuffer.data()),
+                shell.LastRenderedDirtyRect());
         }
     }
-
     void ApplyPowerTarget(DesktopShell& shell, const pwr::PowerTargetState& t,
                           const esp::BatteryReading& br) noexcept
     {
@@ -256,9 +258,13 @@ private:
                                  static_cast<std::uint8_t>(t.tier), t.targetBacklightPercent,
                                  static_cast<std::uint8_t>(t.loraMode), m_periph.IsGpsInBackup()});
     }
-
-    void SleepOrIdle(const pwr::PowerTargetState& target) noexcept
+    void SleepOrIdle(const DesktopShell& shell, const pwr::PowerTargetState& target,
+                     std::uint64_t nowMs) noexcept
     {
+        if (shell.IsAnimating() || shell.NeedsContinuousTick() || shell.NeedsRender(nowMs))
+        {
+            return;
+        }
         if (target.enterLightSleep && target.lightSleepSliceMs > 0U &&
             !m_powerSup.IsSleepInhibited())
         {
@@ -266,8 +272,10 @@ private:
             return;
         }
         const bl::u32 raw = static_cast<bl::u32>(target.inputPollIntervalMs);
-        const bl::u32 budgetMs = (target.tier == pwr::PowerTier::Active && raw > 8U) ? 8U : raw;
-        for (bl::u32 i = 0U; i < budgetMs && !m_input.HasAnyTrackballActivity(); ++i)
+        const bl::u32 budget = (target.tier == pwr::PowerTier::Active && raw > 8U) ? 8U : raw;
+        for (bl::u32 i = 0U; i < budget && !m_input.HasAnyTrackballActivity() &&
+                             m_hw.ReadGpio(esp::regs::kPinTouchIrq);
+             ++i)
         {
             m_hw.DelayUs(1000U);
         }
@@ -284,7 +292,6 @@ private:
                                        m_gesture, *m_shell);
         m_lastInputMs = static_cast<std::uint64_t>(m_hw.MonotonicMs());
     }
-
     static void OnPersistSettings(void* ctx, const LiveSettingsSnapshot& snap) noexcept
     {
         auto* s = static_cast<TDeckOsRunner*>(ctx);
@@ -304,7 +311,6 @@ private:
         detail::DispatchShellSystemAction(action, s->m_storageClock, s->m_liveCtx, s->m_store,
                                           s->m_hw, [s]() noexcept { s->EnterImmediateSleep(); });
     }
-
     esp::HardwareBringup& m_hw;
     esp::PowerControlEsp32S3& m_power;
     esp::BatteryAdcEsp32S3& m_battery;
@@ -322,21 +328,15 @@ private:
     TDeckRuntimeAssembly m_assembly{};
     DesktopShell* m_shell{nullptr};
     SystemPsramWorkspace* m_psram{nullptr};
-    alignas(
-        TDeckLiveServices) std::array<std::uint8_t, sizeof(TDeckLiveServices)> m_servicesStorage{};
-    std::uint64_t m_lastInputMs{0ULL};
-    std::uint64_t m_lastBatterySampleMs{0ULL};
-    std::uint64_t m_lastTickMs{0ULL};
-    std::uint64_t m_lastLivePushMs{0ULL};
+    alignas(TDeckLiveServices) std::array<std::uint8_t, sizeof(TDeckLiveServices)> m_svcBuf{};
+    std::uint64_t m_lastInputMs{0ULL}, m_lastBatterySampleMs{0ULL}, m_lastTickMs{0ULL},
+        m_lastLivePushMs{0ULL};
     std::uint8_t m_lastBacklightPercent{65U};
     bool m_firstFrameOk{false};
 };
-
 alignas(TDeckOsRunner) std::array<std::uint8_t, sizeof(TDeckOsRunner)> g_runnerStorage{};
-
 } // namespace
 } // namespace gbx::system_image
-
 extern "C"
 #if defined(__XTENSA__)
     __attribute__((section(".entry.text"), noreturn))

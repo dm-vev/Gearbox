@@ -1,13 +1,8 @@
 /*
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
  * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   DesktopShellRender.cpp
- *
- * Declarative UiTree scene construction, automatic Select/Cancel SoftKeyBar
- * switching whenever any popup or modal is open, and RGB565 frame rendering.
+ * Layer:  Layer 4 — World1 Applications | Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellRender.cpp — UiTree construction & dirty-rect RGB565 rendering.
  */
 
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
@@ -28,7 +23,17 @@ namespace
 using api::graphics::Rgb565Canvas;
 using namespace api::user_interface::tree;
 
-UiTree g_uiTree{};
+#if defined(__XTENSA__)
+UiTree* g_uiTreePtr = nullptr;
+#else
+UiTree g_uiTreeStorage{};
+UiTree* g_uiTreePtr = &g_uiTreeStorage;
+#endif
+
+[[nodiscard]] UiTree& ActiveUiTree() noexcept
+{
+    return *g_uiTreePtr;
+}
 
 struct SoftKeySpec
 {
@@ -42,14 +47,13 @@ struct SoftKeySpec
 void FormatClock(std::uint8_t hour, std::uint8_t minute, bool ru24h,
                  std::span<char, 16U> out) noexcept
 {
-    foundation::BufferWriter w{out};
     const std::uint8_t h =
         ru24h ? hour : ((hour % 12U == 0U) ? 12U : static_cast<std::uint8_t>(hour % 12U));
-    if (ru24h && h < 10U)
-    {
-        w.write("0");
-    }
-    w.write_u64(h).write(minute < 10U ? ":0" : ":").write_u64(minute);
+    foundation::BufferWriter w{out};
+    w.write((ru24h && h < 10U) ? "0" : "")
+        .write_u64(h)
+        .write(minute < 10U ? ":0" : ":")
+        .write_u64(minute);
     if (!ru24h)
     {
         w.write(hour >= 12U ? " pm" : " am");
@@ -59,25 +63,16 @@ void FormatClock(std::uint8_t hour, std::uint8_t minute, bool ru24h,
 std::string_view FormatHomeDate(const LiveWallClockSnapshot& clk, bool ru,
                                 std::span<char, 28U> out) noexcept
 {
-    constexpr std::array<std::string_view, 7U> kWdEn{"Sun", "Mon", "Tue", "Wed",
-                                                     "Thu", "Fri", "Sat"};
-    constexpr std::array<std::string_view, 7U> kWdRu{"Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"};
-    const std::size_t wd = clk.weekday % 7U;
+    constexpr std::array<std::string_view, 7U> kEn{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    constexpr std::array<std::string_view, 7U> kRu{"Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"};
     const std::uint8_t day = (clk.day >= 1U && clk.day <= 31U) ? clk.day : 1U;
     const std::uint8_t mon = (clk.month >= 1U && clk.month <= 12U) ? clk.month : 1U;
     const std::uint16_t yr = (clk.year >= 2000U) ? clk.year : 2026U;
+    const std::string_view sep = ru ? "." : "/";
     foundation::BufferWriter w{out};
-    w.write(ru ? kWdRu[wd] : kWdEn[wd]).write(" ");
-    if (day < 10U)
-    {
-        w.write("0");
-    }
-    w.write_u64(day).write(ru ? "." : "/");
-    if (mon < 10U)
-    {
-        w.write("0");
-    }
-    return w.write_u64(mon).write(ru ? "." : "/").write_u64(yr).view();
+    w.write(ru ? kRu[clk.weekday % 7U] : kEn[clk.weekday % 7U]);
+    w.write(day < 10U ? " 0" : " ").write_u64(day).write(sep);
+    return w.write(mon < 10U ? "0" : "").write_u64(mon).write(sep).write_u64(yr).view();
 }
 
 std::int64_t DaysFromCivil(int y, unsigned m, unsigned d) noexcept
@@ -99,21 +94,14 @@ std::string_view FormatCivilDay(std::int64_t zRaw, unsigned wd, std::span<char, 
     const std::int64_t era = (z >= 0 ? z : z - 146096) / 146097;
     const unsigned doe = static_cast<unsigned>(z - era * 146097);
     const unsigned yoe = (doe - doe / 1460U + doe / 36524U - doe / 146096U) / 365U;
-    const int y = static_cast<int>(yoe) + static_cast<int>(era) * 400;
     const unsigned doy = doe - (365U * yoe + yoe / 4U - yoe / 100U);
     const unsigned mp = (5U * doy + 2U) / 153U;
     const unsigned d = doy - (153U * mp + 2U) / 5U + 1U;
     const unsigned m = mp + (mp < 10U ? 3U : -9U);
-    const int yr = y + (m <= 2U ? 1 : 0);
-    return foundation::BufferWriter{out}
-        .write(kWd[wd % 7U])
-        .write(" ")
-        .write_u64(d)
-        .write(" ")
-        .write(kMo[m - 1U])
-        .write(" ")
-        .write_u64(static_cast<std::uint64_t>(yr))
-        .view();
+    const int yr = static_cast<int>(yoe) + static_cast<int>(era) * 400 + (m <= 2U ? 1 : 0);
+    foundation::BufferWriter w{out};
+    w.write(kWd[wd % 7U]).write(" ").write_u64(d).write(" ");
+    return w.write(kMo[m - 1U]).write(" ").write_u64(static_cast<std::uint64_t>(yr)).view();
 }
 
 SoftKeySpec ResolveSoftKeys(const DesktopShell& sh, std::string_view clk) noexcept
@@ -122,36 +110,31 @@ SoftKeySpec ResolveSoftKeys(const DesktopShell& sh, std::string_view clk) noexce
     {
         return {sh.Tr("Select", "Выбрать"), clk, sh.Tr("Cancel", "Отмена"), true, false};
     }
-    const auto vm = sh.ViewMode();
-    if (vm == ShellViewMode::LockScreen)
+    switch (sh.ViewMode())
     {
+    case ShellViewMode::LockScreen:
         return {sh.Tr("Unlock", "Открыть"), clk, sh.Tr("Clear", "Очист."), true, false};
-    }
-    if (vm == ShellViewMode::OobeWizard)
-    {
+    case ShellViewMode::OobeWizard:
         return {sh.Tr("Next", "Далее"), clk, sh.Tr("Back", "Назад"), true, false};
-    }
-    if (vm == ShellViewMode::HomeGrid)
-    {
+    case ShellViewMode::HomeGrid:
         return {sh.Tr("Menu", "Меню"), clk, sh.Tr("Camera", "Камера"), false, true};
-    }
-    if (vm == ShellViewMode::TaskSwitcher)
-    {
+    case ShellViewMode::TaskSwitcher:
         return {sh.Tr("Select", "Выбрать"), "", sh.Tr("Cancel", "Отмена"), true, false};
-    }
-    if (vm == ShellViewMode::MainMenu || vm == ShellViewMode::UniversalSearch)
-    {
+    case ShellViewMode::MainMenu:
+    case ShellViewMode::UniversalSearch:
         return {sh.Tr("Options", "Функции"), clk, sh.Tr("Exit", "Выйти"),
-                vm == ShellViewMode::UniversalSearch, vm == ShellViewMode::MainMenu};
+                sh.ViewMode() == ShellViewMode::UniversalSearch,
+                sh.ViewMode() == ShellViewMode::MainMenu};
+    default:
+    {
+        const ActiveAppId app = sh.CurrentApp();
+        const bool dark = (app == ActiveAppId::MailClient || app == ActiveAppId::PocketPim ||
+                           app == ActiveAppId::BookReader || app == ActiveAppId::RssReader);
+        return {sh.Tr("Options", "Функции"), clk, sh.Tr("Back", "Назад"), dark, false};
     }
-    const ActiveAppId app = sh.CurrentApp();
-    const bool dark = (app == ActiveAppId::MailClient || app == ActiveAppId::PocketPim ||
-                       app == ActiveAppId::BookReader || app == ActiveAppId::RssReader);
-    return {sh.Tr("Options", "Функции"), clk, sh.Tr("Back", "Назад"), dark, false};
+    }
 }
 
-// Guarantees every open PopupMenu (shell modal OR app-level Options popup) automatically switches
-// the SoftKeyBar to dark Select / Cancel per Astra Symbian S60v3 UX spec.
 void ApplyPopupSoftKeyOverride(UiTree& tree, bool russian) noexcept
 {
     bool hasPopup = false;
@@ -159,14 +142,8 @@ void ApplyPopupSoftKeyOverride(UiTree& tree, bool russian) noexcept
     for (std::size_t i = 0U; i < tree.NodeCount(); ++i)
     {
         const auto kind = tree.Node(static_cast<NodeId>(i)).kind;
-        if (kind == UiNodeKind::PopupMenu)
-        {
-            hasPopup = true;
-        }
-        else if (kind == UiNodeKind::SoftKeyBar)
-        {
-            softBar = static_cast<NodeId>(i);
-        }
+        hasPopup = hasPopup || (kind == UiNodeKind::PopupMenu);
+        softBar = (kind == UiNodeKind::SoftKeyBar) ? static_cast<NodeId>(i) : softBar;
     }
     if (hasPopup && softBar != kInvalidNode)
     {
@@ -179,31 +156,53 @@ void ApplyPopupSoftKeyOverride(UiTree& tree, bool russian) noexcept
 
 void BuildSceneBody(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 {
-    const auto vm = sh.ViewMode();
-    if (vm == ShellViewMode::LockScreen)
+    switch (sh.ViewMode())
     {
+    case ShellViewMode::LockScreen:
         sh.BuildLockScreenNodes(b, body);
-    }
-    else if (vm == ShellViewMode::OobeWizard)
-    {
+        return;
+    case ShellViewMode::OobeWizard:
         sh.BuildOobeNodes(b, body);
-    }
-    else if (vm == ShellViewMode::HomeGrid)
-    {
+        return;
+    case ShellViewMode::HomeGrid:
         sh.BuildHomeNodes(b, body);
-    }
-    else if (vm == ShellViewMode::MainMenu || vm == ShellViewMode::TaskSwitcher)
-    {
+        return;
+    case ShellViewMode::MainMenu:
+    case ShellViewMode::TaskSwitcher:
         sh.BuildMainMenuNodes(b, body);
-    }
-    else if (vm == ShellViewMode::UniversalSearch)
-    {
+        return;
+    case ShellViewMode::UniversalSearch:
         sh.BuildSearchNodes(b, body);
-    }
-    else
-    {
+        return;
+    default:
         views::IsCoreApp(sh.CurrentApp()) ? views::BuildCoreViewNodes(sh, b, body)
                                           : views::BuildPocketViewNodes(sh, b, body);
+        return;
+    }
+}
+
+void ResolveFrameDirtyRects(UiDirtyTracker& tracker, bool hasFullFrame, bool animating, bool dirty,
+                            bool continuousTick, ShellViewMode viewMode) noexcept
+{
+    if (!hasFullFrame || animating || (tracker.Empty() && dirty))
+    {
+        tracker.MarkFullScreen(DesktopShell::kDisplayWidth, DesktopShell::kDisplayHeight);
+    }
+    else if (tracker.Empty())
+    {
+        if (continuousTick)
+        {
+            tracker.MarkDirty({0, 24, DesktopShell::kDisplayWidth, 190U});
+        }
+        else if (viewMode == ShellViewMode::HomeGrid)
+        {
+            tracker.MarkFullScreen(DesktopShell::kDisplayWidth, DesktopShell::kDisplayHeight);
+        }
+        else
+        {
+            tracker.MarkDirty({0, 0, DesktopShell::kDisplayWidth, 24U});
+            tracker.MarkDirty({0, 214, DesktopShell::kDisplayWidth, 26U});
+        }
     }
 }
 
@@ -211,26 +210,22 @@ void BuildSceneBody(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 
 namespace views
 {
-
 std::string_view FormatLongClockDate(const LiveWallClockSnapshot& c,
                                      std::span<char, 28U> out) noexcept
 {
     const unsigned d = (c.day >= 1U && c.day <= 31U) ? c.day : 1U;
     const unsigned m = (c.month >= 1U && c.month <= 12U) ? c.month : 1U;
-    const int y = (c.year >= 2000U) ? c.year : 2026;
-    return FormatCivilDay(DaysFromCivil(y, m, d), c.weekday, out);
+    return FormatCivilDay(DaysFromCivil((c.year >= 2000U) ? c.year : 2026, m, d), c.weekday, out);
 }
-
 std::string_view FormatWeekDayDate(const LiveWallClockSnapshot& c, std::uint8_t monIdx,
                                    std::span<char, 28U> out) noexcept
 {
     const unsigned d = (c.day >= 1U && c.day <= 31U) ? c.day : 1U;
     const unsigned m = (c.month >= 1U && c.month <= 12U) ? c.month : 1U;
-    const int y = (c.year >= 2000U) ? c.year : 2026;
     const int delta = static_cast<int>(monIdx % 7U) - static_cast<int>((c.weekday + 6U) % 7U);
-    return FormatCivilDay(DaysFromCivil(y, m, d) + delta, (monIdx + 1U) % 7U, out);
+    return FormatCivilDay(DaysFromCivil((c.year >= 2000U) ? c.year : 2026, m, d) + delta,
+                          (monIdx + 1U) % 7U, out);
 }
-
 std::string_view FormatClockTzLabel(std::int16_t offMin, std::span<char, 28U> out) noexcept
 {
     const std::string_view city =
@@ -248,18 +243,13 @@ std::string_view FormatClockTzLabel(std::int16_t offMin, std::span<char, 28U> ou
     return (absM % 60) ? w.write(":").write_u64(static_cast<std::uint64_t>(absM % 60)).view()
                        : w.view();
 }
-
 std::string_view FormatIsoDate(const LiveWallClockSnapshot& clk, std::span<char, 20U> out) noexcept
 {
-    return foundation::BufferWriter{out}
-        .write_u64(clk.year >= 2000U ? clk.year : 2026U)
-        .write(clk.month < 10U ? "-0" : "-")
-        .write_u64(clk.month ? clk.month : 1U)
-        .write(clk.day < 10U ? "-0" : "-")
-        .write_u64(clk.day ? clk.day : 1U)
-        .view();
+    foundation::BufferWriter w{out};
+    w.write_u64(clk.year >= 2000U ? clk.year : 2026U);
+    w.write(clk.month < 10U ? "-0" : "-").write_u64(clk.month ? clk.month : 1U);
+    return w.write(clk.day < 10U ? "-0" : "-").write_u64(clk.day ? clk.day : 1U).view();
 }
-
 std::array<std::uint8_t, 16U> DeriveVaultSalt(std::uint64_t epochSec, std::uint64_t nowMs) noexcept
 {
     std::array<std::uint8_t, 16U> salt{};
@@ -272,7 +262,6 @@ std::array<std::uint8_t, 16U> DeriveVaultSalt(std::uint64_t epochSec, std::uint6
     }
     return salt;
 }
-
 void FormatTotpDigits(std::uint32_t rawCode, std::span<char, 16U> out) noexcept
 {
     std::uint32_t v = rawCode % 1000000U;
@@ -284,22 +273,26 @@ void FormatTotpDigits(std::uint32_t rawCode, std::span<char, 16U> out) noexcept
     }
     foundation::BufferWriter{out}.write({d.data(), 3U}).write(" ").write({d.data() + 3U, 3U});
 }
-
 } // namespace views
 
 const api::user_interface::tree::UiTree& DesktopShell::LastUiTree() noexcept
 {
-    return g_uiTree;
+    return ActiveUiTree();
+}
+void DesktopShell::AttachExternalUiTree(api::user_interface::tree::UiTree* externalTree) noexcept
+{
+    g_uiTreePtr = (externalTree != nullptr) ? externalTree : g_uiTreePtr;
 }
 
 void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
 {
-    if (framebuffer320x240.size() < kFramebufferPixels)
+    if (framebuffer320x240.size() < kFramebufferPixels || g_uiTreePtr == nullptr)
     {
         return;
     }
-    g_uiTree.Reset();
-    UiBuilder b{g_uiTree, m_e72Theme};
+    UiTree& uiTree = ActiveUiTree();
+    uiTree.Reset();
+    UiBuilder b{uiTree, m_e72Theme};
     const NodeId screen = b.BeginScreen();
     std::array<char, 16U> clkBuf{};
     FormatClock(m_statusBar.m_hour, m_statusBar.m_minute, IsRussian(), clkBuf);
@@ -313,12 +306,10 @@ void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
         static_cast<std::int32_t>(m_statusBar.m_unreadCount & 0xFFU) |
         ((m_statusBar.m_wifiMode == api::user_interface::StatusWifiMode::Connected) ? 0x100 : 0) |
         (m_charging ? 0x200 : 0) | ((m_viewMode == ShellViewMode::LockScreen) ? 0x400 : 0);
-
     b.AddStatusHeader(screen, ActiveTitle(), rightDate, "LoRa", flight, flight ? 0U : 4U,
                       m_batteryPercent, statusExtras);
     const NodeId body = b.AddNode(screen, UiNodeKind::VStack, 0, UiSizeMode::Fill);
     BuildSceneBody(*this, b, body);
-
     const SoftKeySpec sk = ResolveSoftKeys(*this, clk);
     b.AddSoftKeyBar(screen, sk.left, sk.center, sk.right, sk.dark, sk.shift);
     if (m_viewMode == ShellViewMode::TaskSwitcher)
@@ -333,12 +324,19 @@ void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
     {
         BuildModalNodes(b, screen);
     }
-
-    ApplyPopupSoftKeyOverride(g_uiTree, IsRussian());
-    UiLayoutEngine::ComputeLayout(g_uiTree, {0, 0, kDisplayWidth, kDisplayHeight});
+    ApplyPopupSoftKeyOverride(uiTree, IsRussian());
+    UiLayoutEngine::ComputeLayout(uiTree, {0, 0, kDisplayWidth, kDisplayHeight});
+    ResolveFrameDirtyRects(m_dirtyTracker, m_hasFullFrameRendered, m_animator.IsAnimating(),
+                           m_dirty, NeedsContinuousTick(), m_viewMode);
     Rgb565Canvas canvas{framebuffer320x240, kDisplayWidth, kDisplayHeight};
-    UiRenderPipeline::Render(g_uiTree, canvas);
+    for (const auto& rect : m_dirtyTracker.Rects())
+    {
+        UiRenderPipeline::RenderRegion(uiTree, canvas, rect);
+    }
+    m_lastRenderedDirtyRect = m_dirtyTracker.BoundingRect();
+    m_dirtyTracker.Reset();
     m_dirty = false;
+    m_hasFullFrameRendered = true;
     m_lastRenderedMinute = m_lastNowMs / 60000ULL;
     m_lastRealtimeRenderMs = m_lastNowMs;
     ++m_frameCounter;
