@@ -7,7 +7,7 @@
  * File:   BatteryAdcEsp32S3.hpp
  *
  * eFuse BLOCK2-calibrated ADC1 battery gauge, nonlinear LiPo OCV -> SoC curve,
- * USB VBUS charging detection, 15%/5% warning states, and one-shot pre-cutoff
+ * USB activity and voltage-trend charging inference, 15%/5% warning states, and one-shot pre-cutoff
  * filesystem sync callback prior to 3.30 V auto-cutoff.
  */
 
@@ -39,8 +39,8 @@ struct AdcCalibrationParams
 
 struct BatteryReading
 {
-    u16 voltageMv{3980U};
-    u8 percent{78U};
+    u16 voltageMv{};
+    u8 percent{};
     bool charging{false};
     bool lowWarning{false};
     bool criticalShutdown{false};
@@ -89,6 +89,7 @@ public:
     void ResetHostState() noexcept;
 
 private:
+    [[nodiscard]] BatteryReading Classify(u16 instantMv, bool usbPresent) noexcept;
     void LoadEfuseCalibration() noexcept;
     [[nodiscard]] u16 ReadSingleRawSample() const noexcept;
     [[nodiscard]] u16 SampleInstantVoltageMv() noexcept;
@@ -100,12 +101,17 @@ private:
     AdcCalibrationParams m_cal{};
     PreCutoffSyncCallback m_preCutoffCb{nullptr};
     void* m_preCutoffCtx{nullptr};
-    u16 m_emaMv{3980U};
-    u16 m_prevInstantMv{3980U};
-    u16 m_deltaAnchorMv{3980U};
-    u16 m_hostSampleMv{3980U};
+    u16 m_emaMv{};
+    u16 m_prevInstantMv{};
+    u16 m_deltaAnchorMv{};
+    u16 m_hostSampleMv{};
     u16 m_lastUsbFrameNum{0U};
-    u8 m_positiveDeltaStreak{0U};
+    u8 m_positiveDeltaStreak{};
+    u8 m_trendSamples{};
+    bool m_rising{};
+    bool m_full{};
+    bool m_low{};
+    bool m_critical{};
     u8 m_criticalStreak{0U};
     bool m_initialized{false};
     bool m_hasEma{false};

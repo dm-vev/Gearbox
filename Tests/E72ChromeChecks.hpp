@@ -30,6 +30,48 @@ void Tap(std::int16_t x, std::int16_t y, std::uint64_t ms) noexcept
     Contact(TouchPhase::Ended, x, y, ms + 10);
 }
 
+bool CheckPowerRows(DesktopShell::E72ThemeId theme, Locale locale) noexcept
+{
+    using gbx::api::power::WakeSource;
+    gbx::apps::desktop_shell::DesktopShellLiveContext live{};
+    // Binding a live context resets recent apps. Keep the switcher fixture intact.
+    DesktopShell shell;
+    shell.BindLiveContext(&live);
+    shell.SetThemeEffectsEnabled(false);
+    shell.SetE72Theme(theme);
+    shell.SetLocale(locale);
+    shell.OpenApp(ActiveAppId::Profiles, 90000);
+    shell.HandleInput({ShellKey::Tab, 0, true}, 90001);
+    shell.HandleInput({ShellKey::Tab, 0, true}, 90002);
+    shell.Render(g_fb);
+    const auto& tree = DesktopShell::LastUiTree();
+    const auto* missing = FindNode(UiNodeKind::InfoRow, 7);
+    const bool unknown =
+        Expect(missing && tree.TextOf(missing->text0) == shell.Tr("Battery", "Батарея") &&
+                   tree.TextOf(missing->text1) == shell.Tr("Unavailable", "Нет данных") &&
+                   !FindNode(UiNodeKind::InfoRow, 9),
+               "Unknown battery and no wake use the localized System layout");
+    gbx::apps::desktop_shell::ShellPowerTelemetry power{};
+    power.batteryMv = 3450;
+    power.powerTier = 5U;
+    power.wakeReason = static_cast<std::uint8_t>(WakeSource::PhysicalKeyboard);
+    shell.SetPowerTelemetry(power);
+    shell.SetBatteryState(5, false, true, true, true);
+    shell.Render(g_fb);
+    const auto* cpu = FindNode(UiNodeKind::InfoRow, 6);
+    const auto* battery = FindNode(UiNodeKind::InfoRow, 7);
+    const auto* wake = FindNode(UiNodeKind::InfoRow, 9);
+    const auto* bar = FindNode(UiNodeKind::SoftKeyBar);
+    const bool visible =
+        Expect(cpu && tree.TextOf(cpu->text1).ends_with("Standby") && battery &&
+                   tree.TextOf(battery->text1).starts_with("3450 mV · 5%") && wake &&
+                   tree.TextOf(wake->text0) == shell.Tr("Last wake", "Пробуждение") &&
+                   tree.TextOf(wake->text1) == "PhysicalKeyboard" && bar && wake->h >= 14 &&
+                   wake->y + wake->h <= bar->y,
+               "Standby, live battery and wake fit above the soft keys");
+    return unknown && visible;
+}
+
 bool CheckSettings() noexcept
 {
     const auto& tree = DesktopShell::LastUiTree();
@@ -212,9 +254,9 @@ bool TestSystemChrome() noexcept
             g_shell.SetThemeEffectsEnabled(false);
             g_shell.SetE72Theme(theme);
             g_shell.SetLocale(locale);
-            if (!chrome_checks::CheckSettings() || !chrome_checks::CheckSwitcher() ||
-                !chrome_checks::CheckDialogs() || !chrome_checks::CheckPolicy() ||
-                !chrome_checks::CheckSetup())
+            if (!chrome_checks::CheckPowerRows(theme, locale) || !chrome_checks::CheckSettings() ||
+                !chrome_checks::CheckSwitcher() || !chrome_checks::CheckDialogs() ||
+                !chrome_checks::CheckPolicy() || !chrome_checks::CheckSetup())
                 return false;
         }
     }

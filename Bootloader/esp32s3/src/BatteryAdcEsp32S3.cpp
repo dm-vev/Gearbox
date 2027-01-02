@@ -27,7 +27,9 @@ inline constexpr u32 kSampleCount = 5U;
 inline constexpr u16 kChargeThresholdMv = 4180U;
 inline constexpr u16 kChargeDeltaMv = 25U;
 inline constexpr u16 kChargeDropHystMv = 10U;
-inline constexpr u8 kChargeSustainedCount = 2U;
+inline constexpr u8 kChargeSustainedCount = 3U;
+inline constexpr u8 kTrendWindow = 8U;
+inline constexpr u8 kWarningRecoveryPct = 3U;
 inline constexpr u8 kCriticalCount = 3U;
 
 constinit BatteryAdcEsp32S3 g_batteryAdc{};
@@ -117,7 +119,7 @@ u16 BatteryAdcEsp32S3::ReadSingleRawSample() const noexcept
     {
         if (--spins == 0U)
         {
-            break;
+            return 0U;
         }
     }
     const u32 padBit = (1U << r::kBatteryAdcChannel) << r::kSensSar1EnPadShift;
@@ -206,28 +208,36 @@ bool BatteryAdcEsp32S3::DetectUsbVbusActivity() noexcept
 bool BatteryAdcEsp32S3::UpdateChargingDetector(u16 instantMv, u16 filteredMv,
                                                bool usbPresent) noexcept
 {
-    if (!m_hasEma)
+    // SOF confirms a live host, not charge current. A wall adapter may supply no SOF.
+    // Require several rises in a bounded window so a single load release cannot latch charging.
+    m_full = filteredMv >= kChargeThresholdMv || (m_full && filteredMv >= 4130U);
+    if (!m_hasEma || usbPresent || instantMv <= kAutoCutoffMv ||
+        instantMv + kChargeDropHystMv < m_prevInstantMv || instantMv < m_deltaAnchorMv ||
+        m_trendSamples >= kTrendWindow)
     {
-        m_prevInstantMv = instantMv;
         m_deltaAnchorMv = instantMv;
         m_positiveDeltaStreak = 0U;
+        m_trendSamples = 0U;
+        m_rising = false;
     }
     else
     {
-        if (instantMv + kChargeDropHystMv < m_prevInstantMv || instantMv < m_deltaAnchorMv)
-        {
-            m_deltaAnchorMv = instantMv;
-            m_positiveDeltaStreak = 0U;
-        }
-        else if (instantMv >= static_cast<u16>(m_deltaAnchorMv + kChargeDeltaMv) &&
-                 m_positiveDeltaStreak < 255U)
+        ++m_trendSamples;
+        if (instantMv > m_prevInstantMv)
         {
             ++m_positiveDeltaStreak;
         }
-        m_prevInstantMv = instantMv;
+        if (instantMv >= m_deltaAnchorMv + kChargeDeltaMv &&
+            m_positiveDeltaStreak >= kChargeSustainedCount)
+        {
+            m_rising = true;
+            m_deltaAnchorMv = instantMv;
+            m_positiveDeltaStreak = 0U;
+            m_trendSamples = 0U;
+        }
     }
-    return usbPresent || filteredMv >= kChargeThresholdMv || instantMv >= kChargeThresholdMv ||
-           m_positiveDeltaStreak >= kChargeSustainedCount;
+    m_prevInstantMv = instantMv;
+    return !m_full && (usbPresent || m_rising);
 }
 
 BatteryReading BatteryAdcEsp32S3::Sample() noexcept
@@ -237,30 +247,42 @@ BatteryReading BatteryAdcEsp32S3::Sample() noexcept
         Init();
     }
     const u16 instantMv = SampleInstantVoltageMv();
-#if defined(__XTENSA__)
+    const bool usbPresent = DetectUsbVbusActivity();
     if (instantMv < 2500U || instantMv > 4600U)
     {
         m_criticalStreak = 0U;
-        m_lastReading = BatteryReading{};
+        m_hasEma = false;
+        m_lastReading = {};
+        m_lastReading.usbPresent = usbPresent;
         return m_lastReading;
     }
-#endif
+    m_lastReading = Classify(instantMv, usbPresent);
+    return m_lastReading;
+}
+
+BatteryReading BatteryAdcEsp32S3::Classify(u16 instantMv, bool usbPresent) noexcept
+{
     m_emaMv = m_hasEma
                   ? static_cast<u16>(
                         ((static_cast<u32>(m_emaMv) * 3U) + static_cast<u32>(instantMv) + 2U) / 4U)
                   : instantMv;
-    const bool usbPresent = DetectUsbVbusActivity();
     const bool charging = UpdateChargingDetector(instantMv, m_emaMv, usbPresent);
-    m_hasEma = true;
     m_criticalStreak =
-        (instantMv <= kAutoCutoffMv)
+        (instantMv <= kAutoCutoffMv && !usbPresent)
             ? static_cast<u8>((m_criticalStreak < 255U) ? (m_criticalStreak + 1U) : 255U)
             : 0U;
 
-    const u8 pct = VoltageMvToPercent(m_emaMv);
-    const bool lowWarn = (pct <= kLowWarnPct);
-    const bool critWarn = (pct <= kCriticalWarnPct);
-    const bool cutoff = (m_criticalStreak >= kCriticalCount) && !charging;
+    const u8 rawPct = VoltageMvToPercent(m_emaMv);
+    const bool cutoff = m_criticalStreak >= kCriticalCount;
+    m_low =
+        cutoff || rawPct <= kLowWarnPct || (m_low && rawPct < kLowWarnPct + kWarningRecoveryPct);
+    m_critical = cutoff || rawPct <= kCriticalWarnPct ||
+                 (m_critical && rawPct < kCriticalWarnPct + kWarningRecoveryPct);
+    // Ignore a one-point rebound when discharging, and a one-point dip while charging.
+    const auto prev = m_lastReading.percent;
+    const bool jitter = m_hasEma && (charging ? prev == rawPct + 1U : rawPct == prev + 1U);
+    const u8 pct = cutoff ? 0U : (jitter ? prev : rawPct);
+    m_hasEma = true;
     if (cutoff && !m_preCutoffSynced)
     {
         m_preCutoffSynced = true;
@@ -269,7 +291,7 @@ BatteryReading BatteryAdcEsp32S3::Sample() noexcept
             m_preCutoffCb(m_preCutoffCtx);
         }
     }
-    else if (!cutoff)
+    else if (usbPresent || instantMv >= kAutoCutoffMv + 100U)
     {
         m_preCutoffSynced = false;
     }
@@ -279,18 +301,16 @@ BatteryReading BatteryAdcEsp32S3::Sample() noexcept
     {
         level = BatteryWarningLevel::AutoCutoff;
     }
-    else if (critWarn)
+    else if (m_critical)
     {
         level = BatteryWarningLevel::Critical5Pct;
     }
-    else if (lowWarn)
+    else if (m_low)
     {
         level = BatteryWarningLevel::Low15Pct;
     }
 
-    m_lastReading =
-        BatteryReading{m_emaMv, pct, charging, lowWarn, cutoff, true, critWarn, usbPresent, level};
-    return m_lastReading;
+    return {m_emaMv, pct, charging, m_low, cutoff, true, m_critical, usbPresent, level};
 }
 
 const BatteryReading& BatteryAdcEsp32S3::LastReading() const noexcept

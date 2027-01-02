@@ -1,7 +1,9 @@
 // Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
 #include "DesktopShellAppSeeds.hpp"
+#include "DesktopShellPower.hpp"
 #include "DesktopShellSeeds.hpp"
 #include "DesktopShellSettings.hpp"
+#include "gbx/Api/Power/WakeReasonReport.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include "gbx/Applications/FileManager/FileBrowserLiveVfs.hpp"
 #include "gbx/Applications/SecurityVault/TotpVaultPersistence.hpp"
@@ -90,7 +92,9 @@ void BuildControlPanelTab(const DesktopShell& shell, UiBuilder& b, NodeId body) 
 void AddReading(const DesktopShell& shell, UiBuilder& b, NodeId body, std::string_view label,
                 std::string_view value) noexcept
 {
-    const auto id = b.AddNode(body, UiNodeKind::InfoRow, 18, UiSizeMode::Fixed);
+    // The System tab has 170 pixels for ten readings once a wake reason is available.
+    const bool showWake = shell.ActiveSubTab() % 4U == 2U && shell.PowerTelemetry().wakeReason;
+    const auto id = b.AddNode(body, UiNodeKind::InfoRow, showWake ? 17 : 18, UiSizeMode::Fixed);
     b.SetTexts(id, label, value.empty() ? shell.Tr("Unavailable", "Нет данных") : value);
 }
 void BuildTelemetryTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
@@ -120,20 +124,21 @@ void BuildTelemetryTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noe
                                              : shell.Tr(" · Offline", " · Нет сети"))
                    .view());
     const auto& t = shell.PowerTelemetry();
-    static constexpr std::array<std::string_view, 5U> kTiers{"Act", "Idle", "Dim", "Slp", "Deep"};
+    static constexpr std::array<std::string_view, 6U> kTiers{"Act", "Idle", "Dim",
+                                                             "Slp", "Deep", "Standby"};
     foundation::BufferWriter cpu{buf};
     cpu.write_u64(t.cpuFreqMhz)
         .write(" MHz · ")
-        .write(kTiers[std::min<std::size_t>(t.powerTier, 4U)]);
+        .write(kTiers[std::min<std::size_t>(t.powerTier, kTiers.size() - 1U)]);
     AddReading(shell, b, body, "CPU", cpu.view());
-    foundation::BufferWriter battery{buf};
-    battery.write_u64(t.batteryMv).write(" mV · ").write_u64(shell.BatteryPercent());
-    battery.write("% (~").write_u64(t.remainingHoursTenths / 10U).write("h)");
-    AddReading(shell, b, body, shell.Tr("Battery", "Батарея"), battery.view());
+    AddReading(shell, b, body, shell.Tr("Battery", "Батарея"), BatteryText(shell, buf));
     foundation::BufferWriter power{buf};
     power.write_u64(t.estimatedDrawMa).write(" mA · BL ").write_u64(t.backlightPercent);
     power.write("% · GPS ").write(t.gpsSleeping ? "Off" : "On");
     AddReading(shell, b, body, shell.Tr("Power", "Питание"), power.view());
+    if (t.wakeReason)
+        AddReading(shell, b, body, shell.Tr("Last wake", "Пробуждение"),
+                   api::power::wake_source_name(static_cast<api::power::WakeSource>(t.wakeReason)));
 }
 void BuildBootControlTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {

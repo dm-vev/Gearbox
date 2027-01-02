@@ -107,16 +107,29 @@ enum class ActiveAppId : std::uint8_t
 using SystemActionFn = void (*)(void* ctx, SystemAction action) noexcept;
 using ActiveDestroyFn = void (*)(void* storage) noexcept;
 
+struct ShellBatteryState
+{
+    std::uint8_t percent{};
+    bool charging{};
+    bool valid{};
+    bool low{};
+    bool critical{};
+    [[nodiscard]] bool operator==(const ShellBatteryState&) const noexcept = default;
+};
+
 struct ShellPowerTelemetry
 {
-    std::uint16_t batteryMv{3980U};
+    std::uint16_t batteryMv{};
     std::uint16_t cpuFreqMhz{240U};
     std::uint16_t estimatedDrawMa{42U};
-    std::uint16_t remainingHoursTenths{360U};
+    std::uint16_t remainingHoursTenths{};
     std::uint8_t powerTier{0U};
     std::uint8_t backlightPercent{65U};
     std::uint8_t loraMode{2U};
-    bool gpsSleeping{true};
+    // Share the final byte to retain the 12-byte telemetry contract.
+    bool gpsSleeping : 1 {true};
+    bool usbPresent : 1 {};
+    std::uint8_t wakeReason : 4 {};
     [[nodiscard]] bool operator==(const ShellPowerTelemetry&) const noexcept = default;
 };
 

@@ -86,6 +86,7 @@ public:
     void ResetTrackball() noexcept;
 #if !defined(__XTENSA__)
     void SetHostBacklightAck(bool ack) noexcept { m_hostBacklightAck = ack; }
+    void InjectHostKeyboardByte(u8 value) noexcept { m_hostKeyboardByte = value; }
 #endif
     /// Suspends or resumes I2C0 polling transactions.
     void SetI2cSuspended(bool suspended) noexcept;
@@ -113,6 +114,7 @@ private:
 
 #if !defined(__XTENSA__)
     bool m_hostBacklightAck{true};
+    u8 m_hostKeyboardByte{};
 #endif
     bool m_i2cEnabled{false};
     bool m_i2cSuspended{false};

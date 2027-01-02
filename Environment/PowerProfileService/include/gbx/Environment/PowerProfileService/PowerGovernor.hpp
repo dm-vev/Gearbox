@@ -26,6 +26,7 @@ enum class PowerTier : std::uint8_t
     Dimmed = 2U,
     ScreenOffLightSleep = 3U,
     DeepStandby = 4U,
+    Standby = 5U,
 };
 
 /// Requested LoRa radio duty-cycle mode for the current power tier.
@@ -48,9 +49,13 @@ struct PowerGovernorInputs
     bool needsContinuousTick{false};
     bool needsGpsFix{false};
     bool usbCharging{false};
-    std::uint16_t batteryMv{3980U};
-    std::uint8_t batteryPercent{78U};
+    std::uint16_t batteryMv{};
+    std::uint8_t batteryPercent{};
     bool criticalBatteryShutdown{false};
+    bool batteryValid{batteryMv != 0U};
+    bool lowWarning{};
+    bool manualSleep{};
+    bool usbPresent{};
 };
 
 /// Hardware target recommendations computed for a single governor evaluation.
@@ -70,7 +75,7 @@ struct PowerTargetState
     std::uint32_t lightSleepSliceMs{0U};
     bool criticalShutdown{false};
     std::uint16_t estimatedCurrentMa{48U};
-    std::uint32_t estimatedRemainingMinutes{2000U};
+    std::uint32_t estimatedRemainingMinutes{};
 };
 
 /// Cumulative time spent in each power tier and wake transition counter.

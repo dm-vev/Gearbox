@@ -23,6 +23,7 @@
 #include <cstdint>
 
 #include "TDeckStorageClock.hpp"
+#include "gbx/Api/Power/WakeReasonReport.hpp"
 #include "gbx/Bootloader/BootControlBlock.hpp"
 #include "gbx/Bootloader/Esp32S3/BatteryAdcEsp32S3.hpp"
 #include "gbx/Bootloader/Esp32S3/PowerControlEsp32S3.hpp"
@@ -62,6 +63,14 @@ struct OtaHealthGates
     }
 };
 
+struct TDeckWakePlan
+{
+    api::power::WakeSourceMask sources{};
+    std::uint64_t lowPins{};
+    std::uint64_t highPins{};
+    std::uint32_t timeoutMs{};
+};
+
 /// @brief Supervises DFS, WakeLock-gated RTC Light Sleep, 3.30 V flush, and delayed OTA confirm.
 class TDeckPowerSupervisor
 {
@@ -76,7 +85,20 @@ public:
     TDeckPowerSupervisor& operator=(const TDeckPowerSupervisor&) = delete;
 
     /// @brief Registers the 3.30 V battery pre-cutoff `SyncAllMounted()` flush callback.
-    void Initialize() noexcept;
+    using Checkpoint = bool (*)(void*) noexcept;
+    void Initialize(Checkpoint save = nullptr, void* ctx = nullptr) noexcept;
+    [[nodiscard]] bootloader::esp32s3::BatteryReading SampleBattery() noexcept;
+    [[nodiscard]] bool LastFlushSucceeded() const noexcept { return m_flushOk; }
+
+    [[nodiscard]] static TDeckWakePlan
+    PlanWake(const environment::power_profile_service::PowerTargetState& target,
+             bool touchAvailable) noexcept;
+    [[nodiscard]] const api::power::WakeReasonReport& LastWakeReport() const noexcept
+    {
+        return m_report;
+    }
+    // Attribute a timer poll that found a key to the keyboard, without counting a second wake.
+    void FinishWakePoll(api::power::WakeSource input) noexcept;
 
     /// @brief Updates active `WakeLockFlag` bits (true sets, false clears).
     void SetWakeLock(WakeLockFlag flag, bool held) noexcept;
@@ -99,7 +121,7 @@ public:
     /// @return Wake cause bitmask (0 if sleep was skipped, inhibited, or Core 1 park timed out).
     [[nodiscard]] std::uint32_t
     TryEnterLightSleep(const environment::power_profile_service::PowerTargetState& target,
-                       TDeckKernelRuntime* runtime = nullptr) noexcept;
+                       TDeckKernelRuntime* runtime = nullptr, bool touchAvailable = false) noexcept;
 
     [[nodiscard]] bool IsOtaConfirmed() const noexcept { return m_otaConfirmed; }
     [[nodiscard]] std::uint32_t PreCutoffFlushCount() const noexcept { return m_preCutoffFlushes; }
@@ -110,6 +132,9 @@ public:
     }
 
 private:
+    void Flush() noexcept;
+    void RecordWake(const TDeckWakePlan& plan, std::uint32_t cause,
+                    foundation::MonotonicTime started, foundation::MonotonicTime ended) noexcept;
     static void HookPreCutoffSync(void* ctx) noexcept;
 
     bootloader::esp32s3::PowerControlEsp32S3& m_power;
@@ -122,6 +147,12 @@ private:
     std::uint32_t m_lightSleepAttempts{0U};
     std::uint32_t m_lightSleepInhibited{0U};
     bool m_otaConfirmed{false};
+    api::power::WakeReasonReport m_report{};
+    Checkpoint m_checkpoint{};
+    void* m_checkpointContext{};
+    bool m_flushOk{true};
+    bool m_warned{};
+    bool m_wakePollPending{};
 };
 
 } // namespace gbx::system_image

@@ -6,7 +6,7 @@
  * Module: GbxBootloader
  * File:   DisplaySt7789.cpp
  *
- * ST7789 SPI2 initialization, LEDC 5 kHz backlight PWM, tile-hash dirty-row
+ * ST7789 SPI2 initialization, pulse-counted backlight, tile-hash dirty-row
  * scanning, and polled RGB565 blit routines. Shares SPI2 safely with SD/LoRa
  * by deselecting sibling CS lines on init. Zero heap allocation.
  */
@@ -21,33 +21,10 @@ namespace gbx::bootloader::esp32s3
 namespace
 {
 
-// Verified ESP32-S3 TRM LEDC registers (LS Timer 0 + Channel 0 on GPIO 42, 5 kHz 8-bit PWM).
-constexpr u32 kLedcBase = 0x60019000u;
-constexpr u32 kSystemLedcClkEn = 1u << 11;
-constexpr u32 kSystemLedcRst = 1u << 11;
-constexpr u32 kSigLedcLsSigOut0 = 73u;
-// 40 MHz XTAL_CLK / (31.25 * 256) = 5,000 Hz; Q10.8 divider 31.25 * 256 = 8000.
-constexpr u32 kLedcTimer0BaseCfg = 8u | (8000u << 4);
-constexpr u32 kLedcConfXtalEn = (1u << 31) | 3u;
-constexpr u32 kLedcTimerRst = 1u << 23;
-constexpr u32 kLedcTimerParaUp = 1u << 25;
-constexpr u32 kLedcChSigOutEn = 1u << 2;
-constexpr u32 kLedcChParaUp = 1u << 4;
-constexpr u32 kLedcChDutyCycle1 = 1u << 10;
-constexpr u32 kLedcChDutyNum1 = 1u << 20;
-constexpr u32 kLedcChDutyInc = 1u << 30;
-constexpr u32 kLedcChDutyStart = 1u << 31;
-
 void SetSpi2ClockEnabled(bool enabled) noexcept
 {
     (enabled ? regs::SetBits : regs::ClearBits)(regs::kSystemPeripClkEn0Reg,
                                                 regs::kSystemSpi2ClkEn);
-}
-
-[[nodiscard]] constexpr u8 ComputeGammaDuty(u8 percent) noexcept
-{
-    const u32 duty = ((static_cast<u32>(percent) * 255u) + 50u) / 100u;
-    return (duty < 12u) ? 12u : static_cast<u8>(duty);
 }
 
 } // namespace
@@ -276,34 +253,30 @@ void DisplaySt7789::BlitRgb565(const u16* pixels) noexcept
 
 void DisplaySt7789::SetBacklightPercent(u8 percent) noexcept
 {
-    const u8 clamped = (percent > 100U) ? 100U : percent;
-    m_backlightPercent = clamped;
-    HardwareBringup& hw = HardwareBringup::Instance();
-    if (clamped == 0U || clamped == 100U)
-    {
-        hw.ConfigureGpioOutput(regs::kPinDisplayBacklight, clamped == 100U);
-        regs::ClearBits(regs::kSystemPeripClkEn0Reg, kSystemLedcClkEn);
+    const u8 previous = BacklightLevel(m_backlightPercent);
+    m_backlightPercent = percent > 100U ? 100U : percent;
+    const u8 next = BacklightLevel(m_backlightPercent);
+    if (previous == next)
         return;
-    }
 
-    if ((regs::ReadReg(regs::kSystemPeripClkEn0Reg) & kSystemLedcClkEn) == 0u)
+    auto& hw = HardwareBringup::Instance();
+    // A long low resets the counter. The first rising edge selects full brightness.
+    if (next == 0U || previous == 0U)
     {
-        regs::SetBits(regs::kSystemPeripClkEn0Reg, kSystemLedcClkEn);
-        regs::SetBits(regs::kSystemPeripRstEn0Reg, kSystemLedcRst);
-        regs::ClearBits(regs::kSystemPeripRstEn0Reg, kSystemLedcRst);
-        regs::WriteReg(kLedcBase + 0xD0u, kLedcConfXtalEn);
-        regs::WriteReg(kLedcBase + 0xA0u, kLedcTimer0BaseCfg | kLedcTimerRst);
-        regs::WriteReg(kLedcBase + 0xA0u, kLedcTimer0BaseCfg);
-        regs::WriteReg(kLedcBase + 0xA0u, kLedcTimer0BaseCfg | kLedcTimerParaUp);
+        hw.WriteGpio(regs::kPinDisplayBacklight, false);
+        hw.DelayUs(3000U);
+        if (next == 0U)
+            return;
+        hw.WriteGpio(regs::kPinDisplayBacklight, true);
+        hw.DelayUs(30U);
     }
-    regs::WriteReg(kLedcBase + 0x04u, 0u);
-    regs::WriteReg(kLedcBase + 0x08u, static_cast<u32>(ComputeGammaDuty(clamped)) << 4);
-    regs::WriteReg(kLedcBase + 0x00u, kLedcChSigOutEn);
-    regs::WriteReg(kLedcBase + 0x0Cu,
-                   kLedcChDutyCycle1 | kLedcChDutyNum1 | kLedcChDutyInc | kLedcChDutyStart);
-    regs::WriteReg(kLedcBase + 0x00u, kLedcChSigOutEn | kLedcChParaUp);
-    hw.ConfigureGpioOutput(regs::kPinDisplayBacklight, true);
-    regs::WriteReg(regs::GpioFuncOutSelReg(regs::kPinDisplayBacklight), kSigLedcLsSigOut0);
+    for (u8 i = BacklightPulses(previous, next); i != 0U; --i)
+    {
+        hw.WriteGpio(regs::kPinDisplayBacklight, false);
+        hw.DelayUs(2U);
+        hw.WriteGpio(regs::kPinDisplayBacklight, true);
+        hw.DelayUs(2U);
+    }
 }
 
 void DisplaySt7789::SetPanelIdleMode(bool idle8Color) noexcept

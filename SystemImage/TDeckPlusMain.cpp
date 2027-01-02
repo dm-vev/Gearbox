@@ -54,6 +54,9 @@ public:
     {
         InitHardwareKernel();
         InitUiShell();
+        m_powerSup.Initialize([](void* ctx) noexcept
+                              { return static_cast<DesktopShell*>(ctx)->CheckpointBattery(); },
+                              &m_ui->shell);
         auto* services = InitServices();
         m_lastInputMs = m_kernel.NowMs();
         RunMainLoop(m_ui->shell, *services);
@@ -68,7 +71,6 @@ private:
         m_hw.LatchBoardPower();
         m_power.GateUnusedPeripherals();
         m_battery.Init();
-        m_powerSup.Initialize();
         (void)esp::SocBringup::ConfigureCpuPll240Mhz();
         const bool flashReady = m_flash.Init().is_ok();
         if (!flashReady || !esp::SocBringup::ConfigureExtMemCaches())
@@ -150,36 +152,60 @@ private:
                          : "[OS] Live services partial");
         return services;
     }
+    // Extend the sleep-adjusted 32-bit clock across rollovers for battery and idle deadlines.
+    std::uint64_t PowerNowMs(std::uint64_t previous) const noexcept
+    {
+        const auto elapsed = m_hw.MonotonicMs() - static_cast<std::uint32_t>(previous);
+        return previous + elapsed;
+    }
     [[noreturn]] void RunMainLoop(DesktopShell& shell, TDeckLiveServices& services) noexcept
     {
         detail::FrameSchedule frame;
+        auto powerNowMs = m_lastInputMs;
         for (;;)
         {
             const auto nowMs = m_kernel.NowMs();
             if (!m_kernel.CheckWatchdogs(nowMs).is_ok() ||
                 !m_kernel.FeedCore0Watchdog(nowMs).is_ok())
                 continue;
-            const bool input =
-                detail::PumpShellInputs(m_input, m_touch, m_keyboard, services, shell, nowMs);
+            powerNowMs = PowerNowMs(powerNowMs);
+            if (frame.BatteryDue(powerNowMs))
+            {
+                const auto sample = m_powerSup.SampleBattery();
+                shell.SetBatteryState(sample.percent, sample.charging, sample.valid,
+                                      sample.lowWarning, sample.criticalWarning);
+                if (sample.criticalShutdown)
+                {
+                    if (!m_powerSup.LastFlushSucceeded())
+                        m_hw.LogLine("[OS] Critical battery checkpoint failed after retry");
+                    m_hw.PowerOff();
+                    for (;;)
+                    {
+                    }
+                }
+            }
+            const auto source =
+                detail::PumpShellInputs(m_input, m_touch, m_keyboard, services, shell, nowMs,
+                                        m_display.IsSleeping(), m_periph.IsTouchSleeping());
+            m_powerSup.FinishWakePoll(source);
+            const bool input = source != api::power::WakeSource::Unknown;
             if (input)
             {
-                m_lastInputMs = nowMs;
+                m_lastInputMs = powerNowMs;
+                m_manualSleep = false;
+            }
+            if (m_sleepRequested)
+            {
+                m_manualSleep = true;
+                m_sleepRequested = false;
             }
             const auto& br = m_battery.LastReading();
             const auto target = m_powerSup.Evaluate(pwr::PowerGovernorInputs{
-                nowMs, m_lastInputMs, detail::MapProfile(shell.ActiveProfile()),
+                powerNowMs, m_lastInputMs, detail::MapProfile(shell.ActiveProfile()),
                 shell.IsAnimating(), shell.NeedsContinuousTick(), shell.NeedsGpsFix(), br.charging,
-                br.voltageMv, br.percent, br.criticalShutdown});
-            if (br.valid && target.criticalShutdown)
-            {
-                (void)m_storageClock.SyncAllMounted();
-                m_hw.PowerOff();
-                for (;;)
-                {
-                }
-            }
-            detail::UpdateKeyboardLight(m_input, services, shell, target.targetKeyboardBacklight,
-                                        nowMs);
+                br.voltageMv, br.percent, br.criticalShutdown, br.valid, br.lowWarning,
+                m_manualSleep, br.usbPresent});
+            detail::UpdateKeyboardLight(m_input, services, shell, target, nowMs);
             const bool ready = ApplyPowerTarget(shell, target, br, services);
             if (ready && !target.displaySleep)
             {
@@ -195,10 +221,13 @@ private:
                 frame.display = detail::DisplayPump{};
             }
             Background(shell, services, frame, m_kernel.NowMs());
-            if (ready && !frame.display.Pending())
-            {
+            if (ready && !frame.display.Pending() &&
                 detail::SleepOrIdle(m_powerSup, m_kernel, m_input, m_keyboard, shell, target,
-                                    m_kernel.NowMs());
+                                    m_kernel.NowMs(),
+                                    m_touch.IsDetected() && !m_periph.IsTouchSleeping()))
+            {
+                m_manualSleep = false;
+                m_lastInputMs = PowerNowMs(powerNowMs);
             }
         }
     }
@@ -217,11 +246,6 @@ private:
                 m_hw.LogLine("[OS] OTA slot confirmed healthy");
             }
             detail::PushLiveClockGnss(nowMs, m_storageClock, services, shell);
-        }
-        if (frame.BatteryDue(nowMs))
-        {
-            const auto br = m_battery.Sample();
-            shell.SetBatteryState(br.percent, br.charging);
         }
         if (frame.ServicesDue(nowMs))
         {
@@ -250,19 +274,11 @@ private:
         {
             (void)m_power.SetCpuFrequency(cpu);
         }
-        if (!detail::ApplyDisplaySleepState(m_storageClock, t.displaySleep,
-                                            t.targetBacklightPercent, m_display, m_periph, m_input,
-                                            m_touch, m_keyboard, shell))
-        {
+        if (!detail::ApplyDisplaySleepState(m_storageClock, t, m_display, m_periph, m_input,
+                                            m_touch, m_keyboard, services.Ime(), shell))
             return false;
-        }
-        if (!t.displaySleep && m_display.BacklightPercent() != t.targetBacklightPercent)
-        {
-            m_lastBacklightPercent = t.targetBacklightPercent;
-            m_display.SetBacklightPercent(t.targetBacklightPercent);
-        }
         using Profile = hardware::abstract::GnssPowerSaveProfile;
-        services.ApplyGnssPower(!shell.NeedsGpsFix(), m_hw.MonotonicMs());
+        services.ApplyGnssPower(!t.gpsEnabled, m_hw.MonotonicMs());
         auto* pump = m_assembly.RadioAudio();
         if (pump)
             pump->RequestRadioMode(detail::MapLoraMode(t.loraMode));
@@ -271,24 +287,9 @@ private:
             {br.voltageMv, t.targetCpuFreqMhz, t.estimatedCurrentMa, remTenths,
              static_cast<std::uint8_t>(t.tier), t.targetBacklightPercent,
              static_cast<std::uint8_t>(t.loraMode),
-             services.Gnss().power_save_profile() == Profile::SoftwareBackupStandby});
+             services.Gnss().power_save_profile() == Profile::SoftwareBackupStandby, br.usbPresent,
+             static_cast<std::uint8_t>(m_powerSup.LastWakeReport().primary_source)});
         return true;
-    }
-    void EnterImmediateSleep() noexcept
-    {
-        if (!detail::ApplyDisplaySleepState(m_storageClock, true, m_lastBacklightPercent, m_display,
-                                            m_periph, m_input, m_touch, m_keyboard, m_ui->shell))
-        {
-            return;
-        }
-        pwr::PowerTargetState st{pwr::PowerTier::ScreenOffLightSleep};
-        st.displaySleep = st.enterLightSleep = true;
-        st.lightSleepSliceMs = 60000U;
-        (void)m_powerSup.TryEnterLightSleep(st, &m_kernel);
-        (void)detail::ApplyDisplaySleepState(m_storageClock, false, m_lastBacklightPercent,
-                                             m_display, m_periph, m_input, m_touch, m_keyboard,
-                                             m_ui->shell);
-        m_lastInputMs = m_kernel.NowMs();
     }
     static void OnPersistSettings(void* ctx, const LiveSettingsSnapshot& snap) noexcept
     {
@@ -308,7 +309,7 @@ private:
     {
         auto* s = static_cast<TDeckOsRunner*>(ctx);
         detail::DispatchShellSystemAction(action, s->m_storageClock, s->m_ui->live, s->m_store,
-                                          s->m_hw, [s]() noexcept { s->EnterImmediateSleep(); });
+                                          s->m_hw, [s]() noexcept { s->m_sleepRequested = true; });
     }
     esp::HardwareBringup& m_hw;
     esp::PowerControlEsp32S3& m_power;
@@ -328,7 +329,8 @@ private:
     SystemPsramWorkspace* m_psram{};
     alignas(TDeckLiveServices) std::array<std::uint8_t, sizeof(TDeckLiveServices)> m_svcBuf{};
     std::uint64_t m_lastInputMs{};
-    std::uint8_t m_lastBacklightPercent{65U};
+    bool m_manualSleep{};
+    bool m_sleepRequested{};
     bool m_firstFrameOk{false};
 };
 alignas(TDeckOsRunner) std::array<std::uint8_t, sizeof(TDeckOsRunner)> g_runnerStorage{};

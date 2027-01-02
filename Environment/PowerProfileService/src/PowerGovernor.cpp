@@ -20,12 +20,10 @@ namespace
 
 constexpr std::uint64_t kActiveIdleThresholdMs = 3'000ULL;
 constexpr std::uint64_t kDeepStandbyExtraMs = 300'000ULL;
-constexpr std::uint16_t kCriticalBatteryMv = 3'300U;
+constexpr std::uint64_t kStandbyMs = 3'000ULL;
 constexpr std::uint8_t kLowBatterySaverPercent = 15U;
 constexpr std::uint8_t kDimBacklightPercent = 12U;
 constexpr std::uint8_t kActiveKeyboardBacklight = 120U;
-constexpr std::uint32_t kLightSleepSliceMs = 5'000U;
-constexpr std::uint32_t kDeepStandbySliceMs = 15'000U;
 constexpr std::uint64_t kBatteryCapacityMah = 2'000ULL;
 
 struct ProfileTimings
@@ -53,7 +51,8 @@ constexpr std::array<ProfileTimings, PowerProfileManager::kProfileCount> kProfil
 [[nodiscard]] PowerProfileKind ResolveEffectiveProfile(const PowerGovernorInputs& inputs) noexcept
 {
     // Low battery forces BatterySaver unless Airplane mode already enforces silence.
-    if (!inputs.usbCharging && inputs.batteryPercent <= kLowBatterySaverPercent &&
+    if (inputs.batteryValid && !inputs.usbCharging &&
+        (inputs.lowWarning || inputs.batteryPercent <= kLowBatterySaverPercent) &&
         inputs.profile != PowerProfileKind::Airplane)
     {
         return PowerProfileKind::BatterySaver;
@@ -87,6 +86,7 @@ void AccumulateTierTime(PowerAutonomyStats& stats, PowerTier tier, std::uint64_t
     case PowerTier::Dimmed:
         stats.dimmedMs += deltaMs;
         break;
+    case PowerTier::Standby:
     case PowerTier::ScreenOffLightSleep:
     case PowerTier::DeepStandby:
         stats.sleepMs += deltaMs;
@@ -139,23 +139,31 @@ void PopulateSleepTier(PowerTargetState& state, const PowerGovernorInputs& input
     state.targetCpuFreqMhz = 40U;
     state.targetBacklightPercent = 0U;
     state.displaySleep = true;
-    state.enterLightSleep = !inputs.usbCharging;
-
-    const bool deepEligible = !inputs.usbCharging && (effective == PowerProfileKind::Airplane ||
-                                                      effective == PowerProfileKind::BatterySaver);
+    state.loraMode = StandardLoraModeFor(effective);
+    // A dark, awake interval allows a short interruption without suspending either core.
+    if (inputs.usbCharging || inputs.usbPresent ||
+        (!inputs.manualSleep && idleMs < sleepTimeoutMs + kStandbyMs))
+    {
+        state.tier = PowerTier::Standby;
+        state.inputPollIntervalMs = 40U;
+        return;
+    }
+    state.enterLightSleep = true;
+    const bool deepEligible =
+        effective == PowerProfileKind::Airplane || effective == PowerProfileKind::BatterySaver;
     if (deepEligible && idleMs >= (sleepTimeoutMs + kDeepStandbyExtraMs))
     {
         state.tier = PowerTier::DeepStandby;
         state.loraMode = (effective == PowerProfileKind::Airplane) ? GovernorLoraMode::Off
                                                                    : GovernorLoraMode::WarmSleep;
-        state.lightSleepSliceMs = kDeepStandbySliceMs;
+        state.lightSleepSliceMs = 250U;
         state.inputPollIntervalMs = 250U;
         return;
     }
 
     state.tier = PowerTier::ScreenOffLightSleep;
-    state.loraMode = StandardLoraModeFor(effective);
-    state.lightSleepSliceMs = kLightSleepSliceMs;
+    // GPIO46 is not a reliable keyboard IRQ. Cap RTC sleep at the I2C poll deadline.
+    state.lightSleepSliceMs = 150U;
     state.inputPollIntervalMs = 150U;
 }
 
@@ -176,13 +184,13 @@ PowerTargetState PowerGovernor::Evaluate(const PowerGovernorInputs& inputs) noex
         inputs.usbCharging ? (timings.sleepTimeoutMs * 2ULL) : timings.sleepTimeoutMs;
 
     PowerTargetState state{};
-    state.criticalShutdown =
-        inputs.criticalBatteryShutdown ||
-        (!inputs.usbCharging && inputs.batteryMv > 0U && inputs.batteryMv <= kCriticalBatteryMv);
+    // The ADC has already checked three consecutive valid samples. Never bypass its debounce.
+    state.criticalShutdown = inputs.batteryValid && inputs.criticalBatteryShutdown &&
+                             !inputs.usbCharging && !inputs.usbPresent;
 
     const bool forceAwake =
         idleMs < kActiveIdleThresholdMs || inputs.hasActiveAnimation || inputs.needsContinuousTick;
-    if (forceAwake || idleMs < sleepTimeoutMs)
+    if (!inputs.manualSleep && (forceAwake || idleMs < sleepTimeoutMs))
     {
         PopulateAwakeTier(state, inputs, effective, timings, idleMs);
     }
@@ -193,7 +201,9 @@ PowerTargetState PowerGovernor::Evaluate(const PowerGovernorInputs& inputs) noex
 
     state.estimatedCurrentMa = EstimateCurrentMa(state);
     state.estimatedRemainingMinutes =
-        EstimateRemainingMinutes(inputs.batteryPercent, state.estimatedCurrentMa);
+        inputs.batteryValid && !inputs.usbCharging
+            ? EstimateRemainingMinutes(inputs.batteryPercent, state.estimatedCurrentMa)
+            : 0U;
 
     if (m_hasEvaluated && IsSleepTier(m_currentTier) && !IsSleepTier(state.tier))
     {
@@ -260,7 +270,8 @@ std::uint32_t PowerGovernor::EstimateRemainingMinutes(std::uint8_t batteryPercen
 
 const char* PowerGovernor::TierShortLabel(PowerTier tier) noexcept
 {
-    static constexpr std::array<const char*, 5> kLabels{"Act", "Idle", "Dim", "Slp", "Deep"};
+    static constexpr std::array<const char*, 6> kLabels{"Act", "Idle", "Dim",
+                                                        "Slp", "Deep", "Standby"};
     const auto idx = static_cast<std::size_t>(tier);
     return (idx < kLabels.size()) ? kLabels[idx] : "Act";
 }

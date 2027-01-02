@@ -12,6 +12,7 @@
 #include "DesktopFileChecks.hpp"
 #include "E72VisualChecks.hpp"
 #include "gbx/Api/Graphics/Rgb565Canvas.hpp"
+#include "gbx/Api/Power/WakeReasonReport.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Applications/Emulators/Chip8Vm.hpp"
 #include "gbx/Applications/Emulators/GameBoyVm.hpp"

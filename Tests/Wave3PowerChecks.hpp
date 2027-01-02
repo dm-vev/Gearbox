@@ -1,8 +1,146 @@
 // Layer: Verification — companion checks for TestWave3IntegrationSoak.cpp.
 #pragma once
+#include "TDeckWakeInputChecks.hpp"
+
+void TestSleepDeadlines(SoakEnv& env) noexcept
+{
+    auto& driver = esp::PowerControlEsp32S3::Instance();
+    auto& scheduler = env.kernel.Scheduler();
+    const auto task = scheduler.CreateTask(8U, GBX_CORE_0_REALTIME);
+    Check(task.has_value(), "create sleep deadline task");
+    if (!task.has_value())
+        return;
+    const fnd::MonotonicTime now{env.kernel.NowMs() * 1000000ULL};
+    const auto target = pwr::PowerGovernor{}.Evaluate({65000, 0});
+    const auto attempts = env.powerSup.LightSleepAttempts();
+    Check(scheduler.EnqueueTask(*task, now).is_ok() &&
+              !env.powerSup.TryEnterLightSleep(target, &env.kernel) &&
+              env.powerSup.LightSleepAttempts() == attempts && !env.kernel.IsCore1ParkedForSleep(),
+          "runnable work prevents sleep before Core 1 parking");
+    const auto deadline = fnd::Deadline::after(now, fnd::Duration::from_milliseconds(25));
+    const auto before = driver.Stats().totalLightSleepMs;
+    Check(scheduler.SleepUntil(*task, deadline, now).is_ok() &&
+              env.powerSup.TryEnterLightSleep(target, &env.kernel) == esp::regs::kRtcWakeTimer &&
+              driver.Stats().totalLightSleepMs - before == 25U &&
+              !env.kernel.IsCore1ParkedForSleep(),
+          "scheduler deadline precedes the keyboard poll");
+    Check(scheduler.TerminateTask(*task, now).is_ok(), "remove sleep deadline task");
+    const auto after = driver.Stats().totalLightSleepMs;
+    Check(env.powerSup.TryEnterLightSleep(target, &env.kernel) == esp::regs::kRtcWakeTimer &&
+              driver.Stats().totalLightSleepMs - after == 150U &&
+              !env.kernel.IsCore1ParkedForSleep(),
+          "idle scheduler respects the keyboard poll deadline");
+}
+
+void TestWakePolicy(SoakEnv& env) noexcept
+{
+    using gbx::api::power::WakeSource;
+    using gbx::api::power::WakeSourceBit;
+    auto& driver = esp::PowerControlEsp32S3::Instance();
+    sys::TDeckPowerSupervisor supervisor(driver, esp::BatteryAdcEsp32S3::Instance(), env.bootStore,
+                                         env.storageClock);
+    pwr::PowerGovernor governor;
+    auto target = governor.Evaluate({65000, 0});
+    constexpr auto click = 1ULL << esp::regs::kPinTrackballClick;
+    constexpr auto touch = 1ULL << esp::regs::kPinTouchIrq;
+    constexpr auto radio = 1ULL << esp::regs::kPinLoraDio1;
+    const auto both = supervisor.PlanWake(target, true);
+    Check(both.lowPins == (click | touch) && both.highPins == radio &&
+              both.sources.has(WakeSourceBit::PhysicalKeyboard) && both.timeoutMs == 150U,
+          "keyboard is a bounded poll, independent of GPIO46");
+    Check(supervisor.PlanWake(target, false).lowPins == click, "no touch wake without a panel");
+    const auto bad = driver.BuildLightSleepWakeConfig(0U, click | (1ULL << 51U), click, false);
+    Check(!bad.wakeupEnableMask, "invalid and conflicting pins cannot arm a wake");
+    Check(!driver.EnterLightSleep(0U, click, 0U, true) && driver.Stats().sleepRejectCount,
+          "no asserted source is not a GPIO wake");
+    for (auto flag :
+         {sys::WakeLockFlag::AudioStream, sys::WakeLockFlag::WifiBurst, sys::WakeLockFlag::UsbMsc,
+          sys::WakeLockFlag::FlashOperation, sys::WakeLockFlag::OtaUpdate})
+    {
+        supervisor.SetWakeLock(flag, true);
+        Check(!supervisor.TryEnterLightSleep(target), "wake lock inhibits entry");
+        supervisor.SetWakeLock(flag, false);
+    }
+    const auto& report = supervisor.LastWakeReport();
+    Check(report.cumulative_wake_count == 0 && !supervisor.LightSleepAttempts(),
+          "inhibited entries do not fabricate wakes");
+    Check(supervisor.TryEnterLightSleep(target) &&
+              report.primary_source == WakeSource::ScheduledSyncTimer &&
+              !report.should_illuminate_display(),
+          "silent timer wake");
+    supervisor.FinishWakePoll(WakeSource::PhysicalKeyboard);
+    supervisor.FinishWakePoll(WakeSource::PhysicalKeyboard);
+    Check(report.primary_source == WakeSource::PhysicalKeyboard &&
+              report.wake_count_for(WakeSource::PhysicalKeyboard) == 1 &&
+              !report.wake_count_for(WakeSource::ScheduledSyncTimer) &&
+              !report.silent_background_wake_count,
+          "timer detected a key, counted once");
+    const auto checkPin = [&](std::uint64_t mask, WakeSource source, bool interactive) noexcept
+    {
+        driver.InjectHostWakePins(mask);
+        Check(supervisor.TryEnterLightSleep(target, nullptr, true) == esp::regs::kRtcWakeGpio &&
+                  report.primary_source == source &&
+                  report.should_illuminate_display() == interactive,
+              "armed polarity and human priority");
+    };
+    checkPin(radio, WakeSource::LoraPacketReceived, false);
+    checkPin(touch, WakeSource::TouchPanel, true);
+    checkPin(click | radio, WakeSource::Trackball, true);
+    Check(report.cumulative_wake_count == 4 && report.silent_background_wake_count == 1,
+          "wake report separates background and interactive");
+    target = governor.Evaluate({400000, 0, pwr::PowerProfileKind::Airplane});
+    const auto deep = supervisor.PlanWake(target, true);
+    Check(deep.lowPins == click && !deep.highPins && deep.timeoutMs == 250 &&
+              !deep.sources.has(WakeSourceBit::LoraPacketReceived),
+          "no IRQ from a parked touch controller or sleeping radio");
+}
+
+void TestCriticalPersistence(SoakEnv& env) noexcept
+{
+    esp::BatteryAdcEsp32S3 adc;
+    sys::TDeckPowerSupervisor supervisor(esp::PowerControlEsp32S3::Instance(), adc, env.bootStore,
+                                         env.storageClock);
+    struct Storage
+    {
+        unsigned attempts{};
+        unsigned failures{1};
+    } storage;
+    supervisor.Initialize(
+        [](void* ctx) noexcept
+        {
+            auto& state = *static_cast<Storage*>(ctx);
+            return ++state.attempts > state.failures;
+        },
+        &storage);
+    adc.InjectHostSampleMv(3450);
+    for (int n = 0; n < 5; ++n)
+        (void)supervisor.SampleBattery();
+    Check(storage.attempts == 2 && supervisor.LastFlushSucceeded() &&
+              supervisor.PreCutoffFlushCount() == 0,
+          "one early checkpoint, one retry");
+    storage.failures = 100;
+    adc.InjectHostSampleMv(3290);
+    for (int n = 0; n < 5; ++n)
+        (void)supervisor.SampleBattery();
+    Check(storage.attempts == 4 && !supervisor.LastFlushSucceeded() &&
+              supervisor.PreCutoffFlushCount() == 1 && adc.LastReading().criticalShutdown,
+          "final sync failure is observable and bounded, no shutdown loop");
+    adc.InjectHostSampleMv(3850);
+    for (int n = 0; n < 16; ++n)
+        (void)supervisor.SampleBattery();
+    storage.failures = 0;
+    adc.InjectHostSampleMv(3290);
+    for (int n = 0; n < 4; ++n)
+        (void)supervisor.SampleBattery();
+    Check(supervisor.PreCutoffFlushCount() == 2 && supervisor.LastFlushSucceeded() &&
+              storage.attempts == 5,
+          "recovered pack rearms cutoff and direct drop saves once");
+}
 
 void TestSoakLiveServices(SoakEnv& env) noexcept
 {
+    TestWakePolicy(env);
+    TestCriticalPersistence(env);
     auto* ws = sys::detail::ResolveSystemPsramWorkspace();
     sys::TDeckLiveServices services(env.kernel, env.storageClock, *ws);
     const auto lRep = services.StartAll(5000ULL);
@@ -58,6 +196,7 @@ void TestSoakLiveServices(SoakEnv& env) noexcept
               env.powerSup.LightSleepAttempts() >= 50U &&
               env.kernel.QueryStatus().watchdogTrips == 0U && services.WifiOsi().LeakCount() == 0U,
           "72h soak: WakeLock, Light Sleep, 0 WDT, 0 leaks");
+    TestSleepDeadlines(env);
     esp::BatteryAdcEsp32S3::Instance().Init();
     esp::BatteryAdcEsp32S3::Instance().InjectHostSampleMv(3200U);
     for (int i = 0; i < 8; ++i)
@@ -245,6 +384,7 @@ void TestWave5UsbPowerImePersistence(SoakEnv& env) noexcept
               svc.KeyboardBacklight().IsLit(),
           "Settings, OOBE, bridge, IME backlight");
     TestHardwareTyping(svc, *shell);
+    TestWakeInput(env, svc, *shell);
     sys::detail::WipeFlashSecrets(env.storageClock, liveCtx);
     Check(env.storageClock.Settings().Store().Count() == 0U &&
               liveCtx.bridgeStatus.endpoint.view().empty(),

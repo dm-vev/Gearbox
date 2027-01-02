@@ -55,6 +55,7 @@ struct SleepWakeStats
     u32 lightSleepEntries{0U};
     u64 totalLightSleepMs{0ULL};
     u32 lastWakeCause{0U};
+    u64 lastWakePins{};
     u32 dfsTransitions{0U};
     u32 gatedPeripheralMask0{0U};
     u32 gatedPeripheralMask1{0U};
@@ -96,6 +97,9 @@ public:
     [[nodiscard]] CpuFreqProfileMhz CurrentFrequency() const noexcept { return m_currentFreq; }
     [[nodiscard]] const SleepWakeStats& Stats() const noexcept { return m_stats; }
     void ResetHostState() noexcept;
+#if !defined(__XTENSA__)
+    void InjectHostWakePins(u64 pins) noexcept { m_hostWakePins = pins; }
+#endif
 
 private:
     static u32 PauseTimg1Watchdog() noexcept;
@@ -103,9 +107,11 @@ private:
     void SetClockGate(bool bank1, u32 bit, bool enabled) noexcept;
     void ArmRtcSleepTimer(u64 sleepTicks) noexcept;
     void DisarmRtcSleepTimer() noexcept;
-    void ConfigureGpioWakePins(u64 lowMask, u64 highMask, bool enable) noexcept;
     void ApplyPadHoldMasks(u32 rtcHoldMask, u32 digHoldMask, bool hold) noexcept;
 
+#if !defined(__XTENSA__)
+    u64 m_hostWakePins{};
+#endif
     CpuFreqProfileMhz m_currentFreq{CpuFreqProfileMhz::Pll240};
     SleepWakeStats m_stats{};
     bool m_pllChecked{false};

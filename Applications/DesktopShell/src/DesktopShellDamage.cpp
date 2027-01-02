@@ -96,7 +96,8 @@ bool DesktopShell::UpdateRetained(UiTree& tree) noexcept
         if (n.kind == UiNodeKind::StatusHeader)
         {
             n.i1 = m_statusBar.m_batteryPercent;
-            n.i2 = (n.i2 & ~0x200) | (m_statusBar.m_charging ? 0x200 : 0);
+            n.i2 = (n.i2 & ~(0x200 | kStatusBatteryLow | kStatusBatteryUnknown)) |
+                   chrome::BatteryFlags(*this);
         }
         if (footer && n.kind == UiNodeKind::SoftKeyBar && n.text1.length)
         {
@@ -135,17 +136,24 @@ void DesktopShell::SetLiveWallClock(const LiveWallClockSnapshot& c) noexcept
     MarkDirtyRect({0, 214, kDisplayWidth, 26U});
 }
 
-void DesktopShell::SetBatteryState(std::uint8_t percent, bool charging) noexcept
+void DesktopShell::SetInputLayout(bool russian) noexcept
 {
-    const std::uint8_t clamped = (percent <= 100U) ? percent : 100U;
-    if ((m_batteryKnown || !m_liveCtx) && clamped == m_batteryPercent && charging == m_charging)
-    {
-        m_batteryKnown = true;
+    m_inputLanguage = russian ? 'R' : 'E';
+    SyncStatusBar(m_lastNowMs);
+    MarkDirty();
+}
+
+void DesktopShell::SetBatteryState(std::uint8_t percent, bool charging, bool valid, bool lowWarning,
+                                   bool critical) noexcept
+{
+    const std::uint8_t clamped = valid ? std::min<std::uint8_t>(percent, 100U) : 0U;
+    const bool low = valid && (lowWarning || clamped <= 15U);
+    critical = valid && critical;
+    charging = valid && charging;
+    const ShellBatteryState next{clamped, charging, valid, low, critical};
+    if (m_battery == next)
         return;
-    }
-    m_batteryKnown = true;
-    m_batteryPercent = clamped;
-    m_charging = charging;
+    m_battery = next;
     SyncStatusBar(m_lastNowMs);
     (m_viewMode == ShellViewMode::ActiveApp && m_activeApp == ActiveAppId::Profiles)
         ? MarkDirty()

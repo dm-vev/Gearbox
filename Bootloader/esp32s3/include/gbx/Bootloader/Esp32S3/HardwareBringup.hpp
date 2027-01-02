@@ -68,6 +68,8 @@ public:
     void DelayUs(u32 us) const noexcept;
     /// Returns elapsed milliseconds derived from SYSTIMER UNIT0.
     [[nodiscard]] u32 MonotonicMs() const noexcept;
+    // Called while the second core is parked. Compensate only time lost by SYSTIMER.
+    void AccountSleep(u32 beforeMs, u32 rtcElapsedMs) noexcept;
     /// Returns the latched hardware reset reason code for CPU0.
     [[nodiscard]] u32 ResetReasonCpu0() const noexcept;
     /// Returns the configured CPU0 clock frequency in megahertz.
@@ -83,6 +85,7 @@ private:
     void WriteUsbSerialChar(char ch) noexcept;
     void WriteUart0Char(char ch) const noexcept;
 
+    u32 m_sleepOffsetMs{};
     bool m_usbSerialEnabled{true};
     u32 m_usbSerialPending{0};
 };

@@ -195,7 +195,7 @@ bool InputTDeck::RunI2cTransaction(bool* outNack) noexcept
 bool InputTDeck::I2cWriteBytes(u8 addr7, const u8* data, usize len, bool* outNack) noexcept
 {
 #if !defined(__XTENSA__)
-    // Model the keyboard LED register only. Other host transfers have no peripheral.
+    // Model the keyboard LED register on the host.
     if (m_i2cEnabled && !m_i2cSuspended && addr7 == regs::kKeyboardI2cAddr && data && len == 2U &&
         data[0] == 0x01U)
     {
@@ -220,6 +220,18 @@ bool InputTDeck::I2cWriteBytes(u8 addr7, const u8* data, usize len, bool* outNac
 bool InputTDeck::I2cWriteRead(u8 addr7, const u8* tx, usize txLen, u8* rx, usize rxLen,
                               bool* outNack) noexcept
 {
+#if !defined(__XTENSA__)
+    // Consume one injected byte only on a real keyboard read with an active bus.
+    if (m_i2cEnabled && !m_i2cSuspended && addr7 == regs::kKeyboardI2cAddr && !txLen && rx &&
+        rxLen == 1U && m_hostKeyboardByte)
+    {
+        if (outNack)
+            *outNack = false;
+        *rx = m_hostKeyboardByte;
+        m_hostKeyboardByte = 0U;
+        return true;
+    }
+#endif
     const bool bad = rx == nullptr || rxLen == 0u || rxLen > kI2cMaxFifoPayload ||
                      txLen > kI2cMaxFifoPayload || (txLen > 0u && tx == nullptr);
     if (!CheckBusReady(m_i2cEnabled, m_i2cSuspended, bad) || !PrepareI2cTransfer())
