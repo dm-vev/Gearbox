@@ -182,6 +182,17 @@ public:
         m_radioLock.lock();
         return foundation::make_scope_guard([this]() noexcept { m_radioLock.unlock(); });
     }
+    template <typename Operation> bool TryWithRadio(Operation operation) const noexcept
+    {
+        if (!m_radioLock.try_lock())
+        {
+            return false;
+        }
+        const auto guard =
+            foundation::make_scope_guard([this]() noexcept { m_radioLock.unlock(); });
+        operation();
+        return true;
+    }
     [[nodiscard]] bool RadioReady() const noexcept { return m_radioInitialized; }
 
     /// @brief Opens and begins streaming playback from `/sd/music/` (WAV, FLAC, or MP3).

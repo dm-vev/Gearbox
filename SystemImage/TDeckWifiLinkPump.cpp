@@ -107,18 +107,14 @@ void TDeckWifiLinkPump::Tick(std::uint64_t nowMs, std::uint64_t utcEpochSeconds,
     if ((m_phase == WifiLinkPhase::DhcpDiscover || m_phase == WifiLinkPhase::DhcpRequest) &&
         (m_lastRetryMs == 0ULL || (nowMs - m_lastRetryMs) >= kDhcpRetryMs))
     {
-        if (SendDhcpFrame(m_phase == WifiLinkPhase::DhcpRequest, nowMs).is_ok())
-        {
-            m_lastRetryMs = nowMs;
-        }
+        m_lastRetryMs = nowMs;
+        (void)SendDhcpFrame(m_phase == WifiLinkPhase::DhcpRequest, nowMs);
     }
     else if (m_phase == WifiLinkPhase::ResolvingGateway &&
              (m_lastRetryMs == 0ULL || (nowMs - m_lastRetryMs) >= kArpRetryMs))
     {
-        if (SendArpRequest(m_dhcp.Lease().routerIp, nowMs).is_ok())
-        {
-            m_lastRetryMs = nowMs;
-        }
+        m_lastRetryMs = nowMs;
+        (void)SendArpRequest(m_dhcp.Lease().routerIp, nowMs);
     }
 }
 

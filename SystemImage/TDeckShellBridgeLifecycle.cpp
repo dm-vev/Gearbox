@@ -269,16 +269,20 @@ void TDeckShellBridge::PopulateContext(ds::DesktopShellLiveContext& ctx) noexcep
 void TDeckShellBridge::RefreshLiveStatus(ds::DesktopShellLiveContext& ctx,
                                          std::uint64_t nowMs) noexcept
 {
-    m_lastNowMs = nowMs;
-    if (m_comms && ctx.mesh)
+    const bool refresh = nowMs - m_lastNowMs >= 8U;
+    if (refresh)
+    {
+        m_lastNowMs = nowMs;
+    }
+    if (refresh && m_comms && ctx.mesh)
     {
         detail::RefreshCommsBridge(*m_comms, ctx, nowMs);
     }
-    if (m_system != nullptr)
+    if (refresh && m_system != nullptr)
     {
         detail::RefreshSystemBridgeState(*m_system, nowMs);
     }
-    if (m_mapMedia != nullptr)
+    if (refresh && m_mapMedia != nullptr)
     {
         detail::RefreshMapMediaBridgeState(*m_mapMedia, nowMs);
     }

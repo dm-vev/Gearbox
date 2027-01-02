@@ -156,7 +156,7 @@ void BuildSceneBody(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 void ResolveFrameDirtyRects(UiDirtyTracker& tracker, bool hasFullFrame, bool animating, bool dirty,
                             bool continuousTick, ShellViewMode viewMode) noexcept
 {
-    if (!hasFullFrame || animating || (tracker.Empty() && dirty))
+    if (!hasFullFrame || animating || dirty)
     {
         tracker.MarkFullScreen(DesktopShell::kDisplayWidth, DesktopShell::kDisplayHeight);
     }
@@ -256,20 +256,15 @@ void DesktopShell::AttachExternalUiTree(api::user_interface::tree::UiTree* exter
     g_uiTreePtr = (externalTree != nullptr) ? externalTree : g_uiTreePtr;
 }
 
-void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
+void DesktopShell::BuildScene() noexcept
 {
-    if (framebuffer320x240.size() < kFramebufferPixels || g_uiTreePtr == nullptr)
-    {
-        return;
-    }
     UiTree& uiTree = ActiveUiTree();
-    uiTree.Reset();
+    uiTree.Reset(this);
     UiBuilder b{uiTree, m_e72Theme};
     const NodeId screen = b.BeginScreen();
     std::array<char, 16U> clkBuf{};
     if (m_liveCtx)
     {
-        SyncStatusBar(m_lastNowMs);
         RefreshCalendar();
     }
     const auto clk = chrome::AddHeader(*this, b, screen, clkBuf);
@@ -291,14 +286,33 @@ void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
     }
     ApplyPopupSoftKeyOverride(uiTree, IsRussian());
     UiLayoutEngine::ComputeLayout(uiTree, {0, 0, kDisplayWidth, kDisplayHeight});
-    ResolveFrameDirtyRects(m_dirtyTracker, m_hasFullFrameRendered, m_animator.IsAnimating(),
-                           m_dirty, NeedsContinuousTick(), m_viewMode);
+}
+void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
+{
+    if (framebuffer320x240.size() < kFramebufferPixels || g_uiTreePtr == nullptr)
+    {
+        return;
+    }
+    auto& uiTree = ActiveUiTree();
+    if (m_liveCtx)
+    {
+        SyncStatusBar(m_lastNowMs);
+    }
+    if (!UpdateRetained(uiTree))
+    {
+        const bool invalid = !uiTree.OwnedBy(this) || m_focusDamage || m_dirty ||
+                             (m_liveCtx && m_liveCtx->commsDirty);
+        BuildScene();
+        ResolveFrameDirtyRects(m_dirtyTracker, m_hasFullFrameRendered, m_animator.IsAnimating(),
+                               invalid, NeedsContinuousTick(), m_viewMode);
+    }
+    m_focusDamage = false;
     Rgb565Canvas canvas{framebuffer320x240, kDisplayWidth, kDisplayHeight};
     for (const auto& rect : m_dirtyTracker.Rects())
     {
         UiRenderPipeline::RenderRegion(uiTree, canvas, rect);
     }
-    m_lastRenderedDirtyRect = m_dirtyTracker.BoundingRect();
+    m_rendered = m_dirtyTracker;
     m_dirtyTracker.Reset();
     if (m_liveCtx != nullptr)
     {

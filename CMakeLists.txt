@@ -753,6 +753,7 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/E72PopupViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShell.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellRender.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellDamage.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellSecurity.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellOobe.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTouch.cpp"
@@ -1026,6 +1027,13 @@ if(GEARBOX_TARGET STREQUAL "host")
   add_executable(TestDesktopShell "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestDesktopShell.cpp")
   target_link_libraries(TestDesktopShell PRIVATE GbxApplications GbxHostSystemRuntime)
   add_test(NAME TestDesktopShell COMMAND TestDesktopShell)
+  add_executable(TestFrameTiming "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestFrameTiming.cpp")
+  target_include_directories(TestFrameTiming PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/include")
+  target_link_libraries(TestFrameTiming PRIVATE GbxApplications GbxHostSystemRuntime
+    GbxHardwareRealizations GbxBootloader)
+  add_test(NAME TestFrameTiming COMMAND TestFrameTiming)
 
   add_executable(TestTouchGestures "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestTouchGestures.cpp")
   target_link_libraries(TestTouchGestures PRIVATE GbxApiInput GbxApplications GbxHostSystemRuntime)

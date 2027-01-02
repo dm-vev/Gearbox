@@ -208,8 +208,8 @@ inline void WipeFlashSecrets(TDeckStorageClock& sc,
 inline void PushLiveClockGnss(TDeckStorageClock& sc, TDeckLiveServices& services,
                               apps::desktop_shell::DesktopShell& shell) noexcept
 {
-    const auto local = sc.NowLocal();
     const auto utc = sc.NowUtc();
+    const auto local = api::system::CivilDateTime::from_utc(utc, sc.Clock().TimeZone());
     apps::desktop_shell::LiveWallClockSnapshot wc{};
     wc.year = static_cast<std::uint16_t>(local.year);
     wc.month = local.month;

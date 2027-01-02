@@ -86,7 +86,12 @@ public:
     bool m_hasRecord{false};
     hr::RtcSlowEpochRecord m_record{};
 
-    [[nodiscard]] std::uint64_t ReadRtcCounterUs() const noexcept override { return m_nowUs; }
+    mutable unsigned m_counterReads{};
+    [[nodiscard]] std::uint64_t ReadRtcCounterUs() const noexcept override
+    {
+        ++m_counterReads;
+        return m_nowUs;
+    }
     [[nodiscard]] foundation::Status ArmRtcWakeAlarmUs(std::uint64_t deltaUs) noexcept override
     {
         m_lastWakeDeltaUs = deltaUs;

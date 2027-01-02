@@ -212,6 +212,18 @@ void CheckRefresh(sys::TDeckRuntimeAssembly& assembly, sys::TDeckStorageClock& c
           "OTA status refreshed after confirmation");
 }
 
+void CheckHotFrames(SoakEnv& env, sys::TDeckRuntimeAssembly& assembly,
+                    const ui_apps::DesktopShellLiveContext& liveCtx) noexcept
+{
+    const auto reads = env.rtcPort.m_counterReads;
+    for (unsigned now = 502; now < 520; ++now)
+    {
+        assembly.TickCore0(now, false);
+    }
+    Check(env.rtcPort.m_counterReads == reads && liveCtx.telemetry.boot.pending,
+          "hot frames reuse RTC and boot telemetry");
+}
+
 void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
 {
     auto* ws = sys::detail::ResolveSystemPsramWorkspace();
@@ -248,6 +260,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     Check(!assembly.WifiLink(), "No STA before blob attachment");
     svc.SetWifiBlobBridge(radio.get());
     assembly.TickCore0(501U);
+    CheckHotFrames(env, assembly, liveCtx);
     Check(assembly.WifiLink() && radio->ConfiguredPassphrase() == snap.wifiPassword.view(),
           "Late STA loads persisted profile");
     shell->BindLiveContext(&liveCtx);
