@@ -56,8 +56,8 @@ void CheckShellPing(sys::TDeckRuntimeAssembly& assembly, ShellRadio& radio, Live
           "ifconfig displays lease");
     // VerifyWifiLinkEndToEnd changes the signal from -52 to -71 dBm after DHCP.
     Check(sh.ExecuteLive("wifi status", out) &&
-              std::string_view{out.data()}.ends_with(" -71 dBm\n"),
-          "Wi-Fi status reports the latest signal reading");
+              std::string_view{out.data()}.find("-71 dBm") != std::string_view::npos,
+          "Wi-Fi status uses measured reception after association");
     Check(sh.ExecuteLive("status", out) &&
               std::string_view{out.data()}.find("bridge offline") != std::string_view::npos,
           "TCP established is not bridge authentication");

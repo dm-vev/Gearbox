@@ -166,58 +166,35 @@ void DesktopShell::ReturnHome() noexcept
     MarkDirty();
     SyncStatusBar(m_lastNowMs);
 }
+bool DesktopShell::NeedsContinuousTick() const noexcept
+{
+    return (m_viewMode == ShellViewMode::ActiveApp &&
+            (m_activeApp == ActiveAppId::Terminal ||
+             (m_activeApp == ActiveAppId::Shell && m_liveCtx && m_liveCtx->shell &&
+              m_liveCtx->shell->Pending()) ||
+             (m_activeApp == ActiveAppId::Emulators && m_activeSubTab != 1U) ||
+             m_activeApp == ActiveAppId::NativeGames || m_activeApp == ActiveAppId::Roguelike ||
+             m_activeApp == ActiveAppId::MediaPlayer || m_activeApp == ActiveAppId::Clock ||
+             m_activeApp == ActiveAppId::SecurityVault)) ||
+           (m_viewMode == ShellViewMode::LockScreen &&
+            m_security.m_lock.m_lockoutUntilMs > m_lastNowMs) ||
+           m_security.m_powerHeld;
+}
+bool DesktopShell::NeedsRender(std::uint64_t nowMs) const noexcept
+{
+    if ((m_liveCtx && m_liveCtx->commsDirty) || m_dirty || !m_dirtyTracker.Empty() ||
+        m_focusDamage || m_animator.IsAnimating() || (nowMs / 60000ULL) != m_lastRenderedMinute)
+    {
+        return true;
+    }
+    const std::uint64_t intervalMs = (m_activeApp == ActiveAppId::SecurityVault) ? 1000ULL : 16ULL;
+    if (m_activeApp == ActiveAppId::Terminal && m_viewMode == ShellViewMode::ActiveApp)
+        return nowMs - m_lastRealtimeRenderMs >= 500U;
+    return NeedsContinuousTick() && (nowMs - m_lastRealtimeRenderMs) >= intervalMs;
+}
 bool DesktopShell::NeedsGpsFix() const noexcept
 {
     return m_viewMode == ShellViewMode::ActiveApp && m_activeApp == ActiveAppId::OfflineMaps;
-}
-
-void DesktopShell::SetLiveWallClock(const LiveWallClockSnapshot& c) noexcept
-{
-    const bool hmChg = (m_liveClock.synced != c.synced) || (m_liveClock.hour != c.hour) ||
-                       (m_liveClock.minute != c.minute);
-    const bool dateChg = (m_liveClock.year != c.year) || (m_liveClock.month != c.month) ||
-                         (m_liveClock.day != c.day) || (m_liveClock.weekday != c.weekday);
-    const bool secChg = (m_viewMode == ShellViewMode::ActiveApp) &&
-                        (m_activeApp == ActiveAppId::Clock) && (m_liveClock.second != c.second);
-    m_liveClock = c;
-    if (!hmChg && !dateChg && !secChg)
-    {
-        return;
-    }
-    if (dateChg || secChg || m_viewMode == ShellViewMode::HomeGrid)
-    {
-        MarkDirty();
-        return;
-    }
-    MarkDirtyRect({0, 0, kDisplayWidth, 24U});
-    MarkDirtyRect({0, 214, kDisplayWidth, 26U});
-}
-
-void DesktopShell::SetBatteryState(std::uint8_t percent, bool charging) noexcept
-{
-    const std::uint8_t clamped = (percent <= 100U) ? percent : 100U;
-    const bool firstLiveSample = m_liveCtx && !m_batteryKnown;
-    m_batteryKnown = true;
-    if (!firstLiveSample && clamped == m_batteryPercent && charging == m_charging)
-    {
-        m_batteryKnown = true;
-        return;
-    }
-    m_batteryPercent = clamped;
-    m_charging = charging;
-    SyncStatusBar(m_lastNowMs);
-    (m_viewMode == ShellViewMode::ActiveApp && m_activeApp == ActiveAppId::Profiles)
-        ? MarkDirty()
-        : MarkDirtyRect({0, 0, kDisplayWidth, 24U});
-}
-
-void DesktopShell::SetPowerTelemetry(const ShellPowerTelemetry& telemetry) noexcept
-{
-    if (telemetry != m_powerTelemetry)
-    {
-        m_powerTelemetry = telemetry;
-        MarkDirty();
-    }
 }
 
 void DesktopShell::SyncStatusBar(std::uint64_t nowMs) noexcept
@@ -299,7 +276,18 @@ void DesktopShell::HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) n
                    : ((m_viewMode == ShellViewMode::TaskSwitcher) ? HandleTaskInput(ev, nowMs)
                                                                   : HandleSearchInput(ev, nowMs)));
     }
-    MarkDirty();
+    const bool move = ev.key == ShellKey::Left || ev.key == ShellKey::Right ||
+                      ev.key == ShellKey::Up || ev.key == ShellKey::Down;
+    if (move && m_animator.FocusOnly() && m_modalKind == MenuModalKind::None &&
+        (m_viewMode == ShellViewMode::HomeGrid ||
+         (m_viewMode == ShellViewMode::MainMenu && m_menuStyle == e72_ui::E72MenuStyle::Grid)))
+    {
+        m_focusDamage = true;
+    }
+    else
+    {
+        MarkDirty();
+    }
     SyncStatusBar(nowMs);
 }
 void DesktopShell::Tick(std::uint64_t nowMs) noexcept
@@ -307,8 +295,14 @@ void DesktopShell::Tick(std::uint64_t nowMs) noexcept
     m_lastNowMs = nowMs;
     TickSecurity(nowMs, false);
     const bool wasAnimating = m_animator.IsAnimating();
+    const bool glide = m_animator.FocusOnly();
     m_animator.Tick(nowMs);
-    if (wasAnimating && !m_animator.IsAnimating())
+    if (glide && m_modalKind == MenuModalKind::None &&
+        (m_viewMode == ShellViewMode::HomeGrid || m_viewMode == ShellViewMode::MainMenu))
+    {
+        m_focusDamage = true;
+    }
+    else if (wasAnimating && (!m_animator.IsAnimating() || m_animator.FocusOnly()))
     {
         MarkDirty();
     }

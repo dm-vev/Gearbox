@@ -113,25 +113,30 @@ public:
     {
         m_nowMs = nowMs;
         auto& ctrl = ctx.mesh->Controller();
+        if (!m_ra.TryWithRadio(
+                [&]() noexcept
+                {
+                    ctx.meshReceiving = m_ra.RadioReady();
+                    const auto stats = m_daemon.Telemetry(nowMs);
+                    ctx.airtimeMs = stats.rollingTxAirtimeMs;
+                    ctx.budgetMs = stats.remainingTxBudgetMs;
+                    ctx.radio.preset = m_daemon.ActivePreset();
+                    if (stats.directoryNodeCount != m_nodeCount ||
+                        stats.rxFramesAccepted != m_accepted)
+                    {
+                        ImportNodes(ctx, ctrl);
+                        m_nodeCount = stats.directoryNodeCount;
+                        m_accepted = stats.rxFramesAccepted;
+                    }
+                    Ingest(ctx, ctrl);
+                    mr::DeliveryReceipt receipt{};
+                    for (unsigned i = 0U; i < 8U && m_daemon.PopReceipt(receipt); ++i)
+                    {
+                        Complete(ctx, ctrl, receipt);
+                    }
+                }))
         {
-            const auto lock = m_ra.LockRadio();
-            ctx.meshReceiving = m_ra.RadioReady();
-            const auto stats = m_daemon.Telemetry(nowMs);
-            ctx.airtimeMs = stats.rollingTxAirtimeMs;
-            ctx.budgetMs = stats.remainingTxBudgetMs;
-            ctx.radio.preset = m_daemon.ActivePreset();
-            if (stats.directoryNodeCount != m_nodeCount || stats.rxFramesAccepted != m_accepted)
-            {
-                ImportNodes(ctx, ctrl);
-                m_nodeCount = stats.directoryNodeCount;
-                m_accepted = stats.rxFramesAccepted;
-            }
-            Ingest(ctx, ctrl);
-            mr::DeliveryReceipt receipt{};
-            for (unsigned i = 0U; i < 8U && m_daemon.PopReceipt(receipt); ++i)
-            {
-                Complete(ctx, ctrl, receipt);
-            }
+            return;
         }
         mr::DeliveryReceipt expired{};
         for (unsigned i = 0U;

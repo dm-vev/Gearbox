@@ -132,7 +132,7 @@ public:
         liveCtx.telemetry = {};
         liveCtx.telemetry.abiMajor = GBX_ABI_VERSION_MAJOR;
         liveCtx.telemetry.abiMinor = GBX_ABI_VERSION_MINOR;
-        m_nextTelemetryMs = 0;
+        m_nextTelemetryMs = m_nextRtcMs = m_cachedEpoch = 0;
         RefreshTelemetry(0);
         return rep;
     }
@@ -153,34 +153,12 @@ public:
         kernel.SetCore1WorkCallback(&TDeckRuntimeAssembly::Core1WorkCallback, this);
         return ok;
     }
-    void TickCore0(std::uint64_t nowMs) noexcept
+    void TickCore0(std::uint64_t nowMs, bool telemetryDue = true) noexcept;
+    void PumpAudio(std::uint64_t nowMs) noexcept
     {
-        if (m_radioAudio != nullptr)
+        if (m_radioAudio)
         {
             m_radioAudio->PumpAudio(nowMs);
-        }
-        if (m_daemonExec != nullptr)
-        {
-            m_daemonExec->TickHeartbeats(nowMs);
-        }
-        if (m_bridgeSync != nullptr && m_storageClock != nullptr)
-        {
-            const auto utc = m_storageClock->NowUtc();
-            const std::uint64_t epochSec =
-                static_cast<std::uint64_t>(utc.unix_seconds > 0LL ? utc.unix_seconds : 0LL);
-            const bool synced =
-                (m_storageClock->Clock().SyncSource() != api::system::TimeSyncSource::Unsynced);
-            EnsureWifiLinkAttached(nowMs);
-            if (m_wifiLink != nullptr)
-            {
-                m_wifiLink->Tick(nowMs, epochSec, synced);
-            }
-            m_bridgeSync->Tick(nowMs, epochSec, synced);
-        }
-        RefreshTelemetry(nowMs);
-        if (m_shellBridge && m_liveCtx)
-        {
-            m_shellBridge->RefreshLiveStatus(*m_liveCtx, nowMs);
         }
     }
     [[nodiscard]] static bool
@@ -246,7 +224,7 @@ private:
     void RefreshTelemetry(std::uint64_t nowMs) noexcept;
     void ReadStorageTelemetry(apps::desktop_shell::LiveTelemetry& sample) noexcept;
     bootloader::BootMetadataStore* m_bootStore{};
-    std::uint64_t m_nextTelemetryMs{};
+    std::uint64_t m_nextTelemetryMs{}, m_nextRtcMs{}, m_cachedEpoch{};
 
     template <typename T> static void DestroyPtr(T*& ptr) noexcept
     {

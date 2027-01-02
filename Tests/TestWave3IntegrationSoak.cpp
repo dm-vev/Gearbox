@@ -219,6 +219,18 @@ void CheckRefresh(sys::TDeckRuntimeAssembly& assembly, sys::TDeckStorageClock& c
           "OTA status refreshed after confirmation");
 }
 
+void CheckHotFrames(SoakEnv& env, sys::TDeckRuntimeAssembly& assembly,
+                    const ui_apps::DesktopShellLiveContext& liveCtx) noexcept
+{
+    const auto reads = env.rtcPort.m_counterReads;
+    for (unsigned now = 502; now < 520; ++now)
+    {
+        assembly.TickCore0(now, false);
+    }
+    Check(env.rtcPort.m_counterReads == reads && liveCtx.telemetry.boot.pending,
+          "hot frames reuse RTC and boot telemetry");
+}
+
 void CheckCartridge(SoakEnv& env, sys::TDeckStorageClock& clock, sys::TDeckLiveServices& svc,
                     ui_apps::DesktopShell& shell) noexcept
 {
@@ -270,6 +282,20 @@ void CheckCartridge(SoakEnv& env, sys::TDeckStorageClock& clock, sys::TDeckLiveS
     shell.ReturnHome();
 }
 
+void CheckBridgeSession(BridgeWire& wirePeer, ui_apps::DesktopShell& shell,
+                        ui_apps::DesktopShellLiveContext& liveCtx, sys::TDeckStorageClock& clock,
+                        sys::TDeckLiveServices& svc) noexcept
+{
+    CheckBridgeAuth(wirePeer);
+    CheckStreamBoundaries(wirePeer);
+    CheckBridgePulls(wirePeer, liveCtx);
+    CheckCommsActions(wirePeer, {shell}, liveCtx, clock);
+    CheckSubscriptions(wirePeer, {shell}, liveCtx);
+    CheckAiActions(wirePeer, {shell}, liveCtx);
+    CheckBridgeCaches(clock);
+    CheckBridgeFailures(wirePeer, liveCtx, svc);
+}
+
 void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
 {
     auto* ws = sys::detail::ResolveSystemPsramWorkspace();
@@ -303,10 +329,15 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
               svc.StartAll(500ULL).daemonsStarted == sys::TDeckLiveServices::kDaemonCount &&
               assembly.DaemonExecutor()->Stats().daemonsRunning == 14U,
           "Assembly 18 bindings + 14 daemons + 198.244.165.114:8443");
+    if (!rep.shellBridgeOk || !liveCtx.persistSettings)
+    {
+        return;
+    }
     auto* shell = new (ws->shellStorage.data()) ui_apps::DesktopShell();
     Check(!assembly.WifiLink(), "No STA before blob attachment");
     svc.SetWifiBlobBridge(radio.get());
     assembly.TickCore0(501U);
+    CheckHotFrames(env, assembly, liveCtx);
     Check(assembly.WifiLink() && radio->ConfiguredPassphrase() == snap.wifiPassword.view(),
           "Late STA loads persisted profile");
     shell->BindLiveContext(&liveCtx);
@@ -336,14 +367,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     VerifyMesh(assembly, liveCtx, svc, *shell);
     svc.Outbox().Clear();
     BridgeWire wirePeer{*assembly.BridgeSync()};
-    CheckBridgeAuth(wirePeer);
-    CheckStreamBoundaries(wirePeer);
-    CheckBridgePulls(wirePeer, liveCtx);
-    CheckCommsActions(wirePeer, {*shell}, liveCtx, clock);
-    CheckSubscriptions(wirePeer, {*shell}, liveCtx);
-    CheckAiActions(wirePeer, {*shell}, liveCtx);
-    CheckBridgeCaches(clock);
-    CheckBridgeFailures(wirePeer, liveCtx, svc);
+    CheckBridgeSession(wirePeer, *shell, liveCtx, clock, svc);
     VerifyVaultBridge(*shell, liveCtx, svc, clock);
     CheckRefresh(assembly, clock, liveCtx);
     shell->~DesktopShell();

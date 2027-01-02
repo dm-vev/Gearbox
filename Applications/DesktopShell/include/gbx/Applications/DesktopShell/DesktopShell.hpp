@@ -133,20 +133,16 @@ public:
     [[nodiscard]] static const api::user_interface::tree::UiTree& LastUiTree() noexcept;
     static void AttachExternalUiTree(api::user_interface::tree::UiTree* externalTree) noexcept;
 
-    void MarkDirty() noexcept
-    {
-        m_dirty = true;
-        m_dirtyTracker.MarkFullScreen(kDisplayWidth, kDisplayHeight);
-    }
+    void MarkDirty() noexcept { m_dirty = true; }
     void MarkDirtyRect(const api::graphics::Rectangle& rect) noexcept
     {
-        m_dirty = true;
         m_dirtyTracker.MarkDirty(rect);
     }
     [[nodiscard]] api::graphics::Rectangle LastRenderedDirtyRect() const noexcept
     {
-        return m_lastRenderedDirtyRect;
+        return m_rendered.BoundingRect();
     }
+    [[nodiscard]] auto LastRenderedRegions() const noexcept { return m_rendered.Rects(); }
     [[nodiscard]] bool NeedsContinuousTick() const noexcept;
     [[nodiscard]] bool NeedsRender(std::uint64_t nowMs) const noexcept;
     [[nodiscard]] bool NeedsGpsFix() const noexcept;
@@ -163,7 +159,7 @@ public:
         m_theme = ThemePalette::ForMode(mode);
         m_e72Theme = (mode == UiThemeMode::DaylightHighContrast) ? E72ThemeId::SilverWhite
                                                                  : E72ThemeId::ZodiumGraphite;
-        m_dirty = true;
+        MarkDirty();
     }
     void ToggleTheme() noexcept
     {
@@ -174,7 +170,7 @@ public:
     void SetLocale(Locale locale) noexcept
     {
         m_launcher.SetLocale(locale);
-        m_dirty = true;
+        MarkDirty();
         SyncStatusBar(m_lastNowMs);
     }
     void ToggleLocale() noexcept { SetLocale(IsRussian() ? Locale::English : Locale::Russian); }
@@ -185,7 +181,7 @@ public:
         m_theme =
             ThemePalette::ForMode(id == E72ThemeId::SilverWhite ? UiThemeMode::DaylightHighContrast
                                                                 : UiThemeMode::ObsidianNight);
-        m_dirty = true;
+        MarkDirty();
     }
     void CycleE72Theme() noexcept
     {
@@ -199,7 +195,7 @@ public:
     {
         m_menuStyle = (m_menuStyle == e72_ui::E72MenuStyle::Grid) ? e72_ui::E72MenuStyle::List
                                                                   : e72_ui::E72MenuStyle::Grid;
-        m_dirty = true;
+        MarkDirty();
     }
     [[nodiscard]] e72_ui::E72FolderId ActiveFolder() const noexcept { return m_activeFolder; }
     void OpenMainMenu(std::uint64_t nowMs = 0ULL) noexcept;
@@ -324,7 +320,10 @@ private:
     bool m_dirty{true};
     bool m_hasFullFrameRendered{false};
     api::user_interface::tree::UiDirtyTracker m_dirtyTracker{};
-    api::graphics::Rectangle m_lastRenderedDirtyRect{};
+    api::user_interface::tree::UiDirtyTracker m_rendered{};
+    bool m_focusDamage{};
+    void BuildScene() noexcept;
+    bool UpdateRetained(api::user_interface::tree::UiTree& tree) noexcept;
     ShellViewMode m_viewMode{ShellViewMode::HomeGrid};
     ActiveAppId m_activeApp{ActiveAppId::None};
     ShellPowerTelemetry m_powerTelemetry{};
