@@ -36,7 +36,7 @@ from cbor_codec import CborError, dumps as cbor_dumps, loads as cbor_loads
 from mail_relay import MailRelay, create_mail_relay
 from media_transcoder import TranscodeError, transcode_to_rgb565
 from rss_fetcher import RssFetcherError, RssFetcherService
-from telegram_gateway import TelegramGateway, create_telegram_gateway
+from telegram_gateway import BotApiTelegramGateway, TelegramGateway, create_telegram_gateway
 
 BRIDGE_VERSION = "1.1.0"
 CAPABILITY_MASK = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5)
@@ -141,7 +141,7 @@ class CompanionBridgeServer:
         self.rss_fetcher = (
             rss_fetcher
             if rss_fetcher is not None
-            else RssFetcherService(data_root / "rss_state.json")
+            else RssFetcherService(data_root / "rss_live.json", seed_default_data=False)
         )
         self.ai_proxy = (
             ai_proxy
@@ -348,12 +348,17 @@ class CompanionBridgeServer:
         try:
             params, use_cbor = _decode_control_payload(frame.payload)
             limit = int(params.get("limit", 16))
-            continuation = {}
             if "after" in params:
                 digests, position = await asyncio.to_thread(self.telegram.pull_page, int(params["after"]), limit)
-                continuation["next_cursor"] = position
+                continuation = {"next_cursor": position}
             else:
-                digests = await asyncio.to_thread(self.telegram.pull_digests, int(params.get("since_message_id", 0)), limit)
+                cursor = int(params.get("since_message_id", 0))
+                if isinstance(self.telegram, BotApiTelegramGateway):
+                    digests, cursor = await asyncio.to_thread(self.telegram.pull_updates, cursor, limit)
+                else:
+                    digests = await asyncio.to_thread(self.telegram.pull_digests, cursor, limit)
+                    cursor = max((d.message_id for d in digests), default=cursor)
+                continuation = {"cursor": cursor}
         except (UnicodeDecodeError, json.JSONDecodeError, CborError, ValueError, RuntimeError, OSError) as exc:
             await self._send_ack(
                 writer, frame.seq_id, {"ok": False, "error": "bad_request", "detail": str(exc)}, use_cbor=use_cbor
@@ -403,10 +408,12 @@ class CompanionBridgeServer:
             limit = int(params.get("limit", 16))
             continuation = {}
             if "after" in params and feed_id is None:
-                items, position = self.rss_fetcher.pull_page(int(params["after"]), limit)
+                items, position = await asyncio.to_thread(self.rss_fetcher.pull_page, int(params["after"]), limit)
                 continuation["next_cursor"] = position
             else:
-                items = self.rss_fetcher.pull_items(feed_id, int(params.get("since_article_id", 0)), limit)
+                items = await asyncio.to_thread(
+                    self.rss_fetcher.pull_items, feed_id, int(params.get("since_article_id", 0)), limit
+                )
         except (UnicodeDecodeError, json.JSONDecodeError, CborError, ValueError, RssFetcherError, OSError) as exc:
             await self._send_ack(
                 writer, frame.seq_id, {"ok": False, "error": "rss_error", "detail": str(exc)}, use_cbor=use_cbor
@@ -490,7 +497,8 @@ class CompanionBridgeServer:
                 if (1 << 63) <= dialog < (1 << 64):
                     dialog -= 1 << 64
                 rcpt = await self._send_once(
-                    self.telegram.send_message, dialog, str(req["text"]), str(req.get("client_msg_id", ""))
+                    self.telegram.send_message, dialog, str(req["text"]),
+                    str(req.get("client_msg_id", "")), int(req.get("reply_to", 0))
                 )
                 out = {"ok": True, "op": "tg_send", "receipt": asdict(rcpt)}
             elif op == "tg_media_preview":

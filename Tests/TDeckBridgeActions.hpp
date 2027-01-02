@@ -47,26 +47,36 @@ void CheckCommsActions(BridgeWire& w, CommsInput input, cache::Context& ctx,
     Check(model.FindMessage(1)->IsStarred() && !model.FindMessage(1)->IsRead(),
           "Live star and mark unread");
     input.Option(5);
-    Check(model.FindMessage(1)->folder == cache::mail::MailFolder::Archive,
-          "Delete archives in live inbox");
+    Check(!model.FindMessage(1), "Deleted letter removed");
     std::array<std::uint8_t, 9000> buf{};
     const auto n = sys::detail::ReadByteFile(sc, cache::mail::MailLiveBinding::kCachePath, buf);
     cache::mail::MailInboxModel restored{};
     Check(n && restored.RestoreCheckpoint(std::span{buf}.first(*n)).is_ok() &&
-              restored.FindMessage(1) && !restored.FindMessage(1)->IsRead() &&
-              restored.FindMessage(1)->folder == cache::mail::MailFolder::Archive,
-          "Archived unread mail is durable");
+              !restored.FindMessage(1),
+          "Deletion is durable");
     auto& tg = ctx.telegram->Controller();
     input.Open(App::TelegramCommunicator);
     input.Press(Key::Enter);
     input.Option(2);
-    input.Option(3);
+    input.Press(Key::Back);
+    input.Press(Key::Enter);
     Check(tg.MessageCount() == 1 && w.pump.StatusSnapshot().pendingOutbox == 0,
-          "Attachments do not enqueue text");
+          "Scoped search does not enqueue text");
     input.Type("test");
     input.Press(Key::Enter);
     Check(tg.MessageCount() == 2 && tg.MessageAt(1)->queuedOutbox,
           "Real reply remains queued pending ACK");
+    {
+        std::array<std::uint8_t, cache::svc::OfflineOutboxStore::kMaxCheckpointBytes> scratch{};
+        cache::svc::OfflineOutboxStore queue{};
+        const auto bytes =
+            sys::detail::ReadByteFile(sc, cache::svc::OutboxDiskPersistence::kOutboxPath, scratch);
+        Check(bytes && queue.RestoreCheckpoint(std::span{scratch}.first(*bytes)).is_ok() &&
+                  queue.Count() == 1,
+              "Unconfirmed send is recoverable from SD");
+        queue.Resume();
+        Check(queue.PeekReady(0) != nullptr, "Recovered send ready after monotonic clock reset");
+    }
     const auto request = w.Take(FrameType::OutboxPush);
     wire::CborReader reader{request.payload};
     Check(reader.ReadMapHeader().value_or(0) == 4 && reader.ReadText().value_or("") == "op" &&
@@ -271,12 +281,18 @@ void CheckBridgeFailures(BridgeWire& w, cache::Context& ctx, sys::TDeckLiveServi
     (void)w.Take(FrameType::OutboxPush);
     AppendChunk(w, 9, 0, "first", false);
     Check(w.Deliver() && model.IsStreaming(), "Ordered AI chunk begins stream");
+    // Full text slots now continue in another turn. Force a real capacity failure.
+    const auto budgetBeforeFailure = model.GetTokenBudget();
+    Check(model.SetTokenBudget(model.UsedTokens()).is_ok(), "Exhaust response quota");
+
     std::array<char, 192> oversized{};
     oversized.fill('X');
     AppendChunk(w, 9, 1, {oversized.data(), oversized.size()}, true);
     Check(!w.Deliver() && !model.IsStreaming() &&
               model.GetTurnAt(model.TurnCount() - 1)->state == cache::ai::AiTurnState::Canceled,
           "Capacity failure cancels incomplete assistant turn");
+    Check(model.SetTokenBudget(budgetBeforeFailure).is_ok(), "Restore response quota");
+
     w.Authenticate();
     w.EmptyPulls();
     (void)w.Take(FrameType::OutboxPush);

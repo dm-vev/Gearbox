@@ -38,6 +38,8 @@ class IMailLivePort
 public:
     virtual ~IMailLivePort() noexcept = default;
 
+    virtual bool Cancel(std::uint32_t) noexcept { return false; }
+    virtual bool RequestSync() noexcept { return false; }
     [[nodiscard]] virtual foundation::Status EnqueueOutbox(const QueuedMail& mail) noexcept = 0;
     [[nodiscard]] virtual foundation::Status
     WriteCache(std::string_view path, std::span<const std::uint8_t> data) noexcept = 0;
@@ -88,6 +90,8 @@ public:
         return qId;
     }
 
+    bool Cancel(std::uint32_t id) noexcept { return m_port.Cancel(id) && m_model.RemoveQueued(id); }
+    bool RequestSync() noexcept { return m_port.RequestSync(); }
     [[nodiscard]] foundation::Status SaveState(std::span<std::uint8_t> envScratch) noexcept
     {
         const auto n = m_model.SaveCheckpoint(envScratch);

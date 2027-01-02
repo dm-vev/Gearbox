@@ -167,6 +167,14 @@ public:
         }
         return total;
     }
+    [[nodiscard]] auto AckState() const noexcept { return m_ackTracker; }
+    void UndoTransmit(const MeshThreadRecord& old, const api::mesh_radio::AckTracker& tracker,
+                      bool queued) noexcept
+    {
+        m_ackTracker = tracker;
+        if (!queued)
+            m_threads[m_selectedThread] = old;
+    }
     void MarkActiveRead() noexcept
     {
         if (m_selectedThread < m_threadCount)

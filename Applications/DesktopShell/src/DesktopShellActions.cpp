@@ -62,8 +62,13 @@ bool MailTap(DesktopShell& sh, const Hit& hit, int x, int y, u64 ms) noexcept
             sh.HandleInput({K::Char, 'f', true}, ms);
         if (x >= 165 && x < 295)
         {
-            st->oldestFirst = !st->oldestFirst;
-            sh.SetActiveCursor(0);
+            if (mail_detail::Pending(*st))
+                sh.HandleInput({K::Enter, 0, true}, ms);
+            else
+            {
+                st->oldestFirst = !st->oldestFirst;
+                sh.SetActiveCursor(0);
+            }
         }
         if (x >= 300)
             sh.HandleInput({K::Char, 'c', true}, ms);
@@ -87,14 +92,19 @@ bool MailTap(DesktopShell& sh, const Hit& hit, int x, int y, u64 ms) noexcept
 bool MeshTap(DesktopShell& sh, const Hit& hit) noexcept
 {
     auto* box = sh.ActiveStateAs<live_comms::MeshLiveBox>();
-    if (!box || sh.ActiveSubTab() != mesh_detail::kTabChats)
+    if (!box)
         return false;
     auto& st = box->state;
     auto& mesh = st.Controller();
     if (hit.m_kind == UiNodeKind::TabStrip && hit.m_subIndex >= 0)
     {
         const auto idx = static_cast<std::uint8_t>(hit.m_subIndex);
-        if (idx == 2)
+        if (st.live)
+        {
+            sh.SetActiveSubTab(idx);
+            sh.SetActiveCursor(idx == mesh_detail::kTabChats ? mesh.SelectedThreadIndex() : 0U);
+        }
+        else if (idx == 2)
         {
             sh.SetActiveSubTab(mesh_detail::kTabNodes);
             sh.SetActiveCursor(0);
@@ -103,10 +113,18 @@ bool MeshTap(DesktopShell& sh, const Hit& hit) noexcept
             st.ui.channelTab = idx;
         return true;
     }
-    if (st.live && hit.m_kind == UiNodeKind::ChatMessage)
+    if (st.live && sh.ActiveSubTab() == mesh_detail::kTabChats &&
+        hit.m_kind == UiNodeKind::ChatMessage)
     {
         const auto& row = DesktopShell::LastUiTree().Node(hit.m_nodeId);
-        (void)mesh.SelectThread(static_cast<std::size_t>(row.i2));
+        const auto idx = static_cast<std::size_t>(row.i2);
+        const auto* thread = mesh.ThreadAt(idx);
+        if (thread && !thread->parked && mesh.SelectThread(idx).is_ok())
+        {
+            mesh.MarkActiveRead();
+            sh.SetActiveCursor(idx);
+            sh.LiveContext()->mesh->Changed();
+        }
         return true;
     }
     return false;
@@ -194,7 +212,7 @@ std::string_view LeftAction(const DesktopShell& sh) noexcept
             if (st->sms)
                 return "Next field";
             if (st->composeOpen)
-                return "Send";
+                return st->live ? "Save draft" : "Send";
         }
         break;
     case A::RssReader:

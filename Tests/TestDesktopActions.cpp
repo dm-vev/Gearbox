@@ -1,4 +1,5 @@
 // Gearbox6 OS — shell interaction regressions with synthetic fixtures.
+#include "Stage4LiveTestHarness.hpp"
 #include "gbx/Api/UserInterface/UiGestureRouter.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
@@ -282,6 +283,8 @@ void Console() noexcept
     Check(pane && pane->i1 == 2, "Font size remains independently selectable");
 }
 
+#include "DesktopLiveActions.hpp"
+
 void Input() noexcept
 {
     Popup(A::MailClient, 8);
@@ -371,6 +374,8 @@ int main()
     ProfileShortcuts();
     VaultControls();
     Console();
+    LiveMessages();
+    LiveTabs();
     RssReader();
     Input();
     return failures ? 1 : 0;

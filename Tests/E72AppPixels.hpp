@@ -154,6 +154,24 @@ inline int Ink(const Frame& frame, Rectangle box, std::uint16_t color)
     return count;
 }
 
+inline bool MeshStatus(const UiTree& tree, const Frame& frame, std::string_view expected)
+{
+    const auto tabs = Find(tree, K::TabStrip), status = Find(tree, K::InfoRow);
+    if (tabs == kInvalidNode || status == kInvalidNode)
+        return false;
+    const auto& strip = tree.Node(tabs);
+    const auto& row = tree.Node(status);
+    if (row.y < strip.y + strip.h || row.y < 0 || row.y + row.h > 240 || row.h < 3 || row.x < 0 ||
+        row.x + row.w > 320 || row.w <= 126 || tree.TextOf(row.text1) != expected)
+        return false;
+    // Sample the glyphs below the live tabs, excluding the dotted row separator.
+    const int top = row.y + 1, bottom = row.y + row.h - 1;
+    const auto protocol = Rectangle::from_ltrb(row.x + 8, top, row.x + 108, bottom);
+    const auto message = Rectangle::from_ltrb(row.x + 120, top, row.x + row.w - 6, bottom);
+    const auto& palette = detail::PaletteFor(row.theme);
+    return Ink(frame, protocol, palette.dots) > 20 && Ink(frame, message, palette.ink) > 20;
+}
+
 // The storage card changes from a theme gradient to a light surface on focus.
 // Check the title and usage separately so a visible rim cannot mask lost text.
 inline bool StorageLabels(const UiTree& tree, const Frame& frame)

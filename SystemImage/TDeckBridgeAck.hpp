@@ -140,6 +140,15 @@ inline bool ReadRemote(cmp::CborReader& r, Text field, Ack& ack) noexcept
     return ack.remote && (!receipt || (confirmed && !ack.client.empty()));
 }
 
+inline bool ReadAckText(cmp::CborReader& reader, Text& field) noexcept
+{
+    const auto value = reader.ReadText();
+    if (!value || value->empty() || !field.empty())
+        return false;
+    field = *value;
+    return true;
+}
+
 // All requests use CBOR. A JSON error or a legacy echo can never confirm a send.
 inline bool DecodeAck(Bytes payload, Ack& ack) noexcept
 {
@@ -151,7 +160,7 @@ inline bool DecodeAck(Bytes payload, Ack& ack) noexcept
     {
         return false;
     }
-    bool seenOk = false;
+    bool seenOk = false, seenCursor = false;
     for (std::size_t i = 0; i < *n; ++i)
     {
         const auto key = r.ReadText();
@@ -169,14 +178,10 @@ inline bool DecodeAck(Bytes payload, Ack& ack) noexcept
             ack.ok = *ok;
             seenOk = true;
         }
-        else if (*key == "op")
+        else if (*key == "op" || *key == "error")
         {
-            const auto op = r.ReadText();
-            if (!op || op->empty() || !ack.op.empty())
-            {
+            if (!ReadAckText(r, *key == "op" ? ack.op : ack.error))
                 return false;
-            }
-            ack.op = *op;
         }
         else if (*key == "count")
         {
@@ -187,19 +192,20 @@ inline bool DecodeAck(Bytes payload, Ack& ack) noexcept
             }
             ack.count = *count;
         }
+        else if (*key == "cursor")
+        {
+            const auto value = r.ReadUInt();
+            if (!value || seenCursor)
+                return false;
+            ack.cursor = *value;
+            seenCursor = true;
+        }
         else if (*key == "next_cursor")
         {
             auto value = r.ReadUInt();
             if (!value || *value == UINT64_MAX || ack.next != UINT64_MAX)
                 return false;
             ack.next = *value;
-        }
-        else if (*key == "error")
-        {
-            auto value = r.ReadText();
-            if (!value || value->empty() || !ack.error.empty())
-                return false;
-            ack.error = *value;
         }
         else if (*key == "feed" || *key == "receipt")
         {

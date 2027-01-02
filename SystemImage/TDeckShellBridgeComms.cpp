@@ -77,6 +77,14 @@ public:
     {
         return m_bridge.QueueTelegramReply(dialogId, messageId, textUtf8, m_bridge.NowMs());
     }
+    fnd::Status EnqueueReply(std::int64_t dialog, std::int64_t id, std::string_view text,
+                             std::int64_t reply) noexcept override
+    {
+        const auto remote = reply ? m_inbox.ReplyTarget(dialog, reply) : 0;
+        if (reply && !remote)
+            return fnd::StatusCode::NotFound;
+        return m_bridge.QueueTelegramReply(dialog, id, text, m_bridge.NowMs(), remote);
+    }
     bool HasMediaCache(std::uint64_t fileId) const noexcept override
     {
         fnd::StaticString<64U> path{"/sd/cache/tg_"};
@@ -89,6 +97,12 @@ class BridgeMailPort final : public CachePort<bridge::mail::IMailLivePort, bridg
 {
 public:
     using CachePort::CachePort;
+    bool Cancel(std::uint32_t id) noexcept override { return m_bridge.CancelMail(id); }
+    bool RequestSync() noexcept override
+    {
+        m_bridge.RequestSync();
+        return true;
+    }
     [[nodiscard]] fnd::Status EnqueueOutbox(const bridge::mail::QueuedMail& mail) noexcept override
     {
         return m_bridge.QueueMailDraft(mail.queueId, mail.recipient.view(), mail.subject.view(),

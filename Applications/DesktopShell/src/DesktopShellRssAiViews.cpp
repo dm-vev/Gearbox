@@ -6,7 +6,6 @@
  * File:   DesktopShellRssAiViews.cpp
  * RSS reader feed badges, unread dots, article scroll, and offline options.
  */
-#include "DesktopShellReaderLines.hpp"
 #include <algorithm>
 #include <array>
 #include <numeric>
@@ -14,6 +13,7 @@
 
 #include "DesktopShellAppSeeds.hpp"
 #include "DesktopShellRssEditor.hpp"
+#include "DesktopShellRssReader.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include "gbx/Applications/RssReader/RssFeedStore.hpp"
 namespace gbx::apps::desktop_shell::views
@@ -33,26 +33,8 @@ constexpr auto& kFeedNames = app_seeds::kRssFeedNames;
 constexpr auto& kFeedExtra = app_seeds::kRssFeedExtra;
 constexpr auto& kArts = app_seeds::kRssArts;
 constexpr auto& kRssOpts = app_seeds::kRssOpts;
-constexpr std::size_t kArticlePageRows = 7U;
-
 using namespace rss_detail;
-[[nodiscard]] std::size_t SeedOf(const RssViewState& st, std::uint32_t id) noexcept
-{
-    return static_cast<std::size_t>(std::find(st.seedIds.begin(), st.seedIds.end(), id) -
-                                    st.seedIds.begin());
-}
 
-void AddLbl(UiBuilder& b, NodeId p, std::int16_t h, SV txt, E72FontFace f, std::uint16_t col = 0U,
-            E72TextAlign al = E72TextAlign::Start, std::int16_t fw = 0) noexcept
-{
-    if (const NodeId id = b.AddNode(p, UiNodeKind::Label, h, UiSizeMode::Fixed); id != kInvalidNode)
-    {
-        auto& n = b.Tree().Node(id);
-        n.font = f, n.customColor = col, n.align = al, n.flags |= kFlagDarkBg;
-        n.wMode = (fw > 0) ? UiSizeMode::Fixed : UiSizeMode::Fill, n.fixedW = fw,
-        b.SetTexts(id, txt);
-    }
-}
 void AddRow(UiBuilder& b, NodeId p, std::int16_t h, E72FontFace f, U8 fl, I32 pill, SV t0, SV t1,
             SV t2, std::uint16_t feedBadge = 0U) noexcept
 {
@@ -65,41 +47,6 @@ void AddRow(UiBuilder& b, NodeId p, std::int16_t h, E72FontFace f, U8 fl, I32 pi
     }
 }
 
-ReaderLines ArticleLines(const RssViewState& st, const auto& article) noexcept
-{
-    const auto seed = SeedOf(st, article.articleId);
-    return {seed < kArts.size() ? kArts[seed].body : article.snippet.view(), 290};
-}
-
-void BuildRssReader(const RssViewState& st, UiBuilder& b, NodeId body,
-                    const RssArticle& art) noexcept
-{
-    const std::size_t si = SeedOf(st, art.articleId);
-    const NodeId col = b.AddNode(b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill),
-                                 UiNodeKind::VStack, 0, UiSizeMode::Fill);
-    auto& cn = b.Tree().Node(col);
-    cn.wMode = UiSizeMode::Fixed, cn.fixedW = 310, cn.padX = 10, cn.padY = 3, cn.gap = 1;
-    AddLbl(b, col, 22, art.title.view(), E72FontFace::Bold14);
-    const NodeId meta = b.AddNode(col, UiNodeKind::HStack, 16, UiSizeMode::Fixed);
-    const auto* feed = st.Store().FindFeed(art.feedId);
-    AddLbl(b, meta, 16, feed ? feed->title.view() : "RSS", E72FontFace::Small13, 0x32F1U);
-    AddLbl(b, meta, 16,
-           (si >= 4U && si < kArts.size()) ? kArts[si].age
-           : st.live                       ? ""
-                                           : "26 Dec 2026",
-           E72FontFace::Small13, 0x52AAU, E72TextAlign::End, 92);
-    auto& rn = b.Tree().Node(b.AddNode(col, UiNodeKind::Panel, 1, UiSizeMode::Fixed));
-    rn.flags |= kFlagDarkBg, rn.alpha = 56U;
-    const auto page = ArticleLines(st, art);
-    st.maxScroll = page.MaxScroll(kArticlePageRows);
-    const auto first = std::min(st.readerScroll, st.maxScroll);
-    for (auto i = first; i < page.count && i < first + kArticlePageRows; ++i)
-    {
-        const auto line = page.lines[i];
-        AddLbl(b, col, line.empty() ? 6 : 19, line, E72FontFace::Title16);
-    }
-    AddAppScrollbar(b, body, 26, 188, kArticlePageRows, page.count, first);
-}
 void BuildRssList(const DesktopShell& sh, const RssViewState& st, UiBuilder& b, NodeId body,
                   std::span<const std::uint32_t> ids, std::size_t n) noexcept
 {
@@ -109,7 +56,8 @@ void BuildRssList(const DesktopShell& sh, const RssViewState& st, UiBuilder& b, 
     if (isFeeds)
     {
         if (n == 0)
-            return AddInfoRow(b, body, sh.Tr("No feeds", "Нет лент"), "");
+            return AddInfoRow(b, body, sh.Tr("No feeds", "Нет лент"),
+                              st.live ? sh.Tr("Add a feed", "Добавить ленту") : "");
         for (std::size_t i = first; i < std::min(n, first + 5U); ++i)
         {
             const auto* f = st.Store().FindFeed(st.FeedId(i));
@@ -150,13 +98,14 @@ void BuildRssList(const DesktopShell& sh, const RssViewState& st, UiBuilder& b, 
             const std::size_t si = SeedOf(st, a->articleId);
             std::array<char, 48U> sb{};
             BW sw{sb};
+            std::array<char, 24> date{};
             sw.write(f ? f->title.view() : "RSS")
                 .write(" · ")
                 .write(si < kArts.size() ? kArts[si].age
-                       : st.live         ? ""
+                       : st.live         ? Published(*a, date)
                                          : "Now");
             const auto fcol = static_cast<std::uint16_t>(
-                ((si < kArts.size() ? kArts[si].feedIdx : 0U) % 5U) + 1U);
+                ((si < kArts.size() ? kArts[si].feedIdx : a->feedId) % 5U) + 1U);
             AddRow(b, col, 38, isSaved ? E72FontFace::Title16 : E72FontFace::Bold14,
                    static_cast<U8>(kFlagDarkBg | (i == cur ? kFlagSelected : kFlagNone) |
                                    (!isSaved ? kFlagAccent : kFlagNone)),
@@ -186,6 +135,8 @@ void InitRssAiView(DesktopShell& sh, ActiveAppId appId, std::uint64_t nowMs) noe
         st->live = &ctx->rss->Store();
         return;
     }
+    if (sh.LiveContext())
+        return;
     for (std::size_t i = 0U; i < kFeedNames.size(); ++i)
     {
         std::array<char, 16U> ub{};
@@ -206,6 +157,55 @@ void InitRssAiView(DesktopShell& sh, ActiveAppId appId, std::uint64_t nowMs) noe
                 (void)st->Store().SetSaved(*aid, (s.flags & 2U) != 0U);
         }
     }
+}
+
+static bool ReaderAction(DesktopShell& sh, RssViewState* st, const ShellInputEvent& ev,
+                         std::span<std::uint32_t> ids, std::size_t n, std::size_t& cur,
+                         std::uint64_t nowMs) noexcept
+{
+    const auto k = ev.key;
+    if (sh.ActiveDetailOpen() && st->opened)
+    {
+        const auto it = std::find(ids.begin(), ids.begin() + n, st->opened);
+        if (it == ids.begin() + n)
+        {
+            sh.SetActiveDetailOpen(false);
+            st->optionsOpen = false;
+            return true;
+        }
+        if (static_cast<std::size_t>(it - ids.begin()) != cur)
+        {
+            cur = it - ids.begin();
+            sh.SetActiveCursor(cur);
+        }
+        if (!st->optionsOpen && k == K::Back)
+        {
+            (void)st->Store().SetRead(st->opened, true);
+            st->Save(sh);
+            sh.SetActiveDetailOpen(false);
+            return true;
+        }
+        if (!st->optionsOpen && (k == K::Up || k == K::Down))
+        {
+            // Input may arrive before the reader has rendered its first page.
+            if (const auto* art = st->Store().FindArticle(st->opened);
+                k == K::Down && art && !st->readerScroll)
+                st->maxScroll = ArticleLines(*st, *art).MaxScroll(kArticlePageRows);
+            if (k == K::Down && st->readerScroll < st->maxScroll)
+                ++st->readerScroll;
+            else if (k == K::Up && st->readerScroll)
+                --st->readerScroll;
+            return true;
+        }
+        if (k == K::Char && (ev.ascii | 32) == 's')
+        {
+            st->optCursor = 1;
+            ExecRssOpt(sh, *st, ids, n, cur, nowMs);
+            st->Save(sh);
+            return true;
+        }
+    }
+    return false;
 }
 
 void HandleRssAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
@@ -230,7 +230,9 @@ void HandleRssAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t
                       st->tabIdx == 2U};
     const std::size_t n =
         (st->tabIdx == 1U) ? st->Store().FeedCount() : st->Store().FilterArticles(f, ids);
-    const std::size_t cur = (n > 0U) ? std::min(sh.ActiveCursor(), n - 1U) : 0U;
+    std::size_t cur = (n > 0U) ? std::min(sh.ActiveCursor(), n - 1U) : 0U;
+    if (ReaderAction(sh, st, ev, ids, n, cur, nowMs))
+        return;
     if (st->optionsOpen)
     {
         (k == K::Back || opt) ? static_cast<void>(st->optionsOpen = false)
@@ -245,40 +247,32 @@ void HandleRssAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t
         }
         return;
     }
-    if (k == K::Back && sh.ActiveDetailOpen() && st->tabIdx != 1 && n)
+    if (opt)
     {
-        (void)st->Store().SetRead(ids[cur], true);
-        st->Save(sh);
-    }
-    const auto* a = (st->tabIdx != 1U && n > 0U) ? st->Store().FindArticle(ids[cur]) : nullptr;
-    if (opt || k == K::Back || sh.ActiveDetailOpen())
-    {
-        const std::size_t sc = st->readerScroll;
-        // Enter and Down can arrive before the first reader frame updates the scroll limit.
-        if (k == K::Down && a && sc == 0U)
-            st->maxScroll = ArticleLines(*st, *a).MaxScroll(kArticlePageRows);
-        opt ? static_cast<void>(st->optionsOpen = true, st->optCursor = 0U)
-        : (k == K::Back)
-            ? (sh.ActiveDetailOpen()
-                   ? sh.SetActiveDetailOpen(false)
-                   : (st->filterFeedId != 0U
-                          ? static_cast<void>(st->filterFeedId = 0U, sh.SetActiveCursor(0U))
-                          : sh.ReturnHome()))
-        : (k == K::Up && sc)                        ? static_cast<void>(--st->readerScroll)
-        : (k == K::Down && a && sc < st->maxScroll) ? static_cast<void>(++st->readerScroll)
-                                                    : static_cast<void>(0);
+        st->optionsOpen = true;
+        st->optCursor = 0U;
         return;
     }
-
+    if (sh.ActiveDetailOpen())
+        return;
+    if (k == K::Back)
+    {
+        if (!st->filterFeedId)
+            return sh.ReturnHome();
+        st->filterFeedId = 0U;
+        return sh.SetActiveCursor(0U);
+    }
+    const auto* a = (st->tabIdx != 1U && n > 0U) ? st->Store().FindArticle(ids[cur]) : nullptr;
     (k == K::Left || k == K::Right || k == K::Tab)
         ? static_cast<void>(st->tabIdx =
                                 static_cast<U8>((st->tabIdx + (k == K::Left ? 2U : 1U)) % 3U),
                             st->filterFeedId = 0U, sh.SetActiveCursor(0U))
     : (k == K::Enter && n > 0U)
-        ? (st->tabIdx == 1U
-               ? static_cast<void>(st->filterFeedId = st->FeedId(cur), st->tabIdx = 0U,
-                                   sh.SetActiveCursor(0U))
-               : static_cast<void>(st->readerScroll = 0U, sh.SetActiveDetailOpen(true)))
+        ? (st->tabIdx == 1U ? static_cast<void>(st->filterFeedId = st->FeedId(cur), st->tabIdx = 0U,
+                                                sh.SetActiveCursor(0U))
+                            : static_cast<void>(st->opened = ids[cur], st->link = false,
+                                                st->readerScroll = st->maxScroll = 0U,
+                                                sh.SetActiveDetailOpen(true)))
     : (k == K::Char && a && (ev.ascii == 's' || ev.ascii == 'S'))
         ? static_cast<void>((void)st->Store().SetSaved(a->articleId, !a->IsSaved()), st->Save(sh))
         : StepCursor(sh, k, n);
@@ -296,10 +290,15 @@ void BuildRssNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
     {
         return;
     }
-    if (!st->notice.empty())
+    SV status = st->notice;
+    if (st->live && status.empty())
     {
-        b.SetTexts(b.Tree().Node(b.Tree().Root()).firstChild, st->notice);
+        status = sh.LiveContext()->commsStatus.view();
+        if (status.empty() && !sh.LiveContext()->bridgeStatus.bridgeConnected)
+            status = "Offline - cached items";
     }
+    if (!status.empty())
+        b.SetTexts(b.Tree().Node(b.Tree().Root()).firstChild, status);
     if (st->editing)
     {
         b.SetTexts(b.AddNode(body, UiNodeKind::Label, 24, UiSizeMode::Fixed),
@@ -312,16 +311,22 @@ void BuildRssNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
                       st->tabIdx == 2U};
     const std::size_t n =
         (st->tabIdx == 1U) ? st->Store().FeedCount() : st->Store().FilterArticles(f, ids);
-    const std::size_t cur = (n > 0U) ? std::min(sh.ActiveCursor(), n - 1U) : 0U;
     const auto* art = (sh.ActiveDetailOpen() && st->tabIdx != 1U && n > 0U)
-                          ? st->Store().FindArticle(ids[cur])
+                          ? st->Store().FindArticle(st->opened)
                           : nullptr;
     art ? BuildRssReader(*st, b, body, *art)
         : (AddTabStrip(b, body, {"Unread", "Feeds", "Saved"}, st->tabIdx, st->tabIdx != 1U),
            BuildRssList(sh, *st, b, body, ids, n));
     if (st->optionsOpen)
     {
-        AddPopupOverlay(b, body, kRssOpts, st->optCursor, 4, 152);
+        auto opts = kRssOpts;
+        opts[1] = "Save / unsave";
+        if (st->live && st->tabIdx != 1U && n)
+            opts[2] = "View link";
+        opts[6] = st->tabIdx == 2   ? "Unsave"
+                  : st->tabIdx == 1 ? "Remove feed"
+                                    : "Delete local article";
+        AddPopupOverlay(b, body, opts, st->optCursor, 4, 152);
     }
 }
 

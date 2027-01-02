@@ -11,6 +11,7 @@
  */
 
 #include "gbx/Applications/TelegramCommunicator/TelegramChatController.hpp"
+#include "gbx/Foundation/Utf8.hpp"
 
 #include "gbx/Foundation/AsciiText.hpp"
 
@@ -132,6 +133,26 @@ Status TelegramChatController::SaveDraft(std::int64_t did, std::string_view draf
     return Status::ok();
 }
 
+bool TelegramChatController::DeleteDialog(std::int64_t id) noexcept
+{
+    const auto* d = FindDialog(id);
+    if (!d || d->hasQueuedOutbox)
+        return false;
+    (void)ClearDraft(id);
+    if (m_activeDialogId == id)
+        CloseDialog();
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < m_messageCount; ++i)
+        if (m_messages[i].dialogId != id)
+            m_messages[count++] = m_messages[i];
+    while (m_messageCount > count)
+        m_messages[--m_messageCount] = {};
+    for (auto i = static_cast<std::size_t>(d - m_dialogs.data()); i + 1 < m_dialogCount; ++i)
+        m_dialogs[i] = m_dialogs[i + 1];
+    m_dialogs[--m_dialogCount] = {};
+    return true;
+}
+
 Status TelegramChatController::ClearDraft(std::int64_t did) noexcept
 {
     for (std::size_t i = 0U; i < m_draftCount; ++i)
@@ -196,7 +217,8 @@ Expected<std::int64_t> TelegramChatController::AppendMessage(std::int64_t did,
     m_messages[m_messageCount++] = msg;
     ++m_nextMessageId;
     const std::string_view preview = text.empty() ? std::string_view{"[media]"} : text;
-    static_cast<void>(dialog->lastPreview.assign(preview));
+    static_cast<void>(dialog->lastPreview.assign(
+        preview.substr(0, foundation::utf8::safe_prefix_length(preview, 63))));
     // Only count incoming messages toward unread badges when their dialog is not active.
     if (!outgoing && did != m_activeDialogId && dialog->unreadCount < 0xFFFFU)
     {

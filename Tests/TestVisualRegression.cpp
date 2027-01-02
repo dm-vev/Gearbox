@@ -366,9 +366,8 @@ void EmptyViews(DesktopShell& shell)
     Check(Ink(g_output.pixels, {20, 46, 280, 48}, palette.ink) > 20, "missing empty folder ink");
     shell.OpenApp(App::MeshCommunicator);
     Capture(shell, "Live mesh", K::InfoRow);
-    Check(Ink(g_output.pixels, {8, 24, 100, 22}, palette.dots) > 20 &&
-              Ink(g_output.pixels, {120, 24, 194, 22}, palette.ink) > 20,
-          "mesh contrast");
+    Check(e72_pixels::MeshStatus(shell.LastUiTree(), g_output.pixels, "Radio offline"),
+          "mesh offline status or contrast below tabs");
     shell.ReturnHome();
     shell.BindLiveContext(nullptr);
 }
