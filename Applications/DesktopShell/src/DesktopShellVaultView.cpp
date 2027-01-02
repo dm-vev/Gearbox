@@ -1,9 +1,4 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications | Module: GbxApplications (DesktopShell)
- * File:   DesktopShellVaultView.cpp — Vault unlock, TOTP 2FA, logins & policy tabs.
- */
+// Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
 #include "DesktopShellAppSeeds.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
@@ -257,17 +252,15 @@ void HandleVaultInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
 {
     auto* vb = shell.ActiveStateAs<VaultLiveBundle>();
     if (!vb)
-    {
         return;
-    }
+    if (ev.key == ShellKey::Menu)
+        return HandleVaultInput(shell, {ShellKey::Enter, 0, true}, nowMs);
     if (vb->adding)
     {
         return HandleVaultAddInput(shell, *vb, ev, nowMs);
     }
     if (ev.key == ShellKey::Back)
-    {
         return shell.ReturnHome();
-    }
     if (vb->vault.State() != VaultState::Unlocked)
     {
         std::size_t len = g_vaultUi.passLen;
@@ -312,6 +305,12 @@ void HandleVaultInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
                          ? g_vaultUi.autoLockIdx
                          : (((cur % 4U) == 1U) ? g_vaultUi.clipIdx : g_vaultUi.wipeIdx);
         return static_cast<void>(slot = static_cast<std::uint8_t>((slot + 1U) % 3U));
+    }
+    if (ev.key == ShellKey::Enter && tab != 2)
+    {
+        if (!cnt)
+            return static_cast<void>(vb->adding = true);
+        return shell.SetActiveSubTab(tab == 0 ? 1U : 0U);
     }
     StepCursor(shell, ev.key, (tab == 2U) ? 4U : cnt);
 }

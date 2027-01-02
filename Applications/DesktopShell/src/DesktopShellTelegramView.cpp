@@ -55,7 +55,7 @@ constexpr std::array<DialogSeed, 5U> kDialogSeeds{{
     {105LL, 1U, tg::DialogKind::Group, "Base Camp"},
 }};
 
-constexpr std::array<MessageSeed, 11U> kMessageSeeds{{
+constexpr std::array<MessageSeed, 9U> kMessageSeeds{{
     {101LL, true, "", "Checking ridge antenna."},
     {101LL, false, "Alexey", "Copy, battery at 86%."},
     {101LL, true, "", "Can you hear me?"},
@@ -63,8 +63,6 @@ constexpr std::array<MessageSeed, 11U> kMessageSeeds{{
     {101LL, true, "", "It is now. Try channel 3."},
     {101LL, false, "Alexey", "Loud and clear!"},
     {102LL, false, "Mira", "Mira: Meet at the north gate."},
-    {103LL, false, "Nina", "I left the relay at the cabin."},
-    {103LL, false, "Nina", "I sent you the route."},
     {104LL, false, "Telegram", "New sign-in on your laptop."},
     {105LL, false, "Ops", "Weather window clear till 18:00."},
 }};
@@ -233,7 +231,7 @@ void BuildSearch(const DesktopShell& sh, const TelegramViewState& st, UiBuilder&
     const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
     const SV q{st.searchQuery.data(), st.searchLen};
     std::array<tg::SearchMatch, tg::TelegramChatController::kMaxMessages> hits{};
-    const std::size_t n = st.Controller().SearchLocal(q.empty() && !st.live ? "relay" : q, hits);
+    const std::size_t n = Search(st, hits);
     const std::size_t cur = n ? std::min(sh.ActiveCursor(), n - 1U) : 0U;
     const std::size_t first = (cur >= 3U) ? (cur - 2U) : 0U;
     for (std::size_t r = 0U; r < 3U && (first + r) < n; ++r)
@@ -297,7 +295,10 @@ void BuildTelegramNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexc
             : (st->searchMode ? BuildSearch(sh, *st, b, body) : BuildDialogList(sh, *st, b, body));
         if (st->optionsOpen)
         {
-            AddPopupOverlay(b, body, kTgOptions, st->optionsCursor, 4, 163);
+            auto opts = kTgOptions;
+            if (st->inThread)
+                opts[0] = "Reply";
+            AddPopupOverlay(b, body, opts, st->optionsCursor, 4, 163);
         }
     }
 }

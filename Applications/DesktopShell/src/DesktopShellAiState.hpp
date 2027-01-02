@@ -84,6 +84,13 @@ inline void ExecAiOption(DesktopShell& sh, AiViewState& st) noexcept
 {
     st.optionsOpen = false;
     st.notice = {};
+    if (st.optCursor == 5U)
+    {
+        st.tabIdx = 2U;
+        return sh.SetActiveCursor(0);
+    }
+    if (st.optCursor == 4U || st.optCursor == 2U)
+        st.tabIdx = 0;
     if (st.optCursor == 0U || st.optCursor == 3U)
     {
         if (st.live && (st.Model().IsStreaming() || st.Model().QueuedPromptCount()))
@@ -91,6 +98,7 @@ inline void ExecAiOption(DesktopShell& sh, AiViewState& st) noexcept
             st.notice = "Reply pending";
             return;
         }
+        st.chatScroll = 0;
         st.Model().ClearSession();
         st.Persist(sh);
         st.contextBaseTokens = 0U;

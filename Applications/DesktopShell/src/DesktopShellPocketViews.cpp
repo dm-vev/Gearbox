@@ -1,11 +1,4 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   DesktopShellPocketViews.cpp
- * Shared PIM, Calc tape, Clock main, Arcade, Roguelike, and pocket dispatch.
- */
+// Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
 #include "DesktopShellAppSeeds.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
@@ -123,7 +116,7 @@ void HandleGameInput(DesktopShell& shell, const ShellInputEvent& ev) noexcept
 {
     auto* g = shell.ActiveStateAs<ArcadeGameEngine>();
     const K k = ev.key;
-    if (!g || (k == K::Char && (ev.ascii == 'p' || ev.ascii == 'P')))
+    if (!g || k == K::Menu || (k == K::Char && (ev.ascii == 'p' || ev.ascii == 'P')))
     {
         return g ? g->TogglePause() : void();
     }
@@ -150,7 +143,7 @@ void HandleRoguelikeInput(DesktopShell& shell, const ShellInputEvent& ev) noexce
         return;
     }
     const K k = ev.key;
-    if (k == K::Enter)
+    if (k == K::Enter || k == K::Menu)
     {
         (!d->IsGameOver() && d->PlayerX() == d->StairsX() && d->PlayerY() == d->StairsY())
             ? (void)d->DescendStairs()
@@ -170,7 +163,7 @@ void HandleTerminalInput(DesktopShell& shell, const ShellInputEvent& ev) noexcep
     {
         return;
     }
-    if (k == K::Tab)
+    if (k == K::Tab || k == K::Menu)
     {
         if (tl != nullptr)
         {
@@ -192,6 +185,11 @@ void HandleTerminalInput(DesktopShell& shell, const ShellInputEvent& ev) noexcep
             }
         }
         t->ScrollBy(k == K::Up ? 1 : -1);
+    }
+    else if (k == K::Backspace)
+    {
+        if (!tl || !tl->SendInput("\b").has_value())
+            t->WriteUtf8("\b");
     }
     else if (k == K::Char && ev.ascii >= 32 && ev.ascii <= 126)
     {

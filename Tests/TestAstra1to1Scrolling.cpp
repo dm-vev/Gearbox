@@ -116,9 +116,9 @@ bool TestMenuFrame0Mail() noexcept
     }
     Key(ShellKey::Back, '\0', 2060ULL);
     Key(ShellKey::Back, '\0', 2070ULL);
-    return Expect(mail1 != mail0 && reader1 != reader0 &&
+    return Expect(mail1 != mail0 && reader1 == reader0 &&
                       g_shell.ViewMode() == ShellViewMode::HomeGrid,
-                  "Mail inbox/reader scroll and clean Back exit");
+                  "Mail inbox scrolls, a short reader stays at the top, and Back exits");
 }
 
 bool TestTelegramMeshScrolling() noexcept
@@ -195,8 +195,12 @@ bool TestAiRssMapsMediaBooks() noexcept
     g_shell.HandleTouchGesture({TouchGestureKind::Tap, 120, 34, 120, 34, 0, 0}, 5310ULL);
     const std::uint32_t afterTap0 = RenderCrc();
     Key(ShellKey::Back, '\0', 5320ULL);
-    if (!Expect(afterTap0 != lib0 && g_shell.ViewMode() == ShellViewMode::HomeGrid,
-                "Music Library row 0 tap opens track and Back exits"))
+    const bool returnedToLibrary =
+        g_shell.ViewMode() == ShellViewMode::ActiveApp && RenderCrc() == lib0;
+    Key(ShellKey::Back, 0, 5330ULL);
+    if (!Expect(afterTap0 != lib0 && returnedToLibrary &&
+                    g_shell.ViewMode() == ShellViewMode::HomeGrid,
+                "Music row opens a track, then Back returns to Library and Home"))
     {
         return false;
     }

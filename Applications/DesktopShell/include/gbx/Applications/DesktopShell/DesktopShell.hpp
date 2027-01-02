@@ -270,6 +270,7 @@ public:
     void BuildOobeNodes(UiBuilder& b, NodeId body) const noexcept;
 
 private:
+    void ActivateStandby(e72_ui::E72HomeMode mode, std::uint64_t nowMs) noexcept;
     void HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
     void HandleMenuInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
     void HandleModalInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;

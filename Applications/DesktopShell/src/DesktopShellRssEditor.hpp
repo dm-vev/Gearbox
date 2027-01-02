@@ -33,6 +33,7 @@ struct RssViewState
     std::array<std::uint8_t, kRssCkptBytes> ckpt{};
     std::array<U8, RssFeedStore::kMaxFeeds> extra{};
     std::array<std::uint32_t, app_seeds::kRssArts.size()> seedIds{};
+    mutable std::size_t maxScroll{};
     std::size_t readerScroll{0U}, optCursor{0U};
     std::uint32_t filterFeedId{0U};
     U8 tabIdx{0U};
@@ -133,6 +134,20 @@ inline void ExecRssOpt(DesktopShell& sh, RssViewState& st, std::span<std::uint32
     st.optionsOpen = false;
     const std::size_t op = st.optCursor;
     const auto* art = (st.tabIdx != 1U && n > 0U) ? st.Store().FindArticle(ids[cur]) : nullptr;
+    if (op == 2)
+    {
+        st.tabIdx = 1U;
+        st.filterFeedId = 0;
+        sh.SetActiveDetailOpen(false);
+        return sh.SetActiveCursor(0);
+    }
+    if (art == nullptr && (op < 2 || (op == 6 && n == 0)))
+    {
+        st.notice = "Select an article or feed";
+        return;
+    }
+    if (op == 3 || op == 5 || (op == 1 && st.tabIdx == 2))
+        sh.SetActiveDetailOpen(false);
     if (art != nullptr && (op <= 2U || op == 6U))
     {
         (op == 1U) ? static_cast<void>(st.Store().SetSaved(art->articleId, !art->IsSaved()))

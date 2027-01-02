@@ -272,16 +272,16 @@ bool TestShellCalcMusicMaps() noexcept
 {
     g_shell.OpenApp(ActiveAppId::Calculator, 7000ULL);
     const std::uint32_t crcBefore = RenderFrameCrc();
-    SendTap(30, 110, 7010ULL);  // '7'
-    SendTap(220, 196, 7020ULL); // '+'
-    SendTap(160, 168, 7030ULL); // '3'
-    SendTap(285, 180, 7040ULL); // '='
+    SendTap(30, 110, 7010ULL);
+    if (!Expect(RenderFrameCrc() == crcBefore, "Calculator history has no hidden keypad"))
+        return false;
+    SendTap(272, 140, 7020ULL); // Toggle sign.
     const std::uint32_t crcAfter = RenderFrameCrc();
     if (!Expect(crcAfter != crcBefore, "Calculator keypad touch updates display"))
     {
         return false;
     }
-    SendTap(285, 120, 7050ULL); // 'C'
+    SendTap(300, 140, 7050ULL); // Clear.
 
     g_shell.OpenApp(ActiveAppId::MediaPlayer, 7100ULL);
     SendTap(120, 34, 7110ULL); // Playing tab

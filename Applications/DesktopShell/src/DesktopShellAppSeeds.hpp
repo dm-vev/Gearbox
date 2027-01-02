@@ -48,7 +48,7 @@ inline constexpr std::array<SV, 5U> kRssFeedNames{
 };
 inline constexpr std::array<std::uint8_t, 5U> kRssFeedExtra{2U, 7U, 1U, 3U, 1U};
 inline constexpr std::array<SV, 7U> kRssOpts{
-    "Read article", "Save offline",  "Open link", "Mark all read",
+    "Read article", "Toggle saved",  "Show feeds", "Mark all read",
     "Add feed",     "Refresh feeds", "Remove",
 };
 
@@ -192,7 +192,7 @@ inline void BuildVaultPolicyTab(const DesktopShell& shell, UiBuilder& b, NodeId 
         {"Auto-lock", kAutoLockOpts[autoLockIdx % 3U]},
         {"Clipboard clear", kClipOpts[clipIdx % 3U]},
         {"Wipe on fail", kWipeOpts[wipeIdx % 3U]},
-        {"Device key", "ESP32 HMAC"},
+        {"Lock vault", "Lock now"},
     }};
     const std::size_t cur = std::min(shell.ActiveCursor(), rows.size() - 1U);
     for (std::size_t i = 0U; i < rows.size(); ++i)

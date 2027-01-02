@@ -1,14 +1,4 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   DesktopShellOobe.cpp
- *
- * Six-step setup, including the shared Control Panel network picker.
- */
-
+// Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 
 #include <algorithm>
@@ -192,6 +182,7 @@ void DesktopShell::ApplyPersistedSettings(const LiveSettingsSnapshot& s) noexcep
 void DesktopShell::StartWifiPicker(std::uint64_t nowMs) noexcept
 {
     auto& ob = m_security.m_oobe;
+    m_activeFolder = e72_ui::E72FolderId::ControlPanel;
     ob.m_wifiOnly = true;
     EnterStep(*this, ob, OobeStep::Wifi);
     m_viewMode = ShellViewMode::OobeWizard;
@@ -215,6 +206,11 @@ void DesktopShell::StartOobe(std::uint64_t nowMs) noexcept
     SyncStatusBar(nowMs);
 }
 
+static ShellViewMode WifiReturnMode(e72_ui::E72FolderId folder) noexcept
+{
+    return folder == e72_ui::E72FolderId::ControlPanel ? ShellViewMode::MainMenu
+                                                       : ShellViewMode::HomeGrid;
+}
 void DesktopShell::HandleOobeInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
     auto& ob = m_security.m_oobe;
@@ -230,7 +226,7 @@ void DesktopShell::HandleOobeInput(const ShellInputEvent& ev, std::uint64_t nowM
         if (ob.m_wifiOnly)
         {
             ob.m_wifiOnly = false;
-            m_viewMode = ShellViewMode::MainMenu;
+            m_viewMode = WifiReturnMode(m_activeFolder);
         }
         else if (ob.m_step > 0U)
         {
@@ -241,13 +237,11 @@ void DesktopShell::HandleOobeInput(const ShellInputEvent& ev, std::uint64_t nowM
     if (step == OobeStep::Wifi)
     {
         if (!setup::AcceptWifi(*this, ob, ev))
-        {
             return;
-        }
         if (ob.m_wifiOnly)
         {
             ob.m_wifiOnly = false;
-            m_viewMode = ShellViewMode::MainMenu;
+            m_viewMode = WifiReturnMode(m_activeFolder);
         }
         else
         {

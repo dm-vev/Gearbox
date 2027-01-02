@@ -1,6 +1,4 @@
-/* Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications | Module: GbxApplications (DesktopShell)
- * File:   DesktopShellPimView.cpp — Calendar, contacts, notes, and tasks views. */
+// Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
 #include "DesktopShellPimLayout.hpp"
 #include "gbx/Applications/PocketPim/PimNotebookModel.hpp"
 #include "gbx/Applications/PocketPim/PimStorageSync.hpp"
@@ -304,6 +302,14 @@ void HandlePimInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t n
 {
     auto* st = sh.ActiveStateAs<PimState>();
     const u8 t = sh.ActiveSubTab() % 4U;
+    if (st && ev.key == K::Menu && !(t == 0 && st->cM == 1))
+    {
+        if (t == 3 && !st->det)
+            return HandleCalendar(sh, *st, {K::Char, 'w', true});
+        if ((t == 1 || t == 2) && !st->det && !st->creating)
+            return HandleNotesTasks(sh, *st, {K::Char, 'n', true}, t == 2);
+        return HandlePimInput(sh, {K::Enter, 0, true}, nowMs);
+    }
     return !st || ev.key == K::Back
                ? (!st ? void()
                       : (st->creating ? static_cast<void>((st->creating = false, st->dL = 0U))

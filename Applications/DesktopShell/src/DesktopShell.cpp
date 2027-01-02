@@ -111,22 +111,6 @@ void DesktopShell::OpenApp(ActiveAppId appId, std::uint64_t nowMs) noexcept
     MarkDirty();
     SyncStatusBar(nowMs);
 }
-void DesktopShell::OpenCatalogApp(std::string_view appId, std::uint64_t nowMs) noexcept
-{
-    if (!appId.empty() && m_liveCtx != nullptr && m_liveCtx->launchGbxPackage != nullptr)
-    {
-        static_cast<void>(m_liveCtx->launchGbxPackage(m_liveCtx->hostCtx, appId));
-    }
-    for (const auto& entry : views::kApps)
-    {
-        if (!entry.id.empty() && entry.id == appId)
-        {
-            OpenApp(entry.app, nowMs);
-            m_activeSubTab = entry.subTab;
-            return;
-        }
-    }
-}
 void DesktopShell::ReturnHome() noexcept
 {
     DestroyActiveState();
@@ -188,8 +172,10 @@ void DesktopShell::SetLiveWallClock(const LiveWallClockSnapshot& c) noexcept
 void DesktopShell::SetBatteryState(std::uint8_t percent, bool charging) noexcept
 {
     const std::uint8_t clamped = (percent <= 100U) ? percent : 100U;
-    if (m_batteryKnown && clamped == m_batteryPercent && charging == m_charging)
+    // A demo shell already displays the initial reading. Live shells start unknown.
+    if ((m_batteryKnown || !m_liveCtx) && clamped == m_batteryPercent && charging == m_charging)
     {
+        m_batteryKnown = true;
         return;
     }
     m_batteryKnown = true;

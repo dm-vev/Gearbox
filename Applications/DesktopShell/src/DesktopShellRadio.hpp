@@ -17,6 +17,15 @@
 namespace gbx::apps::desktop_shell::views::mesh_detail
 {
 using namespace api::user_interface::tree;
+inline void ShowDelivery(DesktopShell& shell, MeshViewState& st) noexcept
+{
+    shell.SetActiveSubTab(kTabChats);
+    if (!st.live)
+        return PushFeed(st.ui, "Delivery", "", "No live radio");
+    auto& status = shell.LiveContext()->meshStatus;
+    (void)status.assign("Queued: ");
+    (void)status.append_unsigned(shell.LiveContext()->mesh->OutboxQueuedCount());
+}
 inline void BuildLiveMesh(const DesktopShell& sh, const MeshChatController& mesh, UiBuilder& b,
                           NodeId body) noexcept
 {
@@ -30,6 +39,7 @@ inline void BuildLiveMesh(const DesktopShell& sh, const MeshChatController& mesh
     {
         const auto& th = *mesh.ThreadAt(i);
         const auto c = b.AddNode(body, UiNodeKind::ChatMessage, 42, UiSizeMode::Fixed);
+        b.Tree().Node(c).i2 = static_cast<int>(i);
         b.Tree().Node(c).flags |= i == selected ? kFlagSelected : kFlagNone;
         b.SetTexts(c, th.title.view(),
                    th.parked        ? "Parked"

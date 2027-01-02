@@ -1,8 +1,10 @@
 // Gearbox6 OS - touch dispatch for shell, setup and applications.
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 
+#include "DesktopShellActions.hpp"
 #include "gbx/Api/UserInterface/UiGestureRouter.hpp"
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
+#include <cstdlib>
 
 namespace gbx::apps::desktop_shell
 {
@@ -58,14 +60,11 @@ void StepActivateRowHit(DesktopShell& sh, const UiTree& tree, NodeId target,
     {
         return;
     }
-    if (selectedIdx >= 0)
-    {
-        const std::int32_t d = targetIdx - selectedIdx;
-        for (std::int32_t s = 0; s < ((d < 0) ? -d : d); ++s)
-        {
-            SendKey(sh, (d > 0) ? ShellKey::Down : ShellKey::Up, nowMs);
-        }
-    }
+    if (selectedIdx < 0)
+        return;
+    const auto distance = targetIdx - selectedIdx;
+    for (auto step = 0; step < std::abs(distance); ++step)
+        SendKey(sh, distance > 0 ? ShellKey::Down : ShellKey::Up, nowMs);
     if (sh.IsOobeActive() && (tree.Node(target).flags & kFlagExpanded))
     {
         return;
@@ -88,9 +87,30 @@ void SwitchTabStripTarget(DesktopShell& sh, const UiNode& tn, std::int8_t subIdx
     }
     const auto sub = static_cast<std::uint8_t>(static_cast<std::uint8_t>(subIdx) % data->count);
     const auto cur = static_cast<std::uint8_t>(data->active % data->count);
+    if (sh.CurrentApp() == ActiveAppId::BookReader && data->count == 2)
+    {
+        if (sub != cur)
+            SendKey(sh, sub == 0 ? ShellKey::Left : ShellKey::Right, nowMs);
+        return;
+    }
+    if (sh.CurrentApp() == ActiveAppId::PocketPim && sub != cur)
+    {
+        for (unsigned i = 0; i < 5; ++i)
+        {
+            SendKey(sh, ShellKey::Tab, nowMs);
+            if (sub >= 2 && sh.ActiveSubTab() == sub - 1U)
+                break;
+            if (sub < 2 && sh.ActiveSubTab() == 3U)
+            {
+                if (sub)
+                    SendKey(sh, ShellKey::Tab, nowMs);
+                break;
+            }
+        }
+        return;
+    }
     const auto steps = static_cast<std::uint8_t>((sub + data->count - cur) % data->count);
-    const ShellKey key =
-        (sh.CurrentApp() == ActiveAppId::MeshCommunicator) ? ShellKey::Right : ShellKey::Tab;
+    const ShellKey key = ShellKey::Tab;
     for (std::uint8_t s = 0U; s < steps; ++s)
     {
         SendKey(sh, key, nowMs);
@@ -99,27 +119,10 @@ void SwitchTabStripTarget(DesktopShell& sh, const UiNode& tn, std::int8_t subIdx
 
 void DispatchTapHit(DesktopShell& sh, const UiHitResult& hit, std::uint64_t nowMs) noexcept
 {
-    if (!hit.Valid())
-    {
-        return;
-    }
-    if (hit.m_kind == UiNodeKind::SoftKeyBar)
-    {
-        const bool confirm = (sh.ActiveModal() != MenuModalKind::None) ||
-                             (sh.ViewMode() == ShellViewMode::TaskSwitcher) ||
-                             (sh.ViewMode() == ShellViewMode::OobeWizard) ||
-                             TreeHasOpenPopup(DesktopShell::LastUiTree());
-        (hit.m_subIndex == 0)
-            ? SendKey(sh, confirm ? ShellKey::Enter : ShellKey::Menu, nowMs)
-            : ((hit.m_subIndex == 2) ? SendKey(sh, ShellKey::Back, nowMs) : static_cast<void>(0));
-        return;
-    }
-    (hit.m_kind == UiNodeKind::TabStrip && hit.m_subIndex >= 0)
-        ? SwitchTabStripTarget(sh, DesktopShell::LastUiTree().Node(hit.m_nodeId), hit.m_subIndex,
-                               nowMs)
-        : (IsSelectableRow(hit.m_kind, sh.IsOobeActive())
-               ? StepActivateRowHit(sh, DesktopShell::LastUiTree(), hit.m_nodeId, nowMs)
-               : SendKey(sh, ShellKey::Enter, nowMs));
+    if (hit.m_kind == UiNodeKind::SoftKeyBar && hit.m_subIndex != 1)
+        SendKey(sh, hit.m_subIndex == 0 ? ShellKey::Enter : ShellKey::Back, nowMs);
+    else if (IsSelectableRow(hit.m_kind, true))
+        StepActivateRowHit(sh, DesktopShell::LastUiTree(), hit.m_nodeId, nowMs);
 }
 
 bool HandleActiveAppTreeTap(DesktopShell& sh, const api::input::TouchGestureEvent& g,
@@ -127,16 +130,17 @@ bool HandleActiveAppTreeTap(DesktopShell& sh, const api::input::TouchGestureEven
 {
     const UiTree& tree = DesktopShell::LastUiTree();
     const bool hasPopup = TreeHasOpenPopup(tree);
-    if (hasPopup && g.y >= 216)
+    const int top = views::SoftKeyTop(sh);
+    if (hasPopup && g.y >= top)
     {
-        if (g.x < 106 || g.x > 214)
+        if (g.x < 106 || g.x >= 213)
         {
-            SendKey(sh, (g.x > 214) ? ShellKey::Back : ShellKey::Enter, nowMs);
+            SendKey(sh, (g.x >= 213) ? ShellKey::Back : ShellKey::Enter, nowMs);
             return true;
         }
-        return false;
+        return true;
     }
-    if (g.y < 24 || g.y >= 216)
+    if (g.y >= top)
     {
         return false;
     }
@@ -155,12 +159,14 @@ bool HandleActiveAppTreeTap(DesktopShell& sh, const api::input::TouchGestureEven
             }
             SendKey(sh, ShellKey::Enter, nowMs);
         }
-        else
+        else if (hit.m_kind != UiNodeKind::PopupMenu)
         {
             SendKey(sh, ShellKey::Back, nowMs);
         }
         return true;
     }
+    if (views::AppControlTap(sh, hit, g.x, g.y, nowMs))
+        return true;
     const ActiveAppId app = sh.CurrentApp();
     if (app == ActiveAppId::Calculator || app == ActiveAppId::MediaPlayer ||
         app == ActiveAppId::OfflineMaps)
@@ -178,7 +184,7 @@ bool HandleActiveAppTreeTap(DesktopShell& sh, const api::input::TouchGestureEven
         return true;
     }
     // Consume non-row content taps (ChatMessage, TextInput, TerminalPane, etc.) cleanly.
-    return hit.Valid() || tree.NodeCount() > 0U;
+    return true;
 }
 
 } // namespace
@@ -216,13 +222,23 @@ bool DesktopShell::HandleTreeTouchOverlay(const api::input::TouchGestureEvent& g
     const bool isTap = (g.kind == K::Tap || g.kind == K::DoubleTap);
     if (m_modalKind == MenuModalKind::PowerMenu)
     {
-        const auto hit = UiGestureRouter::HitTestTree(LastUiTree(), g.x, g.y);
-        const bool sel = isTap && hit.m_kind == UiNodeKind::PopupMenu && hit.m_subIndex >= 0;
-        sel ? static_cast<void>(m_security.m_powerCursor =
-                                    static_cast<std::uint8_t>(hit.m_subIndex),
-                                SendKey(*this, ShellKey::Enter, nowMs))
-            : ((g.kind == K::EdgeSwipeRight || isTap) ? SendKey(*this, ShellKey::Back, nowMs)
-                                                      : static_cast<void>(0));
+        if (!isTap)
+            return false;
+        if (g.y >= 216)
+        {
+            if (g.x < 106 || g.x >= 213)
+                SendKey(*this, g.x < 106 ? ShellKey::Enter : ShellKey::Back, nowMs);
+            return true;
+        }
+        const auto& tree = LastUiTree();
+        const auto hit = UiGestureRouter::HitTestTree(tree, g.x, g.y);
+        if (hit.m_kind != UiNodeKind::PopupMenu || tree.Node(hit.m_nodeId).parent != tree.Root())
+            SendKey(*this, ShellKey::Back, nowMs);
+        else if (hit.m_subIndex >= 0)
+        {
+            m_security.m_powerCursor = static_cast<std::uint8_t>(hit.m_subIndex);
+            SendKey(*this, ShellKey::Enter, nowMs);
+        }
         return true;
     }
     if (m_viewMode == ShellViewMode::LockScreen)
@@ -289,8 +305,9 @@ void DesktopShell::ApplyTouchGesture(const api::user_interface::tree::UiGestureE
     }
     if (k == UiGestureKind::EdgeSwipeBack || k == UiGestureKind::LongPress)
     {
-        return SendKey(*this, (k == UiGestureKind::EdgeSwipeBack) ? ShellKey::Back : ShellKey::Menu,
-                       nowMs);
+        using K = api::input::TouchGestureKind;
+        return HandleTouchGesture(
+            {k == UiGestureKind::EdgeSwipeBack ? K::EdgeSwipeRight : K::LongPress}, nowMs);
     }
     if (k == UiGestureKind::ScrollStep || k == UiGestureKind::InertialScroll)
     {
@@ -321,20 +338,11 @@ void DesktopShell::ApplyTouchGesture(const api::user_interface::tree::UiGestureE
     }
     if (k == UiGestureKind::Tap || k == UiGestureKind::DoubleTap)
     {
-        if (m_viewMode == ShellViewMode::LockScreen)
-        {
-            return HandleLockScreenTap(gest.m_hit, nowMs);
-        }
-        const bool isPopup =
-            (gest.m_hit.m_kind == UiNodeKind::PopupMenu && gest.m_hit.m_subIndex >= 0);
-        if (isPopup)
-        {
-            const auto i = static_cast<std::uint8_t>(gest.m_hit.m_subIndex);
-            (m_modalKind == MenuModalKind::PowerMenu) ? (m_security.m_powerCursor = i, void())
-                                                      : (m_modalCursor = i, void());
-            return SendKey(*this, ShellKey::Enter, nowMs);
-        }
-        DispatchTapHit(*this, gest.m_hit, nowMs);
+        using K = api::input::TouchGestureKind;
+        const auto pos = gest.m_position;
+        HandleTouchGesture(
+            {k == UiGestureKind::Tap ? K::Tap : K::DoubleTap, pos.x, pos.y, pos.x, pos.y, 0, 0},
+            nowMs);
     }
 }
 

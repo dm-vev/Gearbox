@@ -65,8 +65,8 @@ constexpr std::array<E72IconId, 6U> kPersShortcuts{
 };
 
 constexpr std::array<ActiveAppId, 6U> kBizShortcutApps{
-    ActiveAppId::MailClient,  ActiveAppId::PocketPim, ActiveAppId::OfflineMaps,
-    ActiveAppId::FileManager, ActiveAppId::RssReader, ActiveAppId::None,
+    ActiveAppId::MailClient, ActiveAppId::Clock,     ActiveAppId::OfflineMaps,
+    ActiveAppId::PocketPim,  ActiveAppId::RssReader, ActiveAppId::None,
 };
 
 constexpr std::array<ActiveAppId, 6U> kPersShortcutApps{

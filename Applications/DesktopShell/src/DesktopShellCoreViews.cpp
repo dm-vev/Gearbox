@@ -92,9 +92,7 @@ void SaveShellLogToSd(const DesktopShell& shell, ShellViewState& st) noexcept
                 .is_ok();
         return st.PushLine(ok ? "[INF] Saved /sd/logs/shell.log" : "[ERR] Failed writing log");
     }
-    const bool ok =
-        ctx && ctx->shell && ctx->shell->ExecuteLive("touch /sd/logs/shell.log", tmp).has_value();
-    st.PushLine(ok ? "[INF] Saved /sd/logs/shell.log" : "[ERR] SD storage unavailable");
+    st.PushLine("[ERR] SD storage unavailable");
 }
 
 bool HandleSysBuiltin(DesktopShell& shell, ShellViewState& st, std::string_view cmd) noexcept
@@ -178,13 +176,14 @@ void ApplyShellPopupAction(DesktopShell& shell, ShellViewState& st) noexcept
 {
     const std::uint8_t act = static_cast<std::uint8_t>(st.popupCursor % kShellOptions.size());
     st.popupOpen = false;
+    st.scrollOffset = 0;
     (act == 0U)   ? static_cast<void>(st.tab = static_cast<std::uint8_t>((st.tab + 1U) % 3U))
     : (act == 1U) ? static_cast<void>((st.SetInput(""), st.PushLine("gbx$ ^C")))
     : (act == 2U) ? st.SetInput("")
     : (act == 4U) ? (shell.CycleE72Theme(), shell.NotifySettingsChanged())
     : (act == 5U) ? static_cast<void>(st.logCount = 0U)
     : (act == 6U) ? SaveShellLogToSd(shell, st)
-                  : static_cast<void>(0);
+                  : st.SetInput(st.runner.HistoryPrev());
 }
 void HandleShellKey(DesktopShell& shell, ShellViewState& st, const ShellInputEvent& ev,
                     std::uint64_t nowMs) noexcept
@@ -309,8 +308,11 @@ void InitCoreView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) n
     }
     auto* ctx = shell.LiveContext();
     (ctx && ctx->launcher) ? (void)ctx->launcher->SyncPackages() : void();
-    shell.SetActiveSubTab(0U),
-        shell.SetActiveCursor(static_cast<std::size_t>(shell.Profiles().ActiveProfile()));
+    shell.SetActiveSubTab(0U);
+    const auto id = shell.Profiles().ActiveProfile();
+    shell.SetActiveCursor(id == profiles::ProfileId::Outdoor ? 3U
+                          : id == profiles::ProfileId::Eco   ? 2U
+                                                             : static_cast<std::size_t>(id));
 }
 void HandleCoreInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {

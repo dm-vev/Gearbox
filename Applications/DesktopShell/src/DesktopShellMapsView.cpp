@@ -127,11 +127,7 @@ void ExecuteMapOption(DesktopShell& shell, MapsViewState& st, std::uint64_t nowM
     }
     else if (st.popupCursor == 1U)
     {
-        if (shell.LiveContext() != nullptr && shell.LiveContext()->maps != nullptr)
-        {
-            ToggleGpxRecording(shell);
-        }
-        st.routeActive = true;
+        st.routeActive = st.tab != kTabRoute;
         st.tab = (st.tab == kTabRoute) ? kTabMap : kTabRoute;
     }
     else if (st.popupCursor == 2U)
@@ -140,7 +136,7 @@ void ExecuteMapOption(DesktopShell& shell, MapsViewState& st, std::uint64_t nowM
     }
     else if (st.popupCursor == 3U)
     {
-        st.routeActive = false;
+        st.routeActive = st.hasTarget = false;
         st.tab = kTabMap;
     }
     else if (st.popupCursor == 4U)
