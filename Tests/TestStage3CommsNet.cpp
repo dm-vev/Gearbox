@@ -5,11 +5,9 @@
  * Layer:  Tests — Host ASan+UBSan Suite
  * Module: TestStage3Comms
  * File:   TestStage3CommsNet.cpp
- *
- * Host verification tests for bare-metal TCP/IP, TLS 1.3 ECDSA-P256, Wi-Fi vault,
- * and CompanionSync.
  */
 
+#include "WifiScanFixture.hpp"
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -276,6 +274,7 @@ void TestTls13HandshakeWifiVault() noexcept
               run({fBuf.data(), SealSignedFlight(chS, flS, cPrv, sPrv, false, true, fBuf)}));
 }
 
+#include "WifiDiscoveryChecks.hpp"
 void TestWifiVaultBurstController() noexcept
 {
     WifiProfileVault vault{}, restored{};
@@ -443,6 +442,7 @@ int RunStage3NetCompanionTests() noexcept
 {
     TestBareMetalTcpArpDhcp();
     TestTls13HandshakeWifiVault();
+    TestDiscovery();
     TestWifiVaultBurstController();
     TestCompanionOutboxRssAi();
     TestSshVaultDiag();

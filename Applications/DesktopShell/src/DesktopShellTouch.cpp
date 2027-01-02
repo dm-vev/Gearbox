@@ -1,11 +1,4 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   DesktopShellTouch.cpp
- * Gesture-driven touch dispatch across Home, Menu, Calc, Media, Maps, and apps.
- */
+// Gearbox6 OS - desktop touch gestures and menu hit testing.
 #include "DesktopShellAppSeeds.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 
@@ -15,6 +8,7 @@
 
 #include "DesktopShellMapsState.hpp"
 #include "DesktopShellMediaState.hpp"
+#include "DesktopShellMenuDefs.hpp"
 
 namespace gbx::apps::desktop_shell
 {
@@ -46,11 +40,13 @@ using u64 = std::uint64_t;
     return g.startX <= api::input::TouchGestureRecognizer::kEdgeRightStartMaxX ||
            g.startY >= api::input::TouchGestureRecognizer::kEdgeUpStartMinY;
 }
-[[nodiscard]] constexpr sz FolderSlotCount(E72FolderId f) noexcept
+constexpr sz FolderSlotCount(E72FolderId f) noexcept
 {
-    return (f == E72FolderId::Office || f == E72FolderId::ControlPanel)
-               ? 6U
-               : (f == E72FolderId::Media ? 4U : (f == E72FolderId::Games ? 3U : 12U));
+    return f == E72FolderId::ControlPanel ? menu_defs::kControlFolder.size()
+           : f == E72FolderId::Office     ? 6U
+           : f == E72FolderId::Media      ? 4U
+           : f == E72FolderId::Games      ? 3U
+                                          : 12U;
 }
 [[nodiscard]] constexpr u8 SubTabCount(ActiveAppId a) noexcept
 {

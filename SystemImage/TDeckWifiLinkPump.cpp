@@ -59,6 +59,7 @@ fnd::Status TDeckWifiLinkPump::Start(std::uint64_t nowMs) noexcept
     m_dhcp = net::BareMetalDhcpClient{cfg.localMac, static_cast<std::uint32_t>(nowMs ^ 0x474258U)};
     m_hasGatewayMac = false;
     m_gatewayMac = {};
+    m_nextRssiMs = 0;
     m_lastRetryMs = 0ULL;
     m_lastNowMs = nowMs;
     m_nextStartMs = nowMs + 10000ULL;
@@ -91,6 +92,16 @@ void TDeckWifiLinkPump::Tick(std::uint64_t nowMs, std::uint64_t utcEpochSeconds,
         m_bridgeSync.Netif().Configure(cfg);
         m_phase = WifiLinkPhase::DhcpDiscover;
         m_lastRetryMs = 0ULL;
+    }
+    if (nowMs >= m_nextRssiMs)
+    {
+        m_nextRssiMs = nowMs + 2000U;
+        m_radio.RefreshRssi();
+        if (m_phase == WifiLinkPhase::Ready)
+        {
+            m_bridgeSync.UpdateWifiLink(true, m_radio.RssiDbm(), m_dhcp.Lease().offeredIp,
+                                        m_dhcp.Lease().routerIp);
+        }
     }
     DrainInboundFrames(nowMs, utcEpochSeconds, clockSynced);
     if ((m_phase == WifiLinkPhase::DhcpDiscover || m_phase == WifiLinkPhase::DhcpRequest) &&

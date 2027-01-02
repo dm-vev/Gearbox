@@ -400,6 +400,7 @@ bool TestLockScreenBackoffPanic() noexcept
                   "Panic PIN triggers SystemAction::PanicWipe");
 }
 
+#include "OobeChecks.hpp"
 bool TestPowerMenuOobe() noexcept
 {
     g_shell.SetSystemActionCallback(OnAction, nullptr);
@@ -423,16 +424,7 @@ bool TestPowerMenuOobe() noexcept
         return false;
     }
 
-    g_shell.StartOobe(40000ULL);
-    for (int step = 0; step < 6; ++step)
-    {
-        (void)RenderCrc();
-        g_shell.HandleInput({ShellKey::Enter, '\0', true},
-                            40100ULL + static_cast<std::uint64_t>(step) * 50ULL);
-    }
-    return Expect(!g_shell.IsOobeActive() && g_shell.Security().m_oobe.m_completed &&
-                      g_shell.ViewMode() == ShellViewMode::HomeGrid,
-                  "6-step OOBE completes and enters HomeGrid");
+    return TestSetupFields();
 }
 
 } // namespace

@@ -18,6 +18,7 @@
 #include "TDeckRuntimeAssembly.hpp"
 #include "TDeckStorageClock.hpp"
 #include "Wave3SoakMocks.hpp"
+#include "WifiScanFixture.hpp"
 #include "gbx/Applications/MediaPlayer/MediaLiveAudioBinding.hpp"
 #include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
 #include "gbx/Applications/Terminal/TerminalLiveSession.hpp"
@@ -270,6 +271,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     VerifyReconnect(assembly, liveCtx, *radio, clock);
     sys::detail::LoadPersistedSettingsIntoShell(clock, *shell, liveCtx, 730U);
     VerifySetup(*shell, liveCtx, svc, assembly);
+    VerifySavedSetup(*shell, liveCtx, clock);
     VerifySerial(*shell, svc, sd);
     VerifyLaunch(assembly, liveCtx, clock);
     VerifyAudio(assembly, liveCtx, clock);

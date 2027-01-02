@@ -152,6 +152,7 @@ void TestWave5UsbPowerImePersistence(SoakEnv& env) noexcept
     (void)snap.language.assign("ru");
     (void)snap.unlockPin.assign("4242");
     (void)snap.bridgeHost.assign("198.244.165.114:8443");
+    (void)snap.panicPin.append_unsigned(8675309U);
     snap.oobeCompleted = true;
     sys::detail::SavePersistedSettingsSnapshot(env.storageClock, liveCtx, snap);
     sys::detail::LoadPersistedSettingsIntoShell(env.storageClock, *shell, liveCtx, 100ULL);

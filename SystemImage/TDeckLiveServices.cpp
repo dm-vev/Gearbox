@@ -11,7 +11,8 @@
  */
 
 #include "TDeckLiveServices.hpp"
-#include "TDeckWifiBlobHooks.hpp"
+#include "TDeckWifiWorkers.hpp"
+#include <algorithm>
 
 #include <new>
 
@@ -54,18 +55,16 @@ constexpr std::array<DaemonSpec, TDeckLiveServices::kDaemonCount> kDaemonTable{{
 
 [[nodiscard]] std::size_t FindDaemonIndex(std::string_view name) noexcept
 {
-    for (std::size_t i = 0U; i < kDaemonTable.size(); ++i)
-    {
-        if (kDaemonTable[i].name == name)
-        {
-            return i;
-        }
-    }
-    return kDaemonTable.size();
+    const auto it = std::find_if(kDaemonTable.begin(), kDaemonTable.end(),
+                                 [name](const auto& spec) { return spec.name == name; });
+    return static_cast<std::size_t>(it - kDaemonTable.begin());
 }
 
 #if defined(GEARBOX_TARGET_ESP32S3)
-alignas(16) std::array<std::uint8_t, 16U * 1024U> g_wifiDramDmaArena{};
+alignas(16) std::array<
+    std::uint8_t,
+    10U * hardware::realizations::Esp32S3WifiOsiPool::kDramDmaSlotBytes> g_wifiDramDmaArena{};
+wifi_hooks::WifiWorkers* g_workers{};
 hardware::realizations::Esp32S3WifiBlobBridge* g_wifiBlobBridge = nullptr;
 kernel::architecture::isa::xtensa::XtensaInterruptRouter* g_wifiIrqRouter = nullptr;
 #endif
@@ -164,30 +163,13 @@ LiveServicesBootReport TDeckLiveServices::StartAll(std::uint64_t nowMs) noexcept
 
     m_wifiController.ArmPeriodicBurst(nowMs);
 #if defined(GEARBOX_TARGET_ESP32S3)
-    using PoolT = hardware::realizations::Esp32S3WifiOsiPool;
-    using BridgeT = hardware::realizations::Esp32S3WifiBlobBridge;
-    using ExtT = hardware::realizations::Esp32S3WifiOsiExtended;
-    constexpr std::size_t kWifiCtrlPoolBytes = 96U * 1024U;
-    constexpr std::size_t kPoolOff = kWifiCtrlPoolBytes;
-    constexpr std::size_t kBridgeOff = kPoolOff + ((sizeof(PoolT) + 31U) & ~std::size_t{31U});
-    constexpr std::size_t kExtOff = kBridgeOff + ((sizeof(BridgeT) + 31U) & ~std::size_t{31U});
-    static_assert((kExtOff + sizeof(ExtT)) <= SystemPsramWorkspace::kWifiNetScratchBytes,
-                  "Wi-Fi blob objects overflow wifiNetScratch");
-    auto* ws = m_psramWorkspace.wifiNetScratch.data();
-    auto* pool = new (ws + kPoolOff) PoolT();
-    const std::span<std::uint8_t> ctrlSpan{ws, kWifiCtrlPoolBytes};
-    if (pool->AttachBacking(g_wifiDramDmaArena, ctrlSpan).is_ok())
-    {
-        auto* ext = new (ws + kExtOff) ExtT(m_wifiOsi, nullptr, {}, pool);
-        g_wifiBlobBridge = new (ws + kBridgeOff) BridgeT();
-        m_wifiBlobBridge = g_wifiBlobBridge;
-        hardware::realizations::BindWifiBlobOsiRuntime(
-            ext, wifi_hooks::MakeIrqCallbacks(g_wifiIrqRouter));
-        static_cast<void>(
-            g_wifiBlobBridge->Initialize(hardware::realizations::BuildDefaultWifiInitConfig()));
-    }
-#endif
+    m_wifiBlobBridge = wifi_hooks::InitRadio(m_psramWorkspace, g_wifiDramDmaArena, g_workers,
+                                             g_wifiIrqRouter, m_wifiOsi);
+    g_wifiBlobBridge = m_wifiBlobBridge;
+    report.wifiArmed = m_wifiBlobBridge != nullptr;
+#else
     report.wifiArmed = true;
+#endif
 
     if (m_audioOut.BindTxDmaArena(m_i2sTxDmaArena).is_ok())
     {
@@ -208,10 +190,13 @@ void TDeckLiveServices::TickAll(std::uint64_t nowMs) noexcept
     {
         (void)m_mesh->Pump(nowMs);
     }
-    (void)m_wifiBurst.Tick(nowMs);
     (void)m_wifiController.TickScheduler(nowMs);
     (void)m_wifiOsi.PollTimers(nowMs * 1000ULL);
 #if defined(GEARBOX_TARGET_ESP32S3)
+    if (g_workers)
+    {
+        g_workers->Poll();
+    }
     if (!m_externalWifiPump && m_wifiBlobBridge != nullptr)
     {
         static_cast<void>(m_wifiBlobBridge->DrainRxToNetif(&HookBlobRxToNetif, &m_netif));
