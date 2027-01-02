@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <string_view>
 #include <utility>
 
 #include "DesktopShellCommsLive.hpp"
@@ -143,7 +144,8 @@ void HandleChatsInput(DesktopShell& shell, MeshLiveBox& box, const ShellInputEve
         std::array<char, mesh_communicator::MeshThreadRecord::kMaxDraftBytes + 1U> buf{};
         std::size_t len = th->draftUtf8.size();
         std::copy_n(th->draftUtf8.view().data(), len, buf.data());
-        if (EditLineInput(buf.data(), buf.size(), len, ev))
+        if (EditLineInput(buf.data(), buf.size(), len, ev, th->draftUtf8.view().data()) &&
+            std::string_view{buf.data(), len} != th->draftUtf8.view())
         {
             const auto changed = mesh.SetThreadDraft(sel, {buf.data(), len});
             if (box.state.live)
@@ -254,6 +256,9 @@ void HandleMeshInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     }
     else if (k == ShellKey::Left || k == ShellKey::Right)
     {
+        const auto* thread = mesh.ActiveThread();
+        if (tab == kTabChats && ev.edit.apply && thread && !thread->draftUtf8.view().empty())
+            return HandleChatsInput(shell, *box, ev, nowMs);
         shell.SetActiveSubTab(
             static_cast<std::uint8_t>((tab + (k == ShellKey::Left ? 2U : 1U)) % 3U));
         shell.SetActiveCursor(shell.ActiveSubTab() == kTabChats ? mesh.SelectedThreadIndex() : 0U);

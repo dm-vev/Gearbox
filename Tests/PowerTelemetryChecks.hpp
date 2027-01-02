@@ -123,6 +123,15 @@ void TestLivePowerDisplay() noexcept
     ShellPowerTelemetry telemetry{};
     telemetry.batteryMv = 3480;
     shell.SetPowerTelemetry(telemetry);
+    shell.SetLocale(DesktopShell::Locale::English);
+    shell.SetInputLayout(true);
+    shell.SetBatteryState(17, false, true, true);
+    Expect(shell.StatusBar().m_localeBadge.view() == "RU" && shell.StatusBar().m_lowWarning &&
+               shell.StatusBar().m_batteryPercent == 17U,
+           "input layout and hysteretic low warning survive a live status refresh");
+    shell.SetInputLayout(false);
+    Expect(shell.StatusBar().m_localeBadge.view() == "EN" && shell.StatusBar().m_lowWarning,
+           "switching the IME preserves the pending battery warning");
     shell.SetBatteryState(5, false, true, true, true);
     Expect(shell.StatusBar().m_lowWarning &&
                BatteryText(shell, buf).find("Critical") != std::string_view::npos,

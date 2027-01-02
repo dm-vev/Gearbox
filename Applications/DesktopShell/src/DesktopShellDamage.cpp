@@ -136,6 +136,13 @@ void DesktopShell::SetLiveWallClock(const LiveWallClockSnapshot& c) noexcept
     MarkDirtyRect({0, 214, kDisplayWidth, 26U});
 }
 
+void DesktopShell::SetInputLayout(bool russian) noexcept
+{
+    m_inputLanguage = russian ? 'R' : 'E';
+    SyncStatusBar(m_lastNowMs);
+    MarkDirty();
+}
+
 void DesktopShell::SetBatteryState(std::uint8_t percent, bool charging, bool valid, bool lowWarning,
                                    bool critical) noexcept
 {

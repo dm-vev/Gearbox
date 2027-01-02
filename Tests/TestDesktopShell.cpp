@@ -9,6 +9,7 @@
 #include <span>
 #include <string_view>
 
+#include "DesktopFileChecks.hpp"
 #include "E72VisualChecks.hpp"
 #include "gbx/Api/Graphics/Rgb565Canvas.hpp"
 #include "gbx/Api/Power/WakeReasonReport.hpp"
@@ -265,7 +266,7 @@ bool TestProfilesFiles() noexcept
     PressKey(ShellKey::Back, '\0', 7200ULL);
     PressKey(ShellKey::Back, '\0', 7250ULL);
     return Expect(crcSub != crcRoot || crcRoot != 0U, "FileManager rendered directories") &&
-           Expect(g_shell.ViewMode() == ShellViewMode::HomeGrid, "FileManager Back returns Home");
+           Expect(g_shell.ViewMode() == ShellViewMode::HomeGrid, "Files Back") && TestFileErrors();
 }
 
 bool TestGamesRoguelike() noexcept

@@ -118,6 +118,12 @@ public:
                                               api::input::KeyModifiers externalMods = {}) noexcept;
     [[nodiscard]] ImeRouteResult PollRepeat(std::uint64_t nowMs) noexcept;
 
+    // The field address identifies focus only. Never dereference it between events.
+    void ClearFocus() noexcept { m_field = nullptr; }
+    bool ApplyToField(const ImeRouteResult& result, const char* field, char* data, std::size_t cap,
+                      std::size_t& length, SystemClipboard& clipboard, std::uint64_t nowMs,
+                      std::size_t* caret = nullptr) noexcept;
+
     static bool ApplyToEditor(const ImeRouteResult& result, api::input::Utf8LineEditor& editor,
                               SystemClipboard& clipboard, std::uint64_t nowMs) noexcept;
 
@@ -157,7 +163,11 @@ private:
     StickyMode m_shiftSticky{StickyMode::Off};
 
     api::input::PhysicalKeyCode m_repeatKey{api::input::PhysicalKeyCode::None};
-    api::input::KeyModifiers m_repeatExternalMods{};
+    api::input::KeyModifiers m_repeatMods{};
+    const char* m_field{nullptr};
+    std::uint8_t m_length{};
+    std::uint8_t m_anchor{};
+    std::uint8_t m_caret{};
     std::uint64_t m_nextRepeatMs{0ULL};
 };
 

@@ -84,16 +84,32 @@ void InputTDeck::SetKeyboardBacklight(u8 level) noexcept
     {
         return;
     }
-    m_keyboardBacklightLevel = level;
     constexpr u8 kKeyboardBacklightCmd = 0x01U;
     const std::array<u8, 2> packet{kKeyboardBacklightCmd, level};
     bool nack = false;
-    if (!I2cWriteBytes(r::kKeyboardI2cAddr, packet.data(), packet.size(), &nack) && nack &&
-        m_i2cClockKhz > kFallbackI2cKhz)
+    bool ok = I2cWriteBytes(r::kKeyboardI2cAddr, packet.data(), packet.size(), &nack);
+    if (!ok && nack && m_i2cClockKhz > kFallbackI2cKhz)
     {
         NoteKeyboardNack();
-        static_cast<void>(I2cWriteBytes(r::kKeyboardI2cAddr, packet.data(), packet.size()));
+        ok = I2cWriteBytes(r::kKeyboardI2cAddr, packet.data(), packet.size());
     }
+    if (ok)
+    {
+        m_keyboardBacklightLevel = level;
+    }
+    m_retryBacklight = !ok;
+}
+
+void InputTDeck::SyncKeyboardBacklight(u8 level, u32 nowMs) noexcept
+{
+    if (m_i2cSuspended || !m_i2cEnabled ||
+        (!m_retryBacklight && level == m_keyboardBacklightLevel) ||
+        (m_retryBacklight && nowMs - m_lastBacklightAttemptMs < 50U))
+    {
+        return;
+    }
+    m_lastBacklightAttemptMs = nowMs;
+    SetKeyboardBacklight(level);
 }
 
 void InputTDeck::ConfigureTrackballEdgeLatches() noexcept
@@ -147,40 +163,115 @@ bool InputTDeck::InjectTrackballEdge(BootInputKey key, bool pressed, u32 nowMs) 
     return PushTrackballEvent(BootInputEvent{key, pressed, false, nowMs});
 }
 
+bool InputTDeck::HasAnyTrackballActivity() const noexcept
+{
+    if (m_tbCount > 0u || m_clickCandidate || LatchedTrackballPins() != 0U)
+    {
+        return true;
+    }
+#if defined(__XTENSA__)
+    const HardwareBringup& hw = HardwareBringup::Instance();
+    if (hw.ReadGpio(regs::kPinTrackballClick) == m_clickPressed)
+    {
+        return true;
+    }
+    for (usize i = 0; i < kHallPins.size(); ++i)
+    {
+        if (hw.ReadGpio(kHallPins[i]) != m_prevHallLevels[i])
+        {
+            return true;
+        }
+    }
+#endif
+    return false;
+}
+
+u32 InputTDeck::LatchedTrackballPins() noexcept
+{
+#if defined(__XTENSA__)
+    constexpr u32 mask = (1U << r::kPinTrackballClick) | (1U << r::kPinTrackballUp) |
+                         (1U << r::kPinTrackballDown) | (1U << r::kPinTrackballLeft) |
+                         (1U << r::kPinTrackballRight);
+    return r::ReadReg(r::kGpioStatusReg) & mask;
+#else
+    return 0U;
+#endif
+}
+
 void InputTDeck::CaptureTrackballEdges(u32 nowMs) noexcept
 {
-    const HardwareBringup& hw = HardwareBringup::Instance();
-    u32 latched = 0U;
 #if defined(__XTENSA__)
-    constexpr u32 kTrackballPinMask = (1U << r::kPinTrackballClick) | (1U << r::kPinTrackballUp) |
-                                      (1U << r::kPinTrackballDown) | (1U << r::kPinTrackballLeft) |
-                                      (1U << r::kPinTrackballRight);
-    latched = r::ReadReg(r::kGpioStatusReg) & kTrackballPinMask;
+    const HardwareBringup& hw = HardwareBringup::Instance();
+    const u32 latched = LatchedTrackballPins();
     if (latched != 0U)
     {
         r::WriteReg(r::kGpioStatusW1tcReg, latched);
     }
-#endif
-
-    const bool clickNow = !hw.ReadGpio(r::kPinTrackballClick);
-    if (clickNow != m_clickPressed && (nowMs - m_lastClickChangeMs) >= kClickDebounceMs)
-    {
-        m_clickPressed = clickNow;
-        m_lastClickChangeMs = nowMs;
-        (void)PushTrackballEvent(BootInputEvent{BootInputKey::Click, clickNow, false, nowMs});
-    }
-
+    u8 edges = 0U;
     for (usize i = 0U; i < kHallPins.size(); ++i)
     {
         const bool level = hw.ReadGpio(kHallPins[i]);
-        const bool edgeLatched = (latched & (1U << kHallPins[i])) != 0U;
-        if (!edgeLatched && level == m_prevHallLevels[i])
+        if ((latched & (1U << kHallPins[i])) != 0U || level != m_prevHallLevels[i])
+        {
+            edges |= static_cast<u8>(1U << i);
+        }
+        m_prevHallLevels[i] = level;
+    }
+    // A bounce that returns to the candidate level restarts the stability timer.
+    if ((latched & (1U << r::kPinTrackballClick)) != 0U)
+    {
+        m_clickCandidate = false;
+    }
+    SampleTrackball(edges, !hw.ReadGpio(r::kPinTrackballClick), nowMs);
+#else
+    (void)nowMs;
+#endif
+}
+
+void InputTDeck::SampleTrackball(u8 edges, bool clickPressed, u32 nowMs) noexcept
+{
+    if (clickPressed == m_clickPressed)
+    {
+        m_clickCandidate = false;
+    }
+    else if (!m_clickCandidate)
+    {
+        m_clickCandidate = true;
+        m_lastClickChangeMs = nowMs;
+    }
+    else if (nowMs - m_lastClickChangeMs >= kClickDebounceMs && m_tbCount < kTrackballQueueCapacity)
+    {
+        // Commit only when queued. A full queue must not strand a held click.
+        if (PushTrackballEvent({BootInputKey::Click, clickPressed, false, nowMs}))
+        {
+            m_clickPressed = clickPressed;
+            m_clickCandidate = false;
+        }
+    }
+
+    // Prefer the recent axis on a simultaneous edge. Ignore contradictory pairs.
+    constexpr u32 kPinCooldownMs = 2U;
+    constexpr u32 kCrossAxisMs = 4U;
+    const bool recent = m_seenAxes != 0U && nowMs - m_lastAxisPulseMs[m_lastAxis] < kCrossAxisMs;
+    if ((edges & 3U) == 3U)
+        edges &= 12U;
+    if ((edges & 12U) == 12U)
+        edges &= 3U;
+    for (usize i = 0; i < kHallPins.size(); ++i)
+    {
+        const auto bit = static_cast<u8>(1U << i);
+        if ((edges & bit) == 0U || (recent && (i / 2U != m_lastAxis / 2U)) ||
+            ((m_seenAxes & bit) && nowMs - m_lastAxisPulseMs[i] < kPinCooldownMs))
         {
             continue;
         }
-        m_prevHallLevels[i] = level;
-        m_lastAxisPulseMs[i] = nowMs;
-        (void)PushTrackballEvent(BootInputEvent{kHallKeys[i], true, false, nowMs});
+        if (PushTrackballEvent({kHallKeys[i], true, false, nowMs}))
+        {
+            m_seenAxes |= bit;
+            m_lastAxis = static_cast<u8>(i);
+            m_lastAxisPulseMs[i] = nowMs;
+        }
+        break;
     }
 }
 

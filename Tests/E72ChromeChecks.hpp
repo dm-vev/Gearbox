@@ -18,14 +18,16 @@ const UiNode* FindNode(UiNodeKind kind, std::size_t index = 0) noexcept
     return nullptr;
 }
 
+void Contact(TouchPhase phase, std::int16_t x, std::int16_t y, std::uint64_t ms) noexcept
+{
+    const auto time = gbx::foundation::MonotonicTime{ms * 1'000'000ULL};
+    (void)g_shell.HandleTouch(TouchEvent::single(0U, phase, {x, y}, time));
+}
+
 void Tap(std::int16_t x, std::int16_t y, std::uint64_t ms) noexcept
 {
-    for (auto phase : {TouchPhase::Began, TouchPhase::Ended})
-    {
-        const auto time = gbx::foundation::MonotonicTime{ms * 1'000'000ULL};
-        (void)g_shell.HandleTouch(TouchEvent::single(0U, phase, {x, y}, time));
-        ms += 10;
-    }
+    Contact(TouchPhase::Began, x, y, ms);
+    Contact(TouchPhase::Ended, x, y, ms + 10);
 }
 
 bool CheckPowerRows(DesktopShell::E72ThemeId theme, Locale locale) noexcept
@@ -140,6 +142,19 @@ bool CheckDialogs() noexcept
                             std::string_view::npos,
                 "Pocket Guard instruction survives UTF-8 formatting"))
         return false;
+    using gbx::apps::desktop_shell::MenuModalKind;
+    Contact(TouchPhase::Began, 24, 230, 90110);
+    g_shell.OpenPowerMenu(90120);
+    g_shell.Render(g_fb);
+    Contact(TouchPhase::Ended, 24, 230, 90130);
+    if (!Expect(g_actionCount == 0 && g_shell.ActiveModal() == MenuModalKind::PowerMenu,
+                "A press that started before the power menu cannot confirm an action"))
+        return false;
+    Tap(290, 230, 90140);
+    if (!Expect(g_actionCount == 0 && g_shell.ActiveModal() == MenuModalKind::None &&
+                    g_shell.IsLocked() && g_shell.Security().m_lock.m_pocketGuardArmed,
+                "Cancel dismisses the power menu and leaves Pocket Guard armed"))
+        return false;
     g_shell.SetPocketGuardEnabled(false);
     g_shell.LockScreen(90200);
     for (int i = 0; i < 8; ++i)
@@ -155,7 +170,7 @@ bool CheckDialogs() noexcept
     Tap(290, 230, 90230);
     if (!Expect(g_actionCount == 0 && g_shell.ViewMode() == ShellViewMode::LockScreen &&
                     !g_shell.Security().m_lock.m_enteredPin.empty() &&
-                    g_shell.ActiveModal() == gbx::apps::desktop_shell::MenuModalKind::None,
+                    g_shell.ActiveModal() == MenuModalKind::None,
                 "Cancel closes only the power menu over a locked keypad"))
         return false;
     g_shell.ReturnHome();

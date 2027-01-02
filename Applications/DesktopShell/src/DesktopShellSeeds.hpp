@@ -212,7 +212,7 @@ struct DriveRootSpec
 
 struct FileRowItem
 {
-    foundation::StaticString<28U> name{};
+    foundation::StaticString<41U> name{}; // Full VFS basename plus directory slash.
     foundation::StaticString<20U> sizeDate{};
     SV sizeOnly{}, modified{}, typeLabel{};
     bool isDir{false};

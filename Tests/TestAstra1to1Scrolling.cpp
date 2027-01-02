@@ -31,7 +31,6 @@
 
 namespace
 {
-
 using gbx::api::graphics::Point;
 using gbx::api::graphics::Rgb565Canvas;
 using gbx::api::input::TouchEvent;
@@ -191,8 +190,8 @@ bool TestAiRssMapsMediaBooks() noexcept
     g_shell.HandleTouchGesture({TouchGestureKind::Tap, 120, 34, 120, 34, 0, 0}, 5310ULL);
     const std::uint32_t afterTap0 = RenderCrc();
     Key(ShellKey::Back, '\0', 5320ULL);
-    if (!Expect(afterTap0 != lib0 && g_shell.ViewMode() == ShellViewMode::ActiveApp &&
-                    RenderCrc() == lib0,
+    if (!Expect(afterTap0 != lib0 && g_shell.CurrentApp() == ActiveAppId::MediaPlayer &&
+                    g_shell.ViewMode() == ShellViewMode::ActiveApp && RenderCrc() == lib0,
                 "Music Library row 0 opens Playing and Back restores the library"))
     {
         return false;
@@ -426,6 +425,7 @@ bool TestRealAppsBooksMapsEmuShell() noexcept
     Key(ShellKey::Enter, '\0', 8310ULL);
     TypeText("ey", 8320ULL);
     Key(ShellKey::Enter, '\0', 8340ULL);
+    g_shell.ReturnHome();
     g_shell.OpenApp(ActiveAppId::PocketPim, 8350ULL);
     (void)RenderCrc();
     const bool pimOk = Expect(TreeHasText("Joy") && pim.cards.writes == 2U &&

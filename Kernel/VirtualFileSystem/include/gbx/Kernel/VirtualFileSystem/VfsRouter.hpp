@@ -87,11 +87,22 @@ public:
     WriteFileAtomic(std::string_view rawPath, std::span<const std::uint8_t> data,
                     const messaging::CallerIdentity& caller) noexcept;
 
+    /// Stream a regular file through caller-owned scratch using the same publication rules.
+    [[nodiscard]] foundation::Status
+    CopyFileAtomic(std::string_view source, std::string_view destination,
+                   std::span<std::uint8_t> scratch,
+                   const messaging::CallerIdentity& caller) noexcept;
+
     std::size_t CloseAllForProcess(GbxProcessId exitingProcessId) noexcept;
 
     [[nodiscard]] std::size_t OpenDescriptorCount() const noexcept;
 
 private:
+    template <typename Writer>
+    [[nodiscard]] foundation::Status PublishFile(const PathNormalizer::CanonicalPath& canonical,
+                                                 const messaging::CallerIdentity& caller,
+                                                 Writer write) noexcept;
+
     [[nodiscard]] foundation::Expected<VfsDescriptor>
     OpenAtomicTemp(const PathNormalizer::CanonicalPath& canonical,
                    PathNormalizer::CanonicalPath& tempPath,

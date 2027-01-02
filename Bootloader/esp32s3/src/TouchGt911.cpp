@@ -14,14 +14,14 @@
  *   - Polling faster than GT911's ~60 Hz scan rate frequently observes
  *     `(status & 0x80) == 0`; that means "no new sample yet", NOT finger-up.
  *   - Real releases arrive via `(status & 0x80) != 0 && (status & 0x0F) == 0`.
- *     A 120 ms fallback grace timeout guards only against lost release packets
- *     so holds, long-presses, and slow drags never suffer phantom releases.
+ *     Missing frames can cancel a stale contact but never produce a tap.
  */
 
 #include "gbx/Bootloader/Esp32S3/TouchGt911.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 
 #include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"
 #include "gbx/Bootloader/Esp32S3/RegistersPower.hpp"
@@ -36,9 +36,8 @@ constexpr std::array<u8, 2> kRegProductId{0x81u, 0x40u};
 constexpr std::array<u8, 2> kRegStatus{0x81u, 0x4Eu};
 constexpr std::array<u8, 2> kRegPoint0{0x81u, 0x50u};
 constexpr std::array<u8, 3> kClearStatusCmd{0x81u, 0x4Eu, 0x00u};
-// Only fire fallback release if GT911 stops reporting new frames for 120 ms (avoids
-// phantom releases when polling at 125 Hz against a ~60 Hz scan rate or stationary hold).
-constexpr u32 kReleaseGraceMs = 120u;
+constexpr u32 kStaleContactMs = 800U;
+constexpr u32 kReleaseWindowMs = 32U;
 
 } // namespace
 
@@ -77,8 +76,7 @@ bool TouchGt911::Init(InputTDeck& i2c) noexcept
     HardwareBringup::Instance().ConfigureGpioInputPullup(regs::kPinTouchIrq);
     m_detected = false;
     m_addr7 = 0u;
-    m_wasTouched = false;
-    m_hasPolled = false;
+    ResetContact();
     m_lastPollMs = 0u;
     m_lastContactMs = 0u;
     m_lastX = 0;
@@ -101,75 +99,105 @@ bool TouchGt911::Init(InputTDeck& i2c) noexcept
     return false;
 }
 
-bool TouchGt911::Poll(InputTDeck& i2c, u32 nowMs, TouchRawSample& out) noexcept
+void TouchGt911::ResetContact(bool waitForLift) noexcept
 {
-    if (!m_detected || i2c.IsI2cSuspended())
+    m_hasPolled = false;
+    m_wasTouched = false;
+    m_releasePending = false;
+    m_waitForLift = waitForLift;
+}
+
+// A ready zero is provisional for one scan. A continuing contact cancels it.
+// Idle and failed transfers alone never turn a held finger into an activation.
+bool TouchGt911::ConsumeFrame(u8 status, const u8* point, u32 nowMs, TouchRawSample& out) noexcept
+{
+    const bool ready = (status & 0x80U) != 0U;
+    const u8 count = status & 0x0FU;
+    if (ready && count > 1U)
     {
+        const bool cancel = m_wasTouched;
+        ResetContact(true);
+        out = {false, m_lastX, m_lastY, nowMs, false, true};
+        return cancel;
+    }
+    if (m_waitForLift)
+    {
+        if (ready && count == 0U)
+            m_waitForLift = false;
         return false;
     }
-
-#if defined(__XTENSA__)
-    const bool irqActive = !HardwareBringup::Instance().ReadGpio(regs::kPinTouchIrq);
-#else
-    const bool irqActive = true;
-#endif
-    if (!ShouldPollAt(nowMs, m_lastPollMs, m_hasPolled, irqActive, m_wasTouched))
+    if (ready && count == 1U)
     {
-        return false;
-    }
-    m_hasPolled = true;
-    m_lastPollMs = nowMs;
-
-    u8 status = 0u;
-    if (!i2c.I2cWriteRead(m_addr7, kRegStatus.data(), kRegStatus.size(), &status, 1u))
-    {
-        return false;
-    }
-
-    if ((status & 0x80u) == 0u)
-    {
-        // No new scan frame ready — never treat as finger-up unless grace timeout expires.
-        if (m_wasTouched && (nowMs - m_lastContactMs) >= kReleaseGraceMs)
-        {
-            m_wasTouched = false;
-            out = TouchRawSample{false, m_lastX, m_lastY, nowMs};
-            return true;
-        }
-        return false;
-    }
-
-    const u8 count = static_cast<u8>(status & 0x0Fu);
-    std::array<u8, 4> rx{};
-    bool readOk = true;
-    if (count > 0u)
-    {
-        readOk =
-            i2c.I2cWriteRead(m_addr7, kRegPoint0.data(), kRegPoint0.size(), rx.data(), rx.size());
-    }
-
-    // Always clear 0x814E after BufferReady was observed so GT911 resumes scanning.
-    static_cast<void>(i2c.I2cWriteBytes(m_addr7, kClearStatusCmd.data(), kClearStatusCmd.size()));
-
-    if (count > 0u)
-    {
-        if (!readOk || !ParsePointSample(status, rx.data(), nowMs, out))
-        {
+        if (!ParsePointSample(status, point, nowMs, out))
             return false;
-        }
+        out.began = !m_wasTouched;
+        m_releasePending = false;
         m_wasTouched = true;
         m_lastContactMs = nowMs;
         m_lastX = out.x;
         m_lastY = out.y;
         return true;
     }
-
-    if (m_wasTouched)
+    if (!m_wasTouched)
+        return false;
+    if (ready && !m_releasePending)
     {
-        m_wasTouched = false;
-        out = TouchRawSample{false, m_lastX, m_lastY, nowMs};
-        return true;
+        m_releasePending = true;
+        m_lastContactMs = nowMs;
+        return false;
     }
-    return false;
+    if (m_releasePending && nowMs - m_lastContactMs >= kMinPollIntervalMs)
+    {
+        out = {false, m_lastX, m_lastY, m_lastContactMs};
+    }
+    else if (!ready && nowMs - m_lastContactMs >= kStaleContactMs)
+    {
+        out = {false, m_lastX, m_lastY, nowMs, false, true};
+    }
+    else
+    {
+        return false;
+    }
+    m_wasTouched = false;
+    m_releasePending = false;
+    return true;
+}
+
+bool TouchGt911::Poll(InputTDeck& i2c, u32 nowMs, TouchRawSample& out) noexcept
+{
+    if (!m_detected || i2c.IsI2cSuspended())
+        return false;
+    const bool irqActive = !HardwareBringup::Instance().ReadGpio(regs::kPinTouchIrq);
+    if (!ShouldPollAt(nowMs, m_lastPollMs, m_hasPolled, irqActive, m_wasTouched))
+        return false;
+
+    // Leave a new ready packet in the device until the old contact is delivered.
+    if (m_releasePending && nowMs - m_lastContactMs >= kReleaseWindowMs)
+        return ConsumeFrame(0U, nullptr, nowMs, out);
+    m_hasPolled = true;
+    m_lastPollMs = nowMs;
+    u8 status = 0U;
+    if (!i2c.I2cWriteRead(m_addr7, kRegStatus.data(), kRegStatus.size(), &status, 1U) ||
+        (status & 0x80U) == 0U)
+        return ConsumeFrame(0U, nullptr, nowMs, out);
+
+    std::array<u8, 4> point{};
+    if ((status & 0x0FU) == 1U)
+    {
+        if (!i2c.I2cWriteRead(m_addr7, kRegPoint0.data(), kRegPoint0.size(), point.data(),
+                              point.size()))
+            return ConsumeFrame(0U, nullptr, nowMs, out);
+        TouchRawSample next{};
+        if (m_releasePending && ParsePointSample(status, point.data(), nowMs, next) &&
+            (std::abs(next.x - m_lastX) > 7 || std::abs(next.y - m_lastY) > 7))
+        {
+            m_hasPolled = false;
+            return ConsumeFrame(0U, nullptr, nowMs, out);
+        }
+    }
+    if (!i2c.I2cWriteBytes(m_addr7, kClearStatusCmd.data(), kClearStatusCmd.size()))
+        return ConsumeFrame(0U, nullptr, nowMs, out);
+    return ConsumeFrame(status, point.data(), nowMs, out);
 }
 
 } // namespace gbx::bootloader::esp32s3

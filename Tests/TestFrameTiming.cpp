@@ -7,6 +7,7 @@
  */
 #include "Stage1StorageHarness.hpp"
 #include "TDeckFrameSchedule.hpp"
+#include "gbx/Api/Input/TouchEvent.hpp"
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include <algorithm>
@@ -278,6 +279,37 @@ void CheckSchedule()
     std::printf("input_to_mock_present_us=%lld\n", static_cast<long long>(latency));
     Check(!present(30010, false) && present(30018, false), "animation paced at 16 ms");
 }
+
+void CheckTouchSchedule()
+{
+    using gbx::api::input::TouchEvent;
+    using gbx::api::input::TouchPhase;
+    FrameSchedule schedule;
+    g_shell.BindLiveContext(nullptr);
+    g_shell.OpenApp(ActiveAppId::TelegramCommunicator, 31000);
+    g_shell.Tick(31000);
+    g_shell.Render(g_pixels);
+    const auto feed = [](TouchPhase phase, std::int16_t y, std::uint64_t ms)
+    {
+        (void)g_shell.HandleTouch(TouchEvent::single(
+            0, phase, {160, y}, gbx::foundation::MonotonicTime{ms * 1'000'000ULL}));
+    };
+    Check(!g_shell.NeedsContinuousTick(), "idle list");
+    feed(TouchPhase::Began, 160, 31000);
+    Check(g_shell.NeedsContinuousTick(), "contact keeps the frame scheduler active");
+    feed(TouchPhase::Moved, 136, 31016);
+    feed(TouchPhase::Ended, 136, 31020);
+    Check(g_shell.ActiveCursor() == 1 && g_shell.NeedsContinuousTick(),
+          "release starts momentum without repeating the drag");
+    Check(schedule.TickDue(31020, true, g_shell) && !schedule.TickDue(31035, false, g_shell) &&
+              schedule.TickDue(31036, false, g_shell),
+          "momentum advances on a 16 ms frame without fresh input");
+    g_shell.Tick(31036);
+    Check(g_shell.ActiveCursor() == 2, "scheduled tick advances one row");
+    g_shell.HandleInput({ShellKey::Up, 0, true}, 31037);
+    Check(g_shell.ActiveCursor() == 1 && !g_shell.NeedsContinuousTick(),
+          "physical input cancels momentum and restores idle pacing");
+}
 } // namespace
 int main()
 {
@@ -287,5 +319,6 @@ int main()
     CheckLeases();
     CheckDamage();
     CheckSchedule();
+    CheckTouchSchedule();
     return 0;
 }

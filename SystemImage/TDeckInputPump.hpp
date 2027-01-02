@@ -6,15 +6,16 @@
 #include "gbx/Applications/SecurityVault/VaultStore.hpp"
 #include "gbx/Hardware/Controllers/Audio/Es7210Capture.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 
 #include "TDeckDisplayPump.hpp"
+#include "TDeckKeyboardRouting.hpp"
 #include "TDeckLiveServices.hpp"
 #include "TDeckPowerSupervisor.hpp"
 #include "TDeckShellPersistence.hpp"
 #include "TDeckStorageClock.hpp"
-#include "gbx/Api/Input/TouchGestureRecognizer.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Bootloader/BootControlBlock.hpp"
 #include "gbx/Bootloader/BootTypes.hpp"
@@ -22,6 +23,7 @@
 #include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"
 #include "gbx/Bootloader/Esp32S3/InputTDeck.hpp"
 #include "gbx/Bootloader/Esp32S3/PeripheralPowerEsp32S3.hpp"
+#include "gbx/Bootloader/Esp32S3/RegistersPeripherals.hpp"
 #include "gbx/Bootloader/Esp32S3/RegistersPower.hpp"
 #include "gbx/Bootloader/Esp32S3/TouchGt911.hpp"
 
@@ -41,164 +43,106 @@ MapBootInputKey(bootloader::BootInputKey k) noexcept
     return (idx < kMap.size()) ? kMap[idx] : ShellKey::None;
 }
 
-/// @brief Maps a raw I2C keyboard byte to `(PhysicalKeyCode, KeyModifiers)`.
-[[nodiscard]] inline bool MapRawByteToPhysicalKey(bootloader::u8 raw,
-                                                  api::input::PhysicalKeyCode& outKey,
-                                                  api::input::KeyModifiers& outMods) noexcept
+inline void RouteTrackball(bootloader::BootInputEvent ev, TDeckKeyboardState& keyboard,
+                           TDeckLiveServices& services, apps::desktop_shell::DesktopShell& shell,
+                           std::uint64_t nowMs) noexcept
 {
-    using K = api::input::PhysicalKeyCode;
-    using F = api::input::KeyModifierFlag;
-    static constexpr std::array<K, 26U> kLetters{
-        K::A, K::B, K::C, K::D, K::E, K::F, K::G, K::H, K::I, K::J, K::K, K::L, K::M,
-        K::N, K::O, K::P, K::Q, K::R, K::S, K::T, K::U, K::V, K::W, K::X, K::Y, K::Z};
-    outMods = {};
-    if (raw >= 'a' && raw <= 'z')
+    using Key = bootloader::BootInputKey;
+    if (ev.key == Key::Click)
     {
-        outKey = kLetters[static_cast<std::size_t>(raw - 'a')];
-        return true;
+        const bool confirm = !ev.pressed && keyboard.held && !keyboard.used;
+        keyboard.held = ev.pressed;
+        keyboard.used = false;
+        if (!confirm)
+            return;
     }
-    if (raw >= 'A' && raw <= 'Z')
+    else if (!ev.pressed)
+        return;
+    else if (ev.key == Key::Left || ev.key == Key::Right)
     {
-        outKey = kLetters[static_cast<std::size_t>(raw - 'A')];
-        outMods.set(F::Shift);
-        return true;
+        keyboard.used |= keyboard.held;
+        RouteHorizontalStep(ev.key, services, shell, nowMs, keyboard.held);
+        return;
     }
-    if (raw == ' ')
-    {
-        outKey = K::Space;
-        return true;
-    }
-    if (raw == '$')
-    {
-        outKey = K::CurrencySpeaker;
-        return true;
-    }
-    if (raw == 0x08U || raw == 0x7FU)
-    {
-        outKey = K::Backspace;
-        return true;
-    }
-    if (raw == 0x03U || raw == 0x18U || raw == 0x16U)
-    {
-        outMods.set(F::Sym);
-        outKey = (raw == 0x03U) ? K::C : ((raw == 0x18U) ? K::X : K::V);
-        return true;
-    }
-    return false;
+    keyboard.used |= keyboard.held;
+    services.Ime().ClearFocus();
+    shell.HandleInput({MapBootInputKey(ev.key), '\0', true}, nowMs);
 }
 
-/// @brief Routes a single raw keyboard byte through `ImeRouter` into `DesktopShell`.
-inline void RouteKeyboardByteThroughIme(bootloader::u8 raw, TDeckLiveServices& services,
-                                        apps::desktop_shell::DesktopShell& shell,
-                                        std::uint64_t nowMs) noexcept
+inline void RouteTouchSample(const bootloader::esp32s3::TouchRawSample& sample,
+                             apps::desktop_shell::DesktopShell& shell, std::uint64_t nowMs) noexcept
 {
-    using apps::desktop_shell::ShellKey;
-    using environment::input_method_service::ImeEditAction;
-    services.KeyboardBacklight().OnKeyActivity(nowMs);
-    if (raw == 0x0DU || raw == 0x0AU)
-    {
-        shell.HandleInput({ShellKey::Enter, '\0', true}, nowMs);
-        return;
-    }
-    if (raw == 0x1BU)
-    {
-        shell.HandleInput({ShellKey::Back, '\0', true}, nowMs);
-        return;
-    }
-    if (raw == 0x09U)
-    {
-        shell.HandleInput({ShellKey::Tab, '\t', true}, nowMs);
-        return;
-    }
-    api::input::PhysicalKeyCode physKey = api::input::PhysicalKeyCode::None;
-    api::input::KeyModifiers extMods{};
-    if (!MapRawByteToPhysicalKey(raw, physKey, extMods))
-    {
-        if (raw >= 0x20U && raw < 0x7FU)
-        {
-            shell.HandleInput({ShellKey::Char, static_cast<char>(raw), true}, nowMs);
-        }
-        return;
-    }
-    auto& ime = services.Ime();
-    const auto res = ime.ProcessKeyAt(physKey, true, nowMs, extMods);
-    (void)ime.ProcessKeyAt(physKey, false, nowMs, extMods);
-    if (res.m_editAction == ImeEditAction::Backspace ||
-        res.m_editAction == ImeEditAction::DeleteForward)
-    {
-        shell.HandleInput({ShellKey::Backspace, '\0', true}, nowMs);
-    }
-    else if (res.m_editAction == ImeEditAction::Paste)
-    {
-        for (const char ch : services.Clipboard().Paste(nowMs))
-        {
-            shell.HandleInput({ShellKey::Char, ch, true}, nowMs);
-        }
-    }
-    else if (res.m_emittedText)
-    {
-        for (const char ch : res.m_utf8.view())
-        {
-            shell.HandleInput({ShellKey::Char, ch, true}, nowMs);
-        }
-    }
-    else if (res.m_layoutToggled)
-    {
-        shell.MarkDirty();
-    }
+    using Phase = api::input::TouchPhase;
+    const auto phase = sample.cancelled ? Phase::Cancelled
+                       : sample.began   ? Phase::Began
+                       : sample.touched ? Phase::Moved
+                                        : Phase::Ended;
+    // Preserve the initial zero-frame timestamp across release debounce and 32-bit wrap.
+    const auto age = static_cast<std::uint32_t>(nowMs) - sample.timestampMs;
+    const auto stamp =
+        foundation::MonotonicTime{(nowMs - std::min<std::uint64_t>(age, nowMs)) * 1'000'000ULL};
+    (void)shell.HandleTouch(api::input::TouchEvent::single(0U, phase, {sample.x, sample.y}, stamp));
 }
 
-/// @brief Pumps trackball, I2C keyboard (via `ImeRouter`), backlight, and GT911 touch into `shell`.
+/// The screen can be off with I2C running between sleep slices. A wake gesture
+/// must not click a control. A polled keyboard byte still belongs to the IME.
 inline api::power::WakeSource
 PumpShellInputs(bootloader::esp32s3::InputTDeck& input, bootloader::esp32s3::TouchGt911& touch,
-                api::input::TouchGestureRecognizer& gesture, TDeckLiveServices& services,
+                TDeckKeyboardState& keyboard, TDeckLiveServices& services,
                 apps::desktop_shell::DesktopShell& shell, std::uint64_t nowMs, bool screenOff,
                 bool touchSleeping) noexcept
 {
     using api::power::WakeSource;
     auto source = WakeSource::Unknown;
-    // Drain synthetic releases together with their presses. Bound dispatch under a held key.
-    for (unsigned i = 0; i < 8; ++i)
+    // Drain synthetic releases with their presses, bounding work for I2C fairness.
+    for (unsigned i = 0; i < 8U; ++i)
     {
         const auto ev = input.PollTrackball();
         if (ev.key == bootloader::BootInputKey::None)
-        {
             break;
-        }
-        if (!ev.pressed)
-        {
-            continue;
-        }
-        if (const auto key = MapBootInputKey(ev.key); key != apps::desktop_shell::ShellKey::None)
-        {
-            shell.HandleInput({key, '\0', true}, nowMs);
+        if (!screenOff)
+            RouteTrackball(ev, keyboard, services, shell, nowMs);
+        if (ev.pressed || ev.key == bootloader::BootInputKey::Click)
             source = WakeSource::Trackball;
-        }
     }
-    bootloader::u8 raw = 0U;
+    bootloader::u8 raw{};
     if (input.PollRawAscii(raw))
     {
-        RouteKeyboardByteThroughIme(raw, services, shell, nowMs);
+        keyboard.used |= keyboard.held;
+        RouteKeyboardByteThroughIme(raw, services, shell, nowMs, keyboard.held);
         source = WakeSource::PhysicalKeyboard;
     }
+    // Leave the waking contact for ResetContact(true) to drain through lift.
+    if (keyboard.wakeOnly)
+        return WakeSource::TouchPanel;
     bootloader::esp32s3::TouchRawSample sample{};
     if (!touchSleeping && touch.Poll(input, static_cast<bootloader::u32>(nowMs), sample))
     {
-        if (const auto g = gesture.Update({sample.touched, sample.x, sample.y, nowMs});
-            g.kind != api::input::TouchGestureKind::None)
+        if (screenOff)
+            keyboard.wakeOnly = sample.touched;
+        else
         {
-            shell.HandleTouchGesture(g, nowMs);
+            if (sample.began)
+                services.Ime().ClearFocus();
+            RouteTouchSample(sample, shell, nowMs);
         }
-        source = WakeSource::TouchPanel;
-    }
-    auto& kbdBl = services.KeyboardBacklight();
-    kbdBl.OnScreenLocked(screenOff || shell.IsLocked(), nowMs);
-    kbdBl.Tick(nowMs);
-    if (const std::uint8_t pwm = kbdBl.CurrentPwmLevel(); pwm != input.KeyboardBacklightLevel())
-    {
-        input.SetKeyboardBacklight(pwm);
+        if (!sample.cancelled)
+            source = WakeSource::TouchPanel;
     }
     return source;
+}
+
+inline void UpdateKeyboardLight(bootloader::esp32s3::InputTDeck& input, TDeckLiveServices& services,
+                                const apps::desktop_shell::DesktopShell& shell,
+                                const environment::power_profile_service::PowerTargetState& target,
+                                std::uint64_t nowMs) noexcept
+{
+    auto& light = services.KeyboardBacklight();
+    light.OnDaylightTheme(
+        shell.ThemeMode() == api::user_interface::UiThemeMode::DaylightHighContrast, nowMs);
+    light.OnScreenLocked(target.displaySleep || shell.IsLocked(), nowMs);
+    input.SyncKeyboardBacklight(std::min(target.targetKeyboardBacklight, light.CurrentPwmLevel()),
+                                static_cast<bootloader::u32>(nowMs));
 }
 
 inline hardware::controllers::Es7210Capture
@@ -221,7 +165,9 @@ inline bool ApplyDisplaySleepState(
     TDeckStorageClock& storage, const environment::power_profile_service::PowerTargetState& target,
     bootloader::esp32s3::DisplaySt7789& display,
     bootloader::esp32s3::PeripheralPowerEsp32S3& periph, bootloader::esp32s3::InputTDeck& input,
-    api::input::TouchGestureRecognizer& gesture, apps::desktop_shell::DesktopShell& shell) noexcept
+    bootloader::esp32s3::TouchGt911& touch, TDeckKeyboardState& keyboard,
+    environment::input_method_service::ImeRouter& ime,
+    apps::desktop_shell::DesktopShell& shell) noexcept
 {
     const bool sleep = target.displaySleep;
     const bool transition = sleep != display.IsSleeping();
@@ -244,11 +190,18 @@ inline bool ApplyDisplaySleepState(
             return false;
         if (transition)
         {
-            gesture.Reset();
+            touch.ResetContact(!sleep && keyboard.wakeOnly);
+            keyboard = {};
             if (sleep)
-                input.SetKeyboardBacklight(0U);
+            {
+                ime.Reset();
+                (void)shell.HandleTouch({});
+            }
             else
+            {
+                input.ResetTrackball();
                 shell.MarkDirty();
+            }
         }
     }
     const bool parkTouch =
@@ -316,7 +269,7 @@ DispatchShellSystemAction(apps::desktop_shell::SystemAction action, TDeckStorage
 
 /// True only on a physical user wake. Timer and radio wakes leave the panel dark.
 inline bool SleepOrIdle(TDeckPowerSupervisor& power, TDeckKernelRuntime& kernel,
-                        bootloader::esp32s3::InputTDeck& input,
+                        bootloader::esp32s3::InputTDeck& input, TDeckKeyboardState& keyboard,
                         const apps::desktop_shell::DesktopShell& shell,
                         const environment::power_profile_service::PowerTargetState& target,
                         std::uint64_t nowMs, bool touchAvailable) noexcept
@@ -330,7 +283,11 @@ inline bool SleepOrIdle(TDeckPowerSupervisor& power, TDeckKernelRuntime& kernel,
         const auto wake = power.TryEnterLightSleep(target, &kernel, touchAvailable);
         input.SetI2cSuspended(false);
         if (wake)
-            return power.LastWakeReport().should_illuminate_display();
+        {
+            const auto& report = power.LastWakeReport();
+            keyboard.wakeOnly = report.primary_source == api::power::WakeSource::TouchPanel;
+            return report.should_illuminate_display();
+        }
     }
     auto& hw = bootloader::esp32s3::HardwareBringup::Instance();
     const auto budget =

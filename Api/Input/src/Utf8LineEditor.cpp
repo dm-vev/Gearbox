@@ -76,15 +76,21 @@ bool Utf8LineEditor::InsertUtf8(std::string_view utf8Snippet) noexcept
     {
         return false;
     }
+    for (auto remaining = utf8Snippet; !remaining.empty();)
+    {
+        const auto decoded = foundation::utf8::decode_one(remaining);
+        if (!decoded.valid || decoded.codepoint == 0U)
+            return false;
+        remaining.remove_prefix(decoded.byte_length);
+    }
+    const std::size_t insertLen = utf8Snippet.size();
+    if (insertLen > kMaxBytes - m_length + SelectedText().size())
+    {
+        return false;
+    }
     if (HasSelection())
     {
         (void)DeleteSelection();
-    }
-    const std::size_t avail = kMaxBytes - m_length;
-    const std::size_t insertLen = foundation::utf8::safe_prefix_length(utf8Snippet, avail);
-    if (insertLen == 0U)
-    {
-        return false;
     }
     if (m_caretByte < m_length)
     {
@@ -192,6 +198,23 @@ bool Utf8LineEditor::MoveEnd(bool extendSelection) noexcept
         m_anchorByte = m_length;
     }
     return changed;
+}
+
+bool Utf8LineEditor::SetSelection(std::size_t anchor, std::size_t caret) noexcept
+{
+    const auto boundary = [this](std::size_t pos)
+    {
+        return pos <= m_length &&
+               (pos == m_length ||
+                !foundation::utf8::is_continuation_byte(static_cast<std::uint8_t>(m_buffer[pos])));
+    };
+    if (!boundary(anchor) || !boundary(caret))
+    {
+        return false;
+    }
+    m_anchorByte = anchor;
+    m_caretByte = caret;
+    return true;
 }
 
 void Utf8LineEditor::SelectAll() noexcept

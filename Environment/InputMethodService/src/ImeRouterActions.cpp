@@ -13,6 +13,7 @@
 #include "gbx/Environment/InputMethodService/ImeRouter.hpp"
 
 #include "gbx/Foundation/Utf8.hpp"
+#include <cstring>
 
 namespace gbx::environment::input_method_service
 {
@@ -24,20 +25,21 @@ ImeRouteResult ImeRouter::TranslateActionKey(api::input::PhysicalKeyCode key,
     ImeRouteResult result{};
     result.m_activeLayout = m_activeLayout;
     result.m_isRepeat = isRepeat;
-    result.m_extendSelection = mods.is_shift_active();
+    result.m_extendSelection = mods.has(api::input::KeyModifierFlag::Shift);
 
-    if (key == Key::Space && mods.is_sym_active() && !mods.is_alt_active())
+    if (!isRepeat && key == Key::Space && mods.is_sym_active() && !mods.is_alt_active())
     {
         ToggleLayout();
         ConsumeOneShotModifiers();
         result.m_activeLayout = m_activeLayout;
         result.m_effectiveModifiers = EffectiveModifiers();
+        result.m_symPending = IsSymPending();
         result.m_layoutToggled = true;
         result.m_editAction = ImeEditAction::LayoutSwitched;
         return result;
     }
 
-    if (mods.is_sym_active() && !mods.is_alt_active() && !isRepeat &&
+    if ((mods.is_sym_active() || mods.is_ctrl_active()) && !mods.is_alt_active() && !isRepeat &&
         (key == Key::C || key == Key::X || key == Key::V || key == Key::A))
     {
         result.m_editAction =
@@ -55,7 +57,7 @@ ImeRouteResult ImeRouter::TranslateActionKey(api::input::PhysicalKeyCode key,
     if (key == Key::Backspace)
     {
         result.m_editAction =
-            mods.is_shift_active() ? ImeEditAction::DeleteForward : ImeEditAction::Backspace;
+            result.m_extendSelection ? ImeEditAction::DeleteForward : ImeEditAction::Backspace;
     }
     else if (key == Key::Delete)
     {
@@ -120,10 +122,17 @@ bool ImeRouter::ApplyToEditor(const ImeRouteResult& result, api::input::Utf8Line
         editor.SelectAll();
         return true;
     case ImeEditAction::Copy:
-        return clipboard.Copy(editor.HasSelection() ? editor.SelectedText() : editor.Text(), nowMs);
     case ImeEditAction::Cut:
     {
         const std::string_view src = editor.HasSelection() ? editor.SelectedText() : editor.Text();
+        if (src.size() > SystemClipboard::kMaxEntryBytes)
+        {
+            return false;
+        }
+        if (result.m_editAction == ImeEditAction::Copy)
+        {
+            return clipboard.Copy(src, nowMs);
+        }
         if (!clipboard.Cut(src, nowMs))
         {
             return false;
@@ -135,6 +144,41 @@ bool ImeRouter::ApplyToEditor(const ImeRouteResult& result, api::input::Utf8Line
     default:
         return false;
     }
+}
+
+bool ImeRouter::ApplyToField(const ImeRouteResult& result, const char* field, char* data,
+                             std::size_t cap, std::size_t& length, SystemClipboard& clipboard,
+                             std::uint64_t nowMs, std::size_t* caret) noexcept
+{
+    if (data == nullptr || length >= cap || length > api::input::Utf8LineEditor::kMaxBytes)
+    {
+        return false;
+    }
+    api::input::Utf8LineEditor editor{};
+    editor.SetText({data, length});
+    if (m_field == field && m_length == length)
+    {
+        editor.SetSelection(m_anchor, m_caret);
+    }
+    else if (caret)
+    {
+        editor.SetSelection(*caret, *caret);
+    }
+    const bool ok = ApplyToEditor(result, editor, clipboard, nowMs) && editor.Length() < cap;
+    if (ok)
+    {
+        length = editor.Length();
+        std::memcpy(data, editor.Text().data(), length);
+        data[length] = '\0';
+        if (caret)
+            *caret = editor.CaretByte();
+        m_field = field;
+        m_length = static_cast<std::uint8_t>(length);
+        m_caret = static_cast<std::uint8_t>(editor.CaretByte());
+        m_anchor = static_cast<std::uint8_t>(editor.AnchorByte());
+    }
+    editor.ScrubSecret();
+    return ok;
 }
 
 char32_t ImeRouter::TranslateKey(api::input::PhysicalKeyCode key, bool shiftActive, bool symActive,

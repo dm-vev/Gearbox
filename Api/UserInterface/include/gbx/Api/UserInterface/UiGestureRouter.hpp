@@ -39,6 +39,7 @@ enum class UiGestureKind : std::uint8_t
     EdgeSwipeBack = 8U,
     ScrollStep = 9U,
     InertialScroll = 10U,
+    EdgeSwipeUp = 11U,
 };
 
 struct UiHitResult
@@ -71,12 +72,17 @@ public:
     static constexpr std::int16_t kTapSlopPx = 7;
     static constexpr std::int16_t kDoubleTapRadiusPx = 14;
     static constexpr std::uint64_t kDoubleTapWindowMs = 320ULL;
-    static constexpr std::uint64_t kLongPressMs = 500ULL;
+    static constexpr std::uint64_t kLongPressMs = 420ULL;
     static constexpr std::int16_t kSwipeThresholdPx = 24;
     static constexpr std::int16_t kEdgeBackZonePx = 18;
     static constexpr std::int16_t kEdgeBackDistancePx = 36;
     static constexpr std::int32_t kMinInertiaPxPerSec = 40;
 
+    constexpr UiGestureRouter() noexcept = default;
+    explicit constexpr UiGestureRouter(std::int16_t tapSlop) noexcept
+        : m_tapSlop(tapSlop)
+    {
+    }
     void Reset() noexcept;
 
     [[nodiscard]] static UiHitResult HitTestTree(const UiTree& tree, std::int16_t x,
@@ -85,6 +91,7 @@ public:
                                            const UiTree& tree) noexcept;
     [[nodiscard]] UiGestureEvent Tick(std::uint64_t nowMs, const UiTree& tree) noexcept;
 
+    [[nodiscard]] bool IsTracking() const noexcept { return m_state != TouchState::Idle; }
     [[nodiscard]] bool IsCoasting() const noexcept { return m_coasting; }
     [[nodiscard]] std::int32_t VelocityY() const noexcept { return m_velY; }
 
@@ -102,10 +109,12 @@ private:
                                                      std::int16_t localY) noexcept;
     static void HitTestWalk(const UiTree& tree, NodeId id, std::int16_t x, std::int16_t y,
                             UiHitResult& best) noexcept;
+    UiGestureKind ClassifyTap(graphics::Point position, std::uint64_t nowMs) noexcept;
     void UpdateVelocity(std::int16_t dx, std::int16_t dy, std::uint64_t nowMs) noexcept;
     [[nodiscard]] UiGestureEvent HandleRelease(const input::TouchContact& c, std::uint64_t nowMs,
                                                const UiTree& tree) noexcept;
 
+    std::int16_t m_tapSlop{kTapSlopPx};
     TouchState m_state{TouchState::Idle};
     std::uint8_t m_contactId{0U};
     graphics::Point m_origin{0, 0};
@@ -120,6 +129,8 @@ private:
     std::uint64_t m_prevTapMs{0ULL};
 
     bool m_coasting{false};
+    std::int16_t m_residualX{};
+    std::int16_t m_residualY{};
     std::uint64_t m_lastInertiaMs{0ULL};
 };
 
