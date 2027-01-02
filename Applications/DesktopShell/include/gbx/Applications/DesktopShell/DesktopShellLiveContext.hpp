@@ -12,6 +12,7 @@
  */
 
 #pragma once
+#include "gbx/Applications/DesktopShell/ShellPolicy.hpp"
 
 #include "gbx/Api/MeshRadio/ModemPreset.hpp"
 #include "gbx/Api/Networking/WifiProfile.hpp"
@@ -162,6 +163,8 @@ struct LiveSettingsSnapshot
     std::int16_t tzOffsetMinutes{180};
     bool oobeCompleted{false};
     bool finishingSetup{}; // Force the ordered commit even when intentionally repeating setup.
+    SecurityPolicy policy{};
+    DevicePins pins{};
 };
 
 [[nodiscard]] inline bool ValidSetupPins(std::string_view unlock, std::string_view panic) noexcept

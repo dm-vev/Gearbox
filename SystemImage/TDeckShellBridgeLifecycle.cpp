@@ -14,6 +14,7 @@
 #include "TDeckDaemonExecutor.hpp"
 #include "TDeckShellBridge.hpp"
 #include "TDeckShellPersistence.hpp"
+#include "TDeckVaultHooks.hpp"
 #include "TDeckWifiDiscovery.hpp"
 #include "gbx/Api/System/DescriptorHandle.hpp"
 #include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
@@ -134,14 +135,9 @@ apps::security_vault::VaultFileHooks MakeVfsVaultHooks(ShellBridgeDeps& deps) no
     h.writeFile = [](void* ctx, std::string_view p,
                      std::span<const std::uint8_t> d) noexcept -> fnd::Status
     { return WriteVfsFileHelper(*static_cast<TDeckStorageClock*>(ctx), p, d); };
-    h.readFile = [](void* ctx, std::string_view p,
-                    std::span<std::uint8_t> d) noexcept -> fnd::Expected<std::size_t>
-    { return ReadByteFile(*static_cast<TDeckStorageClock*>(ctx), p, d); };
-    h.scrubFile = [](void* ctx, std::string_view p) noexcept -> fnd::Status
-    {
-        return static_cast<TDeckStorageClock*>(ctx)->Vfs().Unlink(
-            p, VfsStorageFileAdapter::SystemCaller());
-    };
+    h.readFile = ReadVaultFile;
+    h.scrubFile = ScrubVaultFile;
+    h.clipboard = ClipboardHooks(deps.services);
     return h;
 }
 
@@ -269,16 +265,21 @@ void TDeckShellBridge::PopulateContext(ds::DesktopShellLiveContext& ctx) noexcep
 void TDeckShellBridge::RefreshLiveStatus(ds::DesktopShellLiveContext& ctx,
                                          std::uint64_t nowMs) noexcept
 {
-    m_lastNowMs = nowMs;
-    if (m_comms && ctx.mesh)
+    const bool refresh = nowMs - m_lastNowMs >= 8U;
+    if (refresh)
+    {
+        m_lastNowMs = nowMs;
+    }
+    if (refresh && m_comms && ctx.mesh)
     {
         detail::RefreshCommsBridge(*m_comms, ctx, nowMs);
     }
+    // Deliver network completions on every link poll, even within one display interval.
     if (m_system != nullptr)
     {
         detail::RefreshSystemBridgeState(*m_system, nowMs);
     }
-    if (m_mapMedia != nullptr)
+    if (refresh && m_mapMedia != nullptr)
     {
         detail::RefreshMapMediaBridgeState(*m_mapMedia, nowMs);
     }

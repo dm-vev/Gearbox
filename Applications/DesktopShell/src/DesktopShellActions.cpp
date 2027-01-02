@@ -3,6 +3,7 @@
 #include "DesktopShellMailLayout.hpp"
 #include "DesktopShellPimState.hpp"
 #include "DesktopShellRssEditor.hpp"
+#include "DesktopShellVault.hpp"
 namespace gbx::apps::desktop_shell::views
 {
 namespace
@@ -154,22 +155,13 @@ bool AppControlTap(DesktopShell& sh, const Hit& hit, int x, int y, u64 ms) noexc
             return true;
         }
     }
-    if (app == A::SecurityVault && y >= 154 && y < 200)
+    if (app == A::SecurityVault && hit.m_kind == UiNodeKind::InfoRow)
     {
-        const auto& tree = DesktopShell::LastUiTree();
-        for (std::size_t i = 0; i < tree.NodeCount(); ++i)
-        {
-            const auto& n = tree.Node(static_cast<NodeId>(i));
-            if (n.kind == UiNodeKind::Label && x >= n.x && x < n.x + n.w && y >= n.y &&
-                y < n.y + n.h)
-            {
-                if (tree.TextOf(n.text0) == "Unlock" || tree.TextOf(n.text0) == "Exit")
-                {
-                    sh.HandleInput({x < 160 ? K::Enter : K::Back, 0, true}, ms);
-                    return true;
-                }
-            }
-        }
+        const auto& row = DesktopShell::LastUiTree().Node(hit.m_nodeId);
+        const auto* vb = sh.ActiveStateAs<vault_ui::Bundle>();
+        if (vb && row.i0 == vb->FormActionId())
+            sh.HandleInput({hit.m_localX < row.w / 2 ? K::Enter : K::Back, 0, true}, ms);
+        return true;
     }
     if (app == A::Clock && hit.m_kind == UiNodeKind::KeypadGrid)
     {

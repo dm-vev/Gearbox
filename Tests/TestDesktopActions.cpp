@@ -166,6 +166,37 @@ void Catalog() noexcept
     Home();
 }
 
+void VaultControls() noexcept
+{
+    Open(A::SecurityVault);
+    const auto* entry = Node(UiNodeKind::ListRow, 1);
+    Check(entry, "Vault second entry");
+    if (entry)
+        Tap(entry->x + 10, entry->y + entry->h / 2);
+    Check(sh.ActiveSubTab() == 1 && sh.ActiveCursor() == 1, "Vault opens selected login");
+    Tap(25, 228);
+    Check(sh.ActiveSubTab() == 0 && sh.ActiveCursor() == 1, "Vault Select keeps entry");
+    const auto* tabs = Node(UiNodeKind::TabStrip);
+    Check(tabs, "Vault tabs");
+    if (tabs)
+        Tap(tabs->x + tabs->w * 5 / 6, tabs->y + tabs->h / 2);
+    const auto* lock = Node(UiNodeKind::SettingRow, 4);
+    Check(sh.ActiveSubTab() == 2 && lock, "Vault policy has five rows");
+    if (lock)
+        Tap(lock->x + 10, lock->y + lock->h / 2);
+    Check(Node(UiNodeKind::TextInput) && !Node(UiNodeKind::TabStrip), "Vault locks from policy");
+    const auto* actions = Node(UiNodeKind::InfoRow, 1);
+    Check(actions, "Vault unlock form actions");
+    if (actions)
+        Tap(actions->x + 12, actions->y + actions->h / 2);
+    Check(Node(UiNodeKind::TabStrip), "Vault demo unlock by touch");
+    Key(K::Char, 'l');
+    actions = Node(UiNodeKind::InfoRow, 1);
+    if (actions)
+        Tap(actions->x + actions->w - 12, actions->y + actions->h / 2);
+    Check(sh.ViewMode() == V::HomeGrid, "Vault form Back exits");
+}
+
 void Console() noexcept
 {
     Popup(A::Terminal, 7);
@@ -285,6 +316,7 @@ int main()
     sh.SetThemeEffectsEnabled(false);
     Destinations();
     Catalog();
+    VaultControls();
     Console();
     Input();
     return failures ? 1 : 0;

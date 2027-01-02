@@ -157,7 +157,8 @@ void DesktopShell::ApplyPersistedSettings(const LiveSettingsSnapshot& s) noexcep
     auto& lk = m_security.m_lock;
     ob.m_russianLocale = (s.language.view() == "ru");
     m_launcher.SetLocale(ob.m_russianLocale ? Locale::Russian : Locale::English);
-    if (ValidSetupPins(s.unlockPin.view(), s.panicPin.view()))
+    RestoreSecurity(s);
+    if (!m_liveCtx && ValidSetupPins(s.unlockPin.view(), s.panicPin.view()))
     {
         (void)lk.m_unlockPin.assign(s.unlockPin.view());
         (void)lk.m_panicPin.assign(s.panicPin.view());

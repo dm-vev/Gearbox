@@ -75,6 +75,29 @@ bool DisplaySt7789::ShouldActiveYield() const noexcept
     return (m_yieldCb != nullptr) && m_yieldCb(m_yieldCtx);
 }
 
+// The system image owns the lease and tracks dirty regions. Skip the PSRAM hash pass,
+// invalidating the differential cache for a subsequent legacy BlitRgb565 call.
+bool DisplaySt7789::BlitDamageBand(const u16* pixels, DirtyRect band) noexcept
+{
+    if (!m_initialized || m_sleeping || !pixels || !band.valid || band.x0 > band.x1 ||
+        band.y0 > band.y1 || band.x1 >= kRecoveryDisplayWidth ||
+        band.y1 >= kRecoveryDisplayHeight || band.Height() > kDamageBandRows)
+    {
+        return false;
+    }
+    m_hasPrevFrame = false;
+    m_pendingResumeRect = {};
+    const auto errors = m_transferErrors;
+    const auto start = ReadSystimerUs();
+    band.x0 &= ~1U;
+    band.x1 |= 1U;
+    BlitRect(pixels, band.x0, band.y0, band.x1, band.y1);
+    m_lastBlitDurationUs = static_cast<u32>(ReadSystimerUs() - start);
+    m_lastBlitRect = band;
+    m_lastBlitDirtyRows = band.Height();
+    return errors == m_transferErrors && !m_pendingResumeRect.valid;
+}
+
 bool DisplaySt7789::BlitRectClipped(const u16* pixels, DirtyRect rect) noexcept
 {
     if (!m_initialized || m_sleeping || pixels == nullptr || !rect.valid)
@@ -137,4 +160,12 @@ bool DisplaySt7789::BlitRectClipped(const u16* pixels, DirtyRect rect) noexcept
     return true;
 }
 
+void DisplaySt7789::BlitRect(const u16* pixels, u16 x0, u16 y0, u16 x1, u16 y1) noexcept
+{
+    if (m_dmaReady && BlitRectDma(pixels, x0, y0, x1, y1))
+    {
+        return;
+    }
+    BlitBand(pixels, x0, y0, x1, y1);
+}
 } // namespace gbx::bootloader::esp32s3

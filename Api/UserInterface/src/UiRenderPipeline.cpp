@@ -24,14 +24,10 @@ namespace
     switch (node.kind)
     {
     case UiNodeKind::Paper:
-    case UiNodeKind::TerminalPane:
     case UiNodeKind::MapViewport:
-    case UiNodeKind::PixelViewport:
         return true;
     case UiNodeKind::Panel:
-        return node.alpha >= 252U;
-    case UiNodeKind::SoftKeyBar:
-        return (node.flags & kFlagDarkBg) != 0U;
+        return node.alpha == 255U;
     default:
         return false;
     }
@@ -69,17 +65,18 @@ namespace
     {
         return true;
     }
-    const std::int32_t nx1 = static_cast<std::int32_t>(node.x) + node.w;
-    const std::int32_t ny1 = static_cast<std::int32_t>(node.y) + node.h;
+    // Grid labels and rotating badges can extend outside the layout cell.
+    const int bleed = node.kind == UiNodeKind::MenuGridItem ? 6 : 0;
+    const std::int32_t nx1 = static_cast<std::int32_t>(node.x) + node.w + bleed;
+    const std::int32_t ny1 = static_cast<std::int32_t>(node.y) + node.h + bleed;
     const std::int32_t cx1 = static_cast<std::int32_t>(clip.x) + clip.width;
     const std::int32_t cy1 = static_cast<std::int32_t>(clip.y) + clip.height;
-    return !(nx1 <= clip.x || cx1 <= node.x || ny1 <= clip.y || cy1 <= node.y);
+    return !(nx1 <= clip.x || cx1 <= node.x - bleed || ny1 <= clip.y || cy1 <= node.y - bleed);
 }
 
 void PaintNodeSelf(const UiTree& tree, const UiNode& node, graphics::Rgb565Canvas& canvas,
                    const graphics::Rectangle& clip) noexcept
 {
-    const auto& th = detail::PaletteFor(node.theme);
     switch (node.kind)
     {
     case UiNodeKind::Screen:
@@ -89,15 +86,17 @@ void PaintNodeSelf(const UiTree& tree, const UiNode& node, graphics::Rgb565Canva
         }
         return;
     case UiNodeKind::Paper:
-        graphics::e72::E72Renderer::FillRect(canvas, node.x, node.y, node.w, node.h,
-                                             graphics::e72::E72Renderer::C565(th.paper));
+        graphics::e72::E72Renderer::FillRect(
+            canvas, node.x, node.y, node.w, node.h,
+            graphics::e72::E72Renderer::C565(detail::PaletteFor(node.theme).paper));
         return;
     case UiNodeKind::Panel:
         FastFillRectAlpha(canvas, node.x, node.y, node.w, node.h,
                           (node.flags & kFlagDarkBg) != 0U
                               ? graphics::e72::E72Renderer::C565(0x1082U)
-                              : (th.isLight ? graphics::e72::E72Renderer::C565(0xFFFFU)
-                                            : graphics::e72::E72Renderer::C565(0x0000U)),
+                              : (detail::PaletteFor(node.theme).isLight
+                                     ? graphics::e72::E72Renderer::C565(0xFFFFU)
+                                     : graphics::e72::E72Renderer::C565(0x0000U)),
                           node.alpha);
         return;
     case UiNodeKind::StatusHeader:
@@ -159,7 +158,11 @@ void PaintNode(const UiTree& tree, NodeId id, graphics::Rgb565Canvas& canvas,
     {
         return;
     }
-    PaintNodeSelf(tree, node, canvas, clip);
+    if (node.kind != UiNodeKind::VStack && node.kind != UiNodeKind::HStack &&
+        node.kind != UiNodeKind::Overlay)
+    {
+        PaintNodeSelf(tree, node, canvas, clip);
+    }
     for (NodeId c = node.firstChild; c != kInvalidNode; c = tree.Node(c).nextSibling)
     {
         PaintNode(tree, c, canvas, clip);

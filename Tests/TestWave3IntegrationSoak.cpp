@@ -7,6 +7,7 @@
 #include <memory>
 #include <span>
 
+#include "SetupEntropy.hpp"
 #include "SyntheticGbxPackage.hpp"
 #include "TDeckBridgeWire.hpp"
 #include "TDeckInputPump.hpp"
@@ -168,6 +169,7 @@ void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
 #include "TDeckMeshChecks.hpp"
 #include "TDeckPeripheralChecks.hpp"
 #include "TDeckShellChecks.hpp"
+#include "TDeckVaultChecks.hpp"
 #include "TDeckWifiChecks.hpp"
 
 void CheckTelemetry(SoakEnv& env, sys::TDeckStorageClock& clock,
@@ -215,6 +217,18 @@ void CheckRefresh(sys::TDeckRuntimeAssembly& assembly, sys::TDeckStorageClock& c
           "lost SD capacity clears independently of internal flash");
     Check(liveCtx.telemetry.boot.confirmed && !liveCtx.telemetry.boot.pending,
           "OTA status refreshed after confirmation");
+}
+
+void CheckHotFrames(SoakEnv& env, sys::TDeckRuntimeAssembly& assembly,
+                    const ui_apps::DesktopShellLiveContext& liveCtx) noexcept
+{
+    const auto reads = env.rtcPort.m_counterReads;
+    for (unsigned now = 502; now < 520; ++now)
+    {
+        assembly.TickCore0(now, false);
+    }
+    Check(env.rtcPort.m_counterReads == reads && liveCtx.telemetry.boot.pending,
+          "hot frames reuse RTC and boot telemetry");
 }
 
 void CheckCartridge(SoakEnv& env, sys::TDeckStorageClock& clock, sys::TDeckLiveServices& svc,
@@ -277,10 +291,10 @@ void CheckRadioStep(SoakEnv& env, sys::TDeckRuntimeAssembly& assembly) noexcept
     Check(assembly.Core1RadioTicks() == before + 1U, "Core 1 pumped SX1262");
 }
 
-void CheckBridgeTraffic(BridgeWire& wirePeer, sys::TDeckLiveServices& svc,
-                        sys::TDeckStorageClock& clock, ui_apps::DesktopShell& shell) noexcept
+void CheckBridgeSession(BridgeWire& wirePeer, ui_apps::DesktopShell& shell,
+                        ui_apps::DesktopShellLiveContext& liveCtx, sys::TDeckStorageClock& clock,
+                        sys::TDeckLiveServices& svc) noexcept
 {
-    auto& liveCtx = *shell.LiveContext();
     CheckBridgeAuth(wirePeer);
     CheckStreamBoundaries(wirePeer);
     CheckBridgePulls(wirePeer, liveCtx);
@@ -308,8 +322,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     sys::TDeckLiveServices svc(env.kernel, clock, *ws);
     auto radio = std::make_unique<hr::Esp32S3WifiBlobBridge>();
     Check(radio->Initialize(hr::BuildDefaultWifiInitConfig()).is_ok(), "Radio init");
-    auto& st = clock.Settings().Store();
-    const auto sc = gbx::environment::settings_broker_service::SettingsScope::System;
+
     ui_apps::DesktopShellLiveContext liveCtx{};
     sys::TDeckRuntimeAssembly assembly{};
     auto ota = SeedTelemetry(env);
@@ -334,6 +347,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     Check(!assembly.WifiLink(), "No STA before blob attachment");
     svc.SetWifiBlobBridge(radio.get());
     assembly.TickCore0(501U);
+    CheckHotFrames(env, assembly, liveCtx);
     Check(assembly.WifiLink() && radio->ConfiguredPassphrase() == snap.wifiPassword.view(),
           "Late STA loads persisted profile");
     shell->BindLiveContext(&liveCtx);
@@ -341,18 +355,17 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     auto pSnap = shell->BuildSettingsSnapshot();
     Check(pSnap.wifiPassword.size() == 64U && pSnap.wifiSsid.size() == 32U,
           "Full-width flash profile remount");
-    (void)pSnap.unlockPin.assign("7391");
+    Check(pSnap.pins.Enroll("7391", {}), "Enroll live device verifier");
     pSnap.oobeCompleted = true;
     auto* p = liveCtx.hostCtx;
     liveCtx.persistSettings(p, pSnap);
-    Check(st.Get(sc, "sys.oobe_done").has_value() && *st.Get(sc, "sys.oobe_done") == "1" &&
-              st.Get(sc, "auth.unlock_pin").has_value() && *st.Get(sc, "auth.unlock_pin") == "7391",
-          "OOBE+PIN");
+    CheckVerifier(clock, "7391");
     CheckRadioStep(env, assembly);
     CheckShellIntegration(assembly, *shell, *radio, clock);
     sys::detail::LoadPersistedSettingsIntoShell(clock, *shell, liveCtx, 730U);
     VerifySetup(*shell, liveCtx, svc, assembly);
     VerifySavedSetup(*shell, liveCtx, clock);
+    CheckVerifier(clock, "2468");
     VerifySerial(*shell, svc, sd);
     CheckCartridge(env, clock, svc, *shell);
     VerifyLaunch(assembly, liveCtx, clock);
@@ -361,7 +374,8 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     svc.Outbox().Clear();
     // The refresh tick still uses the wire callback. Keep its owner alive through teardown.
     BridgeWire wirePeer{*assembly.BridgeSync()};
-    CheckBridgeTraffic(wirePeer, svc, clock, *shell);
+    CheckBridgeSession(wirePeer, *shell, liveCtx, clock, svc);
+    VerifyVaultBridge(*shell, liveCtx, svc, clock);
     CheckRefresh(assembly, clock, liveCtx);
     shell->~DesktopShell();
     assembly.Destroy();
@@ -371,6 +385,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
 } // namespace
 int main()
 {
+    gbx::tests::SetupEntropy entropy;
     auto env = std::make_unique<SoakEnv>();
     TestBootSequencePsram(*env);
     TestDelayedOtaConfirmation(*env);
