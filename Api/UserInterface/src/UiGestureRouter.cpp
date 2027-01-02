@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cstdlib>
 
-#include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
+#include "UiTaskCarousel.hpp"
 
 namespace gbx::api::user_interface::tree
 {
@@ -87,12 +87,9 @@ std::int8_t UiGestureRouter::ResolveSubIndex(const UiNode& node, std::int16_t lo
                    ? static_cast<std::int8_t>(std::max<int>(0, node.i1 - rows + 1) + row)
                    : -1;
     }
-    if (node.kind == UiNodeKind::TaskCarousel && node.i0 > 0 && node.w > 12)
+    if (node.kind == UiNodeKind::TaskCarousel)
     {
-        const std::int32_t slot = (localX - 6) / std::max<std::int32_t>((node.w - 12) / 4, 1);
-        return (localY >= 29 && localY < 111 && localX >= 6 && slot >= 0 && slot < node.i0)
-                   ? static_cast<std::int8_t>(slot)
-                   : -1;
+        return detail::carousel::Hit(node, localX, localY);
     }
     if (node.kind == UiNodeKind::KeypadGrid && localY >= 74)
     {

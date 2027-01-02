@@ -59,19 +59,18 @@ void PaintSettingRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canva
                          R::C565(th.dots));
     const ColorRgb565 col =
         (sel || (node.flags & kFlagDarkBg) != 0U) ? R::C565(0x0000U) : R::C565(th.ink);
-    const bool compact = (node.h <= 42);
-    const std::int32_t pillW = compact ? std::min<std::int32_t>(118, node.w / 2 - 8)
-                                       : std::min<std::int32_t>(168, node.w - 110);
-    const std::int32_t pillH = compact ? 22 : 21;
-    const std::int32_t pillX = node.x + node.w - pillW - (compact ? 10 : 12);
-    const std::int32_t pillY = compact ? (node.y + (node.h - 22) / 2) : (node.y + node.h - 27);
-    R::DrawTextVertCentered(canvas, node.x + (compact ? 12 : 14), compact ? node.y : (node.y + 4),
-                            compact ? node.h : 22, tree.TextOf(node.text0), col, F::Title16,
-                            compact ? (pillX - node.x - 18) : (node.w - 28));
-    R::FillRoundRect(canvas, pillX, pillY, pillW, pillH, 3,
-                     sel ? R::C565(0x734EU) : R::C565(th.slot));
-    R::DrawTextVertCentered(canvas, pillX + pillW / 2, pillY, pillH, tree.TextOf(node.text1),
-                            R::C565(sel ? 0xFFFFU : th.ink), F::Grid14, pillW - 10, A::Center);
+    const int pillW = std::min<int>(142, node.w / 2 - 8);
+    const int pillX = node.x + node.w - pillW - 10;
+    const int pillY = node.y + (node.h - 22) / 2;
+    R::DrawTextVertCentered(canvas, node.x + 12, node.y, node.h, tree.TextOf(node.text0), col,
+                            F::Title16, pillX - node.x - 18);
+    R::FillRoundRect(canvas, pillX, pillY, pillW, 22, 2,
+                     sel ? ColorRgb565::from_hex(0x716970) : R::C565(th.value));
+    const auto value = tree.TextOf(node.text1);
+    const auto face =
+        node.h <= 42 && R::MeasureText(value, F::Title16) > pillW - 10 ? F::Grid14 : F::Title16;
+    R::DrawTextVertCentered(canvas, pillX + pillW / 2, pillY, 22, value,
+                            R::C565(sel ? 0xFFFF : th.ink), face, pillW - 10, A::Center);
 }
 
 void PaintChatBubble(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
@@ -219,13 +218,15 @@ void PaintProgressBar(const UiTree& tree, const UiNode& node, Rgb565Canvas& canv
                  by = node.y + (node.h - bh) / 2;
     if ((node.flags & kFlagExpanded) != 0U && node.h >= 34)
     {
-        DrawBevelBox(canvas, node.x + 4, node.y + 2, node.w - 8, node.h - 4, 4, R::C565(0xF79EU),
-                     R::C565(0xC618U), R::C565(th.rim));
-        R::DrawTextVertCentered(canvas, node.x + 12, node.y + 5, 14, tree.TextOf(node.text0),
-                                R::C565(0x1082U), F::Bold14, node.w / 2 - 16);
-        R::DrawTextVertCentered(canvas, node.x + node.w - 12, node.y + 5, 14,
-                                tree.TextOf(node.text1), R::C565(0x3186U), F::Small13,
-                                node.w / 2 - 16, A::End);
+        DrawBevelBox(canvas, node.x + 4, node.y + 1, node.w - 8, node.h - 2, 4, R::C565(th.metal),
+                     R::C565(th.base), R::C565(th.rim));
+        const auto title = tree.TextOf(node.text0);
+        const int titleW = std::min<int>(R::MeasureText(title, F::Bold14), node.w / 2 - 8);
+        R::DrawTextVertCentered(canvas, node.x + 12, node.y + 2, 17, title, R::C565(th.ink),
+                                F::Bold14, titleW);
+        R::DrawTextVertCentered(canvas, node.x + node.w - 12, node.y + 2, 17,
+                                tree.TextOf(node.text1), R::C565(th.ink), F::Small13,
+                                node.w - titleW - 32, A::End);
         bx = node.x + 12, bw = node.w - 24, by = std::max(node.y + 21, node.y + node.h - 18);
         bh = std::min<std::int32_t>(11, node.y + node.h - by - 4);
     }
@@ -236,7 +237,7 @@ void PaintProgressBar(const UiTree& tree, const UiNode& node, Rgb565Canvas& canv
     {
         const bool amber = (node.flags & kFlagAccent) != 0U;
         R::FillRoundGradV(canvas, bx + 1, by + 1, fillW, bh - 2, 2,
-                          amber ? R::C565(0xFE4CU) : R::C565(0x7D9DU),
+                          amber ? R::C565(0xFE4CU) : R::C565(th.sheen),
                           amber ? R::C565(0xC342U) : R::C565(th.accent));
     }
     if ((node.flags & kFlagActive) != 0U)
@@ -297,7 +298,7 @@ void PaintAppNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
         }
         return R::DrawIcon(canvas, node.icon, node.iconSize, node.x, node.y, node.alpha);
     case UiNodeKind::SettingRow:
-        if ((node.flags & kFlagAccent) != 0 && node.h == 60)
+        if (node.h >= 54 || (node.h >= 47 && (node.flags & kFlagAccent) != 0U))
         {
             return PaintChromeNode(tree, node, canvas);
         }

@@ -210,15 +210,12 @@ bool DesktopShell::HandleTreeTouchOverlay(const api::input::TouchGestureEvent& g
     {
         if (!isTap)
             return false;
-        if (g.y >= 216)
-        {
-            if (g.x < 106 || g.x >= 213)
-                SendKey(*this, g.x < 106 ? ShellKey::Enter : ShellKey::Back, nowMs);
-            return true;
-        }
         const auto& tree = LastUiTree();
         const auto hit = UiGestureRouter::HitTestTree(tree, g.x, g.y);
-        if (hit.m_kind != UiNodeKind::PopupMenu || tree.Node(hit.m_nodeId).parent != tree.Root())
+        if (hit.m_kind == UiNodeKind::SoftKeyBar)
+            DispatchTapHit(*this, hit, nowMs);
+        else if (hit.m_kind != UiNodeKind::PopupMenu ||
+                 tree.Node(hit.m_nodeId).parent != tree.Root())
             SendKey(*this, ShellKey::Back, nowMs);
         else if (hit.m_subIndex >= 0)
         {
@@ -280,7 +277,8 @@ void DesktopShell::ApplyTouchGesture(const api::user_interface::tree::UiGestureE
     {
         return;
     }
-    if (m_viewMode == ShellViewMode::LockScreen && m_security.m_lock.m_pocketGuardArmed)
+    if (m_viewMode == ShellViewMode::LockScreen && m_modalKind == MenuModalKind::None &&
+        m_security.m_lock.m_pocketGuardArmed)
     {
         if (k == UiGestureKind::EdgeSwipeBack || k == UiGestureKind::SwipeRight)
         {

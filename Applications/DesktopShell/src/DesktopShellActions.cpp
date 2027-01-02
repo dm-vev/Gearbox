@@ -206,7 +206,7 @@ std::string_view LeftAction(const DesktopShell& sh) noexcept
             return sh.Tr("Retry", "Повторить");
         break;
     case A::Profiles:
-        return sh.ActiveSubTab() == 2 ? "Boot" : "Select";
+        return sh.ActiveSubTab() == 2 ? sh.Tr("Boot", "Загрузка") : sh.Tr("Select", "Выбрать");
     case A::SecurityVault:
         return "Select";
     case A::NativeGames:
