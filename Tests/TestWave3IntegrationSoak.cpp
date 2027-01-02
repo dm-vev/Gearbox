@@ -322,6 +322,15 @@ void CheckCartridge(SoakEnv& env, sys::TDeckStorageClock& clock, sys::TDeckLiveS
     return true;
 }
 
+void CheckRadioStep(SoakEnv& env, sys::TDeckRuntimeAssembly& assembly) noexcept
+{
+    (void)assembly.StartRadioCore1(env.kernel);
+    const std::uint32_t before = assembly.Core1RadioTicks();
+    env.kernel.RunCore1Step(600ULL);
+    assembly.TickCore0(600ULL);
+    Check(assembly.Core1RadioTicks() == before + 1U, "Core 1 pumped SX1262");
+}
+
 void CheckBridgeSession(BridgeWire& wirePeer, ui_apps::DesktopShell& shell,
                         ui_apps::DesktopShellLiveContext& liveCtx, sys::TDeckStorageClock& clock,
                         sys::TDeckLiveServices& svc) noexcept
@@ -359,6 +368,11 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     auto ota = SeedTelemetry(env);
     const auto usedBefore = env.kernel.PsramPool().Stats().usedPages;
     const auto rep = assembly.Initialize(env.kernel, clock, svc, *ws, liveCtx, &env.bootStore);
+    if (!rep.shellBridgeOk || !liveCtx.persistSettings)
+    {
+        Check(false, "Shell bridge must be ready before invoking its callbacks");
+        return assembly.Destroy();
+    }
     CheckTelemetry(env, clock, liveCtx.telemetry);
     if (!rep.all18Bound)
         return Check(false, "Assembly must bind all 18 live services before SD checks");
@@ -385,11 +399,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     auto* p = liveCtx.hostCtx;
     liveCtx.persistSettings(p, pSnap);
     CheckVerifier(clock, "7391");
-    (void)assembly.StartRadioCore1(env.kernel);
-    const std::uint32_t before = assembly.Core1RadioTicks();
-    env.kernel.RunCore1Step(600ULL);
-    assembly.TickCore0(600ULL);
-    Check(assembly.Core1RadioTicks() == before + 1U, "Core 1 pumped SX1262");
+    CheckRadioStep(env, assembly);
     CheckShellIntegration(assembly, *shell, *radio, clock);
     sys::detail::LoadPersistedSettingsIntoShell(clock, *shell, liveCtx, 730U);
     VerifySetup(*shell, liveCtx, svc, assembly);
@@ -401,6 +411,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     VerifyMedia(assembly, liveCtx, clock, *shell);
     VerifyMesh(assembly, liveCtx, svc, *shell);
     svc.Outbox().Clear();
+    // The refresh tick still uses the wire callback. Keep its owner alive through teardown.
     BridgeWire wirePeer{*assembly.BridgeSync()};
     CheckBridgeSession(wirePeer, *shell, liveCtx, clock, svc);
     VerifyVaultBridge(*shell, liveCtx, svc, clock);

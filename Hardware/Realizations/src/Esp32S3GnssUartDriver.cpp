@@ -12,7 +12,7 @@
 
 #include "gbx/Hardware/Realizations/Esp32S3GnssUartDriver.hpp"
 
-#include "gbx/Foundation/ByteOrder.hpp"
+#include "Esp32S3PeripheralWait.hpp"
 
 namespace gbx::hardware::realizations
 {
@@ -33,7 +33,7 @@ constexpr std::uint32_t kUartConf0Offset = 0x20U;
 constexpr std::uint32_t kUartClkConfOffset = 0x78U;
 // Verified ESP32-S3 TRM §26.5 / PeripheralPowerEsp32S3.cpp: UART_ID_REG = +0x80, bit 30 UPDATE.
 constexpr std::uint32_t kUartIdOffset = 0x80U;
-constexpr std::uint32_t kUartIdRegUpdate = 1U << 30U;
+constexpr std::uint32_t kUartIdRegUpdate = 1U << 31U;
 constexpr std::uint32_t kUartRxFifoCntMask = 0x3FFU;
 constexpr std::uint32_t kUartTxFifoCntShift = 16U;
 constexpr std::uint32_t kUartTxFifoCntMask = 0x3FFU << kUartTxFifoCntShift;
@@ -63,12 +63,15 @@ Esp32S3GnssUartDriver::SetUartConfig(const Esp32S3GnssUartConfig& config) noexce
     m_uartConfig = config;
     if (m_initialized)
     {
-        ConfigureUart1Hardware();
+        ResetStream();
+        const auto status = ConfigureUart1Hardware();
+        m_initialized = status.is_ok();
+        return status;
     }
     return foundation::Status::ok();
 }
 
-void Esp32S3GnssUartDriver::ConfigureUart1Hardware() noexcept
+foundation::Status Esp32S3GnssUartDriver::ConfigureUart1Hardware() noexcept
 {
 #if defined(GEARBOX_TARGET_ESP32S3)
     const std::uint32_t clkEn = MmioRead(Esp32S3GnssUartConfig::kSystemPeripClkEn0Reg);
@@ -110,60 +113,63 @@ void Esp32S3GnssUartDriver::ConfigureUart1Hardware() noexcept
     MmioWrite(Esp32S3GnssUartConfig::kUart1Base + kUartConf0Offset, kUartConf08N1);
     MmioWrite(Esp32S3GnssUartConfig::kUart1Base + kUartIdOffset,
               MmioRead(Esp32S3GnssUartConfig::kUart1Base + kUartIdOffset) | kUartIdRegUpdate);
-    for (std::uint32_t spins = 4000U; spins > 0U; --spins)
-    {
-        if ((MmioRead(Esp32S3GnssUartConfig::kUart1Base + kUartIdOffset) & kUartIdRegUpdate) == 0U)
-        {
-            break;
-        }
-    }
+    if (!WaitForPeripheral(1000,
+                           [] {
+                               return !(
+                                   MmioRead(Esp32S3GnssUartConfig::kUart1Base + kUartIdOffset) &
+                                   kUartIdRegUpdate);
+                           }))
+        return foundation::StatusCode::TimedOut;
 #endif
+    return foundation::Status::ok();
 }
 
-void Esp32S3GnssUartDriver::WriteUart1Tx(std::span<const std::uint8_t> frame) noexcept
+foundation::Status Esp32S3GnssUartDriver::WriteUart1Tx(std::span<const std::uint8_t> frame) noexcept
 {
 #if defined(GEARBOX_TARGET_ESP32S3)
-    for (const std::uint8_t b : frame)
+    constexpr auto base = Esp32S3GnssUartConfig::kUart1Base;
+    const auto idle = []
     {
-        for (std::uint32_t spins = 4000U; spins > 0U; --spins)
-        {
-            const std::uint32_t txCnt =
-                (MmioRead(Esp32S3GnssUartConfig::kUart1Base + kUartStatusOffset) &
-                 kUartTxFifoCntMask) >>
-                kUartTxFifoCntShift;
-            if (txCnt < 120U)
-            {
-                break;
-            }
-        }
-        MmioWrite(Esp32S3GnssUartConfig::kUart1Base + kUartFifoOffset, b);
-    }
+        return !(MmioRead(base + kUartStatusOffset) & kUartTxFifoCntMask) &&
+               !(MmioRead(base + 0x6CU) & (0xFU << 4U));
+    };
+    // All commands fit in an empty FIFO. A 16-byte PMREQ takes 16.67 ms at 9600.
+    if (!WaitForPeripheral(2000, idle))
+        return foundation::StatusCode::TimedOut;
+    for (const auto byte : frame)
+        MmioWrite(base + kUartFifoOffset, byte);
+    if (!WaitForPeripheral(25000, idle))
+        return foundation::StatusCode::TimedOut;
 #else
     (void)frame;
 #endif
+    return foundation::Status::ok();
 }
 
 void Esp32S3GnssUartDriver::DrainHardwareRxFifo() noexcept
 {
 #if defined(GEARBOX_TARGET_ESP32S3)
-    std::array<std::uint8_t, 64U> tmp{};
-    std::size_t n = 0U;
-    while (n < tmp.size())
+    constexpr auto base = Esp32S3GnssUartConfig::kUart1Base;
+    constexpr auto errors = (1U << 4U) | (1U << 3U) | (1U << 2U);
+    if (const auto flags = MmioRead(base + 4U) & errors)
     {
-        const std::uint32_t rxCnt =
-            MmioRead(Esp32S3GnssUartConfig::kUart1Base + kUartStatusOffset) & kUartRxFifoCntMask;
-        if (rxCnt == 0U)
-        {
-            break;
-        }
-        tmp[n++] = static_cast<std::uint8_t>(
-            MmioRead(Esp32S3GnssUartConfig::kUart1Base + kUartFifoOffset) & 0xFFU);
+        MmioWrite(base + 0x10U, flags);
+        ResetStream();
+        m_parser.LostBytes();
     }
-    if (n > 0U)
+    for (unsigned n = 0; n < 128U && (MmioRead(base + kUartStatusOffset) & kUartRxFifoCntMask); ++n)
     {
-        EnqueueRxBytes(std::span<const std::uint8_t>{tmp.data(), n});
+        const auto byte = static_cast<std::uint8_t>(MmioRead(base + kUartFifoOffset));
+        EnqueueRxBytes({&byte, 1});
     }
 #endif
+}
+
+void Esp32S3GnssUartDriver::ResetStream() noexcept
+{
+    m_parser.ResetState();
+    m_rxHead = m_rxTail = m_rxCount = 0;
+    m_latestFix = {};
 }
 
 foundation::Status Esp32S3GnssUartDriver::initialize() noexcept
@@ -172,11 +178,15 @@ foundation::Status Esp32S3GnssUartDriver::initialize() noexcept
     {
         return foundation::StatusCode::InvalidArgument;
     }
-    m_parser.ResetState();
-    m_rxHead = 0U;
-    m_rxTail = 0U;
-    m_rxCount = 0U;
-    ConfigureUart1Hardware();
+    ResetStream();
+    m_initialized = false;
+    if (const auto st = ConfigureUart1Hardware(); !st.is_ok())
+        return st;
+    // A warm MCU reboot can leave the receiver in software backup.
+    constexpr std::array<std::uint8_t, 1> wake{0xFF};
+    if (auto st = WriteUart1Tx(wake); !st.is_ok())
+        return st;
+    m_powerProfile = abstract::GnssPowerSaveProfile::ContinuousFullPerformance;
     m_powerState = abstract::HardwarePowerState::Active;
     m_initialized = true;
     return foundation::Status::ok();
@@ -231,11 +241,9 @@ foundation::Status Esp32S3GnssUartDriver::restart(abstract::GnssRestartMode rest
     }
     std::array<std::uint8_t, 12U> cmd{};
     const std::size_t len = BuildUbxRestartCommand(restartMode, cmd);
-    WriteUart1Tx(std::span<const std::uint8_t>{cmd.data(), len});
-    if (restartMode != abstract::GnssRestartMode::HotStartRetainAll)
-    {
-        m_latestFix.fix_valid = false;
-    }
+    if (auto st = WriteUart1Tx({cmd.data(), len}); !st.is_ok())
+        return st;
+    ResetStream();
     return foundation::Status::ok();
 }
 
@@ -246,18 +254,26 @@ Esp32S3GnssUartDriver::set_power_save_profile(abstract::GnssPowerSaveProfile pro
     {
         return foundation::StatusCode::InvalidState;
     }
+    using Profile = abstract::GnssPowerSaveProfile;
+    if (profile == m_powerProfile)
+        return foundation::Status::ok();
+    const bool backup = profile == Profile::SoftwareBackupStandby;
+    if (backup || m_powerProfile == Profile::SoftwareBackupStandby)
+    {
+        std::array<std::uint8_t, 16> cmd{0xFF};
+        const auto len = backup ? BuildUbxBackupCommand(0, cmd) : 1U;
+        if (auto st = WriteUart1Tx({cmd.data(), len}); !st.is_ok())
+            return st;
+        ResetStream();
+        if (!backup)
+        {
+            if (auto st = ConfigureUart1Hardware(); !st.is_ok())
+                return st;
+        }
+    }
     m_powerProfile = profile;
-    if (profile == abstract::GnssPowerSaveProfile::SoftwareBackupStandby)
-    {
-        std::array<std::uint8_t, 16U> cmd{};
-        const std::size_t len = BuildUbxBackupCommand(0U, cmd);
-        WriteUart1Tx(std::span<const std::uint8_t>{cmd.data(), len});
-        m_powerState = abstract::HardwarePowerState::LowPowerStandby;
-    }
-    else
-    {
-        m_powerState = abstract::HardwarePowerState::Active;
-    }
+    m_powerState = backup ? abstract::HardwarePowerState::LowPowerStandby
+                          : abstract::HardwarePowerState::Active;
     return foundation::Status::ok();
 }
 
@@ -267,6 +283,8 @@ void Esp32S3GnssUartDriver::EnqueueRxBytes(std::span<const std::uint8_t> bytes) 
     {
         if (m_rxCount == kRxRingBytes)
         {
+            m_parser.LostBytes();
+            m_latestFix = {};
             m_rxTail = (m_rxTail + 1U) % kRxRingBytes;
             m_rxCount -= 1U;
         }
@@ -282,6 +300,9 @@ foundation::Expected<std::size_t> Esp32S3GnssUartDriver::pump_serial_stream() no
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::InvalidState});
     }
+    m_parser.BeginBatch();
+    if (m_powerState != abstract::HardwarePowerState::Active)
+        return std::size_t{0};
     DrainHardwareRxFifo();
     std::size_t consumed = 0U;
     while (m_rxCount > 0U)

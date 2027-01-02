@@ -1,11 +1,4 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   DesktopShellUtilityViews.cpp
- * Utility desktop shell views for Calculator, Clock, Settings, and Diagnostics.
- */
+// Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
 #include "DesktopShellAppSeeds.hpp"
 #include "DesktopShellSeeds.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
@@ -215,6 +208,9 @@ void HandleControlPanelEnter(DesktopShell& shell) noexcept
 void HandleProfilesInput(DesktopShell& shell, const ShellInputEvent& ev,
                          std::uint64_t nowMs) noexcept
 {
+    if (ev.key == ShellKey::Menu)
+        return HandleProfilesInput(
+            shell, {shell.ActiveSubTab() == 2 ? ShellKey::Tab : ShellKey::Enter, 0, true}, nowMs);
     if (ev.key == ShellKey::Back)
     {
         return shell.ReturnHome();

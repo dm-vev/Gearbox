@@ -15,6 +15,9 @@
 #include "TDeckRadioProfile.hpp"
 
 #include <array>
+#if defined(__XTENSA__)
+#include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"
+#endif
 
 namespace gbx::system_image
 {
@@ -92,13 +95,13 @@ fnd::Status TDeckSx1262Spi2Bus::Transfer(std::span<const std::uint8_t> txData,
     {
         return fnd::StatusCode::DeviceOffline;
     }
-    const auto lease = m_arbiter.AcquireBus(m_radioSlot);
+    const auto lease = m_arbiter.AcquireBus(m_radioSlot, 2000U);
     if (!lease.has_value())
     {
         ++m_arbiterErrors;
         return lease.error();
     }
-    const auto st = m_arbiter.Transfer(lease->ticketId, txData, rxData);
+    const auto st = m_arbiter.Transfer(lease->ticketId, txData, rxData, 0, 2000U);
     const auto release = m_arbiter.ReleaseBus(lease->ticketId);
     if (st.is_ok() && release.is_ok())
     {
@@ -159,11 +162,7 @@ void TDeckSx1262Spi2Bus::DelayUs(std::uint32_t microseconds) noexcept
         return;
     }
 #if defined(__XTENSA__)
-    constexpr std::uint32_t kItersPerUs = 24U;
-    for (std::uint32_t i = 0U; i < microseconds * kItersPerUs; ++i)
-    {
-        asm volatile("nop");
-    }
+    bootloader::esp32s3::HardwareBringup::Instance().DelayUs(microseconds);
 #else
     (void)microseconds;
 #endif
@@ -197,78 +196,35 @@ fnd::Status TDeckRadioAudioPump::Initialize(const hw::Sx1262RfProfile& profile) 
         }
     }
     hw::Sx1262RfProfile initProfile = profile;
+    initProfile.useDio3Tcxo = true;
     initProfile.useDio2RfSwitch = true;
     initProfile.useDcDcRegulator = true;
-    if (m_sx1262.Initialize(initProfile).is_ok())
+    if (m_rfBridgeEndpoint != 0xFFU && m_sx1262.Initialize(initProfile).is_ok())
     {
         m_radioInitialized = m_sx1262.StartRxContinuous().is_ok();
     }
-    bool rxInDram = !m_rxDmaArena.empty();
-#if defined(__XTENSA__)
-    const auto dA = reinterpret_cast<std::uintptr_t>(&m_audioIn);
-    const auto bA = reinterpret_cast<std::uintptr_t>(m_rxDmaArena.data());
-    rxInDram = (dA >= 0x3FC88000U && (dA + sizeof(m_audioIn)) <= 0x3FD00000U) &&
-               (bA >= 0x3FC88000U && (bA + m_rxDmaArena.size()) <= 0x3FD00000U);
+    bool haveAdc = m_mic.Probe().is_ok();
+#if !defined(GEARBOX_TARGET_ESP32S3)
+    // Host capture can be fed directly through PushRxDmaSamples.
+    haveAdc |= !m_mic.read && !m_mic.write;
 #endif
-    if (rxInDram && m_audioIn.BindRxDmaArena(m_rxDmaArena).is_ok())
-    {
-        m_audioRxInitialized = m_audioIn.initialize().is_ok();
-    }
+    m_audioRxInitialized = haveAdc && m_audioIn.BindRxDmaArena(m_rxDmaArena).is_ok() &&
+                           m_audioIn.configure_stream({kDefaultRecordRateHz, 1, 16}).is_ok();
     const auto codecArena =
         std::span<std::uint8_t>(m_psramWorkspace.audioStreamScratch.data(), kCodecArenaBytes);
-    (void)m_flacDecoder.BindWorkArena(codecArena);
-    (void)m_mp3Decoder.BindWorkArena(codecArena);
-    (void)m_services.AudioMixer().ConfigureStream(0U, audio_svc::StreamRole::Media,
-                                                  audio_svc::AudioMixerEngine::kUnityGainPermille);
-    (void)m_services.AudioMixer().SetStreamActive(0U, false);
-    return (m_radioInitialized || m_audioRxInitialized) ? fnd::Status::ok()
-                                                        : fnd::StatusCode::DeviceOffline;
-}
-
-void TDeckRadioAudioPump::PumpRadio(std::uint64_t nowMs) noexcept
-{
-    if (!m_radioLock.try_lock())
-    {
-        return;
-    }
-    const auto guard = fnd::make_scope_guard([this]() noexcept { m_radioLock.unlock(); });
-    if (!m_radioInitialized || m_rfBridgeEndpoint == 0xFFU)
-    {
-        return;
-    }
-    std::array<std::uint8_t, mesh_svc::PipeRxFrame::kMaxFrameBytes> rxBuf{};
-    const auto irq = m_sx1262.PollDio1Irq(rxBuf, m_radioTxInFlight);
-    if (irq.has_value())
-    {
-        if (irq->txDone || irq->timeout)
-        {
-            m_radioTxInFlight = false;
-            (void)m_sx1262.StartRxContinuous();
-        }
-        if (irq->crcError || irq->headerError)
-        {
-            ++m_loraRxErrors;
-        }
-        else if (irq->rxDone && irq->rxBytes > 0U)
-        {
-            ++m_loraRxFrames;
-            (void)m_loraPipe.Transmit(m_rfBridgeEndpoint, m_services.Mesh().CurrentRfParams(),
-                                      std::span<const std::uint8_t>(rxBuf.data(), irq->rxBytes),
-                                      irq->packetStatus.rssiPktDbm, irq->packetStatus.snrQuarterDb);
-        }
-    }
-    if (!m_radioTxInFlight)
-    {
-        (void)m_services.Mesh().Pump(nowMs);
-        mesh_svc::PipeRxFrame outFrame{};
-        const auto gotTx = m_loraPipe.Receive(m_rfBridgeEndpoint, outFrame);
-        if (gotTx.has_value() && gotTx.value() && outFrame.frameLen > 0U &&
-            m_sx1262.TransmitFrame(outFrame.DataSpan()).is_ok())
-        {
-            m_radioTxInFlight = true;
-            ++m_loraTxFrames;
-        }
-    }
+    if (const auto st = m_flacDecoder.BindWorkArena(codecArena); !st.is_ok())
+        return st;
+    if (const auto st = m_mp3Decoder.BindWorkArena(codecArena); !st.is_ok())
+        return st;
+    auto& mixer = m_services.AudioMixer();
+    if (const auto st = mixer.ConfigureStream(0, audio_svc::StreamRole::Media,
+                                              audio_svc::AudioMixerEngine::kUnityGainPermille);
+        !st.is_ok())
+        return st;
+    if (const auto st = mixer.SetStreamActive(0, false); !st.is_ok())
+        return st;
+    return m_radioInitialized && m_audioRxInitialized ? fnd::Status::ok()
+                                                      : fnd::StatusCode::DeviceOffline;
 }
 
 fnd::Status TDeckRadioAudioPump::ProgramProfile(const hw::Sx1262RfProfile& profile) noexcept
@@ -286,6 +242,7 @@ fnd::Status TDeckRadioAudioPump::ProgramProfile(const hw::Sx1262RfProfile& profi
     {
         return st;
     }
+    m_mode = profile.boostedRxGain ? RadioMode::BoostedRx : RadioMode::PowerSaveRx;
     return m_loraPipe.UpdateEndpointRf(
         m_rfBridgeEndpoint,
         {profile.frequencyHz, bandwidth, profile.spreadingFactor, profile.syncWord});
@@ -294,7 +251,7 @@ fnd::Status TDeckRadioAudioPump::ProgramProfile(const hw::Sx1262RfProfile& profi
 fnd::Status TDeckRadioAudioPump::ApplyRfProfile(const hw::Sx1262RfProfile& profile) noexcept
 {
     const auto guard = LockRadio();
-    if (!m_radioInitialized || m_radioTxInFlight)
+    if (!m_radioInitialized || m_phase != RadioPhase::Idle)
     {
         return fnd::StatusCode::DeviceBusy;
     }
@@ -320,7 +277,8 @@ fnd::Status TDeckRadioAudioPump::ConfigureRadio(api::mesh_radio::MeshProtocolKin
     }
     const auto guard = LockRadio();
     auto& daemon = m_services.Mesh();
-    if (!m_radioInitialized || m_radioTxInFlight || daemon.Telemetry(nowMs).queuedTxCount != 0U)
+    if (!m_radioInitialized || m_phase != RadioPhase::Idle ||
+        daemon.Telemetry(nowMs).queuedTxCount != 0U)
     {
         return foundation::StatusCode::DeviceBusy;
     }

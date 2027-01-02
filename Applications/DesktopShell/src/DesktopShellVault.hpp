@@ -71,6 +71,8 @@ struct Bundle
     std::size_t oldSize{};
     std::array<std::uint8_t, 32> oldDigest{};
     ~Bundle() noexcept { draft.Reset(); }
+    // Zero identifies ordinary rows. Ignore taps left over from another form.
+    std::int32_t FormActionId() const noexcept { return static_cast<std::int32_t>(mode) + 1; }
     void Show(Mode target, Text status = {}) noexcept
     {
         draft.Reset();

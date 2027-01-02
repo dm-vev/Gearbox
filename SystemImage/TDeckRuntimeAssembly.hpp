@@ -274,8 +274,13 @@ private:
             return false;
         // A combined request rounds up to the entire arena in TLSF, leaving no header space.
         auto* buffer = static_cast<std::uint8_t*>((*arena)->Allocate(scratch, 16U));
+        if (!buffer)
+        {
+            (void)pool.ReleaseProcessArena(owner, false);
+            return false;
+        }
         auto* raw = static_cast<std::uint8_t*>((*arena)->Allocate(shellBytes, 16U));
-        if (!buffer || !raw || !m_bridgeSync->BindPsramScratch({buffer, scratch}).is_ok())
+        if (!raw || !m_bridgeSync->BindPsramScratch({buffer, scratch}).is_ok())
         {
             (void)pool.ReleaseProcessArena(owner, false);
             return false;

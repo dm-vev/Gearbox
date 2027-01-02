@@ -45,7 +45,7 @@ foundation::Status Esp32S3Sx1262Driver::SetRegulatorMode(bool useDcDc) noexcept
 foundation::Status Esp32S3Sx1262Driver::SetRxDutyCycle(std::uint32_t rxSteps,
                                                        std::uint32_t sleepSteps) noexcept
 {
-    if (rxSteps > kMaxTimeoutSteps || sleepSteps > kMaxTimeoutSteps)
+    if (!rxSteps || !sleepSteps || rxSteps > kMaxTimeoutSteps || sleepSteps > kMaxTimeoutSteps)
     {
         return foundation::StatusCode::OutOfRange;
     }
@@ -61,7 +61,7 @@ foundation::Status Esp32S3Sx1262Driver::SetRxDutyCycle(std::uint32_t rxSteps,
     const auto status = WriteCommand(cmd);
     if (status.is_ok())
     {
-        m_state = Sx1262RadioState::Rx;
+        m_state = Sx1262RadioState::DutyCycle;
     }
     return status;
 }
@@ -94,7 +94,10 @@ foundation::Status Esp32S3Sx1262Driver::SetCadParams(std::uint8_t symbolNum, std
 foundation::Status Esp32S3Sx1262Driver::SetCad() noexcept
 {
     const std::array<std::uint8_t, 1> cmd{static_cast<std::uint8_t>(Sx1262Opcode::SetCad)};
-    return WriteCommand(cmd);
+    const auto status = WriteCommand(cmd);
+    if (status.is_ok())
+        m_state = Sx1262RadioState::Cad;
+    return status;
 }
 
 foundation::Status Esp32S3Sx1262Driver::SetRxGain(bool boosted) noexcept
