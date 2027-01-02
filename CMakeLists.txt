@@ -769,6 +769,11 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellMediaTabs.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellMediaView.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellMessagingViews.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellPimActions.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellPimCalendar.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellPimContacts.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellPimEditor.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellPimNotesTasks.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellPimView.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellPocketViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellRssAiViews.cpp"
@@ -786,6 +791,7 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/MeshCommunicator/src/MeshChatController.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/NativeGames/src/ArcadeGameEngine.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/OfflineMaps/src/MapTileViewer.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/PocketPim/src/PimCheckpoint.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/PocketPim/src/PimNotebookModel.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Profiles/src/ProfileSwitcherModel.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Roguelike/src/DungeonEngine.cpp"
@@ -1026,6 +1032,12 @@ if(GEARBOX_TARGET STREQUAL "host")
   add_executable(TestDesktopShell "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestDesktopShell.cpp")
   target_link_libraries(TestDesktopShell PRIVATE GbxApplications GbxHostSystemRuntime)
   add_test(NAME TestDesktopShell COMMAND TestDesktopShell)
+
+  foreach(pim_test IN ITEMS TestPocketPimCrud TestPocketPimShell)
+    add_executable(${pim_test} "${CMAKE_CURRENT_SOURCE_DIR}/Tests/${pim_test}.cpp")
+    target_link_libraries(${pim_test} PRIVATE GbxApplications GbxHostSystemRuntime)
+    add_test(NAME ${pim_test} COMMAND ${pim_test})
+  endforeach()
 
   add_executable(TestTouchGestures "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestTouchGestures.cpp")
   target_link_libraries(TestTouchGestures PRIVATE GbxApiInput GbxApplications GbxHostSystemRuntime)

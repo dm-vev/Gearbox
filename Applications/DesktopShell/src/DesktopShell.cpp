@@ -1,12 +1,9 @@
 /*
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
  * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications | Module: GbxApplications (DesktopShell)
- * File:   DesktopShell.cpp — Lifecycle, app navigation, Power Menu, and tick orchestration.
+ * Layer:  Layer 4 — World1 Applications | File: DesktopShell.cpp
  */
-
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
-
 #include "DesktopShellStatus.hpp"
 #include <algorithm>
 #include <array>
@@ -23,7 +20,12 @@ DesktopShell::DesktopShell() noexcept
 }
 void DesktopShell::BindLiveContext(DesktopShellLiveContext* ctx) noexcept
 {
+    const bool reload = m_activeApp == ActiveAppId::PocketPim && m_liveCtx != ctx;
     m_liveCtx = ctx;
+    if (reload)
+    {
+        views::InitPimView(*this, m_lastNowMs);
+    }
     m_agenda = {};
     m_indicators = {};
     indicators::ResetTasks(*this, m_recentApps);
