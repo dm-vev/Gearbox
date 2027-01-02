@@ -1,4 +1,5 @@
 // Gearbox6 OS — shell interaction regressions with synthetic fixtures.
+#include "Stage4LiveTestHarness.hpp"
 #include "gbx/Api/UserInterface/UiGestureRouter.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
@@ -183,6 +184,32 @@ void Catalog() noexcept
     Home();
 }
 
+void ProfileShortcuts() noexcept
+{
+    Open(A::Clock);
+    sh.SetLocale(DesktopShell::Locale::Russian);
+    Open(A::Profiles);
+    const auto& tree = DesktopShell::LastUiTree();
+    const auto* bar = Node(UiNodeKind::SoftKeyBar);
+    Check(bar && tree.TextOf(bar->text0) == "Выбрать", "Profiles Select is localized");
+    Key(K::Tab);
+    Key(K::Tab);
+    bar = Node(UiNodeKind::SoftKeyBar);
+    Check(bar && tree.TextOf(bar->text0) == "Загрузка", "System Boot is localized");
+    Tap(24, 230);
+    Check(sh.ActiveSubTab() == 3, "Boot softkey opens the boot tab");
+    Tap(160, 230);
+    sh.HandleTouchGesture({G::SwipeLeft, 90, 120, 200, 120, -110, 0}, ++now);
+    Frame();
+    const auto* tasks = Node(UiNodeKind::TaskCarousel);
+    Check(tasks && tasks->i1 == 1, "Swipe advances to the second recent task");
+    Tap(10, 120);
+    Check(sh.ViewMode() == V::ActiveApp && sh.CurrentApp() == A::Profiles && sh.ActiveSubTab() == 3,
+          "Tapping outside the switcher preserves the active tab");
+    sh.SetLocale(DesktopShell::Locale::English);
+    Home();
+}
+
 void VaultControls() noexcept
 {
     Open(A::SecurityVault);
@@ -197,8 +224,17 @@ void VaultControls() noexcept
     Check(tabs, "Vault tabs");
     if (tabs)
         Tap(tabs->x + tabs->w * 5 / 6, tabs->y + tabs->h / 2);
-    const auto* lock = Node(UiNodeKind::SettingRow, 4);
-    Check(sh.ActiveSubTab() == 2 && lock, "Vault policy has five rows");
+    const auto* scroll = Node(UiNodeKind::Scrollbar);
+    Check(sh.ActiveSubTab() == 2 && scroll && scroll->i0 == 3 && scroll->i1 == 5 && scroll->i2 == 0,
+          "Vault policy shows the first three of five actions");
+    sh.HandleTouchGesture({G::SwipeDown, 160, 165, 160, 90, 0, 75}, ++now);
+    Frame();
+    scroll = Node(UiNodeKind::Scrollbar);
+    const auto* lock = Node(UiNodeKind::SettingRow, 2);
+    Check(sh.ActiveCursor() == 4 && scroll && scroll->i2 == 2 && lock &&
+              (lock->flags & kFlagSelected) &&
+              DesktopShell::LastUiTree().TextOf(lock->text0) == "Lock vault",
+          "Swipe wraps to the fifth policy action");
     if (lock)
         Tap(lock->x + 10, lock->y + lock->h / 2);
     Check(Node(UiNodeKind::TextInput) && !Node(UiNodeKind::TabStrip), "Vault locks from policy");
@@ -246,6 +282,8 @@ void Console() noexcept
     pane = Node(UiNodeKind::TerminalPane);
     Check(pane && pane->i1 == 2, "Font size remains independently selectable");
 }
+
+#include "DesktopLiveActions.hpp"
 
 void Input() noexcept
 {
@@ -333,8 +371,11 @@ int main()
     sh.SetThemeEffectsEnabled(false);
     Destinations();
     Catalog();
+    ProfileShortcuts();
     VaultControls();
     Console();
+    LiveMessages();
+    LiveTabs();
     RssReader();
     Input();
     return failures ? 1 : 0;

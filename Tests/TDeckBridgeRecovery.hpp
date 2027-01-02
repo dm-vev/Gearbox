@@ -38,12 +38,13 @@ void VerifyLeaseRecovery() noexcept
           "Reaped lease rearms periodic scheduler");
 }
 
-class ReadOnlyDisk final : public cache::svc::ISyncFileStore
+class TestOutboxDisk final : public cache::svc::ISyncFileStore
 {
 public:
+    bool writable{};
     [[nodiscard]] fnd::Status WriteFileAtomic(Text, WireBytes) noexcept override
     {
-        return fnd::StatusCode::DeviceOffline;
+        return writable ? fnd::Status::ok() : fnd::Status{fnd::StatusCode::DeviceOffline};
     }
     [[nodiscard]] fnd::Expected<std::size_t> ReadFile(Text, cache::Buffer) noexcept override
     {
@@ -52,12 +53,45 @@ public:
 };
 void VerifyFailedWrites(sys::TDeckLiveServices& svc) noexcept
 {
-    ReadOnlyDisk disk{};
+    TestOutboxDisk disk{};
     std::array<std::uint8_t, 7000> scratch{};
     sys::TDeckBridgeSyncPump pump{svc};
     pump.BindOutbox(disk, scratch);
     Check(!pump.QueueMailDraft(77, "a@b", "sub", "body", 0).is_ok() && svc.Outbox().IsEmpty(),
           "A rejected atomic write cannot leave a sendable item");
+    disk.writable = true;
+    auto& store = svc.Outbox();
+    if (!pump.QueueMailDraft(77, "a@b", "sub", "body", 0).is_ok() ||
+        !pump.QueueTelegramReply(15, 42, "reply", 0, kMessage).is_ok())
+    {
+        Check(false, "Queue mail and a threaded Telegram reply");
+        return;
+    }
+    const auto id = store.At(0)->id;
+    const auto reply = store.At(1)->id;
+    Check(store.RecordFailure(id, 5).value_or(false), "Mail scheduled for retry");
+    disk.writable = false;
+    Check(!pump.CancelMail(77) && store.Count() == 2 && store.At(0)->id == id &&
+              store.At(0)->retryCount == 1 && store.At(0)->nextRetryAtMs == 1005 &&
+              store.At(1)->id == reply,
+          "Failed cancellation preserves IDs, order and retry state");
+    disk.writable = true;
+    Check(pump.CancelMail(77) && !pump.CancelMail(77) && store.Count() == 1 &&
+              store.At(0)->id == reply,
+          "Cancel only the selected mail");
+    if (const auto* item = store.FindById(reply))
+    {
+        wire::CborReader reader{item->PayloadSpan()};
+        Check(reader.ReadMapHeader().value_or(0) == 5, "Reply includes target");
+        for (unsigned i = 0; i < 6; ++i)
+            Check(reader.SkipValue().is_ok(), "Skip Telegram send fields");
+        Check(reader.ReadText().value_or("") == "client_msg_id" &&
+                  reader.ReadText().value_or("").starts_with("42.") &&
+                  reader.ReadText().value_or("") == "reply_to" &&
+                  reader.ReadUInt().value_or(0) == kMessage && reader.IsAtEnd(),
+              "Stable client ID and full-width reply target share one payload");
+    }
+    store.Clear();
 }
 void VerifyFragmentedBatch(BridgeWire& w) noexcept
 {

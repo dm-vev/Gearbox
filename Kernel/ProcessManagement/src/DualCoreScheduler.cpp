@@ -24,7 +24,7 @@ foundation::Expected<std::uint16_t>
 DualCoreScheduler::CreateTask(std::uint8_t basePriority, GbxCoreAffinity affinity,
                               foundation::Duration quantum) noexcept
 {
-    if (basePriority > GBX_PRIORITY_MAX || affinity > GBX_CORE_1_GENERAL ||
+    if (basePriority > GBX_PRIORITY_MAX || affinity > GBX_CORE_1_GENERAL || quantum.is_infinite() ||
         quantum.nanoseconds() <= 0)
     {
         return foundation::Status{foundation::StatusCode::InvalidArgument};
@@ -56,7 +56,8 @@ foundation::Status DualCoreScheduler::EnqueueTask(std::uint16_t taskId,
     {
         return foundation::StatusCode::NotFound;
     }
-    if (slot->state == GBX_THREAD_DEAD || slot->state == GBX_THREAD_SUSPENDED)
+    if (slot->state == GBX_THREAD_DEAD || slot->state == GBX_THREAD_SUSPENDED ||
+        slot->waitKey != 0U)
     {
         return foundation::StatusCode::InvalidState;
     }
@@ -64,12 +65,21 @@ foundation::Status DualCoreScheduler::EnqueueTask(std::uint16_t taskId,
     {
         return foundation::StatusCode::AlreadyExists;
     }
+    if (slot->sleepTimerId != 0U)
+    {
+        const auto cancelled = m_timers.Cancel(slot->sleepTimerId);
+        if (!cancelled.is_ok())
+            return cancelled;
+        slot->sleepTimerId = 0U;
+    }
     const auto status =
         m_cores[slot->assignedCore].runQueue.Enqueue(taskId, slot->priority, slot->affinity);
     if (!status.is_ok())
     {
         return status;
     }
+    slot->waitKey = 0U;
+    slot->timedOut = false;
     slot->state = GBX_THREAD_READY;
     EvaluateCoreDispatch(slot->assignedCore, now);
     return foundation::Status::ok();
@@ -112,7 +122,8 @@ foundation::Status DualCoreScheduler::SleepUntil(std::uint16_t taskId,
     {
         return foundation::StatusCode::NotFound;
     }
-    if (slot->state == GBX_THREAD_DEAD || slot->state == GBX_THREAD_SUSPENDED)
+    if (slot->state == GBX_THREAD_DEAD || slot->state == GBX_THREAD_SUSPENDED ||
+        slot->waitKey != 0U)
     {
         return foundation::StatusCode::InvalidState;
     }
@@ -154,7 +165,7 @@ foundation::Status DualCoreScheduler::SetTaskPriority(std::uint16_t taskId,
     {
         return foundation::StatusCode::NotFound;
     }
-    slot->priority = newPriority;
+
     if (slot->state == GBX_THREAD_READY)
     {
         const auto status = m_cores[slot->assignedCore].runQueue.Reprioritize(taskId, newPriority);
@@ -163,6 +174,7 @@ foundation::Status DualCoreScheduler::SetTaskPriority(std::uint16_t taskId,
             return status;
         }
     }
+    slot->priority = newPriority;
     EvaluateCoreDispatch(slot->assignedCore, now);
     return foundation::Status::ok();
 }
@@ -178,7 +190,7 @@ foundation::Status DualCoreScheduler::DetachFromActive(std::uint16_t taskId) noe
     {
         m_cores[slot.assignedCore].runningTask = kInvalidTask;
     }
-    else if (slot.state == GBX_THREAD_SLEEPING && slot.sleepTimerId != 0U)
+    else if (slot.sleepTimerId != 0U)
     {
         const auto cancelStatus = m_timers.Cancel(slot.sleepTimerId);
         if (!cancelStatus.is_ok())
@@ -213,7 +225,7 @@ foundation::Deadline DualCoreScheduler::AdvanceTo(foundation::MonotonicTime now)
 {
     AccountRunningTime(kCoreRealtime, now);
     AccountRunningTime(kCoreGeneral, now);
-    WakeExpiredTimers(now);
+    (void)WakeExpiredTimers(now);
     EvaluateCoreDispatch(kCoreRealtime, now);
     EvaluateCoreDispatch(kCoreGeneral, now);
     return NextWakeupDeadline(false);
@@ -223,7 +235,9 @@ void DualCoreScheduler::AccountRunningTime(std::uint8_t coreId,
                                            foundation::MonotonicTime now) noexcept
 {
     CoreState& core = m_cores[coreId];
-    if (core.runningTask == kInvalidTask || now <= core.lastAccountTime)
+    if (now <= core.lastAccountTime)
+        return;
+    if (core.runningTask == kInvalidTask)
     {
         core.lastAccountTime = now;
         return;
@@ -237,26 +251,6 @@ void DualCoreScheduler::AccountRunningTime(std::uint8_t coreId,
     core.lastAccountTime = now;
 }
 
-void DualCoreScheduler::WakeExpiredTimers(foundation::MonotonicTime now) noexcept
-{
-    std::array<ExpiredTimer, TicklessTimerQueue::kMaxTimers> expired{};
-    const std::size_t count = m_timers.Advance(now, expired);
-    for (std::size_t index = 0U; index < count; ++index)
-    {
-        const auto taskId = static_cast<std::uint16_t>(expired[index].ownerId);
-        TaskSlot* slot = LookupTask(taskId);
-        if (slot != nullptr && slot->state == GBX_THREAD_SLEEPING &&
-            slot->sleepTimerId == expired[index].timerId)
-        {
-            slot->sleepTimerId = 0U;
-            slot->sliceRemaining = slot->quantum;
-            const auto enq = m_cores[slot->assignedCore].runQueue.Enqueue(taskId, slot->priority,
-                                                                          slot->affinity);
-            slot->state = enq.is_ok() ? GBX_THREAD_READY : GBX_THREAD_CREATED;
-        }
-    }
-}
-
 void DualCoreScheduler::EvaluateCoreDispatch(std::uint8_t coreId,
                                              foundation::MonotonicTime now) noexcept
 {
@@ -266,8 +260,9 @@ void DualCoreScheduler::EvaluateCoreDispatch(std::uint8_t coreId,
         DispatchNextIfIdle(core, now);
         return;
     }
+    AccountRunningTime(coreId, now);
     TaskSlot& running = m_tasks[core.runningTask];
-    if (core.runQueue.IsEmpty())
+    if (core.runQueue.IsEmpty() || core.runQueue.HighestPriority() < running.priority)
     {
         if (running.sliceRemaining.nanoseconds() == 0)
         {
@@ -283,7 +278,6 @@ void DualCoreScheduler::EvaluateCoreDispatch(std::uint8_t coreId,
     {
         return;
     }
-    AccountRunningTime(coreId, now);
     if (sliceExpired)
     {
         running.sliceRemaining = running.quantum;

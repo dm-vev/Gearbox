@@ -76,6 +76,11 @@ public:
     /// @brief Purges non-favorite nodes unheard longer than @p maxAgeSec; returns purged count.
     [[nodiscard]] std::uint32_t PurgeStale(std::int64_t nowSec, std::int64_t maxAgeSec) noexcept;
 
+    // Borrowed until the next mutation. The caller holds the radio lock during traversal.
+    [[nodiscard]] std::span<const NodeRecord> Records() const noexcept
+    {
+        return {m_nodes.data(), m_count};
+    }
     [[nodiscard]] std::size_t Snapshot(std::span<NodeRecord> outNodes,
                                        foundation::Optional<MeshProtocolKind> protocolFilter =
                                            foundation::kNullOpt) const noexcept;

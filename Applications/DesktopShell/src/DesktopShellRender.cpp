@@ -7,8 +7,8 @@
 
 #include "DesktopShellActions.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
-#include "gbx/Applications/Shell/ShellLiveBindings.hpp"
 
+#include "DesktopShellAvailability.hpp"
 #include "DesktopShellChrome.hpp"
 #include <array>
 
@@ -151,6 +151,13 @@ void BuildSceneBody(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
         sh.BuildSearchNodes(b, body);
         return;
     default:
+        if (views::BindingMissing(sh) ||
+            (views::IsCommunication(sh.CurrentApp()) && !sh.ActiveStateAs<char>()))
+        {
+            const auto label = b.AddNode(body, UiNodeKind::Label, 44, UiSizeMode::Fixed);
+            b.SetTexts(label, sh.Tr("Service unavailable", "Сервис недоступен"));
+            return;
+        }
         views::IsCoreApp(sh.CurrentApp()) ? views::BuildCoreViewNodes(sh, b, body)
                                           : views::BuildPocketViewNodes(sh, b, body);
         return;

@@ -63,7 +63,7 @@ inline void Group(const UiTree& tree, const UiNode& node, Canvas& canvas) noexce
 inline void Item(const UiTree& tree, const UiNode& node, Canvas& canvas) noexcept
 {
     const int y = node.y;
-    const bool unread = node.i0 == 0, attach = node.flags & kFlagActive;
+    const bool unread = (node.i0 == 0 || node.i0 == 3), attach = node.flags & kFlagActive;
     if (node.flags & kFlagSelected)
     {
         DrawSelectionCard(canvas, 0, y, 311, 46, PaletteFor(node.theme));
@@ -71,7 +71,7 @@ inline void Item(const UiTree& tree, const UiNode& node, Canvas& canvas) noexcep
     const auto ink = R::C565(0);
     R::DrawIcon(canvas, unread ? E72IconId::Messaging : E72IconId::Email, E72IconSize::S16, 3,
                 y + 4);
-    if (node.i0 == 2)
+    if (node.i0 >= 2)
     {
         R::DrawText(canvas, 6, y + 39, "*", ink, F::Bold14);
     }
@@ -175,7 +175,7 @@ inline void Editor(const UiTree& tree, const UiNode& node, Canvas& canvas) noexc
     }
     else if (node.i0 == 3)
     {
-        WriteLines(canvas, value, 3, 182, 306, 2, ink, selected);
+        WriteLines(canvas, value, 3, node.y + 14, 306, node.h > 60 ? 3 : 2, ink, selected);
     }
     else
     {

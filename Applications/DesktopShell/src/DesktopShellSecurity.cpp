@@ -36,10 +36,8 @@ constexpr std::array<std::string_view, 5U> kPowerItemsEn{
     "Sleep", "Lock Screen", "Reboot", "Recovery", "Shutdown",
 };
 constexpr std::array<std::string_view, 5U> kPowerItemsRu{
-    "Сон", "Блокировка", "Перезагрузка", "Recovery", "Выключить",
+    "Сон", "Блокировка", "Перезагрузка", "Восстановление", "Выключить",
 };
-
-std::array<std::string_view, 5U> g_powerMenuLabels{};
 
 void ScrubPinField(SecurePinBuffer& pin) noexcept
 {
@@ -248,7 +246,7 @@ void DesktopShell::BuildLockScreenNodes(UiBuilder& b, NodeId body) const noexcep
     tr.Node(mask).align = E72TextAlign::Center;
     if (lk.m_lockoutUntilMs > m_lastNowMs || lk.m_lastErrorWrongPin)
     {
-        tr.Node(mask).customColor = 0xF9A6U;
+        tr.Node(mask).customColor = b.Theme() == E72ThemeId::SilverWhite ? 0xA000U : 0xFDECU;
     }
     b.SetTexts(mask, sw.view());
 
@@ -271,10 +269,10 @@ void DesktopShell::BuildLockScreenNodes(UiBuilder& b, NodeId body) const noexcep
             const std::size_t idx = row * 3U + col;
             const NodeId cell = b.AddNode(h, UiNodeKind::ListRow, 28, UiSizeMode::Fixed);
             auto& cn = tr.Node(cell);
-            cn.font = E72FontFace::Bold14, cn.i0 = 0, cn.i1 = 0,
+            cn.font = E72FontFace::Bold14, cn.align = E72TextAlign::Center,
             cn.i2 = static_cast<std::int32_t>(idx);
             cn.flags |= (idx == lk.m_keypadFocus) ? kFlagSelected : kFlagNone;
-            b.SetTexts(cell, kPinKeys[idx]);
+            b.SetTexts(cell, idx == 9U ? Tr("Clear", "Сброс") : kPinKeys[idx]);
         }
     }
 }
@@ -324,18 +322,14 @@ void DesktopShell::HandlePowerMenuInput(const ShellInputEvent& ev, std::uint64_t
 void DesktopShell::BuildPowerMenuNodes(UiBuilder& b, NodeId screen) const noexcept
 {
     const auto& src = IsRussian() ? kPowerItemsRu : kPowerItemsEn;
-    for (std::size_t i = 0U; i < src.size(); ++i)
-    {
-        g_powerMenuLabels[i] = src[i];
-    }
-    const std::int32_t py = 74 + m_animator.PopupOffsetY();
+    const std::int32_t py = 78 + m_animator.PopupOffsetY();
     const NodeId pop =
-        b.AddAbsolute(screen, UiNodeKind::PopupMenu, 70, static_cast<std::int16_t>(py), 180, 128);
+        b.AddAbsolute(screen, UiNodeKind::PopupMenu, 76, static_cast<std::int16_t>(py), 197, 132);
     auto& pn = b.Tree().Node(pop);
     pn.alpha = m_animator.PopupAlpha();
-    pn.i0 = static_cast<std::int32_t>(g_powerMenuLabels.size());
+    pn.i0 = static_cast<std::int32_t>(src.size());
     pn.i1 = static_cast<std::int32_t>(m_security.m_powerCursor);
-    pn.userData = g_powerMenuLabels.data();
+    pn.userData = src.data();
 }
 
 } // namespace gbx::apps::desktop_shell

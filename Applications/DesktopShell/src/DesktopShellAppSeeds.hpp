@@ -113,7 +113,8 @@ inline void WriteSize(foundation::BufferWriter& writer, std::uint64_t bytes) noe
     writer.write_u64(bytes).write(units[unit]);
 }
 
-[[nodiscard]] SV FormatUsage(LiveUsage usage, std::span<char> buffer) noexcept;
+[[nodiscard]] SV FormatUsage(LiveUsage usage, std::span<char> buffer,
+                             SV unavailable = "Unavailable") noexcept;
 
 inline void BuildFilesRootsView(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {

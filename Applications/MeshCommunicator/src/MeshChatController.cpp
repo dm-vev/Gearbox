@@ -1,11 +1,3 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  Layer 4 — Applications (World1)
- * Module: GbxApplications
- * File:   MeshChatController.cpp — Dual-stack MeshCore/Meshtastic threads & checkpoints.
- */
 #include "gbx/Applications/MeshCommunicator/MeshChatController.hpp"
 
 #include <bit>
@@ -142,22 +134,27 @@ MeshChatController::ComposeWireMessage(std::string_view text, std::span<std::uin
     }
     const auto raw = std::span<const std::uint8_t>{
         reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
+    const bool direct = th.peerNode32 != mr::kBroadcastNodeNumber32;
     const auto enc =
         (th.protocol == mr::MeshProtocolKind::MeshCore)
             ? mr::MeshCoreCodec::EncodeDirectWire(m_localNode32, th.peerNode32, m_nextPacketId,
-                                                  text, true, false, outWire)
+                                                  text, direct, false, outWire)
             : mr::MeshtasticCodec::EncodePortWire(m_localNode32, th.peerNode32, m_nextPacketId, 3U,
-                                                  true, mr::MeshtasticCodec::kPortTextMessage, raw,
-                                                  true, outWire);
+                                                  direct, mr::MeshtasticCodec::kPortTextMessage,
+                                                  raw, true, outWire);
     if (!enc.has_value())
     {
         return fnd::unexpected(enc.error());
     }
-    const auto peer = mr::NodeIdentity::from_node_number32(th.peerNode32);
-    if (const auto st = m_ackTracker.Track(mr::PacketId{m_nextPacketId}, th.protocol, peer, nowMs);
-        !st.is_ok())
+    if (direct)
     {
-        return fnd::unexpected(st);
+        const auto peer = mr::NodeIdentity::from_node_number32(th.peerNode32);
+        if (const auto st =
+                m_ackTracker.Track(mr::PacketId{m_nextPacketId}, th.protocol, peer, nowMs);
+            !st.is_ok())
+        {
+            return fnd::unexpected(st);
+        }
     }
     CopyUtf8(th.lastPreview, text);
     th.lastActivityMs = nowMs;

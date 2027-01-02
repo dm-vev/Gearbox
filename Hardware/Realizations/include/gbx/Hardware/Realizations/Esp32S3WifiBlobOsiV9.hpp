@@ -113,6 +113,9 @@ struct WifiBlobIrqCallbacks
 };
 
 // Runtime binding for the 120-slot v9 shim (zero FreeRTOS, zero Kernel includes).
+[[nodiscard]] bool WifiSleepLocked() noexcept;
+class Esp32S3WifiBlobBridge;
+void DrainWifiEvents(Esp32S3WifiBlobBridge& bridge) noexcept;
 void BindWifiBlobOsiRuntime(Esp32S3WifiOsiExtended* extended,
                             const WifiBlobIrqCallbacks& irqCallbacks = {}) noexcept;
 

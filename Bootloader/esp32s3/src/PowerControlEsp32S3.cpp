@@ -220,10 +220,10 @@ void PowerControlEsp32S3::ApplyPadHoldMasks([[maybe_unused]] u32 rtcHoldMask,
 u32 PowerControlEsp32S3::PauseTimg1Watchdog() noexcept
 {
 #if defined(__XTENSA__)
-    constexpr u32 kTimgWdtConfUpdateEn = 1U << 22U;
+
     const u32 saved = r::ReadReg(r::kTimg1WdtConfig0Reg);
     r::WriteReg(r::kTimg1WdtWProtectReg, r::kTimgWdtWKey);
-    r::WriteReg(r::kTimg1WdtConfig0Reg, kTimgWdtConfUpdateEn);
+    r::WriteReg(r::kTimg1WdtConfig0Reg, 0U);
     r::WriteReg(r::kTimg1WdtWProtectReg, 0U);
     return saved;
 #else
@@ -236,9 +236,9 @@ void PowerControlEsp32S3::RestoreTimg1Watchdog([[maybe_unused]] u32 savedCfg0) n
 #if defined(__XTENSA__)
     if ((savedCfg0 & r::kTimgWdtEn) != 0U)
     {
-        constexpr u32 kTimgWdtConfUpdateEn = 1U << 22U;
+
         r::WriteReg(r::kTimg1WdtWProtectReg, r::kTimgWdtWKey);
-        r::WriteReg(r::kTimg1WdtConfig0Reg, savedCfg0 | kTimgWdtConfUpdateEn);
+        r::WriteReg(r::kTimg1WdtConfig0Reg, savedCfg0);
         r::WriteReg(r::kTimg1Base + 0x60U, 1U);
         r::WriteReg(r::kTimg1WdtWProtectReg, 0U);
     }

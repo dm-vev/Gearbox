@@ -140,7 +140,7 @@ extern "C"
         &BlobQueueSend,
         &BlobQueueSendFromIsr,
         &BlobQueueSend,
-        &BlobQueueSend,
+        &BlobQueueFront,
         &BlobQueueRecv,
         &BlobQueueMsgWaiting,
         &BlobEventGroupCreate,

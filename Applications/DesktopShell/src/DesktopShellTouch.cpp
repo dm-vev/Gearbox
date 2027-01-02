@@ -1,9 +1,9 @@
 // Gearbox6 OS - desktop touch gestures and menu hit testing.
 #include "DesktopShellActions.hpp"
-#include "DesktopShellAppSeeds.hpp"
 #include "DesktopShellHitTest.hpp"
 #include "DesktopShellMapsState.hpp"
 #include "DesktopShellMediaState.hpp"
+#include "DesktopShellMenuDefs.hpp"
 #include "gbx/Api/UserInterface/UiGestureRouter.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include <algorithm>
@@ -215,6 +215,7 @@ struct TouchDispatch
         }
         if (sh.m_viewMode == ShellViewMode::TaskSwitcher)
         {
+            using namespace api::user_interface::tree;
             if (g.kind == K::SwipeLeft || g.kind == K::SwipeRight)
             {
                 return SendKey(sh, g.kind == K::SwipeLeft ? SK::Right : SK::Left, 0, nowMs);
@@ -223,16 +224,13 @@ struct TouchDispatch
             {
                 return;
             }
-            if (!InRect(g.x, g.y, 22, 58, 297, 177))
+            const auto hit = UiGestureRouter::HitTestTree(sh.LastUiTree(), g.x, g.y);
+            if (hit.m_kind != UiNodeKind::TaskCarousel)
             {
                 return SendKey(sh, SK::Back, 0, nowMs);
             }
-            if (!InRect(g.x, g.y, 28, 87, 291, 168) || (g.x - 28) % 66 >= 64)
-            {
-                return;
-            }
-            const auto idx = static_cast<sz>((g.x - 28) / 66);
-            if (sh.m_recentApps[idx] != ActiveAppId::None)
+            const auto idx = static_cast<sz>(hit.m_subIndex);
+            if (idx < sh.m_recentApps.size() && sh.m_recentApps[idx] != ActiveAppId::None)
             {
                 sh.m_taskCursor = idx;
                 SendKey(sh, SK::Enter, 0, nowMs);

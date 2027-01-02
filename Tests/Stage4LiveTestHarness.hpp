@@ -208,6 +208,7 @@ struct AllServicePorts final : gbx::apps::mesh_communicator::IMeshLivePort,
 {
     MemFs fs{};
     bool failTx{false};
+    bool rejectQueue{};
     std::uint8_t lastBl{0U};
     std::uint32_t lastMailId{0U};
     std::array<StaticString<32U>, 2U> queuedMailSubjects{};
@@ -226,17 +227,19 @@ struct AllServicePorts final : gbx::apps::mesh_communicator::IMeshLivePort,
     [[nodiscard]] Status QueueOutbox(gbx::api::mesh_radio::MeshProtocolKind,
                                      std::span<const std::uint8_t>) noexcept override
     {
-        return Status::ok();
+        return rejectQueue ? Status{StatusCode::QueueFull} : Status::ok();
     }
     [[nodiscard]] Status EnqueueOutboxMessage(std::int64_t, std::int64_t,
                                               std::string_view) noexcept override
     {
-        return Status::ok();
+        return rejectQueue ? Status{StatusCode::QueueFull} : Status::ok();
     }
     [[nodiscard]] bool HasMediaCache(std::uint64_t) const noexcept override { return true; }
     [[nodiscard]] Status
     EnqueueOutbox(const gbx::apps::mail_client::QueuedMail& m) noexcept override
     {
+        if (rejectQueue)
+            return StatusCode::QueueFull;
         lastMailId = m.queueId;
         if (queuedMailCount < queuedMailSubjects.size())
         {
@@ -251,11 +254,11 @@ struct AllServicePorts final : gbx::apps::mesh_communicator::IMeshLivePort,
     [[nodiscard]] Status DispatchPrompt(std::uint32_t, gbx::apps::ai_assistant::AiModelPreset,
                                         std::string_view) noexcept override
     {
-        return Status::ok();
+        return rejectQueue ? Status{StatusCode::QueueFull} : Status::ok();
     }
     [[nodiscard]] Status QueueOfflinePrompt(std::uint32_t, std::string_view) noexcept override
     {
-        return Status::ok();
+        return rejectQueue ? Status{StatusCode::QueueFull} : Status::ok();
     }
     [[nodiscard]] Status ApplyPolicy(const gbx::apps::profiles::ProfilePolicy& p) noexcept override
     {

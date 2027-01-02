@@ -24,14 +24,21 @@ public:
     ~LiveInbox() override { m_pump.AttachInbox(nullptr); }
     void Start(Context& ctx) noexcept
     {
+        if (m_ctx)
+            return;
         m_ctx = &ctx;
         m_cache.Restore(ctx);
+        ctx.telegram->Controller().CloseDialog();
         m_pump.AttachInbox(this);
         // Cache and queue operations are synchronous and serialized on Core 0.
         static_assert(svc::OfflineOutboxStore::kMaxCheckpointBytes +
                           svc::OfflineOutboxStore::kMaxSerializedPayloadBytes <=
                       BridgeCache::kSize);
         m_pump.BindOutbox(*this, m_scratch);
+    }
+    void OutboxRestored() noexcept override
+    {
+        m_ctx->ai->Model().SetAwaitingReply(m_cache.HasPrompt());
     }
     void Refresh(std::uint64_t now) noexcept
     {
@@ -40,6 +47,14 @@ public:
         m_cache.Retry(now);
     }
     std::uint64_t Cursor(Type type) const noexcept override { return m_cache.Cursor(type); }
+    std::uint64_t ReplyTarget(std::int64_t dialog, std::int64_t local) const noexcept
+    {
+        for (const auto& row : m_cache.index.messages.rows)
+            if (row.owner == static_cast<std::uint64_t>(dialog) &&
+                row.local == static_cast<std::uint64_t>(local))
+                return row.remote;
+        return 0;
+    }
     void Report(Text message) noexcept override { m_cache.Notify(message); }
     std::uint64_t Position(Type type) const noexcept override { return m_cache.Position(type); }
     void RetryCache(Type type) noexcept { m_cache.Changed(type); }
@@ -110,7 +125,7 @@ public:
         auto& index = m_cache.index;
         if (q.data == Type::TelegramDigest)
         {
-            index.telegramCursor = q.cursor;
+            index.telegramCursor = ack.cursor ? ack.cursor : q.cursor;
             if (ack.next != UINT64_MAX)
                 index.telegramPosition = ack.next;
             if (q.count)
@@ -157,6 +172,7 @@ public:
             {
                 return st;
             }
+            m_ctx->ai->Model().SetAwaitingReply(false);
             m_cache.Notify({});
             m_cache.Changed(Type::AiChunk);
         }
@@ -167,13 +183,22 @@ public:
     {
         if (q.data == Type::AiChunk)
         {
-            (void)m_ctx->ai->Model().CancelActiveStream();
+            auto& model = m_ctx->ai->Model();
+            (void)model.CancelActiveStream();
+            if (!m_cache.Pending(q.entry))
+            {
+                if (const auto* prompt = model.PendingPrompt();
+                    prompt && prompt->promptId == q.target)
+                    (void)model.DrainNextQueuedPrompt(nullptr);
+                model.SetAwaitingReply(m_cache.HasPrompt());
+            }
             m_cache.Changed(Type::AiChunk);
         }
         if (q.op == "tg_send")
         {
-            (void)m_ctx->telegram->Controller().UpdateReceipt(q.target,
-                                                              tg::DeliveryReceipt::Failed);
+            (void)m_ctx->telegram->Controller().UpdateReceipt(
+                q.target, m_cache.Pending(q.entry) ? tg::DeliveryReceipt::QueuedOffline
+                                                   : tg::DeliveryReceipt::Failed);
             m_cache.Changed(Type::TelegramDigest);
         }
         m_cache.Notify(q.data == Type::AiChunk ? "AI reply failed" : "Bridge request failed");
@@ -208,7 +233,7 @@ private:
             if (!model.HasQueued(id) || !model.ReserveInboxSlot() ||
                 !model.MarkQueuedSent(id, now).is_ok())
             {
-                model.RemoveQueued(id);
+                (void)model.RemoveQueued(id);
                 Report("Mail sent, cache full");
             }
             m_cache.Changed(Type::MailDigest);
@@ -252,7 +277,30 @@ private:
         ++q.count;
         q.finalChunk = chunk->isFinal;
         const auto text = chunk->tokenText.view();
-        return model.AppendStreamChunk(text, ai::AiSessionModel::EstimateTokens(text));
+        return AppendChunk(model, text, now);
+    }
+    [[nodiscard]] static Status AppendChunk(ai::AiSessionModel& model, Text text,
+                                            std::uint64_t now) noexcept
+    {
+        while (!text.empty())
+        {
+            const auto* last = model.GetTurnAt(model.TurnCount() - 1);
+            const auto n = foundation::utf8::safe_prefix_length(text, 191 - last->text.size());
+            if (!n)
+            {
+                (void)model.FinishAssistantStream();
+                auto id = model.BeginAssistantStream(now);
+                if (!id)
+                    return id.error();
+                continue;
+            }
+            const auto part = text.substr(0, n);
+            if (auto st = model.AppendStreamChunk(part, ai::AiSessionModel::EstimateTokens(part));
+                !st.is_ok())
+                return st;
+            text.remove_prefix(n);
+        }
+        return Status::ok();
     }
     [[nodiscard]] Status WriteFileAtomic(Text path, Bytes bytes) noexcept override
     {

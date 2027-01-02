@@ -1,6 +1,7 @@
 // Layer: Applications | Security Vault presentation
-#include "DesktopShellAppSeeds.hpp"
+#include "DesktopShellSettings.hpp"
 #include "DesktopShellVault.hpp"
+#include "gbx/Foundation/Format.hpp"
 
 namespace gbx::apps::desktop_shell::views
 {
@@ -103,28 +104,27 @@ void Form(const DesktopShell& sh, const Bundle& vb, UiBuilder& b, NodeId body) n
         AddInfoRow(b, body, "", vb.message);
 }
 
-void Policy(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
+void Policy(const DesktopShell& sh, UiBuilder& b, NodeId body, Text message) noexcept
 {
-    const auto p = sh.Security().policy;
-    const std::array<std::pair<Text, Text>, 5> rows{
-        {{"Auto-lock",
-          p.lockMinutes == 1 ? "1 minute" : (p.lockMinutes == 2 ? "2 minutes" : "5 minutes")},
-         {"Clipboard clear", p.clipboardSeconds == 15
-                                 ? "15 seconds"
-                                 : (p.clipboardSeconds == 30 ? "30 seconds" : "60 seconds")},
-         {"Wipe on fail",
-          p.wipeFailures == 5 ? "5 tries" : (p.wipeFailures == 10 ? "10 tries" : "Off")},
-         {"Change master PIN", sh.LiveContext() ? "Enter" : "Demo"},
-         {"Lock vault", "L"}}};
-    for (std::size_t i = 0; i < rows.size(); ++i)
-    {
-        const auto row = b.AddNode(body, UiNodeKind::SettingRow, 27, UiSizeMode::Fixed);
-        if (row == kInvalidNode)
-            return;
-        if (sh.ActiveCursor() == i)
-            b.Tree().Node(row).flags |= kFlagSelected;
-        b.SetTexts(row, rows[i].first, rows[i].second);
-    }
+    const auto& p = sh.Security().policy;
+    const auto lock = p.lockMinutes == 1   ? sh.Tr("1 minute", "1 минута")
+                      : p.lockMinutes == 2 ? sh.Tr("2 minutes", "2 минуты")
+                                           : sh.Tr("5 minutes", "5 минут");
+    const auto clipboard = p.clipboardSeconds == 15   ? sh.Tr("15 seconds", "15 секунд")
+                           : p.clipboardSeconds == 30 ? sh.Tr("30 seconds", "30 секунд")
+                                                      : sh.Tr("60 seconds", "60 секунд");
+    const auto wipe = p.wipeFailures == 5    ? sh.Tr("5 tries", "5 попыток")
+                      : p.wipeFailures == 10 ? sh.Tr("10 tries", "10 попыток")
+                                             : sh.Tr("Off", "Выкл.");
+    const SettingsRows<5> rows{{
+        {sh.Tr("Auto-lock", "Автоблокировка"), lock},
+        {sh.Tr("Clipboard clear", "Очистка буфера"), clipboard},
+        {sh.Tr("Wipe on fail", "Стирание при ошибке"), wipe},
+        {sh.Tr("Change master PIN", "Сменить мастер-PIN"),
+         sh.LiveContext() ? sh.Tr("Enter", "Ввод") : sh.Tr("Demo", "Демо")},
+        {sh.Tr("Lock vault", "Заблокировать"), sh.Tr("Lock now", "Сейчас")},
+    }};
+    DrawSettingsRows(b, body, rows, sh.ActiveCursor(), message);
 }
 
 void Entries(const DesktopShell& sh, const Bundle& vb, UiBuilder& b, NodeId body) noexcept
@@ -178,20 +178,17 @@ void BuildVaultNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
     if (vb->mode != Mode::List)
         return Form(sh, *vb, b, body);
     const auto tab = sh.ActiveSubTab();
-    AddTabStrip(b, body, {"2FA", "Logins", "Policy"}, tab);
+    AddTabStrip(b, body, {"2FA", sh.Tr("Logins", "Логины"), sh.Tr("Policy", "Политика")}, tab);
     if (tab == 2)
-        Policy(sh, b, body);
+        return Policy(sh, b, body, vb->message);
+    if (vb->count)
+        Entries(sh, *vb, b, body);
     else
-    {
-        if (vb->count)
-            Entries(sh, *vb, b, body);
-        else
-            AddInfoRow(b, body, "No entries", "A to add");
-        AddInfoRow(b, body, "A add   E edit   D delete", tab ? "C copy password" : "C copy TOTP");
-    }
+        AddInfoRow(b, body, "No entries", "A to add");
+    AddInfoRow(b, body, "A add   E edit   D delete", tab ? "C copy password" : "C copy TOTP");
     if (!vb->message.empty())
         AddInfoRow(b, body, "", vb->message);
-    else if (tab != 2 && sh.LiveContext())
+    else if (sh.LiveContext())
         AddInfoRow(b, body, "I import   X export", "L lock");
 }
 } // namespace gbx::apps::desktop_shell::views

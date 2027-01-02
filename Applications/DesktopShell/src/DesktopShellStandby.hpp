@@ -7,11 +7,33 @@
  */
 #pragma once
 
+#include "DesktopShellMenuDefs.hpp"
 #include "DesktopShellPimLayout.hpp"
 #include "gbx/Applications/PocketPim/PimStorageSync.hpp"
+#include <algorithm>
 
 namespace gbx::apps::desktop_shell::standby
 {
+[[nodiscard]] inline e72_ui::AnimRect FocusRect(std::size_t focus) noexcept
+{
+    if (focus < 6U)
+    {
+        return {static_cast<std::int16_t>(76 + static_cast<std::int32_t>(focus) * 39), 24, 39, 35};
+    }
+    return {65, static_cast<std::int16_t>(62 + static_cast<std::int32_t>(focus - 6U) * 23), 254,
+            23};
+}
+
+[[nodiscard]] inline ActiveAppId ResolveApp(bool business, std::size_t focus) noexcept
+{
+    using namespace menu_defs;
+    const auto& shortcuts = business ? kBizShortcutApps : kPersShortcutApps;
+    if (focus < shortcuts.size())
+        return shortcuts[focus];
+    const auto& rows = business ? kBizRows : kPersRows;
+    return rows[std::min(focus - shortcuts.size(), rows.size() - 1U)].app;
+}
+
 // Reuse the idle application arena, never the MCU stack, for the calendar decoder.
 struct CalendarScratch
 {

@@ -33,13 +33,15 @@ public:
         osi.ExitCritical(state);
         return size;
     }
-    bool Transfer(Esp32S3WifiOsiAdapter& osi, void* item, bool send) noexcept
+    bool Transfer(Esp32S3WifiOsiAdapter& osi, void* item, bool send, bool front) noexcept
     {
         const auto state = osi.EnterCritical();
         const bool ready = send ? m_count < m_items.size() : m_count != 0U;
         if (ready && send)
         {
-            auto& next = m_items[(m_head + m_count) % m_items.size()];
+            if (front)
+                m_head = (m_head + m_items.size() - 1U) % m_items.size();
+            auto& next = m_items[front ? m_head : (m_head + m_count) % m_items.size()];
             std::memcpy(next.data(), item, next.size());
             ++m_count;
         }

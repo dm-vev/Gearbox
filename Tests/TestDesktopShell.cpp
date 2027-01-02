@@ -1,9 +1,6 @@
 /*
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
  * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Tests — Host ASan/UBSan Verification
- * Module: GbxTests
- * File:   TestDesktopShell.cpp
  * Integration tests for DesktopShell navigation, launcher, and view rendering.
  */
 #include <array>
@@ -434,6 +431,7 @@ bool TestChip8VaultSmoke() noexcept
     return tgOk && Expect(g_shell.ViewMode() == ShellViewMode::HomeGrid, "Final Back returns Home");
 }
 
+#include "E72ChromeChecks.hpp"
 } // namespace
 
 int main(int argc, char** argv)
@@ -441,7 +439,8 @@ int main(int argc, char** argv)
     e72_visual::Run(argc == 2 ? argv[1] : nullptr);
     if (!TestHomeThemesLocale() || !TestUniversalSearch() || !TestHomeHotkeysTasksMenu() ||
         !TestShellFastboot() || !TestProfilesFiles() || !TestGamesRoguelike() ||
-        !TestAllFourEmulators() || !TestChip8VaultSmoke() || !TestMeshLiveController())
+        !TestAllFourEmulators() || !TestChip8VaultSmoke() || !TestMeshLiveController() ||
+        !TestSystemChrome())
     {
         return 1;
     }

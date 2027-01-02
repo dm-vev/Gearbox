@@ -143,9 +143,13 @@ foundation::Expected<std::uint32_t> TicklessTimerQueue::InsertEntry(std::uint64_
     {
         return foundation::Status{foundation::StatusCode::QueueFull};
     }
-    const std::uint32_t assignedId = m_nextTimerId;
-    m_nextTimerId =
-        (m_nextTimerId == std::numeric_limits<std::uint32_t>::max()) ? 1U : (m_nextTimerId + 1U);
+    std::uint32_t assignedId;
+    do
+    {
+        assignedId = m_nextTimerId++;
+        if (!m_nextTimerId)
+            m_nextTimerId = 1;
+    } while (IsActive(assignedId));
 
     TimerEntry entry{};
     entry.timerId = assignedId;

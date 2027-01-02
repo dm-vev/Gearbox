@@ -17,7 +17,7 @@
  *     fatal Double Exceptions.
  *   - Before restoring context, PS.EXCM is re-asserted so interrupts remain
  *     masked until rfe/rfi atomically restores execution state and clears EXCM.
- *   - High-level IRQs (levels 2..5) save the full 96-byte register frame and
+ *   - High-level IRQs (levels 2..5) save the ABI frame and extended registers and
  *     only clear enabled pending interrupt bits matching gbx_xtensa_level_masks[lvl].
  */
 #if defined(__XTENSA__)
@@ -27,11 +27,11 @@
     .global gbx_xtensa_level_masks
 gbx_xtensa_level_masks:
     .long 0x00000000 /* level 0 (unused) */
-    .long 0xFFFFFFFF /* level 1 default */
-    .long 0x00000000 /* level 2 (configured by SoC router) */
-    .long 0x00000000 /* level 3 */
-    .long 0x00000000 /* level 4 */
-    .long 0x00000000 /* level 5 */
+    .long 0x000637FF
+    .long 0x00380000
+    .long 0x28C08800
+    .long 0x53000000
+    .long 0x84010000
 
     .section .iram0.text, "ax"
     .literal_position
@@ -48,7 +48,8 @@ gbx_xtensa_level_masks:
 .equ FRAME_A0,          32
 .equ FRAME_SIZE,        96
 .equ FRAME_SAVE_GAP,    48 /* Preserve interrupted caller Base+Extra Save Areas [SP-48..SP-1] */
-.equ FRAME_STACK_BYTES, 144
+.equ FRAME_STACK_BYTES, 256
+#include "XtensaExtendedFrame.inc"
 
 /* PS bitfields: WOE=1 (1<<18), UM=1 (1<<5), EXCM=1 (1<<4) */
 .equ PS_WOE_UM_MASK, 0x00040020
@@ -56,7 +57,7 @@ gbx_xtensa_level_masks:
 
     .macro GBX_HIGH_IRQ_TRAMPOLINE lvl
     wsr.excsave\lvl a0
-    addi    a1, a1, -FRAME_STACK_BYTES
+    addmi   a1, a1, -FRAME_STACK_BYTES
     s32i    a2, a1, FRAME_A0 + 8
     s32i    a3, a1, FRAME_A0 + 12
     rsr.epc\lvl a3
@@ -212,11 +213,11 @@ gbx_xtensa_vector_table:
     s32i    a13, a1, FRAME_A0 + 52
     s32i    a14, a1, FRAME_A0 + 56
     s32i    a15, a1, FRAME_A0 + 60
-    addi    a3, a1, FRAME_SIZE
-    s32i    a3, a1, FRAME_A0 + 4
+    GBX_SAVE_EXTENDED
     .endm
 
     .macro GBX_RESTORE_SHARED_REGS
+    GBX_RESTORE_EXTENDED
     l32i    a3, a1, FRAME_SAR
     wsr.sar a3
     l32i    a3, a1, FRAME_LBEG
@@ -244,7 +245,7 @@ gbx_xtensa_vector_table:
 
     .align 4
 .Lgbx_common_exception_stub:
-    addi    a1, a1, -FRAME_STACK_BYTES
+    addmi   a1, a1, -FRAME_STACK_BYTES
     s32i    a2, a1, FRAME_A0 + 8
     s32i    a3, a1, FRAME_A0 + 12
     rsr.exccause a2
@@ -258,11 +259,11 @@ gbx_xtensa_vector_table:
     rsr.excsave1 a3
     s32i    a3, a1, FRAME_A0
     GBX_SAVE_SHARED_REGS
-    addi    a3, a1, FRAME_STACK_BYTES
+    addmi   a3, a1, FRAME_STACK_BYTES
     s32i    a3, a1, FRAME_A0 + 4
 
     /* Hoist PS.EXCM=0 (WOE=1, UM=1) with INTLEVEL=5 masking Level 2..5 IRQs BEFORE
-     * restoring a1 to S (interrupted SP) while the saved frame sits below S at [S-144..S-1].
+     * restoring a1 to S (interrupted SP) while the saved frame sits below S at [S-256..S-1].
      * WindowOverflow is an exception and still fires when PS.EXCM=0 regardless of INTLEVEL. */
     mov     a3, a2
     mov     a2, a1
@@ -272,11 +273,10 @@ gbx_xtensa_vector_table:
     l32i    a1, a1, FRAME_A0 + 4
     call12  .Lgbx_spill_win1
 
-    /* All older windows are now spilled; mark stub window call4-safe, restore frame SP,
-     * and lower INTLEVEL back to 1 before dispatching the Level-1 handler. */
+    /* Keep maskable IRQs serialized until the frame has been selected. */
     movi    a0, 0x40000000
     mov     a1, a2
-    movi    a4, PS_WOE_UM_MASK | 1
+    movi    a4, PS_WOE_UM_MASK | 5
     wsr.ps  a4
     rsync
 
@@ -285,30 +285,39 @@ gbx_xtensa_vector_table:
     call4   gbx_xtensa_dispatch_exception
     j       .Lgbx_restore_exception_frame
 
-    /* 4-deep call12 chain (windows +3,+6,+9,+12) + a12 touch spills all 15 older windows
+    /* The first call12 must see the interrupted SP for older window spills. Move
+     * below the saved context on entry, then reserve the ABI save area for each
+     * call12. Windows +3,+6,+9,+12 and the a12 touch spill all 15 older windows
      * without overflowing the current stub window (0). */
     .align 4
 .Lgbx_spill_win1:
-    entry   a1, 0
+    entry   a1, FRAME_STACK_BYTES + FRAME_SAVE_GAP
     call12  .Lgbx_spill_win2
     retw
     .align 4
 .Lgbx_spill_win2:
-    entry   a1, 0
+    entry   a1, FRAME_SAVE_GAP
     call12  .Lgbx_spill_win3
     retw
     .align 4
 .Lgbx_spill_win3:
-    entry   a1, 0
+    entry   a1, FRAME_SAVE_GAP
     call12  .Lgbx_spill_win4
     retw
     .align 4
 .Lgbx_spill_win4:
-    entry   a1, 0
+    entry   a1, FRAME_SAVE_GAP
     movi    a12, 0
     retw
 
 .Lgbx_dispatch_irq1:
+    /* Keep a2 as the interrupted frame across call4. Each core owns its ISR stack. */
+    rsr.prid a4
+    extui   a4, a4, 13, 1
+    movi    a5, gbx_xtensa_isr_top
+    addx4   a4, a4, a5
+    l32i    a4, a4, 0
+    movnez  a1, a4, a4
     movi    a4, gbx_xtensa_level_masks + 4
     l32i    a4, a4, 0
     rsr.interrupt a6
@@ -317,6 +326,9 @@ gbx_xtensa_vector_table:
     and     a6, a6, a4
     wsr.intclear a6
     call4   gbx_xtensa_dispatch_level1_irq
+    mov     a6, a2
+    call4   gbx_xtensa_irq_return
+    mov     a1, a6
 
 .Lgbx_restore_exception_frame:
     /* Re-assert PS.EXCM=1 so interrupts remain masked until rfe restores PS atomically. */
@@ -341,7 +353,7 @@ gbx_xtensa_vector_table:
     movi    a3, 0
     s32i    a3, a1, FRAME_EXCVADDR
     GBX_SAVE_SHARED_REGS
-    addi    a3, a1, FRAME_STACK_BYTES
+    addmi   a3, a1, FRAME_STACK_BYTES
     s32i    a3, a1, FRAME_A0 + 4
 
     /* Hoist PS.EXCM=0 (WOE=1, UM=1) with INTLEVEL=5 masking Level 2..5 IRQs BEFORE

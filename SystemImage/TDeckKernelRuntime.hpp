@@ -37,6 +37,7 @@
 #include "gbx/Kernel/Core/MinidumpWriter.hpp"
 #include "gbx/Kernel/Core/WorldCallGate.hpp"
 // clang-format off
+#include "gbx/Kernel/Messaging/IpcDispatcher.hpp"
 #include "gbx/Kernel/Messaging/PubSubBroker.hpp"
 #include "gbx/Kernel/Messaging/RpcChannelBroker.hpp"
 #include "gbx/Kernel/MemoryManagement/ArenaManager.hpp"
@@ -60,8 +61,8 @@ namespace gbx::system_image
 
 /// @brief Dedicated 24 KiB internal-DRAM stacks (`Core0Isr 8K + Core1 8K + Core1Isr 8K`).
 ///
-/// Core 0 kernel execution uses the top 32 KiB of internal DRAM (`0x3FCD0000..0x3FCD8000`)
-/// protected by the `_bss_end <= _core0_stack_bottom` linker assertion.
+/// Core 0 uses the top 16 KiB of internal DRAM. The 16 KiB directly below it
+/// holds four worker stacks, protected by the `_bss_end <= _worker_stack_bottom` assertion.
 struct alignas(16) KernelSecondaryStacks
 {
     alignas(16) std::array<std::uint8_t, kernel::process::kCore1KernelStackBytes> m_core1Kernel{};
@@ -143,10 +144,6 @@ public:
     [[nodiscard]] foundation::Expected<kernel::core::MinidumpWriteResult>
     HarvestPendingPanic() noexcept;
 
-    /// @brief Callback invoked on Core 1 during every scheduler iteration.
-    using Core1WorkFn = void (*)(std::uint64_t nowMs, void* ctx) noexcept;
-
-    /// @brief Registers background work executed by Core 1 on every tick.
     using ProcessReaper = bool (*)(void*, GbxProcessId) noexcept;
     void SetProcessReaper(void* context, ProcessReaper reaper) noexcept
     {
@@ -154,60 +151,25 @@ public:
         m_reaper = reaper;
     }
 
-    void SetCore1WorkCallback(Core1WorkFn fn, void* ctx) noexcept
-    {
-        m_core1WorkCtx = ctx;
-        m_core1WorkFn = fn;
-    }
+    /// @brief Callback invoked on Core 1 during every scheduler iteration.
+    using Core1WorkFn = void (*)(std::uint64_t nowMs, void* ctx) noexcept;
 
-    /// @brief Parks Core 1 in internal IRAM with zero PSRAM/Flash access before Light Sleep.
-    [[nodiscard]] foundation::Status ParkCore1ForSleep(std::uint32_t maxSpins = 200000U) noexcept
-    {
-#if defined(__XTENSA__)
-        if (!m_dualCore.IsCore1Running())
-        {
-            return foundation::Status::ok();
-        }
-        __atomic_store_n(&m_sleepParkFlag, 1U, __ATOMIC_RELEASE);
-        for (std::uint32_t i = 0U; i < maxSpins; ++i)
-        {
-            if (__atomic_load_n(&m_sleepParkAck, __ATOMIC_ACQUIRE) != 0U)
-            {
-                return foundation::Status::ok();
-            }
-            foundation::PlatformSyncHooks::cpu_pause();
-        }
-        __atomic_store_n(&m_sleepParkFlag, 0U, __ATOMIC_RELEASE);
-        return foundation::StatusCode::TimedOut;
-#else
-        (void)maxSpins;
-        __atomic_store_n(&m_sleepParkFlag, 1U, __ATOMIC_RELEASE);
-        __atomic_store_n(&m_sleepParkAck, 1U, __ATOMIC_RELEASE);
-        return foundation::Status::ok();
-#endif
-    }
-
-    /// @brief Releases Core 1 from sleep parking immediately after Light Sleep wake.
-    void ResumeCore1AfterSleep(std::uint32_t maxSpins = 200000U) noexcept
-    {
-        __atomic_store_n(&m_sleepParkFlag, 0U, __ATOMIC_RELEASE);
-#if defined(__XTENSA__)
-        for (std::uint32_t i = 0U;
-             i < maxSpins && __atomic_load_n(&m_sleepParkAck, __ATOMIC_ACQUIRE) != 0U; ++i)
-        {
-            foundation::PlatformSyncHooks::cpu_pause();
-        }
-#else
-        (void)maxSpins;
-        __atomic_store_n(&m_sleepParkAck, 0U, __ATOMIC_RELEASE);
-#endif
-    }
-
-    /// @brief Returns true if Core 1 has acknowledged sleep parking.
+    /// @brief Registers background work executed by Core 1 on every tick.
+    void SetCore1WorkCallback(Core1WorkFn fn, void* ctx) noexcept;
+    [[nodiscard]] foundation::Status ParkCore1ForSleep(std::uint32_t maxSpins = 200000U) noexcept;
+    void ResumeCore1AfterSleep(std::uint32_t maxSpins = 200000U) noexcept;
     [[nodiscard]] bool IsCore1ParkedForSleep() const noexcept
     {
-        return __atomic_load_n(&m_sleepParkAck, __ATOMIC_ACQUIRE) != 0U;
+        return m_sleeping.load(std::memory_order_acquire);
     }
+    [[nodiscard]] std::uint64_t NowMs() const noexcept
+    {
+        return m_socRuntime.ReadSystimerNanoseconds() / 1000000ULL;
+    }
+    [[nodiscard]] bool InstallInterrupts() noexcept;
+    void EnableLocalInterrupts(std::uint8_t core) noexcept;
+    void IdleCore0(std::uint32_t budgetMs) noexcept;
+    void PumpCore1(std::uint64_t nowMs) noexcept;
 
     /// @brief Runs the Core 1 kernel loop (called by `Core1KernelMain()`).
     void RunCore1Entry() noexcept;
@@ -229,6 +191,7 @@ public:
     [[nodiscard]] kernel::core::WorldCallGate& CallGate() noexcept { return m_callGate; }
     [[nodiscard]] kernel::memory::ArenaManager& Arenas() noexcept { return *m_arenaManager; }
     [[nodiscard]] kernel::memory::PsramPoolManager& PsramPool() noexcept { return *m_psramPool; }
+    [[nodiscard]] kernel::messaging::IpcDispatcher& Ipc() noexcept { return *m_ipc; }
     [[nodiscard]] kernel::messaging::PubSubBroker& PubSub() noexcept { return *m_pubSub; }
     [[nodiscard]] kernel::messaging::RpcChannelBroker& Rpc() noexcept { return *m_rpc; }
     [[nodiscard]] kernel::architecture::realizations::esp32s3::Esp32S3InterruptTimerRuntime&
@@ -259,7 +222,9 @@ private:
     InitializePsramPool(const KernelRuntimeConfig& config) noexcept;
     [[nodiscard]] foundation::Status
     PlacePsramKernelServices(SystemPsramWorkspace* workspace) noexcept;
+    [[nodiscard]] foundation::Status BindIpc() noexcept;
     void ConfigureRuntimeHooks() noexcept;
+    [[nodiscard]] foundation::Status LaunchCores(const KernelRuntimeConfig& config) noexcept;
 
     KernelSecondaryStacks m_stacks{};
     kernel::architecture::realizations::esp32s3::Esp32S3InterruptTimerRuntime m_socRuntime{};
@@ -271,6 +236,9 @@ private:
     kernel::core::WorldCallGate m_callGate{};
     kernel::memory::ArenaManager* m_arenaManager{nullptr};
     kernel::memory::PsramPoolManager* m_psramPool{nullptr};
+    alignas(kernel::messaging::IpcDispatcher)
+        std::array<std::uint8_t, sizeof(kernel::messaging::IpcDispatcher)> m_ipcStorage{};
+    kernel::messaging::IpcDispatcher* m_ipc{};
     kernel::messaging::PubSubBroker* m_pubSub{nullptr};
     kernel::messaging::RpcChannelBroker* m_rpc{nullptr};
     alignas(kernel::memory::PsramPoolManager)
@@ -287,8 +255,10 @@ private:
     bool m_core1Booted{false};
     bool m_watchdogsArmed{false};
     bool m_panicStorageFailed{false};
-    alignas(4) volatile std::uint32_t m_sleepParkFlag{0U};
-    alignas(4) volatile std::uint32_t m_sleepParkAck{0U};
+    std::atomic<bool> m_sleeping{false};
+    std::atomic<bool> m_parkFault{false};
+    foundation::InterruptSafeSpinLock m_workLock{};
+    std::atomic<bool> m_workActive{false};
     Core1WorkFn m_core1WorkFn{nullptr};
     void* m_core1WorkCtx{nullptr};
 };

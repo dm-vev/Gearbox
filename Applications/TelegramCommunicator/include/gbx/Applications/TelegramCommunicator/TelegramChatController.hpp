@@ -1,15 +1,3 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  Layer 4 — Applications (World1)
- * Module: GbxApplications
- * File:   TelegramChatController.hpp
- *
- * Bounded offline-first Telegram dialog, folder, draft, message, outbox, and
- * search state controller with two-phase sealed checkpoint serialization.
- */
-
 #pragma once
 
 #include <array>
@@ -175,6 +163,8 @@ public:
                    ? foundation::Status{foundation::StatusCode::NotFound}
                    : (m_activeDialogId = id, d->unreadCount = 0U, foundation::Status::ok());
     }
+    void CloseDialog() noexcept { m_activeDialogId = 0; }
+    bool DeleteDialog(std::int64_t id) noexcept;
     [[nodiscard]] foundation::Status SetDialogPinned(std::int64_t id, bool pinned) noexcept
     {
         TelegramDialog* d = FindMutableDialog(id);
