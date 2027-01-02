@@ -1,17 +1,7 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  Layer 4 — Applications (World1)
- * Module: GbxApplications
- * File:   EpubDeflate.hpp
- *
- * Freestanding zero-heap RFC 1951 DEFLATE (stored, fixed Huffman, dynamic
- * Huffman) and RFC 1952 Gzip decompressor with IEEE CRC-32/ISIZE verification.
- */
-
+// Gearbox6 OS | BookReader | RFC 1951 DEFLATE and RFC 1952 Gzip.
 #pragma once
 
+#include "DeflateWindow.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -34,7 +24,13 @@ public:
     InflateRaw(std::span<const std::uint8_t> compressed, std::span<std::uint8_t> out,
                std::size_t* outConsumed = nullptr) noexcept
     {
-        BitReader br{compressed};
+        return InflateStream({compressed}, {out, out.size()}, outConsumed);
+    }
+    [[nodiscard]] static foundation::Expected<std::size_t>
+    InflateStream(DeflateInput input, DeflateWindow out,
+                  std::size_t* outConsumed = nullptr) noexcept
+    {
+        BitReader br{input};
         std::size_t outPos = 0U;
         std::uint32_t bfinal = 0U, btype = 0U;
         do
@@ -86,16 +82,18 @@ private:
     }
     struct BitReader
     {
-        std::span<const std::uint8_t> data{};
+        DeflateInput data{};
         std::size_t pos{0U};
         std::uint64_t buf{0U};
         std::uint32_t bits{0U};
 
         [[nodiscard]] bool ReadBits(std::uint32_t n, std::uint32_t& out) noexcept
         {
-            while (bits < n && pos < data.size())
+            std::uint8_t byte{};
+            while (bits < n && data.Read(pos, byte))
             {
-                buf |= static_cast<std::uint64_t>(data[pos++]) << bits;
+                buf |= static_cast<std::uint64_t>(byte) << bits;
+                ++pos;
                 bits += 8U;
             }
             if (bits < n)
@@ -110,8 +108,7 @@ private:
         {
             return (bits >= 8U)
                        ? (b = static_cast<std::uint8_t>(buf & 0xFFU), buf >>= 8U, bits -= 8U, true)
-                   : (pos < data.size()) ? (b = data[pos++], true)
-                                         : false;
+                       : (data.Read(pos, b) && (++pos, true));
         }
     };
 
@@ -172,8 +169,8 @@ private:
         }
     };
 
-    [[nodiscard]] static foundation::Status
-    InflateStored(BitReader& br, std::span<std::uint8_t> out, std::size_t& outPos) noexcept
+    [[nodiscard]] static foundation::Status InflateStored(BitReader& br, const DeflateWindow& out,
+                                                          std::size_t& outPos) noexcept
     {
         const std::uint32_t skip = br.bits & 7U;
         br.buf >>= skip, br.bits -= skip;
@@ -185,7 +182,7 @@ private:
         const auto len = (hn == 4U) ? foundation::read_little_endian_u16(h.data()) : 0U;
         const auto nlen = (hn == 4U) ? foundation::read_little_endian_u16(h.data() + 2U) : 0U;
         if (hn != 4U || static_cast<std::uint16_t>(len ^ nlen) != 0xFFFFU ||
-            (outPos + len) > out.size())
+            len > out.limit - outPos)
         {
             return (hn == 4U && static_cast<std::uint16_t>(len ^ nlen) == 0xFFFFU)
                        ? foundation::StatusCode::BufferTooSmall
@@ -193,7 +190,8 @@ private:
         }
         for (std::uint16_t i = 0U; i < len; ++i)
         {
-            if (!br.ReadByte(out[outPos++]))
+            std::uint8_t byte{};
+            if (!br.ReadByte(byte) || !out.Put(outPos++, byte))
             {
                 return foundation::StatusCode::MalformedPayload;
             }
@@ -203,7 +201,7 @@ private:
 
     [[nodiscard]] static foundation::Status
     InflateCodes(BitReader& br, const HuffmanTable<kMaxLit>& lt, const HuffmanTable<kMaxDist>& dt,
-                 std::span<std::uint8_t> out, std::size_t& outPos) noexcept
+                 const DeflateWindow& out, std::size_t& outPos) noexcept
     {
         // clang-format off
         static constexpr std::array<std::uint16_t, 29U> kLb{3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258};
@@ -221,11 +219,11 @@ private:
             }
             if (sym < 256U)
             {
-                if (outPos >= out.size())
+                if (!out.Put(outPos++, static_cast<std::uint8_t>(sym)))
                 {
                     return foundation::StatusCode::BufferTooSmall;
                 }
-                out[outPos++] = static_cast<std::uint8_t>(sym);
+
                 continue;
             }
             if (sym > 285U || !br.ReadBits(kLe[sym - 257U], ex) || !dt.Decode(br, dsym) ||
@@ -234,20 +232,22 @@ private:
                 return foundation::StatusCode::MalformedPayload;
             }
             const std::size_t len = kLb[sym - 257U] + ex, dist = kDb[dsym] + dex;
-            if (dist == 0U || dist > outPos || (outPos + len) > out.size())
+            if (dist == 0U || dist > outPos || len > out.limit - outPos)
             {
                 return (dist == 0U || dist > outPos) ? foundation::StatusCode::MalformedPayload
                                                      : foundation::StatusCode::BufferTooSmall;
             }
             for (std::size_t i = 0U; i < len; ++i)
             {
-                out[outPos] = out[outPos - dist], ++outPos;
+                if (!out.Put(outPos, out.Previous(outPos - dist)))
+                    return foundation::StatusCode::BufferTooSmall;
+                ++outPos;
             }
         }
         return foundation::StatusCode::MalformedPayload;
     }
 
-    [[nodiscard]] static foundation::Status InflateFixed(BitReader& br, std::span<std::uint8_t> out,
+    [[nodiscard]] static foundation::Status InflateFixed(BitReader& br, const DeflateWindow& out,
                                                          std::size_t& outPos) noexcept
     {
         std::array<std::uint8_t, kMaxLit> ll{};
@@ -263,8 +263,8 @@ private:
                                               : foundation::StatusCode::MalformedPayload;
     }
 
-    [[nodiscard]] static foundation::Status
-    InflateDynamic(BitReader& br, std::span<std::uint8_t> out, std::size_t& outPos) noexcept
+    [[nodiscard]] static foundation::Status InflateDynamic(BitReader& br, const DeflateWindow& out,
+                                                           std::size_t& outPos) noexcept
     {
         // clang-format off
         static constexpr std::array<std::uint8_t, kMaxCl> kOrd{16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15};

@@ -215,6 +215,8 @@ foundation::Expected<std::uint32_t> MapTileViewer::SaveWaypoint(std::string_view
                                                                 std::int32_t lat, std::int32_t lon,
                                                                 std::uint8_t zoom) noexcept
 {
+    if (name.size() > 23 || !m_nextWaypointId || m_nextWaypointId == UINT32_MAX)
+        return foundation::unexpected(Status{StatusCode::OutOfRange});
     if (name.empty() || m_waypointCount >= kMaxWaypoints)
     {
         return foundation::unexpected(

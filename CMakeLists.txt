@@ -748,6 +748,10 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/AiAssistant/src/AiSessionCheckpoint.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/AiAssistant/src/AiSessionModel.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/BookReader/src/BookReaderEngine.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/BookReader/src/BookStreamSession.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/BookReader/src/BookStreamNavigation.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/BookReader/src/EpubStreamReader.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/BookReader/src/EpubSpine.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Emulators/src/Chip8Vm.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Emulators/src/EmulatorLiveRuntime.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Emulators/src/EmulatorAudio.cpp"
@@ -767,6 +771,7 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTouchUi.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellBooksTabs.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellBooksView.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTerminalNodes.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellCalcClockViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellCoreViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellEmulatorViews.cpp"
@@ -778,6 +783,8 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellMailView.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellMapsTabs.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellMapsView.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellMapsLists.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellMapsActions.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellMediaTabs.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellMediaView.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellMediaLibrary.cpp"
@@ -811,6 +818,8 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/MeshCommunicator/src/MeshChatController.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/NativeGames/src/ArcadeGameEngine.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/OfflineMaps/src/MapTileViewer.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/OfflineMaps/src/MapPinStorage.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/OfflineMaps/src/GpxTrackBrowser.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/PocketPim/src/PimCheckpoint.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/PocketPim/src/PimNotebookModel.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Profiles/src/ProfileSwitcherModel.cpp"
@@ -1243,6 +1252,12 @@ if(GEARBOX_TARGET STREQUAL "host")
 
   add_test(NAME SimulatorHeadlessSmoke COMMAND gbx_sim --headless --smoke-test)
 
+  foreach(test_name IN ITEMS TestBookStreaming TestOfflineMapsStorage)
+    add_executable(${test_name} "${CMAKE_CURRENT_SOURCE_DIR}/Tests/${test_name}.cpp")
+    target_link_libraries(${test_name} PRIVATE GbxApplications GbxHostSystemRuntime)
+    add_test(NAME ${test_name} COMMAND ${test_name})
+  endforeach()
+
   add_executable(TestStage4AudioMedia "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestStage4AudioMedia.cpp")
   target_link_libraries(TestStage4AudioMedia PRIVATE GbxApplications GbxHardwareRealizations GbxHostSystemRuntime)
   add_test(NAME TestStage4AudioMedia COMMAND TestStage4AudioMedia)
@@ -1277,6 +1292,7 @@ if(GEARBOX_TARGET STREQUAL "host")
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellHttp.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeComms.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeMapMedia.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckMapStorage.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutorApps.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutorIo.cpp"
@@ -1417,6 +1433,7 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellHttp.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeComms.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeMapMedia.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckMapStorage.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutorApps.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutorIo.cpp"

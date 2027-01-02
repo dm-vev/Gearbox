@@ -21,9 +21,12 @@
 #include "Wave3SoakMocks.hpp"
 #include "WifiScanFixture.hpp"
 #include "gbx/Api/Storage/OpenOptions.hpp"
+#include "gbx/Applications/BookReader/BookStreamSession.hpp"
 #include "gbx/Applications/Emulators/GameBoyVm.hpp"
 #include "gbx/Applications/MediaPlayer/MediaLiveAudioBinding.hpp"
 #include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
+#include "gbx/Applications/OfflineMaps/GpxTrackBrowser.hpp"
+#include "gbx/Applications/OfflineMaps/MapLiveOverlay.hpp"
 #include "gbx/Applications/Shell/ShellLiveBindings.hpp"
 #include "gbx/Applications/Terminal/TerminalLiveSession.hpp"
 #include "gbx/Bootloader/BootControlBlock.hpp"
@@ -165,6 +168,7 @@ void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
 
 #include "TDeckBridgeActions.hpp"
 
+#include "TDeckBookMapChecks.hpp"
 #include "TDeckMediaChecks.hpp"
 #include "TDeckMeshChecks.hpp"
 #include "TDeckPeripheralChecks.hpp"
@@ -319,12 +323,15 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     auto ota = SeedTelemetry(env);
     const auto rep = assembly.Initialize(env.kernel, clock, svc, *ws, liveCtx, &env.bootStore);
     CheckTelemetry(env, clock, liveCtx.telemetry);
+    if (!rep.all18Bound)
+        return Check(false, "Assembly must bind all 18 live services before SD checks");
+    CheckSdBooks(clock, liveCtx);
+    CheckSdMaps(clock, liveCtx);
     Check(ota.confirm_active_slot().is_ok() && env.bootStore.CommitOta(ota).is_ok(),
           "persist confirmation after assembly startup");
     Check(assembly.BridgeSync()->HasAuthToken() && rep.psramLayoutOk && rep.bridgeSyncOk &&
-              rep.daemonExecReady && rep.shellBridgeOk && rep.all18Bound &&
-              liveCtx.persistSettings && liveCtx.launchGbxPackage && liveCtx.setUsbMode &&
-              liveCtx.configureBridge &&
+              rep.daemonExecReady && rep.shellBridgeOk && liveCtx.persistSettings &&
+              liveCtx.launchGbxPackage && liveCtx.setUsbMode && liveCtx.configureBridge &&
               assembly.BridgeSync()->EndpointText() == "198.244.165.114:8443" &&
               svc.StartAll(500ULL).daemonsStarted == sys::TDeckLiveServices::kDaemonCount &&
               assembly.DaemonExecutor()->Stats().daemonsRunning == 14U,

@@ -6,7 +6,6 @@
  * File:   DesktopShellBooksTabs.cpp
  * BookReader library, Paper/Sepia/Night reading tabs, and TOC/bookmarks views.
  */
-#include "DesktopShellAppSeeds.hpp"
 #include "DesktopShellBooksState.hpp"
 
 #include <algorithm>
@@ -60,8 +59,8 @@ void AddBookLabel(UiBuilder& b, NodeId p, std::int16_t h, E72FontFace f, std::ui
     nd.wMode = (fw > 0) ? UiSizeMode::Fixed : UiSizeMode::Fill, nd.fixedW = fw, b.SetTexts(n, t);
 }
 void BuildE72ReadingPage(UiBuilder& b, NodeId box, std::string_view heading,
-                         const std::array<std::string_view, 6U>& lines, std::uint16_t page,
-                         std::uint16_t totalPages, std::uint16_t hdrCol,
+                         const std::array<std::string_view, 6U>& lines, std::size_t page,
+                         std::size_t totalPages, std::uint16_t hdrCol,
                          std::uint16_t inkCol) noexcept
 {
     const NodeId pb = b.AddNode(box, UiNodeKind::VStack, 0, UiSizeMode::Fill);
@@ -78,9 +77,9 @@ void BuildE72ReadingPage(UiBuilder& b, NodeId box, std::string_view heading,
         return;
     }
     b.Tree().Node(foot).padX = 4;
-    std::array<char, 16U> pgBuf{}, pctBuf{};
-    const std::uint32_t pct = (static_cast<std::uint32_t>(page) * 100U + totalPages / 2U) /
-                              static_cast<std::uint32_t>(totalPages);
+    std::array<char, 24U> pgBuf{}, pctBuf{};
+    const auto pct = (static_cast<std::uint64_t>(page) * 100U + totalPages / 2U) /
+                     static_cast<std::uint32_t>(totalPages);
     AddBookLabel(
         b, foot, 21, E72FontFace::Row17, 0xFFFFU,
         foundation::BufferWriter{pgBuf}.write_u64(page).write("/").write_u64(totalPages).view(),
@@ -97,15 +96,18 @@ void AddEmptyRow(UiBuilder& b, NodeId body, std::string_view t0, std::string_vie
 
 } // namespace
 
-void BuildLibraryNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
+void BuildLibraryNodes(const DesktopShell& shell, const BooksViewState& st, UiBuilder& b,
+                       NodeId body) noexcept
 {
     AddTabStrip(b, body, {"Library", "Paper", "Sepia", "Chapters"}, kTabLibrary);
-    AddBookLabel(b, body, 16, E72FontFace::Small13, 0xDEDBU, "SD:/books/  ", 0, E72TextAlign::End);
+    AddBookLabel(b, body, 16, E72FontFace::Small13, 0xDEDBU,
+                 st.notice.empty() ? "SD:/books/  " : st.notice, 0, E72TextAlign::End);
     const auto* lib = shell.LiveContext() ? shell.LiveContext()->books : nullptr;
-    const std::size_t count = lib ? lib->BookCount() : kBooks.size();
-    if (lib && count == 0U)
+    const std::size_t count = lib ? lib->BookCount() : (st.liveMode ? 0U : kBooks.size());
+    if (count == 0U)
     {
-        return AddEmptyRow(b, body, "No books in /sd/books", "Place .txt/.epub in /sd/books");
+        return AddEmptyRow(b, body, st.notice.empty() ? "No books in /sd/books" : st.notice,
+                           "Place .txt/.epub in /sd/books");
     }
     const std::size_t cur = std::min(shell.ActiveCursor(), count - 1U),
                       vis = std::min<std::size_t>(count, 4U),
@@ -167,11 +169,10 @@ void BuildReadingTabNodes(const BooksViewState& st, UiBuilder& b, NodeId body) n
     auto& sc = SharedScratch();
     const std::size_t pgIdx = st.engine.GetCurrentPageIndex();
     std::array<std::string_view, 6U> liveLines{};
-    WrapPageLines(st.engine.GetPageText(pgIdx), sc, liveLines);
+    PageLines(st.engine.GetPageText(pgIdx), liveLines);
     CopyActiveChapterHeading(st.engine, pgIdx, sc.labels[7U]);
-    BuildE72ReadingPage(b, box, sc.labels[7U].view(), liveLines,
-                        static_cast<std::uint16_t>(pgIdx + 1U),
-                        static_cast<std::uint16_t>(st.engine.GetPageCount()), hc, ic);
+    BuildE72ReadingPage(b, box, st.notice.empty() ? sc.labels[7U].view() : st.notice, liveLines,
+                        pgIdx + 1U, st.engine.GetPageCount(), hc, ic);
 }
 
 void BuildChaptersTabNodes(const DesktopShell& shell, const BooksViewState& st, UiBuilder& b,
@@ -211,7 +212,7 @@ void BuildChaptersTabNodes(const DesktopShell& shell, const BooksViewState& st, 
             !marks
                 ? st.engine.GetChapterAt(i)
                 : decltype(st.engine.GetChapterAt(i)){foundation::unexpected(foundation::Status{})};
-        const std::uint16_t pg = bm ? bm->pageIndex : (ch ? ch->pageIndex : 0U);
+        const auto pg = bm ? bm->pageIndex : (ch ? ch->pageIndex : 0U);
         (void)sc.labels[v].assign(foundation::BufferWriter{pb}.write_u64(pg + 1U).view());
         b.SetTexts(row, bm ? bm->label.view() : (ch ? ch->title.view() : std::string_view{}),
                    sc.labels[v].view());

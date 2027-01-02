@@ -1,15 +1,6 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  System Image — LilyGO T-Deck Plus Integration
- * Module: gbx_tdeck_os
- * File:   TDeckInputPump.hpp
- *
- * Routes hardware keyboard bytes through `ImeRouter` (RU/EN JCUKEN/Phonetic,
- * Sym+Space, Shift/Alt/Sym, SystemClipboard, KeyboardBacklightController),
- * pumps trackball/touch events, and arbitrates SPI2 TX-only ST7789 GDMA blits.
- */
+// Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
+// T-Deck Plus system image. Routes keyboard bytes through ImeRouter, handles
+// trackball and touch events, and arbitrates SPI2 access for ST7789 GDMA blits.
 
 #pragma once
 #include "gbx/Applications/SecurityVault/VaultStore.hpp"
