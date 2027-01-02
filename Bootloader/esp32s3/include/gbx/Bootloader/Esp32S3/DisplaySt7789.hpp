@@ -150,6 +150,8 @@ public:
     [[nodiscard]] u32 TransferErrorCount() const noexcept { return m_transferErrors; }
     [[nodiscard]] u32 YieldCount() const noexcept { return m_yieldCount; }
     [[nodiscard]] DirtyRect LastBlitRect() const noexcept { return m_lastBlitRect; }
+    [[nodiscard]] DirtyRect PendingResumeRect() const noexcept { return m_pendingResumeRect; }
+    [[nodiscard]] bool HasPrevFrame() const noexcept { return m_hasPrevFrame; }
     [[nodiscard]] bool IsSleeping() const noexcept { return m_sleeping; }
     [[nodiscard]] u8 BacklightPercent() const noexcept { return m_backlightPercent; }
     [[nodiscard]] bool IsIdle8Color() const noexcept { return m_idle8Color; }
@@ -174,7 +176,7 @@ private:
     bool m_hasPrevFrame{false};
     bool m_sleeping{false};
     bool m_idle8Color{false};
-    bool m_clockFallback40Mhz{false};
+    bool m_clockFallback40Mhz{true};
     u8 m_backlightPercent{0};
     u16 m_lastBlitDirtyRows{0};
     u32 m_lastBlitDurationUs{0};
@@ -183,6 +185,7 @@ private:
     BusYieldCallback m_yieldCb{nullptr};
     void* m_yieldCtx{nullptr};
     DirtyRect m_lastBlitRect{};
+    DirtyRect m_pendingResumeRect{};
     DmaBlitDiagnostics m_dmaDiag{};
     std::array<u32, static_cast<usize>(kRecoveryDisplayHeight) * kTileCols> m_tileHashes{};
 };

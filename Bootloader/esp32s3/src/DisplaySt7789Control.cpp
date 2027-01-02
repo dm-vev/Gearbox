@@ -84,12 +84,14 @@ bool DisplaySt7789::BlitRectClipped(const u16* pixels, DirtyRect rect) noexcept
         return false;
     }
 
+    const u64 startUs = ReadSystimerUs();
     const DirtyRect clipped = DirtyRect::Clip(
         static_cast<i32>(rect.x0), static_cast<i32>(rect.y0), static_cast<i32>(rect.Width()),
         static_cast<i32>(rect.Height()), kRecoveryDisplayWidth, kRecoveryDisplayHeight);
     if (!clipped.valid)
     {
         m_lastBlitDirtyRows = 0U;
+        m_lastBlitDurationUs = 0U;
         m_lastBlitRect = {};
         return false;
     }
@@ -123,8 +125,15 @@ bool DisplaySt7789::BlitRectClipped(const u16* pixels, DirtyRect rect) noexcept
             m_tileHashes[idx] = HashTileSegment(row + (static_cast<usize>(col) * kTileColWidth));
         }
     }
+    if (clipped.x0 == 0U && clipped.y0 == 0U && clipped.x1 == (kRecoveryDisplayWidth - 1U) &&
+        clipped.y1 == (kRecoveryDisplayHeight - 1U))
+    {
+        m_hasPrevFrame = true;
+    }
     m_lastBlitRect = clipped;
     m_lastBlitDirtyRows = clipped.Height();
+    const u64 endUs = ReadSystimerUs();
+    m_lastBlitDurationUs = (endUs >= startUs) ? static_cast<u32>(endUs - startUs) : 0U;
     return true;
 }
 

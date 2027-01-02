@@ -214,34 +214,33 @@ void DisplaySt7789::BlitRgb565(const u16* pixels) noexcept
 
     const u32 yieldsBefore = m_yieldCount;
     const u64 startUs = ReadSystimerUs();
+    if (m_pendingResumeRect.valid)
+    {
+        const DirtyRect resume = m_pendingResumeRect;
+        m_pendingResumeRect = {};
+        BlitRect(pixels, resume.x0, resume.y0, resume.x1, resume.y1);
+    }
     if (!m_hasPrevFrame)
     {
         for (u16 y = 0; y < kRecoveryDisplayHeight; ++y)
         {
-            u16 minCol = 0;
-            u16 maxCol = 0;
+            u16 minCol = 0, maxCol = 0;
             (void)ScanRowTiles(pixels + (static_cast<usize>(y) * kRecoveryDisplayWidth), y, minCol,
                                maxCol);
         }
         BlitRect(pixels, 0, 0, kRecoveryDisplayWidth - 1, kRecoveryDisplayHeight - 1);
         m_lastBlitDirtyRows = kRecoveryDisplayHeight;
-        m_hasPrevFrame = (m_yieldCount == yieldsBefore);
+        m_hasPrevFrame = true;
         const u64 endUs = ReadSystimerUs();
         m_lastBlitDurationUs = (endUs >= startUs) ? static_cast<u32>(endUs - startUs) : 0u;
         return;
     }
-
     bool inBand = false;
-    u16 bandStart = 0;
-    u16 bandEnd = 0;
-    u16 bandColMin = kTileCols;
-    u16 bandColMax = 0;
-    u16 cleanGap = 0;
-    u16 dirtyRows = 0;
+    u16 bandStart = 0, bandEnd = 0, bandColMin = kTileCols, bandColMax = 0, cleanGap = 0,
+        dirtyRows = 0;
     for (u16 y = 0; y < kRecoveryDisplayHeight; ++y)
     {
-        u16 rowColMin = kTileCols;
-        u16 rowColMax = 0;
+        u16 rowColMin = kTileCols, rowColMax = 0;
         if (ScanRowTiles(pixels + (static_cast<usize>(y) * kRecoveryDisplayWidth), y, rowColMin,
                          rowColMax))
         {
@@ -261,7 +260,6 @@ void DisplaySt7789::BlitRgb565(const u16* pixels) noexcept
             cleanGap = 0;
             if (m_yieldCount != yieldsBefore)
             {
-                m_hasPrevFrame = false;
                 break;
             }
         }
@@ -339,6 +337,7 @@ void DisplaySt7789::ExitSleep(u8 restoreBacklightPercent) noexcept
         SendCommand(0x29U); // DISPON
     }
     m_hasPrevFrame = false;
+    m_pendingResumeRect = {};
     m_sleeping = false;
     SetBacklightPercent(restoreBacklightPercent);
 }

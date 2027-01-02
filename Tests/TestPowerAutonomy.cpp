@@ -268,8 +268,29 @@ void TestDesktopShellPowerHooks() noexcept
     shell->OpenApp(ActiveAppId::Emulators, 3000ULL);
     Expect(shell->NeedsContinuousTick(), "Emulators needs continuous tick");
     shell->Render(*fb);
-    Expect(!shell->NeedsRender(3010ULL), "Emulators throttled <33ms");
-    Expect(shell->NeedsRender(3040ULL), "Emulators renders >=33ms");
+    Expect(!shell->NeedsRender(3010ULL), "Emulators throttled <16ms");
+    Expect(shell->NeedsRender(3016ULL), "Emulators renders >=16ms");
+    shell->Tick(3016ULL);
+    shell->Render(*fb);
+    Expect(shell->LastRenderedDirtyRect().y == 24 && shell->LastRenderedDirtyRect().height == 190U,
+           "Continuous tick renders body dirty rect only");
+
+    // Spurious clock/battery updates with unchanged displayed values must not mark dirty.
+    gbx::apps::desktop_shell::LiveWallClockSnapshot clk{2026U, 12U, 27U,  0U,  12U,
+                                                        30U,   1U,  0ULL, true};
+    shell->SetLiveWallClock(clk);
+    shell->Render(*fb);
+    Expect(!shell->NeedsRender(3020ULL), "Clean after clock render");
+    clk.second = 2U;
+    shell->SetLiveWallClock(clk);
+    Expect(!shell->NeedsRender(3021ULL), "Unshown second change does not mark dirty");
+    shell->SetBatteryState(shell->BatteryPercent(), shell->IsCharging());
+    Expect(!shell->NeedsRender(3022ULL), "Identical battery state does not mark dirty");
+    shell->SetBatteryState(55U, true);
+    Expect(shell->NeedsRender(3023ULL), "Changed battery state marks dirty");
+    shell->Render(*fb);
+    Expect(shell->LastRenderedDirtyRect().y == 0 && shell->LastRenderedDirtyRect().height == 24U,
+           "Battery update dirties only 24px status header");
 
     ShellPowerTelemetry tel{3920U, 40U, 18U, 860U, 1U, 65U, 2U, true};
     shell->SetPowerTelemetry(tel);

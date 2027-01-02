@@ -33,7 +33,7 @@ constexpr u32 kSpi2Clock20MhzFromPll80 = (3u << regs::kSpiClkCntNShift) |
            (static_cast<u32>(p1 >> 8u) << 16u) | (static_cast<u32>(p1 & 0xFFu) << 24u);
 }
 #if defined(__XTENSA__)
-constexpr u16 kDmaStripRows = 4u, kMaxDescsPerStrip = 1u;
+constexpr u16 kDmaStripRows = 12u, kMaxDescsPerStrip = 2u;
 constexpr usize kDmaStripMaxWords =
     (static_cast<usize>(kDmaStripRows) * kRecoveryDisplayWidth * 2u) / sizeof(u32);
 constexpr u32 kMaxDmaDescBytes = 4092u, kGdmaDescLenMask = 0xFFFu, kGdmaDescLenShift = 12u;
@@ -201,10 +201,7 @@ void DisplaySt7789::WaitDmaStripComplete() noexcept
     {
         --spins;
     }
-    if (spins == 0u)
-    {
-        ++m_dmaDiag.timeoutCount;
-    }
+    m_dmaDiag.timeoutCount += (spins == 0u) ? 1u : 0u;
     WaitRegBit(regs::kGdmaOutLinkCh0Reg, regs::kGdmaOutLinkPark, true, 2000u);
     m_dmaDiag.spiErrFlags |= regs::ReadReg(regs::kSpi2DmaIntRawReg) &
                              (regs::kSpiDmaOutfifoEmptyErrInt | regs::kSpiDmaInfifoFullErrInt);
@@ -236,7 +233,7 @@ bool DisplaySt7789::BlitRectDma(const u16* pixels, u16 x0, u16 y0, u16 x1, u16 y
     HardwareBringup& hw = HardwareBringup::Instance();
     hw.WriteGpio(regs::kPinDisplayCs, false);
     hw.WriteGpio(regs::kPinDisplayDc, true);
-    bool inFlight = false;
+    bool inFlight = false, yielded = false;
     u32 bufIdx = 0u;
     u16 rowsSinceYield = 0u;
     for (u16 stripY = y0; stripY <= y1;)
@@ -263,7 +260,8 @@ bool DisplaySt7789::BlitRectDma(const u16* pixels, u16 x0, u16 y0, u16 x1, u16 y
                 WaitDmaStripComplete();
                 inFlight = false;
                 ++m_yieldCount;
-                m_hasPrevFrame = false;
+                m_pendingResumeRect = DirtyRect{x0, stripY, x1, y1, true};
+                yielded = true;
                 break;
             }
         }
@@ -272,6 +270,7 @@ bool DisplaySt7789::BlitRectDma(const u16* pixels, u16 x0, u16 y0, u16 x1, u16 y
     {
         WaitDmaStripComplete();
     }
+    m_pendingResumeRect = yielded ? m_pendingResumeRect : DirtyRect{};
     ParkSpi2AfterDma(hw);
     ConfigureSpi2Clock(false);
     return true;
@@ -329,8 +328,7 @@ void DisplaySt7789::BlitBand(const u16* pixels, u16 x0, u16 yStart, u16 x1, u16 
             WaitSpiFlagClear(regs::kSpiCmdUsr);
             col += chunk;
         }
-        ++rowsSinceYield;
-        if (y < yEnd && rowsSinceYield >= kGdmaQuantumRows)
+        if (y < yEnd && ++rowsSinceYield >= kGdmaQuantumRows)
         {
             rowsSinceYield = 0u;
             if (ShouldActiveYield())
@@ -338,11 +336,12 @@ void DisplaySt7789::BlitBand(const u16* pixels, u16 x0, u16 yStart, u16 x1, u16 
                 hw.WriteGpio(regs::kPinDisplayCs, true);
                 ConfigureSpi2Clock(false);
                 ++m_yieldCount;
-                m_hasPrevFrame = false;
+                m_pendingResumeRect = DirtyRect{x0, static_cast<u16>(y + 1u), x1, yEnd, true};
                 return;
             }
         }
     }
+    m_pendingResumeRect = {};
     hw.WriteGpio(regs::kPinDisplayCs, true);
 }
 } // namespace gbx::bootloader::esp32s3

@@ -1,13 +1,8 @@
 /*
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
  * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   DesktopShell.cpp
- *
- * Core DesktopShell lifecycle, app launch/navigation dispatch, long-press Power
- * Menu tracking, and periodic tick orchestration.
+ * Layer:  Layer 4 — World1 Applications | Module: GbxApplications (DesktopShell)
+ * File:   DesktopShell.cpp — Lifecycle, app navigation, Power Menu, and tick orchestration.
  */
 
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
@@ -21,11 +16,8 @@ namespace gbx::apps::desktop_shell
 {
 namespace
 {
-
 static_assert(sizeof(ShellPowerTelemetry) == 12U, "ShellPowerTelemetry must be exact 12 bytes");
-
 } // namespace
-
 DesktopShell::DesktopShell() noexcept
     : m_theme(ThemePalette::ObsidianNight())
 {
@@ -34,7 +26,6 @@ DesktopShell::DesktopShell() noexcept
     static_cast<void>(m_launcher.SetUnreadCount("gbx.mail", 2U));
     SyncStatusBar(0ULL);
 }
-
 DesktopShell::~DesktopShell() noexcept
 {
     DestroyActiveState();
@@ -42,22 +33,17 @@ DesktopShell::~DesktopShell() noexcept
 
 std::string_view DesktopShell::ActiveTitle() const noexcept
 {
-    if (m_viewMode == ShellViewMode::LockScreen)
+    switch (m_viewMode)
     {
+    case ShellViewMode::LockScreen:
         return Tr("Locked", "Заблокировано");
-    }
-    if (m_viewMode == ShellViewMode::OobeWizard)
-    {
+    case ShellViewMode::OobeWizard:
         return Tr("Setup", "Настройка");
-    }
-    if (m_viewMode == ShellViewMode::HomeGrid)
-    {
+    case ShellViewMode::HomeGrid:
         return (m_profiles.ActiveProfile() == profiles::ProfileId::Airplane)
                    ? Tr("Offline", "Автоном.")
                    : m_statusBar.m_profileLabel.view();
-    }
-    if (m_viewMode == ShellViewMode::MainMenu)
-    {
+    case ShellViewMode::MainMenu:
         return (m_activeFolder == e72_ui::E72FolderId::Office)
                    ? Tr("Office", "Офис")
                    : ((m_activeFolder == e72_ui::E72FolderId::Media)
@@ -67,11 +53,12 @@ std::string_view DesktopShell::ActiveTitle() const noexcept
                                  : ((m_activeFolder == e72_ui::E72FolderId::ControlPanel)
                                         ? Tr("Ctrl. panel", "Пан. упр.")
                                         : Tr("Menu", "Меню"))));
-    }
-    if (m_viewMode == ShellViewMode::TaskSwitcher || m_viewMode == ShellViewMode::UniversalSearch)
-    {
-        return (m_viewMode == ShellViewMode::TaskSwitcher) ? Tr("Menu", "Меню")
-                                                           : Tr("Search", "Поиск");
+    case ShellViewMode::TaskSwitcher:
+        return Tr("Menu", "Меню");
+    case ShellViewMode::UniversalSearch:
+        return Tr("Search", "Поиск");
+    default:
+        break;
     }
     if (m_activeApp == ActiveAppId::TelegramCommunicator ||
         m_activeApp == ActiveAppId::MeshCommunicator)
@@ -128,10 +115,9 @@ void DesktopShell::OpenApp(ActiveAppId appId, std::uint64_t nowMs) noexcept
     m_viewMode = ShellViewMode::ActiveApp;
     views::IsCoreApp(appId) ? views::InitCoreView(*this, appId, nowMs)
                             : views::InitPocketView(*this, appId, nowMs);
-    m_dirty = true;
+    MarkDirty();
     SyncStatusBar(nowMs);
 }
-
 void DesktopShell::OpenCatalogApp(std::string_view appId, std::uint64_t nowMs) noexcept
 {
     if (!appId.empty() && m_liveCtx != nullptr && m_liveCtx->launchGbxPackage != nullptr)
@@ -148,7 +134,6 @@ void DesktopShell::OpenCatalogApp(std::string_view appId, std::uint64_t nowMs) n
         }
     }
 }
-
 void DesktopShell::ReturnHome() noexcept
 {
     DestroyActiveState();
@@ -157,10 +142,9 @@ void DesktopShell::ReturnHome() noexcept
     m_activeFolder = e72_ui::E72FolderId::Root;
     m_viewMode = ShellViewMode::HomeGrid;
     m_activeDetailOpen = false;
-    m_dirty = true;
+    MarkDirty();
     SyncStatusBar(m_lastNowMs);
 }
-
 bool DesktopShell::NeedsContinuousTick() const noexcept
 {
     return (m_viewMode == ShellViewMode::ActiveApp &&
@@ -170,20 +154,55 @@ bool DesktopShell::NeedsContinuousTick() const noexcept
             m_security.m_lock.m_lockoutUntilMs > m_lastNowMs) ||
            m_security.m_powerHeld;
 }
-
 bool DesktopShell::NeedsRender(std::uint64_t nowMs) const noexcept
 {
     if (m_dirty || m_animator.IsAnimating() || (nowMs / 60000ULL) != m_lastRenderedMinute)
     {
         return true;
     }
-    const std::uint64_t intervalMs = (m_activeApp == ActiveAppId::SecurityVault) ? 1000ULL : 33ULL;
+    const std::uint64_t intervalMs = (m_activeApp == ActiveAppId::SecurityVault) ? 1000ULL : 16ULL;
     return NeedsContinuousTick() && (nowMs - m_lastRealtimeRenderMs) >= intervalMs;
 }
-
 bool DesktopShell::NeedsGpsFix() const noexcept
 {
     return m_viewMode == ShellViewMode::ActiveApp && m_activeApp == ActiveAppId::OfflineMaps;
+}
+
+void DesktopShell::SetLiveWallClock(const LiveWallClockSnapshot& c) noexcept
+{
+    const bool hmChg = (m_liveClock.synced != c.synced) || (m_liveClock.hour != c.hour) ||
+                       (m_liveClock.minute != c.minute);
+    const bool dateChg = (m_liveClock.year != c.year) || (m_liveClock.month != c.month) ||
+                         (m_liveClock.day != c.day) || (m_liveClock.weekday != c.weekday);
+    const bool secChg = (m_viewMode == ShellViewMode::ActiveApp) &&
+                        (m_activeApp == ActiveAppId::Clock) && (m_liveClock.second != c.second);
+    m_liveClock = c;
+    if (!hmChg && !dateChg && !secChg)
+    {
+        return;
+    }
+    if (dateChg || secChg || m_viewMode == ShellViewMode::HomeGrid)
+    {
+        MarkDirty();
+        return;
+    }
+    MarkDirtyRect({0, 0, kDisplayWidth, 24U});
+    MarkDirtyRect({0, 214, kDisplayWidth, 26U});
+}
+
+void DesktopShell::SetBatteryState(std::uint8_t percent, bool charging) noexcept
+{
+    const std::uint8_t clamped = (percent <= 100U) ? percent : 100U;
+    if (clamped == m_batteryPercent && charging == m_charging)
+    {
+        return;
+    }
+    m_batteryPercent = clamped;
+    m_charging = charging;
+    SyncStatusBar(m_lastNowMs);
+    (m_viewMode == ShellViewMode::ActiveApp && m_activeApp == ActiveAppId::Profiles)
+        ? MarkDirty()
+        : MarkDirtyRect({0, 0, kDisplayWidth, 24U});
 }
 
 void DesktopShell::SetPowerTelemetry(const ShellPowerTelemetry& telemetry) noexcept
@@ -191,7 +210,7 @@ void DesktopShell::SetPowerTelemetry(const ShellPowerTelemetry& telemetry) noexc
     if (telemetry != m_powerTelemetry)
     {
         m_powerTelemetry = telemetry;
-        m_dirty = true;
+        MarkDirty();
     }
 }
 
@@ -201,13 +220,10 @@ void DesktopShell::SyncStatusBar(std::uint64_t nowMs) noexcept
     m_statusBar.m_radioMode = pol.loraRxEnabled ? api::user_interface::StatusRadioMode::MeshCore
                                                 : api::user_interface::StatusRadioMode::Off;
     m_statusBar.m_rssiBars = pol.loraRxEnabled ? 4U : 0U;
-    m_statusBar.m_wifiMode =
-        (m_liveCtx != nullptr)
-            ? (m_liveCtx->bridgeStatus.wifiConnected
-                   ? api::user_interface::StatusWifiMode::Connected
-                   : api::user_interface::StatusWifiMode::Sleeping)
-            : (pol.wifiAutoSyncEnabled ? api::user_interface::StatusWifiMode::Connected
-                                       : api::user_interface::StatusWifiMode::Sleeping);
+    const bool wifiOn =
+        (m_liveCtx != nullptr) ? m_liveCtx->bridgeStatus.wifiConnected : pol.wifiAutoSyncEnabled;
+    m_statusBar.m_wifiMode = wifiOn ? api::user_interface::StatusWifiMode::Connected
+                                    : api::user_interface::StatusWifiMode::Sleeping;
     m_statusBar.m_unreadCount = 5U;
     m_statusBar.m_outboxCount = (m_liveCtx != nullptr)
                                     ? static_cast<std::uint8_t>(std::min<std::uint16_t>(
@@ -224,7 +240,6 @@ void DesktopShell::SyncStatusBar(std::uint64_t nowMs) noexcept
     static_cast<void>(m_statusBar.m_localeBadge.assign(IsRussian() ? "RU" : "EN"));
     static_cast<void>(m_statusBar.m_profileLabel.assign(IsRussian() ? pol.nameRu : pol.nameEn));
 }
-
 void DesktopShell::HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
     m_lastNowMs = nowMs;
@@ -258,13 +273,10 @@ void DesktopShell::HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) n
     {
         HandleModalInput(ev, nowMs);
     }
-    else if (m_viewMode == ShellViewMode::LockScreen)
+    else if (m_viewMode == ShellViewMode::LockScreen || m_viewMode == ShellViewMode::OobeWizard)
     {
-        HandleLockScreenInput(ev, nowMs);
-    }
-    else if (m_viewMode == ShellViewMode::OobeWizard)
-    {
-        HandleOobeInput(ev, nowMs);
+        (m_viewMode == ShellViewMode::LockScreen) ? HandleLockScreenInput(ev, nowMs)
+                                                  : HandleOobeInput(ev, nowMs);
     }
     else if (m_viewMode == ShellViewMode::ActiveApp)
     {
@@ -280,10 +292,9 @@ void DesktopShell::HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) n
                    : ((m_viewMode == ShellViewMode::TaskSwitcher) ? HandleTaskInput(ev, nowMs)
                                                                   : HandleSearchInput(ev, nowMs)));
     }
-    m_dirty = true;
+    MarkDirty();
     SyncStatusBar(nowMs);
 }
-
 void DesktopShell::Tick(std::uint64_t nowMs) noexcept
 {
     m_lastNowMs = nowMs;
@@ -325,7 +336,6 @@ LiveSettingsSnapshot DesktopShell::BuildSettingsSnapshot() const noexcept
     snap.oobeCompleted = ob.m_completed;
     return snap;
 }
-
 void DesktopShell::NotifySettingsChanged() noexcept
 {
     if (m_liveCtx != nullptr && m_liveCtx->persistSettings != nullptr)

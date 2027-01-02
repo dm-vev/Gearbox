@@ -133,8 +133,11 @@ void TestDisplayDirtyRectFallbackYield() noexcept
 
     DisplaySt7789 disp;
     disp.Init();
+    Expect(disp.ActiveSpiClockMhz() == 40U && disp.IsClockFallbackActive(),
+           "Display defaults to reliable 40 MHz for GPIO-matrix SPI2");
+    disp.SetClockFallback40Mhz(false);
     Expect(disp.ActiveSpiClockMhz() == 80U && !disp.IsClockFallbackActive(),
-           "Display starts at 80 MHz");
+           "Explicit 80 MHz opt-in works");
     disp.ReportTransferError();
     Expect(disp.ActiveSpiClockMhz() == 40U && disp.IsClockFallbackActive(),
            "Error triggers 40 MHz fallback");
@@ -173,6 +176,21 @@ void TestDisplayDirtyRectFallbackYield() noexcept
     disp.BlitRgb565(fb.data());
     Expect(disp.LastBlitDirtyRows() >= 32U,
            "Untouched dirty pixels in partial tile remain dirty for next BlitRgb565");
+
+    // Yielding mid-frame must preserve scanline progress without resetting HasPrevFrame().
+    DisplaySt7789 yieldDisp;
+    yieldDisp.Init();
+    bool allowYield = true;
+    yieldDisp.SetBusYieldCallback([](void* ctx) noexcept -> bool
+                                  { return *static_cast<bool*>(ctx); }, &allowYield);
+    yieldDisp.BlitRgb565(fb.data());
+    Expect(yieldDisp.HasPrevFrame(), "Yield preserves HasPrevFrame() instead of forcing re-hash");
+    Expect(yieldDisp.PendingResumeRect().valid && yieldDisp.PendingResumeRect().y0 == 16U &&
+               yieldDisp.PendingResumeRect().y1 == 239U,
+           "Yield preserves scanline resume rect starting at row 16");
+    allowYield = false;
+    yieldDisp.BlitRgb565(fb.data());
+    Expect(!yieldDisp.PendingResumeRect().valid, "Resume clears pending rect after completion");
 }
 
 void TestGt911TrackballI2cFallback() noexcept
@@ -194,6 +212,15 @@ void TestGt911TrackballI2cFallback() noexcept
            "GT911 portrait->landscape mapping verified");
     Expect(TouchGt911::ParsePointSample(0x80U, nullptr, 560U, sample) && !sample.touched,
            "Explicit status=0x80 count=0 emits true release");
+    Expect(TouchGt911::ShouldPollAt(0U, 0U, false, false, false), "First GT911 poll always due");
+    Expect(!TouchGt911::ShouldPollAt(10U, 0U, true, true, true),
+           "GT911 throttled < 16 ms (~60 Hz)");
+    Expect(TouchGt911::ShouldPollAt(16U, 0U, true, true, false),
+           "GT911 polls at >= 16 ms when IRQ active");
+    Expect(!TouchGt911::ShouldPollAt(20U, 0U, true, false, false),
+           "GT911 skips idle I2C0 poll when IRQ high and < 64 ms");
+    Expect(TouchGt911::ShouldPollAt(64U, 0U, true, false, false),
+           "GT911 idle keepalive polls at >= 64 ms");
 
     const I2c0TimingConfig t400 = InputTDeck::ComputeI2c0Timing(400U);
     const I2c0TimingConfig t200 = InputTDeck::ComputeI2c0Timing(200U);

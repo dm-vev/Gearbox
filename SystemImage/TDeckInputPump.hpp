@@ -270,10 +270,15 @@ DispatchShellSystemAction(apps::desktop_shell::SystemAction action, TDeckStorage
 }
 
 /// @brief Arbitrates ST7789 TX-only GDMA blit across the shared SPI2 bus.
-inline void ArbitratedDisplayBlit(TDeckStorageClock& storageClock,
-                                  bootloader::esp32s3::DisplaySt7789& display,
-                                  const bootloader::u16* pixels) noexcept
+inline void ArbitratedDisplayBlitRect(TDeckStorageClock& storageClock,
+                                      bootloader::esp32s3::DisplaySt7789& display,
+                                      const bootloader::u16* pixels,
+                                      bootloader::esp32s3::DirtyRect rect) noexcept
 {
+    if (!rect.valid)
+    {
+        return;
+    }
     namespace regs = bootloader::esp32s3::regs;
     const auto lease = storageClock.Arbiter().AcquireBus(storageClock.Spi2Slots().displaySlot);
 #if defined(__XTENSA__)
@@ -289,7 +294,7 @@ inline void ArbitratedDisplayBlit(TDeckStorageClock& storageClock,
     regs::WriteReg(regs::kSpi2UserReg, regs::kSpiUserUsrMosi);
     latchSpi2Update();
 #endif
-    display.BlitRgb565(pixels);
+    (void)display.BlitRectClipped(pixels, rect);
 #if defined(__XTENSA__)
     regs::WriteReg(regs::kSpi2DmaConfReg, 0U);
     regs::WriteReg(regs::kSpi2UserReg,
@@ -300,6 +305,30 @@ inline void ArbitratedDisplayBlit(TDeckStorageClock& storageClock,
     {
         (void)storageClock.Arbiter().ReleaseBus(lease.value().ticketId);
     }
+}
+
+/// @brief Clips `dirty` to panel bounds and performs an arbitrated ST7789 GDMA blit.
+inline void BlitShellDirtyRegion(TDeckStorageClock& storageClock,
+                                 bootloader::esp32s3::DisplaySt7789& display,
+                                 const bootloader::u16* pixels,
+                                 const api::graphics::Rectangle& dirty) noexcept
+{
+    const auto rect = bootloader::esp32s3::DirtyRect::Clip(
+        dirty.x, dirty.y, static_cast<bootloader::i32>(dirty.width),
+        static_cast<bootloader::i32>(dirty.height), bootloader::kRecoveryDisplayWidth,
+        bootloader::kRecoveryDisplayHeight);
+    ArbitratedDisplayBlitRect(storageClock, display, pixels, rect);
+}
+
+/// @brief Arbitrates full-frame ST7789 TX-only GDMA blit across the shared SPI2 bus.
+inline void ArbitratedDisplayBlit(TDeckStorageClock& storageClock,
+                                  bootloader::esp32s3::DisplaySt7789& display,
+                                  const bootloader::u16* pixels) noexcept
+{
+    ArbitratedDisplayBlitRect(
+        storageClock, display, pixels,
+        bootloader::esp32s3::DirtyRect{0U, 0U, bootloader::kRecoveryDisplayWidth - 1U,
+                                       bootloader::kRecoveryDisplayHeight - 1U, true});
 }
 
 } // namespace gbx::system_image::detail

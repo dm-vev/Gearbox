@@ -78,6 +78,8 @@ bool TouchGt911::Init(InputTDeck& i2c) noexcept
     m_detected = false;
     m_addr7 = 0u;
     m_wasTouched = false;
+    m_hasPolled = false;
+    m_lastPollMs = 0u;
     m_lastContactMs = 0u;
     m_lastX = 0;
     m_lastY = 0;
@@ -105,6 +107,18 @@ bool TouchGt911::Poll(InputTDeck& i2c, u32 nowMs, TouchRawSample& out) noexcept
     {
         return false;
     }
+
+#if defined(__XTENSA__)
+    const bool irqActive = !HardwareBringup::Instance().ReadGpio(regs::kPinTouchIrq);
+#else
+    const bool irqActive = true;
+#endif
+    if (!ShouldPollAt(nowMs, m_lastPollMs, m_hasPolled, irqActive, m_wasTouched))
+    {
+        return false;
+    }
+    m_hasPolled = true;
+    m_lastPollMs = nowMs;
 
     u8 status = 0u;
     if (!i2c.I2cWriteRead(m_addr7, kRegStatus.data(), kRegStatus.size(), &status, 1u))
