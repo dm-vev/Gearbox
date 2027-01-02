@@ -237,7 +237,8 @@ Status Esp32S3Spi2MmioPort::ConfigureClockMode(std::uint32_t clockHz, std::uint8
     const bool cpha = (spiMode & 0x01U) != 0U;
     MmioWrite(kSpi2ClockReg, clkCfg.registerValue);
     MmioWrite(kSpi2MiscReg, kSpiMiscAllCsDis | (cpol ? kSpiMiscCkIdleEdge : 0U));
-    const std::uint32_t user = kSpiUserDoutDin | kSpiUserUsrMosi | kSpiUserUsrMiso |
+    const std::uint32_t user = kSpiUserUsrMosi |
+                               (allowDma ? 0U : (kSpiUserDoutDin | kSpiUserUsrMiso)) |
                                ((cpol != cpha) ? kSpiUserCkOutEdge : 0U);
     MmioWrite(kSpi2UserReg, user);
     MmioWrite(kSpi2CmdReg, kSpiCmdUpdate);
@@ -265,9 +266,14 @@ Status Esp32S3Spi2MmioPort::TransferBytes(std::span<const std::uint8_t> txBytes,
         return StatusCode::InvalidState;
     }
 #if defined(GEARBOX_TARGET_ESP32S3)
+    const auto start = CurrentTimeUs();
     std::size_t offset = 0U;
     while (offset < totalBytes)
     {
+        if (CurrentTimeUs() - start >= timeoutUs)
+        {
+            return StatusCode::TimedOut;
+        }
         const std::size_t chunk = ((totalBytes - offset) > 64U) ? 64U : (totalBytes - offset);
         std::array<std::uint32_t, 16U> words{};
         std::array<std::uint8_t, 64U> txBuf{};

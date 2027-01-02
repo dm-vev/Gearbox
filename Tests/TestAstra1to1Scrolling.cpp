@@ -2,10 +2,6 @@
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
  * Copyright (c) 2026 Gearbox6 Project
  *
- * Layer:  Host Verification Suite
- * Module: TestAstra1to1Scrolling
- * File:   TestAstra1to1Scrolling.cpp
- *
  * Comprehensive host ASan+UBSan verification of Astra 1:1 visual invariants,
  * real scrolling, Back-key popup dismissal, and natural touch drag/tap routing
  * across all 17 DesktopShell applications.
@@ -23,6 +19,7 @@
 #include <cstdio>
 
 #include "../Applications/DesktopShell/src/DesktopShellSeeds.hpp"
+#include "PocketPimPort.hpp"
 #include "Stage4LiveTestHarness.hpp"
 #include "gbx/Api/Graphics/Point.hpp"
 #include "gbx/Api/Graphics/Rgb565Canvas.hpp"
@@ -394,7 +391,9 @@ bool TestRealAppsBooksMapsEmuShell() noexcept
     { return static_cast<MemFs*>(c)->Get(p, d); };
     vh.writeFile = [](void* c, std::string_view p, std::span<const std::uint8_t> d) noexcept
     { return static_cast<MemFs*>(c)->Put(p, d); };
+    gbx::test::pim::Port pim{};
     gbx::apps::desktop_shell::DesktopShellLiveContext live{};
+    live.pimPort = &pim;
     live.books = &bookSess, live.maps = &maps, live.files = &fm, live.vaultHooks = &vh;
     g_shell.BindLiveContext(&live);
 
@@ -423,11 +422,14 @@ bool TestRealAppsBooksMapsEmuShell() noexcept
     const bool fmOk = Expect(TreeHasText("RealFileLine1") && !TreeHasText("Bridge Share"),
                              "FileManager previews real VFS file without Bridge Share");
     g_shell.OpenApp(ActiveAppId::PocketPim, 8300ULL);
-    Key(ShellKey::Enter, '\0', 8310ULL), Key(ShellKey::Char, 'e', 8320ULL);
-    Key(ShellKey::Up, '\0', 8325ULL), Key(ShellKey::Char, 'Z', 8330ULL);
+    TypeText("nJo", 8301ULL); // New contact in the empty address book.
+    Key(ShellKey::Enter, '\0', 8305ULL);
+    Key(ShellKey::Enter, '\0', 8310ULL);
+    TypeText("ey", 8320ULL); // Edit the name from Jo to Joy.
     Key(ShellKey::Enter, '\0', 8340ULL);
+    g_shell.OpenApp(ActiveAppId::PocketPim, 8350ULL);
     (void)RenderCrc();
-    const bool pimOk = Expect(TreeHasText("Z"), "PIM Contact Edit persists Name change");
+    const bool pimOk = Expect(TreeHasText("Joy"), "PIM retains the edited name after reopening");
     g_shell.BindLiveContext(nullptr), g_shell.ReturnHome();
     return emptyBk && liveBk && mapsOk && fmOk && pimOk;
 }

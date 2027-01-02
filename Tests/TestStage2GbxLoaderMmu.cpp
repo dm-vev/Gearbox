@@ -230,7 +230,9 @@ void TestRealManifestCallGate(std::uint32_t& count, GbxSystemCallTableV1& outTab
     static const GbxCallGateDispatchHandlers handlers{
         &count,        &CountSyscall, &CountSyscall, &CountSyscall, &CountSyscall, &CountSyscall,
         &CountSyscall, &CountSyscall, &CountSyscall, &CountSyscall, &CountSyscall};
-    GbxWorldCallGateConfigure(21U, 1U, 0U, GBX_CAP_VFS_READ | GBX_CAP_IPC_ENDPOINT_CONNECT,
+    GbxWorldCallGateConfigure(21U, 1U, 0U,
+                              GBX_CAP_VFS_READ | GBX_CAP_IPC_ENDPOINT_CONNECT |
+                                  GBX_CAP_HARDWARE_DEVICE_CONTROL,
                               &handlers);
     outTable = GbxWorldCallGateMakeTableV1();
     VerifyCallGateRoutes(outTable, count);

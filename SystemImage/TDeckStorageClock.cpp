@@ -212,7 +212,8 @@ bool TDeckStorageClock::MountFlashVolume(const StorageClockConfig& config,
     auto mountSt = m_littleFs.Mount(m_flashDevice);
     if (!mountSt.is_ok())
     {
-        if (!m_littleFs.Format(m_flashDevice).is_ok())
+        if (mountSt != foundation::StatusCode::CheckpointCorrupt ||
+            !m_littleFs.FormatIfErased(m_flashDevice).is_ok())
         {
             return false;
         }

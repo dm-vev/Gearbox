@@ -128,6 +128,13 @@ public:
     [[nodiscard]] std::size_t PendingCount() const noexcept { return m_pendingCount; }
     [[nodiscard]] std::size_t RegisteredClientCount() const noexcept { return m_clientCount; }
     [[nodiscard]] SpiArbiterSnapshot Snapshot() const noexcept;
+    [[nodiscard]] bool IsNext(std::uint32_t ticketId) const noexcept
+    {
+        bool promoted = false;
+        const auto index = SelectNextPendingIndex(promoted);
+        return index < m_pending.size() && m_pending[index].ticket.ticketId == ticketId;
+    }
+
     void Reset() noexcept { *this = SpiArbiterQueue{m_starvationLimit}; }
 
 private:

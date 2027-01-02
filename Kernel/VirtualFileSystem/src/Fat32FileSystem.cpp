@@ -49,6 +49,11 @@ void Fat32FileSystem::Unmount() noexcept
         (void)WriteFsInfo();
         (void)m_device->flush();
     }
+    DetachMedia();
+}
+
+void Fat32FileSystem::DetachMedia() noexcept
+{
     m_handles.fill(OpenHandle{});
     m_mounted = false;
     m_device = nullptr;
@@ -115,6 +120,10 @@ Expected<std::uint64_t> Fat32FileSystem::Open(std::string_view relativePath,
     }
     else
     {
+        if (found.error() != StatusCode::NotFound)
+        {
+            return foundation::unexpected(found.error());
+        }
         if ((openFlags & GBX_OPEN_CREATE) == 0U)
         {
             return foundation::unexpected(Status{StatusCode::NotFound});
@@ -225,6 +234,10 @@ Status Fat32FileSystem::Mkdir(std::string_view relativePath) noexcept
                    ? Status::ok()
                    : Status{StatusCode::AlreadyExists};
     }
+    else if (existing.error() != StatusCode::NotFound)
+    {
+        return existing.error();
+    }
     const auto newClus = AllocateCluster(true);
     if (!newClus.has_value())
     {
@@ -275,6 +288,10 @@ Status Fat32FileSystem::Rename(std::string_view oldRelativePath,
         {
             return Status::ok();
         }
+        if ((existingDst->attributes & kAttrDirectory) != 0U)
+        {
+            return StatusCode::IsDirectory;
+        }
         DirEntryLocation updatedDst = existingDst.value();
         const std::uint32_t oldDstCluster = updatedDst.firstCluster;
         updatedDst.firstCluster = src.firstCluster;
@@ -292,11 +309,14 @@ Status Fat32FileSystem::Rename(std::string_view oldRelativePath,
                    ? FreeClusterChain(oldDstCluster)
                    : Status::ok();
     }
+    if (existingDst.error() != StatusCode::NotFound)
+    {
+        return existingDst.error();
+    }
     const auto created =
         CreateDirEntry(newParent, newBase, src.attributes, src.firstCluster, src.fileSize);
     return created.has_value() ? DeleteDirEntry(src) : created.error();
 }
-
 Expected<bool> Fat32FileSystem::ReadDir(std::string_view relativePath, std::uint64_t cookie,
                                         GbxDirectoryEntry& outEntry) noexcept
 {
@@ -327,5 +347,4 @@ Expected<bool> Fat32FileSystem::ReadDir(std::string_view relativePath, std::uint
     }
     return ReadDirEntryAtCookie(targetClus, cookie, outEntry);
 }
-
 } // namespace gbx::kernel::virtual_file_system

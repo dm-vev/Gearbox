@@ -14,7 +14,7 @@ inline bool NeedsRebind(ActiveAppId app) noexcept
 {
     using A = ActiveAppId;
     return IsCommunication(app) || app == A::Terminal || app == A::Shell || app == A::Emulators ||
-           app == A::NativeGames || app == A::Roguelike;
+           app == A::NativeGames || app == A::Roguelike || app == A::SecurityVault;
 }
 inline bool BindingMissing(const DesktopShell& shell) noexcept
 {

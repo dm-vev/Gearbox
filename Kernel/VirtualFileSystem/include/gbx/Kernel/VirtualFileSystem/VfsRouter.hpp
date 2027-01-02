@@ -92,6 +92,10 @@ public:
     [[nodiscard]] std::size_t OpenDescriptorCount() const noexcept;
 
 private:
+    [[nodiscard]] foundation::Expected<VfsDescriptor>
+    OpenAtomicTemp(const PathNormalizer::CanonicalPath& canonical,
+                   PathNormalizer::CanonicalPath& tempPath,
+                   const messaging::CallerIdentity& caller) noexcept;
     struct DescriptorSlot
     {
         bool active{false};

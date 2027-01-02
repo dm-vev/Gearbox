@@ -89,8 +89,7 @@ ui_apps::LiveSettingsSnapshot SyntheticWifi() noexcept
         (void)snap.wifiPassword.append("7b");
     }
     (void)snap.bridgeToken.append_unsigned(12345U);
-    (void)snap.unlockPin.append_unsigned(1357U);
-    (void)snap.panicPin.append_unsigned(97531U);
+    Check(snap.pins.Enroll("1357", "97531"), "Enroll Wi-Fi fixture PINs");
     snap.oobeCompleted = true;
     return snap;
 }
@@ -261,7 +260,9 @@ void VerifySavedSetup(ui_apps::DesktopShell& shell, ui_apps::DesktopShellLiveCon
               restored.TimeZone().total_offset_minutes() == 0,
           "Cold boot restores clock without RTC");
     auto invalid = shell.BuildSettingsSnapshot();
-    invalid.panicPin = invalid.unlockPin;
+    Check(invalid.pins.panicEnabled && invalid.unlockPin.empty() && invalid.panicPin.empty(),
+          "Setup publishes both verifiers without plaintext PINs");
+    invalid.pins.panic = invalid.pins.unlock;
     Check(!sys::detail::SavePersistedSettingsSnapshot(clock, live, invalid),
           "Persistence rejects equal PINs");
     shell.StartWifiPicker(820U);

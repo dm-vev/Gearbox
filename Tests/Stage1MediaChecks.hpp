@@ -51,6 +51,22 @@ void TestSpi2BusArbiter() noexcept
     CHECK(arbiter.ReleaseBus(radioGrant.value().ticketId).is_ok());
 }
 
+void CheckSdBursts(Esp32S3SdSpiDevice& sdDev, VirtualSdhcSpiPort& spiPort) noexcept
+{
+    std::array<std::uint8_t, 512U * 6U> rawSix{};
+    std::array<std::uint8_t, 512U * 6U> rawSixRd{};
+    rawSix.fill(0x5AU);
+    rawSix[4U * 512U] = 0xA5U;
+    CHECK(sdDev.write_blocks(900U, 6U, rawSix).is_ok());
+    const auto stops = spiPort.m_stopCount;
+    CHECK(sdDev.read_blocks(900U, 6U, rawSixRd).is_ok() && rawSixRd == rawSix);
+    CHECK(spiPort.m_stopCount == stops + 2U); // Four sectors, then two.
+    spiPort.m_stopR1 = 0x04U;
+    CHECK(sdDev.read_blocks(900U, 2U, rawSixRd) == StatusCode::ProtocolError);
+    spiPort.m_stopR1 = 0U;
+    CHECK(sdDev.flush().is_ok());
+}
+
 void TestSdSpiFat32LfnEject() noexcept
 {
     static std::array<std::uint8_t, 512U * 1024U> sdImage{}; // 512 KiB virtual SDHC card
@@ -110,13 +126,7 @@ void TestSdSpiFat32LfnEject() noexcept
     CHECK(rd.has_value() && rd.value() == payload.size() && readBack == payload);
     CHECK(fat.Close(hRd.value()).is_ok());
 
-    // Verify multi-block (>4 sector) SD read/write exercises 4-sector SPI2 burst capping.
-    std::array<std::uint8_t, 512U * 6U> rawSix{};
-    std::array<std::uint8_t, 512U * 6U> rawSixRd{};
-    rawSix.fill(0x5AU);
-    CHECK(sdDev.write_blocks(900U, 6U, rawSix).is_ok());
-    CHECK(sdDev.read_blocks(900U, 6U, rawSixRd).is_ok() && rawSixRd == rawSix);
-    CHECK(sdDev.flush().is_ok());
+    CheckSdBursts(sdDev, spiPort);
 
     // Hot-eject must fence all subsequent FAT32 operations immediately.
     spiPort.m_cardInserted = false;
