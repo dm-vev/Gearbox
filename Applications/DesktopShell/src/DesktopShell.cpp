@@ -7,6 +7,8 @@
 
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 
+#include "DesktopShellEmulatorSession.hpp"
+#include "DesktopShellGameSession.hpp"
 #include "DesktopShellStatus.hpp"
 #include <algorithm>
 #include <array>
@@ -23,6 +25,10 @@ DesktopShell::DesktopShell() noexcept
 }
 void DesktopShell::BindLiveContext(DesktopShellLiveContext* ctx) noexcept
 {
+    if (m_liveCtx != ctx &&
+        (m_activeApp == ActiveAppId::Emulators || m_activeApp == ActiveAppId::NativeGames ||
+         m_activeApp == ActiveAppId::Roguelike))
+        ReturnHome();
     m_liveCtx = ctx;
     m_agenda = {};
     m_indicators = {};
@@ -32,6 +38,8 @@ void DesktopShell::BindLiveContext(DesktopShellLiveContext* ctx) noexcept
 }
 DesktopShell::~DesktopShell() noexcept
 {
+    views::FlushGameSession(*this);
+    views::CloseLiveEmulator(*this);
     DestroyActiveState();
 }
 
@@ -97,6 +105,8 @@ void DesktopShell::OpenApp(ActiveAppId appId, std::uint64_t nowMs) noexcept
     {
         indicators::RecordRecentApp(m_recentApps, appId);
     }
+    views::FlushGameSession(*this);
+    views::CloseLiveEmulator(*this);
     DestroyActiveState();
     m_activeApp = appId;
     m_activeCursor = 0U;
@@ -122,13 +132,16 @@ void DesktopShell::OpenCatalogApp(std::string_view appId, std::uint64_t nowMs) n
         if (!entry.id.empty() && entry.id == appId)
         {
             OpenApp(entry.app, nowMs);
-            m_activeSubTab = entry.subTab;
+            if (entry.app != ActiveAppId::Emulators)
+                m_activeSubTab = entry.subTab;
             return;
         }
     }
 }
 void DesktopShell::ReturnHome() noexcept
 {
+    views::FlushGameSession(*this);
+    views::CloseLiveEmulator(*this);
     DestroyActiveState();
     m_activeApp = ActiveAppId::None;
     m_agenda = {};
@@ -138,25 +151,6 @@ void DesktopShell::ReturnHome() noexcept
     m_activeDetailOpen = false;
     MarkDirty();
     SyncStatusBar(m_lastNowMs);
-}
-bool DesktopShell::NeedsContinuousTick() const noexcept
-{
-    return (m_viewMode == ShellViewMode::ActiveApp &&
-            (m_activeApp == ActiveAppId::Emulators || m_activeApp == ActiveAppId::MediaPlayer ||
-             m_activeApp == ActiveAppId::Clock || m_activeApp == ActiveAppId::SecurityVault)) ||
-           (m_viewMode == ShellViewMode::LockScreen &&
-            m_security.m_lock.m_lockoutUntilMs > m_lastNowMs) ||
-           m_security.m_powerHeld;
-}
-bool DesktopShell::NeedsRender(std::uint64_t nowMs) const noexcept
-{
-    if ((m_liveCtx && m_liveCtx->commsDirty) || m_dirty || m_animator.IsAnimating() ||
-        (nowMs / 60000ULL) != m_lastRenderedMinute)
-    {
-        return true;
-    }
-    const std::uint64_t intervalMs = (m_activeApp == ActiveAppId::SecurityVault) ? 1000ULL : 16ULL;
-    return NeedsContinuousTick() && (nowMs - m_lastRealtimeRenderMs) >= intervalMs;
 }
 bool DesktopShell::NeedsGpsFix() const noexcept
 {
@@ -188,8 +182,10 @@ void DesktopShell::SetLiveWallClock(const LiveWallClockSnapshot& c) noexcept
 void DesktopShell::SetBatteryState(std::uint8_t percent, bool charging) noexcept
 {
     const std::uint8_t clamped = (percent <= 100U) ? percent : 100U;
-    if (m_batteryKnown && clamped == m_batteryPercent && charging == m_charging)
+    // The demo already shows its initial level. A live view starts with an unknown level.
+    if ((m_batteryKnown || !m_liveCtx) && clamped == m_batteryPercent && charging == m_charging)
     {
+        m_batteryKnown = true;
         return;
     }
     m_batteryKnown = true;

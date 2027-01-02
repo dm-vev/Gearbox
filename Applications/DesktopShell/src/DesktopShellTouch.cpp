@@ -4,17 +4,15 @@
  * Layer:  Layer 4 — World1 Applications
  * Module: GbxApplications (DesktopShell)
  * File:   DesktopShellTouch.cpp
- * Gesture-driven touch dispatch across Home, Menu, Calc, Media, Maps, and apps.
  */
 #include "DesktopShellAppSeeds.hpp"
+#include "DesktopShellEmulatorSession.hpp"
+#include "DesktopShellMapsState.hpp"
+#include "DesktopShellMediaState.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cstdlib>
-
-#include "DesktopShellMapsState.hpp"
-#include "DesktopShellMediaState.hpp"
 
 namespace gbx::apps::desktop_shell
 {
@@ -64,6 +62,8 @@ void SendKey(DesktopShell& sh, SK key, char ch, u64 nowMs) noexcept
 }
 void ActivateRow(DesktopShell& sh, sz row, u64 nowMs) noexcept
 {
+    if (sh.CurrentApp() == ActiveAppId::Emulators && sh.LiveContext() && sh.ActiveSubTab() == 1U)
+        row += views::BrowserStart(sh.ActiveCursor());
     sh.SetActiveCursor(row);
     SendKey(sh, SK::Enter, '\0', nowMs);
 }

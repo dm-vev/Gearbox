@@ -744,6 +744,8 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/AiAssistant/src/AiSessionModel.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/BookReader/src/BookReaderEngine.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Emulators/src/Chip8Vm.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Emulators/src/EmulatorLiveRuntime.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Emulators/src/EmulatorAudio.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Emulators/src/GameBoyVm.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Emulators/src/NesVm.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/Emulators/src/ZMachineVm.cpp"
@@ -762,6 +764,10 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellCalcClockViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellCoreViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellEmulatorViews.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellEmulatorBrowser.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellEmulatorSave.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellEmulatorSession.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellGameSession.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellFeedViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellMailView.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellMapsTabs.cpp"
@@ -1026,6 +1032,9 @@ if(GEARBOX_TARGET STREQUAL "host")
   add_executable(TestDesktopShell "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestDesktopShell.cpp")
   target_link_libraries(TestDesktopShell PRIVATE GbxApplications GbxHostSystemRuntime)
   add_test(NAME TestDesktopShell COMMAND TestDesktopShell)
+  add_executable(TestLiveGames "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestLiveGames.cpp")
+  target_link_libraries(TestLiveGames PRIVATE GbxApplications GbxHostSystemRuntime)
+  add_test(NAME TestLiveGames COMMAND TestLiveGames)
 
   add_executable(TestTouchGestures "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestTouchGestures.cpp")
   target_link_libraries(TestTouchGestures PRIVATE GbxApiInput GbxApplications GbxHostSystemRuntime)

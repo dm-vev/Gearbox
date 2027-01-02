@@ -12,8 +12,6 @@
 #include <array>
 
 #include "gbx/Applications/BookReader/BookLibraryVfs.hpp"
-#include "gbx/Applications/NativeGames/ArcadeSavePersistence.hpp"
-#include "gbx/Applications/Roguelike/DungeonSavePersistence.hpp"
 #include "gbx/Applications/Terminal/Vt100TerminalCore.hpp"
 
 namespace gbx::apps::desktop_shell::views
@@ -319,27 +317,6 @@ void BuildTerminalNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) no
     }
     pn.userData = sc.lineViews.data();
     pn.i0 = static_cast<std::int32_t>(rows);
-}
-
-void SyncEmulatorBests(const DesktopShell& sh, bool isArcade, std::uint32_t sc, std::uint32_t au,
-                       std::uint16_t fl, std::uint16_t lv, native_games::ArcadeHighScores& arc,
-                       roguelike::DungeonBestRun& dg) noexcept
-{
-    auto* c = sh.LiveContext();
-    if (isArcade && sc > arc.breakoutBest)
-    {
-        arc.breakoutBest = sc;
-        (c && c->arcadePort)
-            ? (void)native_games::ArcadeSavePersistence::SaveScores(arc, *c->arcadePort)
-            : void();
-    }
-    else if (!isArcade && (fl > dg.maxDepth || lv > dg.maxLevel || au > dg.maxGold))
-    {
-        dg = {std::max(dg.maxDepth, fl), std::max(dg.maxLevel, lv), std::max(dg.maxGold, au)};
-        (c && c->dungeonPort)
-            ? (void)roguelike::DungeonSavePersistence::SaveBestRun(dg, *c->dungeonPort)
-            : void();
-    }
 }
 
 } // namespace gbx::apps::desktop_shell::views

@@ -311,4 +311,25 @@ void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
     ++m_frameCounter;
 }
 
+bool DesktopShell::NeedsContinuousTick() const noexcept
+{
+    return (m_viewMode == ShellViewMode::ActiveApp &&
+            ((m_activeApp == ActiveAppId::Emulators && m_activeSubTab != 1U) ||
+             m_activeApp == ActiveAppId::NativeGames || m_activeApp == ActiveAppId::Roguelike ||
+             m_activeApp == ActiveAppId::MediaPlayer || m_activeApp == ActiveAppId::Clock ||
+             m_activeApp == ActiveAppId::SecurityVault)) ||
+           (m_viewMode == ShellViewMode::LockScreen &&
+            m_security.m_lock.m_lockoutUntilMs > m_lastNowMs) ||
+           m_security.m_powerHeld;
+}
+bool DesktopShell::NeedsRender(std::uint64_t nowMs) const noexcept
+{
+    if ((m_liveCtx && m_liveCtx->commsDirty) || m_dirty || m_animator.IsAnimating() ||
+        (nowMs / 60000ULL) != m_lastRenderedMinute)
+    {
+        return true;
+    }
+    const std::uint64_t intervalMs = (m_activeApp == ActiveAppId::SecurityVault) ? 1000ULL : 16ULL;
+    return NeedsContinuousTick() && (nowMs - m_lastRealtimeRenderMs) >= intervalMs;
+}
 } // namespace gbx::apps::desktop_shell
