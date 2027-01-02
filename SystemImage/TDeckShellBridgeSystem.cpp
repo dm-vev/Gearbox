@@ -12,6 +12,7 @@
  */
 
 #include "TDeckRuntimeAssembly.hpp"
+#include "TDeckShellNetwork.hpp"
 #include "gbx/Applications/Launcher/LauncherLiveBinding.hpp"
 #include "gbx/Applications/Profiles/ProfileLiveBinding.hpp"
 #include "gbx/Applications/Shell/ShellLiveBindings.hpp"
@@ -58,12 +59,15 @@ public:
         {
             GbxDirectoryEntry e{};
             const auto ok = m_sc.Vfs().ReadDir(dir, cookie, e, caller);
-            if (!ok.has_value() || !ok.value())
+            if (!ok)
+                return fnd::unexpected(ok.error());
+            if (!ok.value())
             {
                 break;
             }
-            (void)buf.append(std::string_view{e.name, e.name_length});
-            (void)buf.append((e.type == GBX_NODE_DIRECTORY) ? "/\n" : "\n");
+            if (!buf.append(std::string_view{e.name, e.name_length}) ||
+                !buf.append(e.type == GBX_NODE_DIRECTORY ? "/\n" : "\n"))
+                return fnd::unexpected(fnd::Status{fnd::StatusCode::BufferTooSmall});
             cookie = e.next_cookie;
         }
         return CopyStr(buf.view(), out);
@@ -76,6 +80,15 @@ public:
     {
         return detail::WriteVfsFileHelper(
             m_sc, p, {reinterpret_cast<const std::uint8_t*>(t.data()), t.size()});
+    }
+    fnd::Status Touch(std::string_view path) noexcept override
+    {
+        const auto meta = m_sc.Vfs().Stat(path, VfsStorageFileAdapter::SystemCaller());
+        if (meta)
+            return meta->type == GBX_NODE_DIRECTORY ? fnd::StatusCode::IsDirectory
+                                                    : fnd::StatusCode::Ok;
+        return meta.error().code() == fnd::StatusCode::NotFound ? WriteFile(path, "")
+                                                                : meta.error();
     }
     fnd::Status MakeDir(std::string_view p) noexcept override
     {
@@ -98,39 +111,6 @@ public:
 private:
     TDeckStorageClock& m_sc;
 };
-class NetShellPort final : public apps::shell::IShellNetPort
-{
-public:
-    explicit NetShellPort(TDeckBridgeSyncPump& bridge) noexcept
-        : m_bridge(bridge)
-    {
-    }
-    fnd::Expected<std::size_t> Ping(std::string_view host, std::span<char> out) noexcept override
-    {
-        fnd::StaticString<96U> msg{};
-        (void)msg.assign(m_bridge.IsWifiConnected() ? "wifi up -> " : "offline: ");
-        (void)msg.append(host);
-        return CopyStr(msg.view(), out);
-    }
-    fnd::Expected<std::size_t> WifiCommand(std::string_view /*sub*/, std::string_view /*arg*/,
-                                           std::span<char> out) noexcept override
-    {
-        return CopyStr(m_bridge.IsWifiConnected() ? "wifi: connected\n" : "wifi: idle\n", out);
-    }
-    fnd::Expected<std::size_t> ResolveDns(std::string_view host,
-                                          std::span<char> out) noexcept override
-    {
-        return CopyStr(host, out);
-    }
-    fnd::Expected<std::size_t> HttpGet(std::string_view /*url*/,
-                                       std::span<char> out) noexcept override
-    {
-        return CopyStr(m_bridge.EndpointText(), out);
-    }
-
-private:
-    TDeckBridgeSyncPump& m_bridge;
-};
 class UsbSerialPort final : public apps::terminal::ITerminalSerialPort
 {
 public:
@@ -138,9 +118,11 @@ public:
         : m_svc(svc)
     {
     }
-    fnd::Status Open(std::uint32_t /*baudRate*/) noexcept override
+    fnd::Status Open(std::uint32_t baudRate) noexcept override
     {
-        if (m_open)
+        if (!baudRate)
+            return fnd::StatusCode::InvalidArgument;
+        if (IsOpen())
         {
             return fnd::Status::ok();
         }
@@ -156,6 +138,8 @@ public:
     }
     fnd::Expected<std::size_t> Write(std::span<const char> bytes) noexcept override
     {
+        if (!Ready())
+            return fnd::unexpected(fnd::Status{fnd::StatusCode::DeviceOffline});
         return m_svc.Usb().cdc_write(
             std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(bytes.data()),
                                           bytes.size()),
@@ -163,6 +147,8 @@ public:
     }
     fnd::Expected<std::size_t> Read(std::span<char> out) noexcept override
     {
+        if (!IsOpen())
+            return fnd::unexpected(fnd::Status{fnd::StatusCode::DeviceOffline});
         return m_svc.Usb().cdc_read(
             std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(out.data()), out.size()),
             fnd::Duration::from_milliseconds(5));
@@ -176,7 +162,16 @@ public:
         }
         m_open = false;
     }
-    bool IsOpen() const noexcept override { return m_open; }
+    bool IsOpen() const noexcept override
+    {
+        const auto mode = m_svc.Usb().active_mode();
+        return m_open && (mode == Mode::CdcAcmSerial || mode == Mode::CompositeConsoleMassStorage);
+    }
+    bool Ready() const noexcept override
+    {
+        return IsOpen() && m_svc.Usb().IsConfigured() && m_svc.Usb().is_cdc_terminal_connected();
+    }
+    std::uint32_t BaudRate() const noexcept override { return m_svc.Usb().cdc_host_baud_rate(); }
 
 private:
     TDeckLiveServices& m_svc;
@@ -279,7 +274,7 @@ struct ShellBridgeSystemState
     apps::profiles::ProfileLiveBinding profiles{profileModel, profileTarget};
     explicit ShellBridgeSystemState(ShellBridgeDeps& d) noexcept
         : shellVfsPort(d.storageClock)
-        , shellNetPort(d.bridgeSync)
+        , shellNetPort(d)
         , serialPort(d.services)
         , launcherPort(d.storageClock)
         , profileTarget(d.storageClock, d.radioAudio)
@@ -343,6 +338,8 @@ void DestroySystemBridge(ShellBridgeSystemState* sys) noexcept
 }
 void RefreshSystemBridgeState(ShellBridgeSystemState& sys, std::uint64_t nowMs) noexcept
 {
+    sys.shellRunner.SetUptimeMs(nowMs);
+    sys.shellNetPort.Tick(nowMs);
     (void)sys.profiles.Tick(nowMs);
 }
 } // namespace detail

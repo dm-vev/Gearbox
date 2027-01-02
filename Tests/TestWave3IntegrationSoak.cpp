@@ -21,6 +21,7 @@
 #include "WifiScanFixture.hpp"
 #include "gbx/Applications/MediaPlayer/MediaLiveAudioBinding.hpp"
 #include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
+#include "gbx/Applications/Shell/ShellLiveBindings.hpp"
 #include "gbx/Applications/Terminal/TerminalLiveSession.hpp"
 #include "gbx/Bootloader/BootControlBlock.hpp"
 #include "gbx/Bootloader/Esp32S3/BatteryAdcEsp32S3.hpp"
@@ -163,6 +164,8 @@ void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
 
 #include "TDeckMediaChecks.hpp"
 #include "TDeckMeshChecks.hpp"
+#include "TDeckPeripheralChecks.hpp"
+#include "TDeckShellChecks.hpp"
 #include "TDeckWifiChecks.hpp"
 
 void CheckTelemetry(SoakEnv& env, sys::TDeckStorageClock& clock,
@@ -269,8 +272,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     env.kernel.RunCore1Step(600ULL);
     assembly.TickCore0(600ULL);
     Check(assembly.Core1RadioTicks() == before + 1U, "Core 1 pumped SX1262");
-    VerifyWifiLinkEndToEnd(assembly, *radio);
-    VerifyReconnect(assembly, liveCtx, *radio, clock);
+    CheckShellIntegration(assembly, *shell, *radio, clock);
     sys::detail::LoadPersistedSettingsIntoShell(clock, *shell, liveCtx, 730U);
     VerifySetup(*shell, liveCtx, svc, assembly);
     VerifySavedSetup(*shell, liveCtx, clock);

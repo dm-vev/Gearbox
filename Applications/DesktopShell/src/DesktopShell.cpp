@@ -1,17 +1,11 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications | Module: GbxApplications (DesktopShell)
- * File:   DesktopShell.cpp — Lifecycle, app navigation, Power Menu, and tick orchestration.
- */
-
+// Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
+// Layer: Applications. Desktop shell lifecycle and tick scheduling.
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
-
 #include "DesktopShellStatus.hpp"
+#include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
+#include "gbx/Applications/Shell/ShellLiveBindings.hpp"
 #include <algorithm>
 #include <array>
-
-#include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
 namespace gbx::apps::desktop_shell
 {
@@ -23,6 +17,9 @@ DesktopShell::DesktopShell() noexcept
 }
 void DesktopShell::BindLiveContext(DesktopShellLiveContext* ctx) noexcept
 {
+    if (ctx != m_liveCtx &&
+        (m_activeApp == ActiveAppId::Terminal || m_activeApp == ActiveAppId::Shell))
+        ReturnHome();
     m_liveCtx = ctx;
     m_agenda = {};
     m_indicators = {};
@@ -142,7 +139,10 @@ void DesktopShell::ReturnHome() noexcept
 bool DesktopShell::NeedsContinuousTick() const noexcept
 {
     return (m_viewMode == ShellViewMode::ActiveApp &&
-            (m_activeApp == ActiveAppId::Emulators || m_activeApp == ActiveAppId::MediaPlayer ||
+            (m_activeApp == ActiveAppId::Terminal ||
+             (m_activeApp == ActiveAppId::Shell && m_liveCtx && m_liveCtx->shell &&
+              m_liveCtx->shell->Pending()) ||
+             m_activeApp == ActiveAppId::Emulators || m_activeApp == ActiveAppId::MediaPlayer ||
              m_activeApp == ActiveAppId::Clock || m_activeApp == ActiveAppId::SecurityVault)) ||
            (m_viewMode == ShellViewMode::LockScreen &&
             m_security.m_lock.m_lockoutUntilMs > m_lastNowMs) ||
@@ -156,6 +156,8 @@ bool DesktopShell::NeedsRender(std::uint64_t nowMs) const noexcept
         return true;
     }
     const std::uint64_t intervalMs = (m_activeApp == ActiveAppId::SecurityVault) ? 1000ULL : 16ULL;
+    if (m_activeApp == ActiveAppId::Terminal && m_viewMode == ShellViewMode::ActiveApp)
+        return nowMs - m_lastRealtimeRenderMs >= 500U;
     return NeedsContinuousTick() && (nowMs - m_lastRealtimeRenderMs) >= intervalMs;
 }
 bool DesktopShell::NeedsGpsFix() const noexcept

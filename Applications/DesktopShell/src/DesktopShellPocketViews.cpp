@@ -163,52 +163,9 @@ void HandleRoguelikeInput(DesktopShell& shell, const ShellInputEvent& ev) noexce
 }
 void HandleTerminalInput(DesktopShell& shell, const ShellInputEvent& ev) noexcept
 {
-    auto* t = shell.ActiveStateAs<terminal::Vt100TerminalCore>();
-    auto* tl = (shell.LiveContext() != nullptr) ? shell.LiveContext()->terminal : nullptr;
-    const K k = ev.key;
-    if (!t)
-    {
-        return;
-    }
-    if (k == K::Tab)
-    {
-        if (tl != nullptr)
-        {
-            tl->CycleTab(1);
-        }
-        t->SetActiveTab(terminal::TerminalTab((std::uint8_t(t->GetActiveTab()) + 1U) % 3U));
-    }
-    else if (k == K::Up || k == K::Down)
-    {
-        if (tl != nullptr)
-        {
-            if (k == K::Up)
-            {
-                tl->ScrollPageUp(1);
-            }
-            else
-            {
-                tl->ScrollPageDown(1);
-            }
-        }
-        t->ScrollBy(k == K::Up ? 1 : -1);
-    }
-    else if (k == K::Char && ev.ascii >= 32 && ev.ascii <= 126)
-    {
-        if (!(tl != nullptr && tl->SendInput({&ev.ascii, 1U}).has_value()))
-        {
-            t->WriteUtf8({&ev.ascii, 1U});
-        }
-    }
-    else if (k == K::Enter)
-    {
-        if (!(tl != nullptr && tl->SendInput("\r\n").has_value()))
-        {
-            t->WriteUtf8("\n$ ");
-        }
-    }
+    if (auto* view = shell.ActiveStateAs<TerminalView>())
+        view->Input(shell, ev);
 }
-
 } // namespace
 
 void BuildCalcTapeNodes(UiBuilder& b, NodeId body, std::span<const sv> exprs,
@@ -281,7 +238,7 @@ void InitPocketView(DesktopShell& sh, A app, std::uint64_t nowMs) noexcept
 void HandlePocketInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
     const A app = sh.CurrentApp();
-    if (ev.key == K::Back && (app == A::NativeGames || app == A::Roguelike || app == A::Terminal))
+    if (ev.key == K::Back && (app == A::NativeGames || app == A::Roguelike))
     {
         return sh.ReturnHome();
     }
@@ -310,15 +267,10 @@ void TickPocketView(DesktopShell& sh, std::uint64_t nowMs) noexcept
         ctx->meshChanged = false;
         sh.MarkDirty();
     }
-    if (sh.CurrentApp() == A::Terminal && ctx && ctx->terminal)
+    if (sh.CurrentApp() == A::Terminal)
     {
-        std::array<char, 64U> rx{};
-        const auto n = ctx->terminal->PollReceive(rx);
-        if (auto* t = sh.ActiveStateAs<terminal::Vt100TerminalCore>(); t && n.has_value() && *n)
-        {
-            t->WriteUtf8({rx.data(), *n});
-            sh.MarkDirty();
-        }
+        if (auto* view = sh.ActiveStateAs<TerminalView>())
+            view->Tick(sh);
         return;
     }
     auto* g = sh.CurrentApp() == A::NativeGames ? sh.ActiveStateAs<ArcadeGameEngine>() : nullptr;
