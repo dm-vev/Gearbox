@@ -37,9 +37,13 @@ void SyncDeck(DesktopShell& shell, MediaViewState& st) noexcept
 
 void HandleLibraryInput(DesktopShell& shell, MediaViewState& st, const ShellInputEvent& ev) noexcept
 {
+    auto* ctx = shell.LiveContext();
+    const bool isLive = (ctx != nullptr && ctx->media != nullptr);
+    const std::size_t tracks = isLive ? ctx->media->Deck().TrackCount() : 0U;
+    const std::size_t rowCount = isLive ? (tracks + 1U) : kLibraryRows.size();
     if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
     {
-        return StepCursor(shell, ev.key, kLibraryRows.size());
+        return StepCursor(shell, ev.key, rowCount);
     }
     if (ev.key == ShellKey::Left || ev.key == ShellKey::Right)
     {
@@ -49,12 +53,25 @@ void HandleLibraryInput(DesktopShell& shell, MediaViewState& st, const ShellInpu
     }
     if (ev.key == ShellKey::Enter)
     {
-        st.tab = (shell.ActiveCursor() == 5U) ? kTabVoice : kTabPlaying;
+        const std::size_t cur = std::min(shell.ActiveCursor(), rowCount - 1U);
+        if (isLive)
+        {
+            if (cur >= tracks)
+            {
+                return static_cast<void>(st.tab = kTabVoice);
+            }
+            for (std::size_t g = 0U; g < tracks && ctx->media->Deck().CurrentTrackIndex() != cur;
+                 ++g)
+            {
+                (void)ctx->media->Deck().NextTrack();
+            }
+            return (void)ctx->media->PlayCurrent(), SyncDeck(shell, st),
+                   static_cast<void>(st.tab = kTabPlaying);
+        }
+        st.tab = (cur == 5U) ? kTabVoice : kTabPlaying;
         if (st.tab == kTabPlaying && st.deck.GetPlaybackState() != PlaybackState::Playing)
         {
-            auto* ctx = shell.LiveContext();
-            (ctx && ctx->media) ? ((void)ctx->media->PlayCurrent(), SyncDeck(shell, st))
-                                : (void)st.deck.Play();
+            (void)st.deck.Play();
         }
     }
 }
@@ -310,22 +327,10 @@ void BuildMediaNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexc
     {
         return;
     }
-    if (st->tab == kTabLibrary)
-    {
-        BuildLibraryTabNodes(shell, b, body);
-    }
-    else if (st->tab == kTabPlaying)
-    {
-        BuildPlayingTabNodes(*st, b, body);
-    }
-    else if (st->tab == kTabEq)
-    {
-        BuildEqTabNodes(*st, b, body);
-    }
-    else
-    {
-        BuildVoiceTabNodes(*st, b, body);
-    }
+    (st->tab == kTabLibrary)   ? BuildLibraryTabNodes(shell, b, body)
+    : (st->tab == kTabPlaying) ? BuildPlayingTabNodes(*st, b, body)
+    : (st->tab == kTabEq)      ? BuildEqTabNodes(*st, b, body)
+                               : BuildVoiceTabNodes(*st, b, body);
     if (shell.ActiveDetailOpen())
     {
         static constexpr std::array<std::string_view, 4U> kViews{"Music library", "Now playing",

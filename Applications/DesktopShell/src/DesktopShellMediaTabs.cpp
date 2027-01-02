@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 
+#include "gbx/Applications/FileManager/FileBrowserLiveVfs.hpp"
 #include "gbx/Applications/MediaPlayer/MediaLiveAudioBinding.hpp"
 
 namespace gbx::apps::desktop_shell::views::media_detail
@@ -95,6 +96,7 @@ bool InitLiveMediaDeck(DesktopShell& shell, MediaViewState& st) noexcept
     {
         return false;
     }
+    st.liveMode = true;
     (void)ctx->media->ScanMusicLibrary();
     (void)ctx->media->ScanRecordings();
     (void)ctx->media->ApplyVolumeMute(st.volumePct, st.deck.IsMuted());
@@ -105,17 +107,90 @@ bool InitLiveMediaDeck(DesktopShell& shell, MediaViewState& st) noexcept
     }
     st.vuLevel = ctx->media->VuMeter().LevelSegments(19U);
     st.recElapsedMs = 0U;
+    st.memoCount = 0U;
+    if (ctx->files != nullptr)
+    {
+        const foundation::StaticString<64U> prevPath{ctx->files->CurrentPath()};
+        if (ctx->files->NavigateTo("/sd/recordings").is_ok())
+        {
+            const std::size_t n = std::min<std::size_t>(ctx->files->EntryCount(), kMaxMemos);
+            for (std::size_t i = 0U; i < n; ++i)
+            {
+                if (const auto* e = ctx->files->EntryAt(i);
+                    e != nullptr && e->kind == file_manager::FileKind::RegularFile)
+                {
+                    PushMemoRecord(st, e->name.view(), 0U);
+                }
+            }
+        }
+        (void)ctx->files->NavigateTo(prevPath.view());
+    }
+    if (st.memoCount == 0U && ctx->media->RecordingCount() > 0U)
+    {
+        const std::size_t n = std::min<std::size_t>(ctx->media->RecordingCount(), kMaxMemos);
+        for (std::size_t i = 0U; i < n; ++i)
+        {
+            std::array<char, 24U> mb{};
+            PushMemoRecord(st,
+                           foundation::BufferWriter{mb}
+                               .write("Recording_")
+                               .write_u64(i + 1U)
+                               .write(".wav")
+                               .view(),
+                           0U);
+        }
+    }
     return true;
 }
 
 void BuildLibraryTabNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
-    // Full 192px body height (no bogus tab bar), matching Astra 07_music.html library list.
     const NodeId list = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
     b.Tree().Node(list).padY = 4;
-    const std::size_t cur = std::min(shell.ActiveCursor(), kLibraryRows.size() - 1U);
     const auto* ctx = shell.LiveContext();
     const bool isLive = (ctx != nullptr && ctx->media != nullptr);
+    if (isLive)
+    {
+        const auto& dk = ctx->media->Deck();
+        const std::size_t tracks = dk.TrackCount();
+        const std::size_t total = tracks + 1U;
+        const std::size_t cur = std::min(shell.ActiveCursor(), total - 1U);
+        const std::size_t vis = std::min<std::size_t>(total, 6U);
+        const std::size_t first = (cur >= vis) ? (cur - vis + 1U) : 0U;
+        auto& sc = SharedScratch();
+        for (std::size_t v = 0U; v < vis && (first + v) < total; ++v)
+        {
+            const std::size_t i = first + v;
+            const NodeId row = b.AddNode(list, UiNodeKind::ListRow, 30, UiSizeMode::Fixed);
+            if (row == kInvalidNode)
+            {
+                continue;
+            }
+            auto& rn = b.Tree().Node(row);
+            rn.icon = (i < tracks) ? E72IconId::Music : E72IconId::Notes;
+            rn.iconSize = E72IconSize::S24, rn.font = E72FontFace::Row17, rn.i0 = 0, rn.i1 = 1;
+            rn.flags |= (i == cur) ? kFlagSelected : kFlagNone;
+            if (i < tracks)
+            {
+                const auto tr = dk.TrackAt(i);
+                std::array<char, 12U> tb{};
+                foundation::BufferWriter tw{tb};
+                WriteMmSs(tw, tr ? tr->durationMs : 0U);
+                (void)sc.labels[v].assign(tw.view());
+                b.SetTexts(row, tr ? tr->title.view() : "", sc.labels[v].view());
+            }
+            else
+            {
+                std::array<char, 12U> cb{};
+                (void)sc.labels[v].assign(
+                    foundation::BufferWriter{cb}.write_u64(ctx->media->RecordingCount()).view());
+                b.SetTexts(row, tracks == 0U ? "No tracks in /sd/music · Voice" : "Voice memos",
+                           sc.labels[v].view());
+            }
+        }
+        return AddAppScrollbar(b, body, 28, 180, vis, total, first);
+    }
+    const std::size_t cur = std::min(shell.ActiveCursor(), kLibraryRows.size() - 1U);
     for (std::size_t i = 0U; i < kLibraryRows.size(); ++i)
     {
         const NodeId row = b.AddNode(list, UiNodeKind::ListRow, 30, UiSizeMode::Fixed);
@@ -124,36 +199,12 @@ void BuildLibraryTabNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) 
             continue;
         }
         auto& rn = b.Tree().Node(row);
-        rn.icon = kLibraryRows[i].icon;
-        rn.iconSize = E72IconSize::S24;
-        rn.font = E72FontFace::Row17;
-        rn.i0 = 0;
-        rn.i1 = 1;
+        rn.icon = kLibraryRows[i].icon, rn.iconSize = E72IconSize::S24;
+        rn.font = E72FontFace::Row17, rn.i0 = 0, rn.i1 = 1;
         rn.flags |= (i == cur) ? kFlagSelected : kFlagNone;
-        std::string_view cnt = kLibraryRows[i].count;
-        std::array<char, 12U> cb{};
-        if (isLive && i == 3U)
-        {
-            cnt = foundation::BufferWriter{cb}.write_u64(ctx->media->Deck().TrackCount()).view();
-        }
-        else if (isLive && i == 5U)
-        {
-            cnt = foundation::BufferWriter{cb}.write_u64(ctx->media->RecordingCount()).view();
-        }
-        else if (isLive)
-        {
-            cnt = "SD";
-        }
-        b.SetTexts(row, kLibraryRows[i].label, cnt);
+        b.SetTexts(row, kLibraryRows[i].label, kLibraryRows[i].count);
     }
-    const NodeId sb = b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 28, 6, 180);
-    if (sb != kInvalidNode)
-    {
-        auto& sn = b.Tree().Node(sb);
-        sn.i0 = 6;
-        sn.i1 = 6;
-        sn.i2 = 0;
-    }
+    AddAppScrollbar(b, body, 28, 180, 6U, 6U, 0U);
 }
 
 void BuildPlayingTabNodes(const MediaViewState& st, UiBuilder& b, NodeId body) noexcept
@@ -164,6 +215,13 @@ void BuildPlayingTabNodes(const MediaViewState& st, UiBuilder& b, NodeId body) n
         return;
     }
     const auto liveTr = st.deck.CurrentTrack();
+    if (st.liveMode && !liveTr.has_value())
+    {
+        auto& cn = b.Tree().Node(card);
+        cn.i0 = 0, cn.i1 = 0,
+        cn.i2 = static_cast<std::int32_t>(std::min<std::uint32_t>(st.volumePct, 100U));
+        return b.SetTexts(card, "No tracks in /sd/music", "Place .mp3/.wav/.flac on SD", "");
+    }
     const bool useSeed = liveTr.has_value() && liveTr->path.view() == "/sd/music/track.flac" &&
                          st.deck.CurrentTrackIndex() < kSeedTracks.size();
     const auto& tr = kSeedTracks[std::min(st.deck.CurrentTrackIndex(), kSeedTracks.size() - 1U)];
@@ -252,3 +310,27 @@ void BuildVoiceTabNodes(const MediaViewState& st, UiBuilder& b, NodeId body) noe
 }
 
 } // namespace gbx::apps::desktop_shell::views::media_detail
+
+namespace gbx::apps::desktop_shell::views
+{
+void BuildEmulatorHubRows(const DesktopShell& sh, UiBuilder& b, NodeId body,
+                          std::span<const std::string_view> labels, bool hasLiveRoms) noexcept
+{
+    using namespace api::graphics::e72;
+    using namespace api::user_interface::tree;
+    auto& tr = b.Tree();
+    const std::size_t rc = labels.size(), cur = rc ? std::min(sh.ActiveCursor(), rc - 1U) : 0U;
+    const NodeId list = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
+    tr.Node(list).padX = 3;
+    for (std::size_t i = 0U; i < rc; ++i)
+    {
+        auto& nd = tr.Node(b.AddNode(list, UiNodeKind::ListRow, 32, UiSizeMode::Fixed));
+        nd.wMode = UiSizeMode::Fixed, nd.fixedW = 305, nd.i0 = 0, nd.i1 = 1;
+        nd.icon = E72IconId::Games, nd.iconSize = E72IconSize::S24, nd.font = E72FontFace::Row17;
+        nd.flags |= (i == cur) ? kFlagSelected : kFlagNone;
+        b.SetTexts(NodeId(&nd - &tr.Node(0U)), labels[i],
+                   i < 2U ? "Built-in" : (hasLiveRoms ? "SD:/roms" : "SD"));
+    }
+    AddAppScrollbar(b, body, 25, 190, rc, rc, 0U);
+}
+} // namespace gbx::apps::desktop_shell::views
