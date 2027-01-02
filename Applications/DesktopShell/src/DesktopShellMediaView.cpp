@@ -10,253 +10,119 @@
 #include "DesktopShellSeeds.hpp"
 #include "gbx/Applications/MediaPlayer/MediaLiveAudioBinding.hpp"
 
-namespace gbx::apps::desktop_shell::views::media_detail
-{
-bool InitLiveMediaDeck(DesktopShell& shell, MediaViewState& st) noexcept;
-void PushMemoRecord(MediaViewState& st, std::string_view label, std::uint32_t durMs) noexcept;
-void StartFreshRecording(DesktopShell& shell, MediaViewState& st) noexcept;
-} // namespace gbx::apps::desktop_shell::views::media_detail
-
 namespace gbx::apps::desktop_shell::views
 {
-namespace
-{
-
 using namespace media_detail;
 using K = ShellKey;
-using u8 = std::uint8_t;
 using i32 = std::int32_t;
+using u8 = std::uint8_t;
 using sz = std::size_t;
-
-void SyncDeck(DesktopShell& sh, MediaViewState& st) noexcept
-{
-    if (auto* c = sh.LiveContext(); c != nullptr && c->media != nullptr)
-    {
-        st.deck = c->media->Deck();
-    }
-}
-
-void HandleLibraryInput(DesktopShell& sh, MediaViewState& st, const ShellInputEvent& ev) noexcept
-{
-    auto* ctx = sh.LiveContext();
-    const bool live = ctx != nullptr && ctx->media != nullptr;
-    const sz trk = live ? ctx->media->Deck().TrackCount() : 0U, rc = live ? trk + 1U : 6U;
-    if (ev.key == K::Up || ev.key == K::Down)
-    {
-        return StepCursor(sh, ev.key, rc);
-    }
-    if (ev.key == K::Left || ev.key == K::Right)
-    {
-        st.tab = u8((st.tab + (ev.key == K::Right ? 1U : kTabCount - 1U)) % kTabCount);
-        return sh.SetActiveCursor(0U);
-    }
-    if (ev.key != K::Enter)
-    {
-        return;
-    }
-    const sz cur = std::min(sh.ActiveCursor(), rc - 1U);
-    if (live)
-    {
-        if (cur >= trk)
-        {
-            return static_cast<void>(st.tab = kTabVoice);
-        }
-        for (sz g = 0U; g < trk && ctx->media->Deck().CurrentTrackIndex() != cur; ++g)
-        {
-            (void)ctx->media->Deck().NextTrack();
-        }
-        return (void)ctx->media->PlayCurrent(), SyncDeck(sh, st),
-               static_cast<void>(st.tab = kTabPlaying);
-    }
-    st.tab = (cur == 5U) ? kTabVoice : kTabPlaying;
-    if (st.tab == kTabPlaying && st.deck.GetPlaybackState() != PlaybackState::Playing)
-    {
-        (void)st.deck.Play();
-    }
-}
-
-void HandlePlayingInput(DesktopShell& sh, MediaViewState& st, const ShellInputEvent& ev) noexcept
-{
-    auto* ctx = sh.LiveContext();
-    const bool live = ctx != nullptr && ctx->media != nullptr;
-    if (ev.key == K::Enter)
-    {
-        const bool p = st.deck.GetPlaybackState() == PlaybackState::Playing;
-        live
-            ? ((void)(p ? ctx->media->PauseCurrent() : ctx->media->PlayCurrent()), SyncDeck(sh, st))
-            : (void)(p ? st.deck.Pause() : st.deck.Play());
-    }
-    else if (ev.key == K::Right || ev.key == K::Left)
-    {
-        const bool f = ev.key == K::Right;
-        live ? ((void)(f ? ctx->media->NextTrack() : ctx->media->PrevTrack()), SyncDeck(sh, st))
-             : (void)(f ? st.deck.NextTrack() : st.deck.PreviousTrack());
-    }
-    else if (ev.key == K::Up || ev.key == K::Down)
-    {
-        st.volumePct = u8(std::clamp<i32>(i32(st.volumePct) + (ev.key == K::Up ? 5 : -5), 0, 100));
-        st.deck.SetVolume(st.volumePct);
-        live ? (void)ctx->media->ApplyVolumeMute(st.volumePct, st.deck.IsMuted()) : void();
-    }
-    else if (ev.key == K::Char && (ev.ascii == '[' || ev.ascii == ']'))
-    {
-        const std::uint32_t pos = st.deck.PositionMs();
-        const std::uint32_t tgt =
-            ev.ascii == ']' ? pos + 10000U : (pos > 10000U ? pos - 10000U : 0U);
-        if (live)
-        {
-            (void)ctx->media->Deck().SeekMs(tgt);
-            ctx->media->Deck().GetPlaybackState() == PlaybackState::Playing
-                ? (void)ctx->media->PlayCurrent()
-                : void();
-            SyncDeck(sh, st);
-        }
-        else
-        {
-            (void)st.deck.SeekMs(tgt);
-        }
-    }
-}
-
-void HandleEqInput(DesktopShell& sh, MediaViewState& st, const ShellInputEvent& ev) noexcept
-{
-    static constexpr std::int8_t kC[6][5]{{0, 0, 0, 0, 0}, {6, 3, 0, 2, 4},   {3, 2, 1, 3, 2},
-                                          {2, 0, 2, 3, 1}, {-1, 2, 4, 2, -1}, {5, 2, -2, 3, 6}};
-    auto* ctx = sh.LiveContext();
-    const bool live = ctx != nullptr && ctx->media != nullptr;
-    if (ev.key == K::Char && (ev.ascii == 'e' || ev.ascii == 'E'))
-    {
-        return static_cast<void>(st.focusBand = st.focusBand >= 5U ? st.eqPreset : 5U);
-    }
-    if (st.focusBand >= 5U)
-    {
-        const u8 b = u8(st.focusBand - 5U);
-        if (ev.key == K::Left || ev.key == K::Right)
-        {
-            st.focusBand = u8(5U + (b + (ev.key == K::Right ? 1U : 4U)) % 5U);
-        }
-        else if (ev.key == K::Up || ev.key == K::Down)
-        {
-            st.dbValues[b] = std::int8_t(
-                std::clamp<i32>(i32(st.dbValues[b]) + (ev.key == K::Up ? 1 : -1), -12, 12));
-            live ? (void)ctx->media->SetEqBand(b, st.dbValues[b]) : void();
-        }
-        return;
-    }
-    if (ev.key == K::Up || ev.key == K::Down)
-    {
-        st.focusBand = u8((st.focusBand + (ev.key == K::Down ? 1U : 5U)) % 6U);
-    }
-    else if (ev.key == K::Enter || (ev.key == K::Char && (ev.ascii == 'p' || ev.ascii == 'P')))
-    {
-        st.eqPreset = u8(st.focusBand % 6U);
-        for (sz i = 0U; i < 5U; ++i)
-        {
-            st.dbValues[i] = kC[st.eqPreset][i];
-            live ? (void)ctx->media->SetEqBand(i, st.dbValues[i]) : void();
-        }
-    }
-}
-
-void HandleVoiceInput(DesktopShell& sh, MediaViewState& st, const ShellInputEvent& ev) noexcept
-{
-    auto* ctx = sh.LiveContext();
-    const bool live = ctx != nullptr && ctx->media != nullptr;
-    if (ev.key == K::Left || ev.key == K::Right)
-    {
-        st.recBtnFocus = u8((st.recBtnFocus + (ev.key == K::Right ? 1U : 2U)) % 3U);
-    }
-    else if (ev.key == K::Char && (ev.ascii == 'r' || ev.ascii == 'R'))
-    {
-        StartFreshRecording(sh, st);
-    }
-    else if (ev.key == K::Enter)
-    {
-        const RecorderState rs = st.deck.GetRecorderState();
-        st.recBtnFocus == 0U
-            ? (rs == RecorderState::Paused ? (void)st.deck.ResumeRecording(kSdFreeBytes)
-                                           : StartFreshRecording(sh, st))
-        : (st.recBtnFocus == 1U && rs != RecorderState::Idle)
-            ? (PushMemoRecord(st, st.deck.ActiveMemoLabel(), st.recElapsedMs),
-               live ? (void)ctx->media->StopMemoRecording() : void(), (void)st.deck.StopRecording())
-        : st.recBtnFocus == 2U ? (st.tab = kTabPlaying, (void)st.deck.Play(),
-                                  live ? (void)ctx->media->PlayCurrent() : void())
-                               : void();
-    }
-}
-} // namespace
 
 void InitMediaView(DesktopShell& sh, std::uint64_t nowMs) noexcept
 {
     auto* st = sh.EmplaceActiveState<MediaViewState>();
     st->lastTickMs = nowMs;
-    if (InitLiveMediaDeck(sh, *st))
-    {
-        return sh.SetActiveCursor(0U);
-    }
-    for (const auto& tr : kSeedTracks)
-    {
-        (void)st->deck.EnqueueTrack(tr.title, "/sd/music/track.flac", tr.durationMs);
-    }
-    st->deck.SetVolume(st->volumePct), (void)st->deck.Play(), (void)st->deck.SeekMs(102000U);
-    PushMemoRecord(*st, "Memo_012.wav", 48000U), PushMemoRecord(*st, "Field_note.wav", 131000U);
     sh.SetActiveCursor(0U);
+    if (sh.LiveContext())
+        return InitLiveMediaDeck(sh, *st);
+    for (const auto& tr : kSeedTracks)
+        (void)st->deck.EnqueueTrack(tr.title, "/sd/music/track.flac", tr.durationMs);
+    (void)st->deck.Play();
+    (void)st->deck.SeekMs(102000U);
+    PushMemoRecord(*st, "Memo_012.wav", 48000U);
+    PushMemoRecord(*st, "Field_note.wav", 131000U);
+    st->memoCursor = 1;
 }
 
 void HandleMediaInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t) noexcept
 {
     auto* st = sh.ActiveStateAs<MediaViewState>();
     if (!st)
-    {
         return;
+    st->error = {};
+    if (st->confirmDelete)
+    {
+        if (ev.key == K::Up || ev.key == K::Down)
+            return StepCursor(sh, ev.key, 2U);
+        if (ev.key == K::Enter && sh.ActiveCursor() == 1U && st->media)
+        {
+            st->error = st->media->DeleteMemo(st->memoCursor);
+            st->memoCursor = 0;
+        }
+        st->confirmDelete = false;
+        return sh.SetActiveCursor(0U);
     }
     if (sh.ActiveDetailOpen())
     {
-        return (ev.key == K::Up || ev.key == K::Down) ? StepCursor(sh, ev.key, kTabCount)
-               : ev.key == K::Enter
-                   ? (st->tab = u8(sh.ActiveCursor() % kTabCount), sh.SetActiveDetailOpen(false),
-                      sh.SetActiveCursor(0U))
-                   : ((ev.key == K::Menu || ev.key == K::Back) ? sh.SetActiveDetailOpen(false)
-                                                               : void());
+        if (ev.key == K::Up || ev.key == K::Down)
+            return StepCursor(sh, ev.key, kTabCount);
+        if (ev.key == K::Enter)
+            st->tab = u8(sh.ActiveCursor() % kTabCount);
+        sh.SetActiveDetailOpen(false);
+        return sh.SetActiveCursor(0U);
     }
-    if (ev.key == K::Back || ev.key == K::Menu || ev.key == K::Tab)
+    if (ev.key == K::Menu)
     {
-        return ev.key == K::Back
-                   ? sh.ReturnHome()
-                   : (ev.key == K::Menu
-                          ? (sh.SetActiveDetailOpen(true), sh.SetActiveCursor(st->tab))
-                          : (st->tab = u8((st->tab + 1U) % kTabCount), sh.SetActiveCursor(0U)));
+        sh.SetActiveDetailOpen(true);
+        return sh.SetActiveCursor(st->tab);
     }
-    (st->tab == kTabLibrary)   ? HandleLibraryInput(sh, *st, ev)
-    : (st->tab == kTabPlaying) ? HandlePlayingInput(sh, *st, ev)
-    : (st->tab == kTabEq)      ? HandleEqInput(sh, *st, ev)
-                               : HandleVoiceInput(sh, *st, ev);
+    if (ev.key == K::Tab)
+    {
+        st->tab = u8((st->tab + 1U) % kTabCount);
+        return sh.SetActiveCursor(0U);
+    }
+    if (ev.key == K::Back && st->tab != kTabLibrary)
+    {
+        st->tab = kTabLibrary;
+        return sh.SetActiveCursor(0U);
+    }
+    if (st->liveMode && !st->media && ev.key != K::Back)
+    {
+        st->error = foundation::StatusCode::DeviceOffline;
+        return;
+    }
+    if (st->tab == kTabLibrary)
+        HandleLibraryInput(sh, *st, ev);
+    else if (st->tab == kTabPlaying)
+        HandlePlayingInput(*st, ev);
+    else if (st->tab == kTabEq)
+        HandleEqInput(*st, ev);
+    else
+    {
+        HandleVoiceInput(*st, ev);
+        if (st->confirmDelete)
+            sh.SetActiveCursor(0U);
+    }
 }
 
 void TickMediaView(DesktopShell& sh, std::uint64_t nowMs) noexcept
 {
     auto* st = sh.ActiveStateAs<MediaViewState>();
     if (!st)
+        return;
+    if (st->liveMode)
     {
+        if (!st->media)
+            return;
+        const auto& deck = st->CurrentDeck();
+        st->volumePct = deck.VolumePercent();
+        st->vuLevel = st->media->VuMeter().LevelSegments(22U);
+        st->recElapsedMs = deck.RecordedDurationMs();
+        if (auto error = st->media->TakeError(); !error.is_ok())
+            st->error = error;
         return;
     }
     const auto dt = static_cast<std::uint32_t>(
-        std::min<std::uint64_t>(nowMs > st->lastTickMs ? nowMs - st->lastTickMs : 16ULL, 200ULL));
-    st->lastTickMs = nowMs, st->animTickMs += dt;
-    if (auto* ctx = sh.LiveContext(); ctx != nullptr && ctx->media != nullptr)
-    {
-        ctx->media->Deck().AdvanceMs(dt), st->deck = ctx->media->Deck();
-        st->vuLevel = ctx->media->VuMeter().LevelSegments(19U);
-        st->recElapsedMs += (st->deck.GetRecorderState() == RecorderState::Recording) ? dt : 0U;
-        return;
-    }
+        std::min<std::uint64_t>(nowMs > st->lastTickMs ? nowMs - st->lastTickMs : 0ULL, 200ULL));
+    st->lastTickMs = nowMs;
+    st->animTickMs += dt;
     st->deck.AdvanceMs(dt);
     if (st->deck.GetRecorderState() == RecorderState::Recording)
     {
         st->recElapsedMs += dt;
-        const auto lvl = static_cast<std::uint16_t>(220U + ((st->animTickMs * 7U + 131U) % 680U));
-        st->vuLevel = u8(std::clamp<std::uint32_t>(lvl / 48U, 4U, 19U));
-        (void)st->deck.FeedAudioLevel(lvl, dt, kSdFreeBytes);
+        const auto level = static_cast<std::uint16_t>(220U + ((st->animTickMs * 7U + 131U) % 680U));
+        st->vuLevel = u8(std::clamp<std::uint32_t>(level / 48U, 4U, 19U));
+        (void)st->deck.FeedAudioLevel(level, dt, kSdFreeBytes);
     }
 }
 
@@ -264,16 +130,37 @@ void BuildMediaNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 {
     const auto* st = sh.ActiveStateAs<MediaViewState>();
     if (!st)
-    {
         return;
+    if (st->liveMode && !st->media)
+        return BuildLibraryTabNodes(sh, b, body);
+    if (st->tab == kTabLibrary)
+        BuildLibraryTabNodes(sh, b, body);
+    else if (st->tab == kTabPlaying)
+        BuildPlayingTabNodes(*st, b, body);
+    else if (st->tab == kTabEq)
+        BuildEqTabNodes(*st, b, body);
+    else
+        BuildVoiceTabNodes(*st, b, body);
+    constexpr std::array<std::string_view, 4> tabs{"Music library", "Now playing", "Equaliser",
+                                                   "Voice recorder"};
+    constexpr std::array<std::string_view, 2> confirm{"Cancel", "Delete memo"};
+    if (st->confirmDelete)
+        return AddPopupOverlay(b, body, confirm, sh.ActiveCursor(), 4, 160);
+    if (sh.ActiveDetailOpen())
+        return AddPopupOverlay(b, body, tabs, sh.ActiveCursor(), 4, 160);
+    if (!st->error.is_ok())
+    {
+        using Code = foundation::StatusCode;
+        const auto error = st->error.code();
+        const auto node = b.AddAbsolute(body, UiNodeKind::Label, 10, 2, 300, 20);
+        if (node != kInvalidNode)
+            b.SetTexts(node, error == Code::NoSpaceLeft     ? "Insufficient SD space"
+                             : error == Code::Busy          ? "Stop recording first"
+                             : error == Code::DeviceOffline ? "Audio unavailable"
+                             : error == Code::NotFound      ? "No audio selected"
+                             : error == Code::OutOfRange    ? "End of list"
+                                                            : "Audio or SD error");
     }
-    (st->tab == kTabLibrary)   ? BuildLibraryTabNodes(sh, b, body)
-    : (st->tab == kTabPlaying) ? BuildPlayingTabNodes(*st, b, body)
-    : (st->tab == kTabEq)      ? BuildEqTabNodes(*st, b, body)
-                               : BuildVoiceTabNodes(*st, b, body);
-    static constexpr std::array<std::string_view, 4U> kV{"Music library", "Now playing",
-                                                         "Equaliser", "Voice recorder"};
-    sh.ActiveDetailOpen() ? AddPopupOverlay(b, body, kV, sh.ActiveCursor(), 4, 160) : void();
 }
 
 void DrawE72CalcScreen(const void* raw, api::graphics::Rgb565Canvas& c, i32, i32, i32, i32) noexcept

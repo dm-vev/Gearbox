@@ -473,6 +473,7 @@ add_library(GbxApiUserInterface STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/UiWidgetsChrome.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/UiWidgetsExtra.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/UiWidgetsE72.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/UiWidgetsVoice.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/UiWidgetsMaps.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/UiWidgetsMenus.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/UiWidgetsApps.cpp"
@@ -768,6 +769,8 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellMapsView.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellMediaTabs.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellMediaView.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellMediaLibrary.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellMediaControls.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellMessagingViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellPimView.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellPocketViews.cpp"
@@ -783,6 +786,8 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/MailClient/src/MailInboxCheckpoint.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/MailClient/src/MailInboxModel.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/MediaPlayer/src/MediaDeckModel.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/MediaPlayer/src/MediaLiveAudioBinding.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/MediaPlayer/src/MediaMemoBinding.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/MeshCommunicator/src/MeshChatController.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/NativeGames/src/ArcadeGameEngine.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/OfflineMaps/src/MapTileViewer.cpp"
@@ -1189,6 +1194,10 @@ if(GEARBOX_TARGET STREQUAL "host")
 
   add_test(NAME SimulatorHeadlessSmoke COMMAND gbx_sim --headless --smoke-test)
 
+  add_executable(TestStage4AudioMedia "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestStage4AudioMedia.cpp")
+  target_link_libraries(TestStage4AudioMedia PRIVATE GbxApplications GbxHardwareRealizations GbxHostSystemRuntime)
+  add_test(NAME TestStage4AudioMedia COMMAND TestStage4AudioMedia)
+
   add_executable(TestStage4AppsLiveWiring
     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestStage4AppsLiveWiring.cpp"
   )
@@ -1206,6 +1215,8 @@ if(GEARBOX_TARGET STREQUAL "host")
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckPowerSupervisor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckRadioAudioPump.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckAudioCodecPump.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckAudioTags.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckVoiceCapture.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckBridgeSyncPump.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckBridgeSyncCodec.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWifiLinkPump.cpp"
@@ -1336,6 +1347,8 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckPowerSupervisor.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckRadioAudioPump.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckAudioCodecPump.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckAudioTags.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckVoiceCapture.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckBridgeSyncPump.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckBridgeSyncCodec.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWifiLinkPump.cpp"

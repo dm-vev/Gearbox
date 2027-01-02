@@ -12,6 +12,7 @@
  */
 
 #include "TDeckAudioProbe.hpp"
+#include "TDeckMediaPort.hpp"
 #include "TDeckShellBridge.hpp"
 
 #include <algorithm>
@@ -158,99 +159,47 @@ private:
     std::uint64_t m_offset{0ULL};
 };
 
-class PumpMediaAudioPort final : public apps::media_player::IMediaAudioPort
-{
-public:
-    PumpMediaAudioPort(TDeckStorageClock& sc, TDeckRadioAudioPump& ra) noexcept
-        : m_sc(sc)
-        , m_ra(ra)
-    {
-    }
-    fnd::Expected<std::size_t>
-    ListAudioDirectory(std::string_view dir,
-                       std::span<apps::media_player::MediaLibraryFile> out) noexcept override
-    {
-        const auto caller = VfsStorageFileAdapter::SystemCaller();
-        std::size_t count = 0U;
-        std::uint64_t cookie = 0ULL;
-        while (count < out.size())
-        {
-            GbxDirectoryEntry e{};
-            const auto ok = m_sc.Vfs().ReadDir(dir, cookie, e, caller);
-            if (!ok.has_value() || !ok.value())
-            {
-                break;
-            }
-            if (e.type != GBX_NODE_DIRECTORY)
-            {
-                auto& file = out[count];
-                const std::string_view name{e.name, e.name_length};
-                if (file.path.assign(dir) && (dir.ends_with('/') || file.path.append_char('/')) &&
-                    file.path.append(name))
-                {
-                    file.durationMs = m_ra.AudioDurationMs(file.path.view());
-                    if (file.durationMs)
-                    {
-                        (void)file.title.assign(name);
-                        ++count;
-                    }
-                }
-            }
-            cookie = e.next_cookie;
-        }
-        return count;
-    }
-    std::uint64_t QuerySdFreeBytes() const noexcept override
-    {
-        const auto st = m_sc.Vfs().StatFs("/sd", VfsStorageFileAdapter::SystemCaller());
-        return st.has_value() ? st->freeBytes : 0ULL;
-    }
-    fnd::Status StartPlayback(std::string_view path, std::uint32_t posMs) noexcept override
-    {
-        return m_ra.StartPlayback(path, posMs);
-    }
-    fnd::Status PausePlayback() noexcept override { return m_ra.PausePlayback(); }
-    fnd::Status StopPlayback() noexcept override { return m_ra.StopPlayback(); }
-    fnd::Status SetOutputVolume(std::uint8_t percent, bool muted) noexcept override
-    {
-        return m_ra.SetOutputVolume(percent, muted);
-    }
-    fnd::Status SetEqBandGainDb(std::size_t band, std::int8_t gainDb) noexcept override
-    {
-        return m_ra.SetEqBandGainDb(band, gainDb);
-    }
-    fnd::Status StartRecording(std::string_view outputPath) noexcept override
-    {
-        return m_ra.StartRecording(outputPath);
-    }
-    fnd::Status StopRecording() noexcept override { return m_ra.StopRecording(); }
-
-private:
-    TDeckStorageClock& m_sc;
-    TDeckRadioAudioPump& m_ra;
-};
-
 } // namespace
 
 std::uint32_t TDeckRadioAudioPump::AudioDurationMs(std::string_view path) noexcept
 {
+    apps::media_player::MediaLibraryFile file{};
+    return file.path.assign(path) && ProbeFile(file) ? file.durationMs : 0U;
+}
+
+bool TDeckRadioAudioPump::ProbeFile(apps::media_player::MediaLibraryFile& file) noexcept
+{
+    const auto path = file.path.view();
     const auto codec = DetectCodec(path);
+    if (codec == ActiveAudioCodec::None)
+        return false;
     const auto caller = VfsStorageFileAdapter::SystemCaller();
     const auto stat = m_storageClock.Vfs().Stat(path, caller);
-    if (!stat.has_value() || codec == ActiveAudioCodec::None)
-    {
-        return 0U;
-    }
+    if (!stat)
+        return false;
     const auto fd = m_storageClock.Vfs().Open(path, GBX_OPEN_READ, caller);
-    if (!fd.has_value())
-    {
-        return 0U;
-    }
+    if (!fd)
+        return false;
     environment::audio_mixer_service::FlacDecoder metadata{};
     detail::AudioProbe probe(m_storageClock, *fd, stat->sizeBytes, m_encoded);
-    const bool valid = probe.Parse(codec, 0U, metadata, true);
+    const bool valid = probe.Parse(codec, 0U, metadata, true) && probe.DurationMs() != 0U;
+    if (valid)
+        probe.ReadTags(codec, file);
     (void)m_storageClock.Vfs().Close(*fd, caller.processId);
-    return valid ? probe.DurationMs() : 0U;
+    return valid;
+}
+
+apps::media_player::AudioProgress TDeckRadioAudioPump::Progress() const noexcept
+{
+    const auto ms =
+        m_rateHz && m_channels ? (m_trackSamples / m_channels) * 1000ULL / m_rateHz : 0ULL;
+    return {static_cast<std::uint32_t>(std::min<std::uint64_t>(m_startMs + ms, UINT32_MAX)),
+            static_cast<std::uint32_t>(m_wavWriter.DurationMs()),
+            m_lastRmsLevel,
+            m_playing,
+            m_recording,
+            m_playStatus,
+            m_recordStatus};
 }
 
 struct ShellBridgeMapMediaState
@@ -260,7 +209,7 @@ struct ShellBridgeMapMediaState
 
     VfsGbtTileReader tileReader;
     VfsGpxTrackSink gpxSink;
-    PumpMediaAudioPort mediaPort;
+    detail::PumpMediaAudioPort mediaPort;
 
     apps::offline_maps::MapTileViewer mapViewer{};
     apps::media_player::MediaDeckModel mediaDeck{};
@@ -325,10 +274,7 @@ void RefreshMapMediaBridgeState(ShellBridgeMapMediaState& mm, std::uint64_t nowM
         fix.hdop_hundredths = fixSample->hdopHundredths;
         mm.maps.IngestGnssFix(fix, nowMs / 1000ULL, false);
     }
-    const auto rms =
-        static_cast<std::int16_t>(std::min<std::uint16_t>(mm.radioAudio.LastRmsLevel(), 32767U));
-    const std::array<std::int16_t, 1U> sample{{rms}};
-    (void)mm.media.FeedPcmSamples(sample, static_cast<std::uint32_t>(nowMs & 0xFFFFFFFFULL));
+    mm.media.Refresh();
 }
 
 } // namespace detail

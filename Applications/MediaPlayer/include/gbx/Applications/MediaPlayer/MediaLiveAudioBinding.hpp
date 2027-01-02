@@ -33,6 +33,18 @@ struct MediaLibraryFile
     foundation::StaticString<TrackEntry::kMaxTitleBytes> title{};
     foundation::StaticString<TrackEntry::kMaxPathBytes> path{};
     std::uint32_t durationMs{0U};
+    foundation::StaticString<47U> artist{}, album{};
+    std::uint32_t rateHz{};
+    std::uint8_t channels{};
+    [[nodiscard]] std::uint32_t MemoNumber() const noexcept;
+};
+
+struct AudioProgress
+{
+    std::uint32_t positionMs{}, recordedMs{};
+    std::uint16_t rms{};
+    bool playing{}, recording{};
+    foundation::Status playbackStatus{}, recordingStatus{};
 };
 
 /// @brief Portable audio & media-storage port backed by `AudioMixerService` + VFS.
@@ -48,6 +60,9 @@ public:
 
     [[nodiscard]] virtual foundation::Status StartPlayback(std::string_view path,
                                                            std::uint32_t positionMs) noexcept = 0;
+    [[nodiscard]] virtual AudioProgress Progress() const noexcept = 0;
+    [[nodiscard]] virtual foundation::Status ResumePlayback() noexcept = 0;
+    [[nodiscard]] virtual foundation::Status DeleteRecording(std::string_view path) noexcept = 0;
     [[nodiscard]] virtual foundation::Status PausePlayback() noexcept = 0;
     [[nodiscard]] virtual foundation::Status StopPlayback() noexcept = 0;
     [[nodiscard]] virtual foundation::Status SetOutputVolume(std::uint8_t percent,
@@ -142,81 +157,19 @@ public:
     {
     }
 
-    /// @brief Scans `/sd/music/` and populates the playlist model with supported tracks.
-    [[nodiscard]] foundation::Status ScanMusicLibrary() noexcept
-    {
-        std::array<MediaLibraryFile, MediaDeckModel::kMaxTracks> files{};
-        const auto n = m_audio.ListAudioDirectory(kMusicDir, files);
-        if (!n.has_value())
-        {
-            return n.error();
-        }
-        m_deck.ClearPlaylist();
-        const std::size_t fileCount = std::min(n.value(), files.size());
-        for (std::size_t i = 0U; i < fileCount; ++i)
-        {
-            if (IsSupportedAudio(files[i].path.view()))
-            {
-                const std::uint32_t dur = (files[i].durationMs == 0U) ? 1000U : files[i].durationMs;
-                (void)m_deck.EnqueueTrack(files[i].title.view(), files[i].path.view(), dur);
-            }
-        }
-        m_playlistCursor = 0U;
-        return foundation::Status::ok();
-    }
-
-    /// @brief Scans `/sd/recordings/` into the voice-memo catalog.
-    [[nodiscard]] foundation::Status ScanRecordings() noexcept
-    {
-        const auto n = m_audio.ListAudioDirectory(kRecordingsDir, m_recordings);
-        if (!n.has_value())
-        {
-            return n.error();
-        }
-        m_recordingCount = std::min(n.value(), m_recordings.size());
-        return foundation::Status::ok();
-    }
-
-    /// @brief Starts or resumes playback on both `MediaDeckModel` and the audio service port.
-    [[nodiscard]] foundation::Status PlayCurrent() noexcept
-    {
-        const auto track = m_deck.CurrentTrack();
-        if (!track.has_value())
-        {
-            return track.error();
-        }
-        if (const auto st = m_audio.StartPlayback(track->path.view(), m_deck.PositionMs());
-            !st.is_ok())
-        {
-            return st;
-        }
-        return m_deck.Play();
-    }
-
-    [[nodiscard]] foundation::Status PauseCurrent() noexcept
-    {
-        const auto st = m_audio.PausePlayback();
-        return st.is_ok() ? m_deck.Pause() : st;
-    }
-
-    [[nodiscard]] foundation::Status StopCurrent() noexcept
-    {
-        m_deck.Stop();
-        return m_audio.StopPlayback();
-    }
-
-    /// @brief Advances to the next playlist track and restarts playback if active.
+    [[nodiscard]] foundation::Status ScanMusicLibrary() noexcept;
+    [[nodiscard]] foundation::Status ScanRecordings() noexcept;
+    [[nodiscard]] foundation::Status SelectTrack(std::size_t index) noexcept;
+    [[nodiscard]] foundation::Status PlayCurrent() noexcept;
+    [[nodiscard]] foundation::Status PauseCurrent() noexcept;
+    [[nodiscard]] foundation::Status StopCurrent() noexcept;
+    [[nodiscard]] foundation::Status SeekMs(std::uint32_t position) noexcept;
     [[nodiscard]] foundation::Status NextTrack() noexcept { return StepTrack(true); }
-
-    /// @brief Steps to the previous playlist track and restarts playback if active.
     [[nodiscard]] foundation::Status PrevTrack() noexcept { return StepTrack(false); }
-
-    /// @brief Applies volume and mute state to both model and live `AudioMixerService` port.
-    [[nodiscard]] foundation::Status ApplyVolumeMute(std::uint8_t percent, bool muted) noexcept
+    [[nodiscard]] foundation::Status ApplyVolumeMute(std::uint8_t percent, bool muted) noexcept;
+    [[nodiscard]] const MediaLibraryFile* SongAt(std::size_t index) const noexcept
     {
-        m_deck.SetVolume(percent);
-        m_deck.SetMuted(muted);
-        return m_audio.SetOutputVolume(m_deck.VolumePercent(), m_deck.IsMuted());
+        return index < m_deck.TrackCount() ? &m_songs[index] : nullptr;
     }
 
     /// @brief Sets one band of the 5-band parametric EQ (`[-12, +12]` dB) and forwards to mixer.
@@ -235,56 +188,26 @@ public:
         return foundation::Status::ok();
     }
 
-    /// @brief Starts live voice recording into `/sd/recordings/<label>.wav` with SD-space guard.
-    [[nodiscard]] foundation::Status StartMemoRecording(std::string_view label) noexcept
+    [[nodiscard]] foundation::Status StartMemoRecording(std::string_view label) noexcept;
+    [[nodiscard]] foundation::Status StartNextMemo() noexcept;
+    [[nodiscard]] foundation::Status StopMemoRecording() noexcept;
+    [[nodiscard]] foundation::Status PlayMemo(std::size_t index) noexcept;
+    [[nodiscard]] foundation::Status DeleteMemo(std::size_t index) noexcept;
+    [[nodiscard]] const MediaLibraryFile* RecordingAt(std::size_t index) const noexcept
     {
-        const std::uint64_t freeBytes = m_audio.QuerySdFreeBytes();
-        if (const auto st = m_deck.StartRecording(label, freeBytes); !st.is_ok())
-        {
-            return st;
-        }
-        foundation::StaticString<TrackEntry::kMaxPathBytes> outPath{};
-        if (!outPath.assign(kRecordingsDir) || !outPath.append_char('/') ||
-            !outPath.append(label) || !outPath.append(".wav"))
-        {
-            (void)m_deck.StopRecording();
-            return foundation::Status{foundation::StatusCode::PathTooLong};
-        }
-        if (const auto st = m_audio.StartRecording(outPath.view()); !st.is_ok())
-        {
-            (void)m_deck.StopRecording();
-            return st;
-        }
-        return foundation::Status::ok();
+        return index < m_recordingCount ? &m_recordings[index] : nullptr;
     }
-
-    /// @brief Stops recording and refreshes `/sd/recordings/`.
-    [[nodiscard]] foundation::Status StopMemoRecording() noexcept
+    [[nodiscard]] bool MemoPlaying() const noexcept { return !m_playingMemo.empty(); }
+    /// Poll on Core 0 after the pump, including when the view is closed.
+    void Refresh() noexcept;
+    [[nodiscard]] foundation::Status TakeError() noexcept
     {
-        const auto st = m_deck.StopRecording();
-        if (!st.is_ok())
-        {
-            return st;
-        }
-        const auto audioSt = m_audio.StopRecording();
-        if (!audioSt.is_ok())
-        {
-            return audioSt;
-        }
-        return ScanRecordings();
+        const auto error = m_error;
+        m_error = {};
+        return error;
     }
-
-    /// @brief Updates the live RMS VU meter from real PCM16 samples and feeds `MediaDeckModel`.
     [[nodiscard]] foundation::Status FeedPcmSamples(std::span<const std::int16_t> pcm,
-                                                    std::uint32_t elapsedMs) noexcept
-    {
-        const std::uint16_t rms = m_vuMeter.PushPcmFrame(pcm);
-        if (m_deck.GetRecorderState() == RecorderState::Recording)
-        {
-            return m_deck.FeedAudioLevel(rms, elapsedMs, m_audio.QuerySdFreeBytes());
-        }
-        return foundation::Status::ok();
-    }
+                                                    std::uint32_t elapsedMs) noexcept;
 
     void MovePlaylistCursor(std::int32_t delta) noexcept
     {
@@ -310,30 +233,15 @@ public:
     [[nodiscard]] std::size_t PlaylistCursor() const noexcept { return m_playlistCursor; }
 
 private:
-    [[nodiscard]] foundation::Status StepTrack(bool forward) noexcept
-    {
-        const bool wasPlaying = (m_deck.GetPlaybackState() == PlaybackState::Playing);
-        const auto st = forward ? m_deck.NextTrack() : m_deck.PreviousTrack();
-        if (!st.is_ok())
-        {
-            return st;
-        }
-        m_playlistCursor = m_deck.CurrentTrackIndex();
-        return wasPlaying ? PlayCurrent() : foundation::Status::ok();
-    }
-    [[nodiscard]] static bool IsSupportedAudio(std::string_view path) noexcept
-    {
-        constexpr std::array<std::string_view, 4U> kExts{{".mp3", ".wav", ".flac", ".ogg"}};
-        for (const auto ext : kExts)
-        {
-            if (path.size() >= ext.size() &&
-                foundation::AsciiText::EqualsIgnoreCase(path.substr(path.size() - ext.size()), ext))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
+    [[nodiscard]] foundation::Status StepTrack(bool forward) noexcept;
+    [[nodiscard]] foundation::Status StartStream(std::string_view path,
+                                                 std::uint32_t position) noexcept;
+    [[nodiscard]] foundation::Status StartAt(std::uint32_t position) noexcept;
+    void RefreshPlayback(const AudioProgress& progress) noexcept;
+    std::array<MediaLibraryFile, MediaDeckModel::kMaxTracks> m_songs{};
+    foundation::StaticString<TrackEntry::kMaxPathBytes> m_playingMemo{};
+    foundation::Status m_error{};
+    bool m_pausedStream{false};
 
     MediaDeckModel& m_deck;
     IMediaAudioPort& m_audio;
