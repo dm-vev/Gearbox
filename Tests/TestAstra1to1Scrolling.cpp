@@ -23,6 +23,7 @@
 #include <cstdio>
 
 #include "../Applications/DesktopShell/src/DesktopShellSeeds.hpp"
+#include "PocketPimPort.hpp"
 #include "Stage4LiveTestHarness.hpp"
 #include "gbx/Api/Graphics/Point.hpp"
 #include "gbx/Api/Graphics/Rgb565Canvas.hpp"
@@ -195,8 +196,10 @@ bool TestAiRssMapsMediaBooks() noexcept
     g_shell.HandleTouchGesture({TouchGestureKind::Tap, 120, 34, 120, 34, 0, 0}, 5310ULL);
     const std::uint32_t afterTap0 = RenderCrc();
     Key(ShellKey::Back, '\0', 5320ULL);
-    if (!Expect(afterTap0 != lib0 && g_shell.ViewMode() == ShellViewMode::HomeGrid,
-                "Music Library row 0 tap opens track and Back exits"))
+    const bool library = g_shell.ViewMode() == ShellViewMode::ActiveApp && RenderCrc() == lib0;
+    Key(ShellKey::Back, '\0', 5330ULL);
+    if (!Expect(afterTap0 != lib0 && library && g_shell.ViewMode() == ShellViewMode::HomeGrid,
+                "Music row 0 opens playback, then Back returns to the library and home"))
     {
         return false;
     }
@@ -388,7 +391,9 @@ bool TestRealAppsBooksMapsEmuShell() noexcept
     { return static_cast<MemFs*>(c)->Get(p, d); };
     vh.writeFile = [](void* c, std::string_view p, std::span<const std::uint8_t> d) noexcept
     { return static_cast<MemFs*>(c)->Put(p, d); };
+    gbx::test::pim::Port pim{};
     gbx::apps::desktop_shell::DesktopShellLiveContext live{};
+    live.pimPort = &pim;
     live.books = &bookSess, live.maps = &maps, live.files = &fm, live.vaultHooks = &vh;
     g_shell.BindLiveContext(&live);
 
@@ -417,11 +422,14 @@ bool TestRealAppsBooksMapsEmuShell() noexcept
     const bool fmOk = Expect(TreeHasText("RealFileLine1") && !TreeHasText("Bridge Share"),
                              "FileManager previews real VFS file without Bridge Share");
     g_shell.OpenApp(ActiveAppId::PocketPim, 8300ULL);
+    TypeText("nAva", 8301ULL);
+    Key(ShellKey::Enter, '\0', 8305ULL);
     Key(ShellKey::Enter, '\0', 8310ULL), Key(ShellKey::Char, 'e', 8320ULL);
-    Key(ShellKey::Up, '\0', 8325ULL), Key(ShellKey::Char, 'Z', 8330ULL);
+    Key(ShellKey::Char, 'Z', 8330ULL);
     Key(ShellKey::Enter, '\0', 8340ULL);
+    g_shell.OpenApp(ActiveAppId::PocketPim, 8350ULL);
     (void)RenderCrc();
-    const bool pimOk = Expect(TreeHasText("Z"), "PIM Contact Edit persists Name change");
+    const bool pimOk = Expect(TreeHasText("AvaZ"), "PIM reloads the edited contact name");
     g_shell.BindLiveContext(nullptr), g_shell.ReturnHome();
     return emptyBk && liveBk && mapsOk && fmOk && pimOk;
 }
