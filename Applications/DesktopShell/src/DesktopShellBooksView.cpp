@@ -7,6 +7,7 @@
  * BookReader lifecycle, page navigation, Back dismissal, and Night mode popup.
  */
 #include "DesktopShellBooksState.hpp"
+#include "DesktopShellSerialMonitor.hpp"
 
 #include <algorithm>
 #include <array>
@@ -275,50 +276,32 @@ void BuildBooksNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexc
 
 void BuildTerminalNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
-    const auto* term = shell.ActiveStateAs<terminal::Vt100TerminalCore>();
-    auto& sc = SharedScratch();
-    const std::uint8_t tab =
-        (term != nullptr) ? static_cast<std::uint8_t>(term->GetActiveTab()) % 3U : 0U;
-    AddTabStrip(b, body, {"Local", "SSH", "UART"}, tab);
-    const NodeId pane = b.AddNode(body, UiNodeKind::TerminalPane, 0, UiSizeMode::Fill);
-    if (pane == api::user_interface::tree::kInvalidNode)
-    {
+    using namespace api::user_interface::tree;
+    const auto* view = shell.ActiveStateAs<TerminalView>();
+    if (!view)
         return;
-    }
-    auto& pn = b.Tree().Node(pane);
-    pn.i1 = 1;
-    const bool liveTerm =
-        (shell.LiveContext() != nullptr && shell.LiveContext()->terminal != nullptr);
-    if (!liveTerm && (tab == 1U || tab == 2U))
-    {
-        pn.userData = (tab == 1U) ? kSshTermLines.data() : kUartTermLines.data();
-        pn.i0 = 8;
+    const auto tab = static_cast<std::uint8_t>(view->Screen().GetActiveTab());
+    const bool uart = !view->live || (view->session && view->session->UsingUart());
+    AddTabStrip(b, body, {"Local", "SSH", uart ? "UART" : "USB-CDC"}, tab);
+    const bool fixture = !shell.LiveContext() && tab != 0U;
+    const auto pane = b.AddNode(
+        body, fixture ? UiNodeKind::TerminalPane : UiNodeKind::PixelViewport, 0, UiSizeMode::Fill);
+    if (pane == kInvalidNode)
         return;
-    }
-    if (term == nullptr)
+    auto& node = b.Tree().Node(pane);
+    if (fixture)
     {
-        return;
+        node.userData = tab == 1U ? kSshTermLines.data() : kUartTermLines.data();
+        node.i0 = 8;
+        node.i1 = view->large ? 2 : 1;
     }
-    const std::size_t off = term->GetScrollOffset();
-    const std::size_t usable =
-        std::min<std::size_t>(term->GetTotalLines(), terminal::Vt100TerminalCore::kRows);
-    const std::size_t rows = (usable > off) ? std::min<std::size_t>(usable - off, 8U) : 0U;
-    for (std::size_t r = 0U; r < rows; ++r)
+    else
     {
-        std::array<char, 52U> buf{};
-        std::size_t len = 0U;
-        for (std::size_t c = 0U; c < terminal::Vt100TerminalCore::kColumns; ++c)
-        {
-            const auto cell = term->GetCell(off + (rows - 1U - r), c);
-            const char32_t g = cell.has_value() ? cell.value().GetGlyph() : U' ';
-            buf[c] = (g >= 32U && g <= 126U) ? static_cast<char>(g) : ' ';
-            len = (buf[c] != ' ') ? (c + 1U) : len;
-        }
-        (void)sc.lines[r].assign({buf.data(), len});
-        sc.lineViews[r] = sc.lines[r].view();
+        node.flags |= kFlagAccent;
+        node.userData = &view->callback;
     }
-    pn.userData = sc.lineViews.data();
-    pn.i0 = static_cast<std::int32_t>(rows);
+    if (view->menu)
+        AddPopupOverlay(b, body, TerminalView::Options, view->choice, 4, 165);
 }
 
 void SyncEmulatorBests(const DesktopShell& sh, bool isArcade, std::uint32_t sc, std::uint32_t au,

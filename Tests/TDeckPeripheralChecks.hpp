@@ -1,5 +1,6 @@
 // Layer: Verification — exercisers for the real system image adapters.
 #pragma once
+#include "TDeckSerialChecks.hpp"
 
 void VerifySerial(ui_apps::DesktopShell& shell, sys::TDeckLiveServices& svc,
                   tw::MockSdDevice& sd) noexcept
@@ -8,11 +9,16 @@ void VerifySerial(ui_apps::DesktopShell& shell, sys::TDeckLiveServices& svc,
     auto& usb = svc.Usb();
     Check(usb.configure_mode(Mode::ChargingOnly).is_ok(), "USB baseline");
     shell.OpenCatalogApp("gbx.terminal", 1000U);
-    auto* term = shell.ActiveStateAs<gbx::apps::terminal::Vt100TerminalCore>();
+    auto* term = &shell.LiveContext()->terminal->Screen();
     Check(usb.active_mode() == Mode::CdcAcmSerial && term &&
               term->GetActiveTab() == gbx::apps::terminal::TerminalTab::UartMonitor,
           "Catalog opens CDC");
+    Check(shell.NeedsContinuousTick(), "Terminal requires continuous polling");
+    CheckCdcTraffic(shell, usb);
+    CheckTerminalView(shell);
+    CheckUart(shell);
     shell.ReturnHome();
+    Check(!shell.NeedsContinuousTick(), "No terminal polling on home");
     Check(usb.active_mode() == Mode::ChargingOnly, "Restore mode on exit");
     ha::UsbMassStorageLunBinding lun{&sd, false, 1U};
     Check(usb.configure_mode(Mode::MassStorageBlockBridge, &lun).is_ok(), "Mount test USB");

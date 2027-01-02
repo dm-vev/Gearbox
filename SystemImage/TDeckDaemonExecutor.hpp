@@ -194,6 +194,10 @@ public:
     void TouchApplication(GbxProcessId processId, std::uint64_t nowMs) noexcept;
     void SetApplicationPinned(GbxProcessId processId, bool pinned) noexcept;
 
+    [[nodiscard]] const AppSlotSnapshot* ApplicationAt(std::size_t index) const noexcept
+    {
+        return index < m_apps.size() ? &m_apps[index].snap : nullptr;
+    }
     [[nodiscard]] foundation::Expected<DaemonSlotSnapshot> QueryDaemon(DaemonId id) const noexcept;
     [[nodiscard]] foundation::Expected<AppSlotSnapshot>
     QueryApplication(GbxProcessId processId) const noexcept;

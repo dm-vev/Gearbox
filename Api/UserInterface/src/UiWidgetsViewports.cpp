@@ -8,6 +8,7 @@
  */
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 
+#include "gbx/Api/Graphics/GlyphAtlas.hpp"
 #include <algorithm>
 #include <array>
 
@@ -148,7 +149,9 @@ void PaintTerminalPane(const UiNode& node, Rgb565Canvas& canvas) noexcept
     {
         return;
     }
-    const std::int32_t lineH = (node.h >= 150) ? 18 : 15;
+    const bool scaled = (node.flags & kFlagAccent) != 0U;
+    const std::uint8_t scale = node.i1 == 2 ? 2U : 1U;
+    const std::int32_t lineH = scaled ? 10 * scale : ((node.h >= 150) ? 18 : 15);
     for (std::size_t i = 0U; i < count; ++i)
     {
         const std::int32_t ly = node.y + 10 + static_cast<std::int32_t>(i) * lineH;
@@ -173,6 +176,14 @@ void PaintTerminalPane(const UiNode& node, Rgb565Canvas& canvas) noexcept
             {
                 col = E72Renderer::C565(0xE71CU);
             }
+        }
+        if (scaled)
+        {
+            const auto limit =
+                static_cast<std::size_t>(std::max<std::int32_t>(0, node.w - 24) / (6 * scale));
+            graphics::GlyphAtlas::DrawText(canvas, node.x + 12, ly, lines[i].substr(0, limit), col,
+                                           scale);
+            continue;
         }
         E72Renderer::DrawTextVertCentered(canvas, node.x + 12, ly, lineH, lines[i], col,
                                           E72FontFace::Mono14, node.w - 24);
