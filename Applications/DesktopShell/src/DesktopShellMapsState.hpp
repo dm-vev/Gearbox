@@ -14,7 +14,9 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
@@ -65,6 +67,8 @@ struct CustomPin
 {
     foundation::StaticString<24U> name{};
     foundation::StaticString<32U> coords{};
+    std::int32_t latE7{0};
+    std::int32_t lonE7{0};
     std::int16_t dx{0};
     std::int16_t dy{0};
 };
@@ -75,15 +79,85 @@ struct MapsViewState
     std::uint8_t tab{kTabMap};
     std::int32_t panX{0};
     std::int32_t panY{0};
-    std::uint16_t headingDeg{34U};
+    std::uint16_t headingDeg{0U};
     std::uint32_t nextWpTag{1U};
-    bool routeActive{true};
+    bool routeActive{false};
     bool topoLayer{false};
     bool popupOpen{false};
+    bool liveMode{false};
+    bool hasTarget{false};
+    std::int32_t targetLatE7{0};
+    std::int32_t targetLonE7{0};
+    foundation::StaticString<24U> targetName{};
     std::size_t popupCursor{0U};
     std::size_t customPinCount{0U};
     std::array<CustomPin, 4U> customPins{};
 };
+
+inline void WriteCoordPart(foundation::BufferWriter& w, std::int32_t valE7, char posH,
+                           char negH) noexcept
+{
+    const bool neg = (valE7 < 0);
+    const std::int64_t a = neg ? -static_cast<std::int64_t>(valE7) : valE7;
+    const auto frac = static_cast<std::uint64_t>((a / 1000LL) % 10000LL);
+    const char h = neg ? negH : posH;
+    w.write_u64(static_cast<std::uint64_t>(a / 10000000LL))
+        .write(frac < 10ULL ? ".000" : (frac < 100ULL ? ".00" : (frac < 1000ULL ? ".0" : ".")))
+        .write_u64(frac)
+        .write("° ")
+        .write(h == 'N' ? "N" : (h == 'S' ? "S" : (h == 'E' ? "E" : "W")));
+}
+
+inline void PopulateLiveRoute(const MapsViewState& st, ViewScratch& sc) noexcept
+{
+    if (!st.routeActive || !st.hasTarget)
+    {
+        sc.mapOverlay.routeCount = 0U;
+        sc.mapOverlay.routeBanner = "No active route";
+        sc.mapOverlay.routeEta = "Select a pin to navigate";
+        return;
+    }
+    const double dLatM =
+        static_cast<double>(st.targetLatE7 - st.viewer.GetCenterLatE7()) * 0.011132;
+    const double latRad = static_cast<double>(st.viewer.GetCenterLatE7()) * 1e-7 * 0.0174532925;
+    const double r2 = latRad * latRad;
+    const double cosLat = 1.0 - r2 * (0.5 - r2 * (0.04166667 - r2 * 0.00138889));
+    const double dLonM =
+        static_cast<double>(st.targetLonE7 - st.viewer.GetCenterLonE7()) * 0.011132 * cosLat;
+    const double sq = dLatM * dLatM + dLonM * dLonM;
+    double rt = sq > 1.0 ? sq * 0.5 : (sq > 0.0 ? 1.0 : 0.0);
+    for (int i = 0; i < 16 && rt > 0.0; ++i)
+    {
+        rt = 0.5 * (rt + sq / rt);
+    }
+    const auto distM = static_cast<std::uint64_t>(rt);
+    static constexpr std::array<std::string_view, 8U> kDir{"N", "NE", "E", "SE",
+                                                           "S", "SW", "W", "NW"};
+    const double ax = dLonM < 0.0 ? -dLonM : dLonM, ay = dLatM < 0.0 ? -dLatM : dLatM;
+    const std::size_t oct =
+        (ay >= ax * 2.41421356)
+            ? (dLatM >= 0.0 ? 0U : 4U)
+            : ((ax >= ay * 2.41421356)
+                   ? (dLonM >= 0.0 ? 2U : 6U)
+                   : (dLatM >= 0.0 ? (dLonM >= 0.0 ? 1U : 7U) : (dLonM >= 0.0 ? 3U : 5U)));
+    sc.mapOverlay.routeCount = 2U;
+    sc.mapOverlay.route[0U] = {160, 96};
+    sc.mapOverlay.route[1U] = {
+        static_cast<std::int16_t>(std::clamp<int>(160 + static_cast<int>(dLonM / 10.0), 30, 290)),
+        static_cast<std::int16_t>(std::clamp<int>(96 - static_cast<int>(dLatM / 10.0), 36, 168))};
+    std::array<char, 40U> b1{}, b2{};
+    (void)sc.labels[5U].assign(
+        foundation::BufferWriter{b1}.write("Direct -> ").write(st.targetName.view()).view());
+    foundation::BufferWriter w2{b2};
+    (distM >= 1000ULL) ? w2.write_u64(distM / 1000ULL)
+                             .write(".")
+                             .write_u64((distM % 1000ULL) / 100ULL)
+                             .write(" km")
+                       : w2.write_u64(distM).write(" m");
+    (void)sc.labels[6U].assign(w2.write(" · ").write(kDir[oct]).view());
+    sc.mapOverlay.routeBanner = sc.labels[5U].view();
+    sc.mapOverlay.routeEta = sc.labels[6U].view();
+}
 
 void BuildMapOrRouteNodes(const MapsViewState& st, UiBuilder& b, NodeId body) noexcept;
 void BuildPinsTabNodes(const DesktopShell& shell, const MapsViewState& st, UiBuilder& b,

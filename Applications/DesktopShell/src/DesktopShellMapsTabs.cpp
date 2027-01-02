@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 
 #include "gbx/Applications/OfflineMaps/MapLiveOverlay.hpp"
 
@@ -93,41 +94,57 @@ void BuildMapOrRouteNodes(const MapsViewState& st, UiBuilder& b, NodeId body) no
     sc.mapOverlay = {};
     sc.mapOverlay.mode = routeMode ? 1U : 0U;
     sc.mapOverlay.gpsLocked = st.viewer.GetGpsFix().valid;
-    sc.mapOverlay.sats = 9U;
+    sc.mapOverlay.sats = st.liveMode ? 0U : 9U;
     sc.mapOverlay.sdBadge = FormatSdBadge(st, sc);
-    sc.mapOverlay.cacheSize = "148 MB";
+    sc.mapOverlay.cacheSize = st.liveMode ? "SD" : "148 MB";
     if (routeMode)
     {
-        static constexpr std::array<std::array<std::int16_t, 2U>, 5U> kPts{
-            {{74, 124}, {132, 92}, {184, 78}, {228, 114}, {244, 54}}};
-        sc.mapOverlay.routeCount = st.routeActive ? 5U : 0U;
-        for (std::size_t i = 0U; i < sc.mapOverlay.routeCount; ++i)
+        if (st.liveMode)
         {
-            sc.mapOverlay.route[i] = {static_cast<std::int16_t>(kPts[i][0U] - st.panX),
-                                      static_cast<std::int16_t>(kPts[i][1U] - st.panY)};
+            PopulateLiveRoute(st, sc);
         }
-        sc.mapOverlay.routeBanner =
-            st.routeActive ? "240 m · Turn right · Danilovsky" : "No active route";
-        sc.mapOverlay.routeEta =
-            st.routeActive ? "1.8 km · 6 min · 10:19" : "Options -> Toggle route";
+        else
+        {
+            static constexpr std::array<std::array<std::int16_t, 2U>, 5U> kPts{
+                {{74, 124}, {132, 92}, {184, 78}, {228, 114}, {244, 54}}};
+            sc.mapOverlay.routeCount = st.routeActive ? 5U : 0U;
+            for (std::size_t i = 0U; i < sc.mapOverlay.routeCount; ++i)
+            {
+                sc.mapOverlay.route[i] = {static_cast<std::int16_t>(kPts[i][0U] - st.panX),
+                                          static_cast<std::int16_t>(kPts[i][1U] - st.panY)};
+            }
+            sc.mapOverlay.routeBanner =
+                st.routeActive ? "240 m · Turn right · Danilovsky" : "No active route";
+            sc.mapOverlay.routeEta =
+                st.routeActive ? "1.8 km · 6 min · 10:19" : "Options -> Toggle route";
+        }
     }
     else
     {
         PopulateMapPins(st, sc.mapOverlay);
     }
     auto& vn = b.Tree().Node(vp);
-    vn.i0 = st.panX;
-    vn.i1 = st.panY;
-    vn.i2 = static_cast<std::int32_t>(st.viewer.GetZoom());
+    vn.i0 = st.panX, vn.i1 = st.panY, vn.i2 = static_cast<std::int32_t>(st.viewer.GetZoom());
     vn.userData = &sc.mapOverlay;
-    b.SetTexts(vp, "Maps · z14", "148 MB", ScaleLabelForZoom(st.viewer.GetZoom()));
+    b.SetTexts(vp, "Maps", st.liveMode ? "SD" : "148 MB", ScaleLabelForZoom(st.viewer.GetZoom()));
 }
 
 void BuildPinsTabNodes(const DesktopShell& shell, const MapsViewState& st, UiBuilder& b,
                        NodeId body) noexcept
 {
     AddTabStrip(b, body, {"Map", "Route", "Pins", "GPS"}, kTabPins);
-    const std::size_t total = kSeedPins.size() + st.customPinCount;
+    const std::size_t seedN = st.liveMode ? 0U : kSeedPins.size();
+    const std::size_t total = seedN + st.customPinCount;
+    if (st.liveMode && total == 0U)
+    {
+        const NodeId row = b.AddNode(body, UiNodeKind::ListRow, 42, UiSizeMode::Fixed);
+        if (row != kInvalidNode)
+        {
+            b.Tree().Node(row).font = E72FontFace::Row17;
+            b.SetTexts(row, "No waypoints saved", "", "Press W or Options -> Add waypoint");
+        }
+        return;
+    }
     const std::size_t cur = (total > 0U) ? std::min(shell.ActiveCursor(), total - 1U) : 0U;
     const std::size_t first = (cur >= kVisiblePinRows) ? (cur - kVisiblePinRows + 1U) : 0U;
     for (std::size_t r = 0U; r < kVisiblePinRows && (first + r) < total; ++r)
@@ -139,41 +156,21 @@ void BuildPinsTabNodes(const DesktopShell& shell, const MapsViewState& st, UiBui
             continue;
         }
         auto& rn = b.Tree().Node(row);
-        rn.iconSize = E72IconSize::S24;
-        rn.font = E72FontFace::Row17;
-        rn.i0 = 1;
-        rn.i1 = 1;
+        rn.iconSize = E72IconSize::S24, rn.font = E72FontFace::Row17, rn.i0 = 1, rn.i1 = 1;
         rn.flags |= (idx == cur) ? kFlagSelected : kFlagNone;
-        if (idx < kSeedPins.size())
+        if (idx < seedN)
         {
             rn.icon = kSeedPins[idx].icon;
             b.SetTexts(row, kSeedPins[idx].name, kSeedPins[idx].distBearing, kSeedPins[idx].coords);
         }
         else
         {
-            const auto& cp = st.customPins[idx - kSeedPins.size()];
+            const auto& cp = st.customPins[idx - seedN];
             rn.icon = E72IconId::Maps;
-            b.SetTexts(row, cp.name.view(), "0 m C", cp.coords.view());
+            b.SetTexts(row, cp.name.view(), "Saved", cp.coords.view());
         }
     }
-    auto& sn = b.Tree().Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 312, 48, 6, 166));
-    sn.i0 = static_cast<std::int32_t>(kVisiblePinRows);
-    sn.i1 = static_cast<std::int32_t>(std::max<std::size_t>(total, kVisiblePinRows));
-    sn.i2 = static_cast<std::int32_t>(first);
-}
-
-void WriteCoordPartTabs(foundation::BufferWriter& w, std::int32_t valE7, char posH,
-                        char negH) noexcept
-{
-    const bool neg = (valE7 < 0);
-    const std::int64_t a = neg ? -static_cast<std::int64_t>(valE7) : valE7;
-    const auto frac = static_cast<std::uint64_t>((a / 1000LL) % 10000LL);
-    const char h = neg ? negH : posH;
-    w.write_u64(static_cast<std::uint64_t>(a / 10000000LL))
-        .write(frac < 10ULL ? ".000" : (frac < 100ULL ? ".00" : (frac < 1000ULL ? ".0" : ".")))
-        .write_u64(frac)
-        .write("° ")
-        .write(h == 'N' ? "N" : (h == 'S' ? "S" : (h == 'E' ? "E" : "W")));
+    AddAppScrollbar(b, body, 48, 166, kVisiblePinRows, total, first);
 }
 
 std::int32_t FloorDiv256(std::int32_t v) noexcept
@@ -223,11 +220,11 @@ void PatchLiveTelemetryLabels(const LiveGnssSnapshot& g, const offline_maps::Map
         foundation::BufferWriter{tb}.write("Fix: 3D · ").write_u64(g.satellites).view());
     tb.fill('\0');
     foundation::BufferWriter latW{tb};
-    WriteCoordPartTabs(latW, g.latMicroDeg * 10, 'N', 'S');
+    WriteCoordPart(latW, g.latMicroDeg * 10, 'N', 'S');
     (void)sc.labels[1U].assign(latW.view());
     tb.fill('\0');
     foundation::BufferWriter lonW{tb};
-    WriteCoordPartTabs(lonW, g.lonMicroDeg * 10, 'E', 'W');
+    WriteCoordPart(lonW, g.lonMicroDeg * 10, 'E', 'W');
     (void)sc.labels[2U].assign(lonW.view());
     tb.fill('\0');
     (void)sc.labels[3U].assign(
@@ -286,6 +283,10 @@ void PatchLiveMapOverlay(const DesktopShell& shell) noexcept
         ov.altM = static_cast<std::int16_t>(std::clamp<std::int32_t>(g.altMm / 1000, -500, 12000));
         ov.speedTenths =
             static_cast<std::uint16_t>((static_cast<std::uint32_t>(g.speedCmPerSec) * 36U) / 100U);
+        if (maps != nullptr && maps->Telemetry().hasFix)
+        {
+            ov.headingDeg = maps->Telemetry().headingDeg;
+        }
         if (ov.mode == 2U)
         {
             PatchLiveTelemetryLabels(g, maps, sc, ov);
@@ -311,15 +312,26 @@ void BuildGpsTabNodes(const MapsViewState& st, UiBuilder& b, NodeId body) noexce
     auto& sc = SharedScratch();
     sc.mapOverlay = {};
     sc.mapOverlay.mode = 2U;
-    sc.mapOverlay.gpsLocked = true;
-    sc.mapOverlay.sats = 9U;
     sc.mapOverlay.headingDeg = st.headingDeg;
-    sc.mapOverlay.altM = 156;
-    sc.mapOverlay.speedTenths = 42U;
     sc.mapOverlay.sdBadge = FormatSdBadge(st, sc);
-    sc.mapOverlay.cacheSize = "148 MB";
-    sc.mapOverlay.telemetry = {"Fix: 3D · 9/12", "55.7558° N",      "37.6173° E",
-                               "Alt: 156 m",     "Speed: 4.2 km/h", "SD cache: 148 MB"};
+    if (st.liveMode)
+    {
+        sc.mapOverlay.gpsLocked = false;
+        sc.mapOverlay.sats = 0U;
+        sc.mapOverlay.cacheSize = "SD";
+        sc.mapOverlay.telemetry = {"Fix: Searching", "Lat: --",   "Lon: --",
+                                   "Alt: --",        "Speed: --", "GPX: Idle"};
+    }
+    else
+    {
+        sc.mapOverlay.gpsLocked = true;
+        sc.mapOverlay.sats = 9U;
+        sc.mapOverlay.altM = 156;
+        sc.mapOverlay.speedTenths = 42U;
+        sc.mapOverlay.cacheSize = "148 MB";
+        sc.mapOverlay.telemetry = {"Fix: 3D · 9/12", "55.7558° N",      "37.6173° E",
+                                   "Alt: 156 m",     "Speed: 4.2 km/h", "SD cache: 148 MB"};
+    }
     b.Tree().Node(vp).userData = &sc.mapOverlay;
 }
 

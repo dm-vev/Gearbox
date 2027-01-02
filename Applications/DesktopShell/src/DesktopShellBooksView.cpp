@@ -12,6 +12,8 @@
 #include <array>
 
 #include "gbx/Applications/BookReader/BookLibraryVfs.hpp"
+#include "gbx/Applications/NativeGames/ArcadeSavePersistence.hpp"
+#include "gbx/Applications/Roguelike/DungeonSavePersistence.hpp"
 #include "gbx/Applications/Terminal/Vt100TerminalCore.hpp"
 
 namespace gbx::apps::desktop_shell::views
@@ -40,10 +42,17 @@ void HandleChaptersInput(DesktopShell& shell, BooksViewState& st,
     if (ev.key == ShellKey::Left || ev.key == ShellKey::Right)
     {
         st.tocSubTab = (ev.key == ShellKey::Right) ? 1U : 0U;
-        shell.SetActiveCursor((st.tocSubTab == 0U) ? 3U : 2U);
+        shell.SetActiveCursor(st.liveMode ? 0U : ((st.tocSubTab == 0U) ? 3U : 2U));
         return;
     }
-    const std::size_t count = (st.tocSubTab != 0U) ? kBookmarks.size() : kChapters.size();
+    const std::size_t count =
+        st.liveMode
+            ? ((st.tocSubTab != 0U) ? st.engine.GetBookmarkCount() : st.engine.GetChapterCount())
+            : ((st.tocSubTab != 0U) ? kBookmarks.size() : kChapters.size());
+    if (count == 0U)
+    {
+        return;
+    }
     if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
     {
         StepCursor(shell, ev.key, count);
@@ -54,6 +63,25 @@ void HandleChaptersInput(DesktopShell& shell, BooksViewState& st,
         return;
     }
     const std::size_t idx = std::min(shell.ActiveCursor(), count - 1U);
+    if (st.liveMode)
+    {
+        if (st.tocSubTab != 0U)
+        {
+            if (const auto bm = st.engine.GetBookmarkAt(idx); bm.has_value())
+            {
+                (void)st.engine.GoToPage(bm->pageIndex);
+            }
+        }
+        else
+        {
+            (void)st.engine.GoToChapter(idx);
+        }
+        const auto pg = static_cast<std::uint16_t>(st.engine.GetCurrentPageIndex() + 1U);
+        st.paperPage = pg;
+        st.sepiaPage = pg;
+        st.tab = kTabPaper;
+        return;
+    }
     const std::uint16_t pg = (st.tocSubTab != 0U) ? kBookmarks[idx].page : kChapters[idx].page;
     if (pg == kSepiaPage)
     {
@@ -70,12 +98,16 @@ void HandleChaptersInput(DesktopShell& shell, BooksViewState& st,
 void HandleLibraryInput(DesktopShell& shell, BooksViewState& st, const ShellInputEvent& ev) noexcept
 {
     auto* lib = (shell.LiveContext() != nullptr) ? shell.LiveContext()->books : nullptr;
-    const bool liveLib = (lib != nullptr && lib->BookCount() > 0U);
-    const std::size_t count = liveLib ? lib->BookCount() : kBooks.size();
+    const std::size_t count =
+        st.liveMode ? (lib != nullptr ? lib->BookCount() : 0U) : kBooks.size();
+    if (count == 0U)
+    {
+        return;
+    }
     if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
     {
         StepCursor(shell, ev.key, count);
-        if (liveLib)
+        if (st.liveMode && lib != nullptr)
         {
             lib->MoveCursor(ev.key == ShellKey::Down ? 1 : -1);
         }
@@ -83,19 +115,71 @@ void HandleLibraryInput(DesktopShell& shell, BooksViewState& st, const ShellInpu
     else if (ev.key == ShellKey::Enter)
     {
         const std::size_t idx = std::min(shell.ActiveCursor(), count - 1U);
-        if (liveLib)
+        if (st.liveMode && lib != nullptr)
         {
-            std::array<std::uint8_t, 512U> raw{};
-            std::array<char, 512U> parsed{};
             std::array<std::uint8_t, 256U> bmk{};
-            (void)lib->OpenBookAt(idx, st.engine, raw, parsed, bmk);
-            st.paperPage = 1U;
+            if (lib->OpenBookAt(idx, st.engine, st.rawBuf, st.parsedBuf, bmk).is_ok())
+            {
+                st.hasBookLoaded = true;
+                const auto pg = static_cast<std::uint16_t>(st.engine.GetCurrentPageIndex() + 1U);
+                st.paperPage = pg;
+                st.sepiaPage = pg;
+                st.tab = kTabPaper;
+            }
+            return;
         }
-        else
-        {
-            st.paperPage = kBooks[idx].page;
-        }
+        st.paperPage = kBooks[idx].page;
         st.tab = kTabPaper;
+    }
+}
+
+void HandleReadingInput(DesktopShell& shell, BooksViewState& st, const ShellInputEvent& ev) noexcept
+{
+    if (ev.key == ShellKey::Char && (ev.ascii == 't' || ev.ascii == 'T'))
+    {
+        st.nightMode = !st.nightMode;
+        return;
+    }
+    if (st.liveMode)
+    {
+        if (!st.hasBookLoaded || st.engine.GetPageCount() == 0U)
+        {
+            return;
+        }
+        if (ev.key == ShellKey::Right || ev.key == ShellKey::Down)
+        {
+            (void)st.engine.NextPage();
+        }
+        else if (ev.key == ShellKey::Left || ev.key == ShellKey::Up)
+        {
+            (void)st.engine.PrevPage();
+        }
+        else if (ev.key == ShellKey::Char && (ev.ascii == 'b' || ev.ascii == 'B'))
+        {
+            (void)st.engine.AddBookmark(st.engine.GetCurrentPageIndex(), "Bookmark");
+            if (auto* ctx = shell.LiveContext(); ctx != nullptr && ctx->books != nullptr)
+            {
+                std::array<std::uint8_t, 256U> bmk{};
+                (void)ctx->books->SaveBookmarks(st.engine, bmk);
+            }
+        }
+        const auto pg = static_cast<std::uint16_t>(st.engine.GetCurrentPageIndex() + 1U);
+        st.paperPage = pg;
+        st.sepiaPage = pg;
+        return;
+    }
+    std::uint16_t& pg = (st.tab == kTabSepia) ? st.sepiaPage : st.paperPage;
+    if (ev.key == ShellKey::Right || ev.key == ShellKey::Down)
+    {
+        pg = static_cast<std::uint16_t>(std::min<std::uint16_t>(pg + 1U, kTotalPages));
+    }
+    else if (ev.key == ShellKey::Left || ev.key == ShellKey::Up)
+    {
+        pg = static_cast<std::uint16_t>(std::max<std::uint16_t>(pg > 1U ? pg - 1U : 1U, 1U));
+    }
+    else if (ev.key == ShellKey::Char && (ev.ascii == 'b' || ev.ascii == 'B'))
+    {
+        (void)st.engine.AddBookmark(pg, "Bookmark");
     }
 }
 
@@ -106,14 +190,15 @@ void InitBooksView(DesktopShell& shell, std::uint64_t) noexcept
     auto* st = shell.EmplaceActiveState<BooksViewState>();
     if (auto* ctx = shell.LiveContext(); ctx != nullptr && ctx->books != nullptr)
     {
-        if (ctx->books->RefreshLibrary().is_ok() && ctx->books->BookCount() > 0U)
-        {
-            shell.SetActiveCursor(0U);
-            return;
-        }
+        st->liveMode = true;
+        st->hasBookLoaded = false;
+        (void)ctx->books->RefreshLibrary();
+        shell.SetActiveCursor(0U);
+        return;
     }
     (void)st->engine.LoadDocument("The Quiet Channel", kBookSource, 38U, 6U);
     (void)st->engine.AddBookmark(0U, "The girl at the oars");
+    st->hasBookLoaded = true;
     shell.SetActiveCursor(0U);
 }
 
@@ -161,28 +246,7 @@ void HandleBooksInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
     }
     else if (st->tab == kTabPaper || st->tab == kTabSepia)
     {
-        std::uint16_t& pg = (st->tab == kTabSepia) ? st->sepiaPage : st->paperPage;
-        if (ev.key == ShellKey::Right || ev.key == ShellKey::Down)
-        {
-            pg = static_cast<std::uint16_t>(std::min<std::uint16_t>(pg + 1U, kTotalPages));
-        }
-        else if (ev.key == ShellKey::Left || ev.key == ShellKey::Up)
-        {
-            pg = static_cast<std::uint16_t>(std::max<std::uint16_t>(pg > 1U ? pg - 1U : 1U, 1U));
-        }
-        else if (ev.key == ShellKey::Char && (ev.ascii == 'b' || ev.ascii == 'B'))
-        {
-            (void)st->engine.AddBookmark(pg, "Bookmark");
-            if (auto* ctx = shell.LiveContext(); ctx != nullptr && ctx->books != nullptr)
-            {
-                std::array<std::uint8_t, 256U> bmk{};
-                (void)ctx->books->SaveBookmarks(st->engine, bmk);
-            }
-        }
-        else if (ev.key == ShellKey::Char && (ev.ascii == 't' || ev.ascii == 'T'))
-        {
-            st->nightMode = !st->nightMode;
-        }
+        HandleReadingInput(shell, *st, ev);
     }
     else
     {
@@ -197,18 +261,10 @@ void BuildBooksNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexc
     {
         return;
     }
-    if (st->tab == kTabLibrary)
-    {
-        BuildLibraryNodes(shell, b, body);
-    }
-    else if (st->tab == kTabPaper || st->tab == kTabSepia)
-    {
-        BuildReadingTabNodes(*st, b, body);
-    }
-    else
-    {
-        BuildChaptersTabNodes(shell, *st, b, body);
-    }
+    st->tab == kTabLibrary ? BuildLibraryNodes(shell, b, body)
+                           : ((st->tab == kTabPaper || st->tab == kTabSepia)
+                                  ? BuildReadingTabNodes(*st, b, body)
+                                  : BuildChaptersTabNodes(shell, *st, b, body));
     if (st->popupOpen)
     {
         const std::array<std::string_view, 1U> items{st->nightMode ? "[x] Night mode"
@@ -263,6 +319,27 @@ void BuildTerminalNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) no
     }
     pn.userData = sc.lineViews.data();
     pn.i0 = static_cast<std::int32_t>(rows);
+}
+
+void SyncEmulatorBests(const DesktopShell& sh, bool isArcade, std::uint32_t sc, std::uint32_t au,
+                       std::uint16_t fl, std::uint16_t lv, native_games::ArcadeHighScores& arc,
+                       roguelike::DungeonBestRun& dg) noexcept
+{
+    auto* c = sh.LiveContext();
+    if (isArcade && sc > arc.breakoutBest)
+    {
+        arc.breakoutBest = sc;
+        (c && c->arcadePort)
+            ? (void)native_games::ArcadeSavePersistence::SaveScores(arc, *c->arcadePort)
+            : void();
+    }
+    else if (!isArcade && (fl > dg.maxDepth || lv > dg.maxLevel || au > dg.maxGold))
+    {
+        dg = {std::max(dg.maxDepth, fl), std::max(dg.maxLevel, lv), std::max(dg.maxGold, au)};
+        (c && c->dungeonPort)
+            ? (void)roguelike::DungeonSavePersistence::SaveBestRun(dg, *c->dungeonPort)
+            : void();
+    }
 }
 
 } // namespace gbx::apps::desktop_shell::views

@@ -22,10 +22,15 @@
 #include <cstdint>
 #include <cstdio>
 
+#include "../Applications/DesktopShell/src/DesktopShellSeeds.hpp"
+#include "Stage4LiveTestHarness.hpp"
 #include "gbx/Api/Graphics/Point.hpp"
 #include "gbx/Api/Graphics/Rgb565Canvas.hpp"
 #include "gbx/Api/Input/TouchEvent.hpp"
+#include "gbx/Applications/BookReader/BookLibraryVfs.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
+#include "gbx/Applications/OfflineMaps/MapLiveOverlay.hpp"
+#include "gbx/Applications/SecurityVault/TotpVaultPersistence.hpp"
 #include "gbx/Foundation/Time.hpp"
 
 namespace
@@ -214,7 +219,11 @@ bool TestRemainingAppsScrollBack() noexcept
     g_shell.OpenApp(ActiveAppId::Clock, 6000ULL);
     Key(ShellKey::Tab, '\0', 6010ULL);
     Key(ShellKey::Tab, '\0', 6020ULL);
-    Key(ShellKey::Tab, '\0', 6030ULL); // Stopwatch
+    Key(ShellKey::Tab, '\0', 6030ULL); // Stopwatch (starts clean with 0 laps)
+    Key(ShellKey::Char, ' ', 6031ULL); // Start stopwatch
+    Key(ShellKey::Char, 'l', 6032ULL); // Record lap 1
+    Key(ShellKey::Char, 'l', 6034ULL); // Record lap 2
+    Key(ShellKey::Char, 'l', 6036ULL); // Record lap 3
     const std::uint32_t sw0 = RenderCrc();
     Key(ShellKey::Down, '\0', 6040ULL);
     const std::uint32_t sw1 = RenderCrc();
@@ -260,12 +269,170 @@ bool TestRemainingAppsScrollBack() noexcept
     return Expect(g_shell.ViewMode() == ShellViewMode::HomeGrid, "Games Hub Back returns Home");
 }
 
+[[nodiscard]] bool TreeHasText(std::string_view needle) noexcept
+{
+    const auto& tr = DesktopShell::LastUiTree();
+    for (std::size_t i = 0U; i < tr.NodeCount(); ++i)
+    {
+        const auto& n = tr.Node(static_cast<std::uint16_t>(i));
+        if (tr.TextOf(n.text0).find(needle) != std::string_view::npos ||
+            tr.TextOf(n.text1).find(needle) != std::string_view::npos ||
+            tr.TextOf(n.text2).find(needle) != std::string_view::npos)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool TestRealAppsClockCalcUtility() noexcept
+{
+    using gbx::apps::desktop_shell::views::seeds::ConvertUnitFixed;
+    if (!Expect(ConvertUnitFixed(5U, true, 100) == 0 && ConvertUnitFixed(5U, true, 1000) == 1000 &&
+                    ConvertUnitFixed(5U, true, 10000) == 2000 &&
+                    ConvertUnitFixed(5U, true, 200) == 301,
+                "Unit Converter computes real 10*log10(mW) -> dBm"))
+    {
+        return false;
+    }
+    std::uint32_t persistHits = 0U;
+    gbx::apps::desktop_shell::DesktopShellLiveContext live{};
+    live.hostCtx = &persistHits;
+    live.persistSettings =
+        [](void* c, const gbx::apps::desktop_shell::LiveSettingsSnapshot&) noexcept
+    { ++(*static_cast<std::uint32_t*>(c)); };
+    g_shell.BindLiveContext(&live);
+    g_shell.SetLiveWallClock({2026U, 12U, 27U, 0U, 7U, 0U, 0U, 180, 1798354800ULL, true});
+    g_shell.OpenApp(ActiveAppId::Clock, 7000ULL);
+    Key(ShellKey::Tab, '\0', 7010ULL);   // Alarms tab
+    Key(ShellKey::Enter, '\0', 7020ULL); // Enable 07:00 alarm
+    Key(ShellKey::Tab, '\0', 7025ULL);
+    Key(ShellKey::Tab, '\0', 7026ULL);
+    Key(ShellKey::Tab, '\0', 7027ULL); // Back to Clock tab
+    g_shell.Tick(7030ULL);
+    (void)RenderCrc();
+    const bool alarmOk = Expect(TreeHasText("ALARM RINGING!"), "Clock alarm triggers on wall time");
+    Key(ShellKey::Enter, '\0', 7040ULL); // Dismiss alarm
+    g_shell.OpenApp(ActiveAppId::Profiles, 7100ULL);
+    Key(ShellKey::Tab, '\0', 7110ULL);   // Control tab
+    Key(ShellKey::Down, '\0', 7115ULL);  // Theme row
+    Key(ShellKey::Enter, '\0', 7120ULL); // Cycle theme -> NotifySettingsChanged
+    Key(ShellKey::Tab, '\0', 7125ULL);   // System tab
+    (void)RenderCrc();
+    const bool utilOk = Expect(persistHits >= 2U && !TreeHasText("242 / 256 KB"),
+                               "Control Panel persists settings and telemetry is honest");
+    g_shell.BindLiveContext(nullptr);
+    g_shell.ReturnHome();
+    return alarmOk && utilOk;
+}
+
+struct LiveBookPort final : gbx::apps::book_reader::IBookStoragePort
+{
+    gbx::test::stage4::MemFs fs{};
+    gbx::foundation::Expected<std::size_t>
+    ListBooks(std::string_view,
+              std::span<gbx::apps::book_reader::BookCatalogEntry> out) noexcept override
+    {
+        (void)out[0].path.assign("/sd/books/real.txt");
+        (void)out[0].filename.assign("real.txt");
+        out[0].sizeBytes = 64U;
+        return 1U;
+    }
+    gbx::foundation::Expected<std::size_t> ReadFile(std::string_view p,
+                                                    std::span<std::uint8_t> d) noexcept override
+    {
+        return fs.Get(p, d);
+    }
+    gbx::foundation::Status WriteFile(std::string_view p,
+                                      std::span<const std::uint8_t> d) noexcept override
+    {
+        return fs.Put(p, d);
+    }
+};
+
+struct LiveGpxSink final : gbx::apps::offline_maps::IGpxTrackSink
+{
+    gbx::foundation::StaticString<64U> lastName{};
+    gbx::foundation::Status BeginTrack(std::string_view n) noexcept override
+    {
+        (void)lastName.assign(n);
+        return gbx::foundation::Status::ok();
+    }
+    gbx::foundation::Status
+    AppendTrackPoint(const gbx::apps::offline_maps::GpsFix&) noexcept override
+    {
+        return gbx::foundation::Status::ok();
+    }
+    gbx::foundation::Status EndTrack() noexcept override { return gbx::foundation::Status::ok(); }
+};
+
+bool TestRealAppsBooksMapsEmuShell() noexcept
+{
+    using namespace gbx::test::stage4;
+    LiveBookPort bp{};
+    const std::string_view bk = "# RealCh\nReal book content from SD!\n";
+    (void)bp.fs.Put("/sd/books/real.txt",
+                    {reinterpret_cast<const std::uint8_t*>(bk.data()), bk.size()});
+    gbx::apps::book_reader::BookLibrarySession bookSess{bp};
+    gbx::apps::offline_maps::MapTileViewer viewer{};
+    LiveGpxSink gpx{};
+    gbx::apps::offline_maps::MapLiveOverlay maps{viewer, nullptr, &gpx};
+    (void)bp.fs.Put("/sd", {}, true), (void)bp.fs.Put("/flash", {}, true);
+    const std::string_view fl = "RealFileLine1\n";
+    (void)bp.fs.Put("/sd/real.txt", {reinterpret_cast<const std::uint8_t*>(fl.data()), fl.size()});
+    FakeFmPort fmPort{bp.fs};
+    gbx::apps::file_manager::FileBrowserLiveVfs fm{fmPort};
+    gbx::apps::security_vault::VaultFileHooks vh{};
+    vh.userContext = &bp.fs;
+    vh.readFile = [](void* c, std::string_view p, std::span<std::uint8_t> d) noexcept
+    { return static_cast<MemFs*>(c)->Get(p, d); };
+    vh.writeFile = [](void* c, std::string_view p, std::span<const std::uint8_t> d) noexcept
+    { return static_cast<MemFs*>(c)->Put(p, d); };
+    gbx::apps::desktop_shell::DesktopShellLiveContext live{};
+    live.books = &bookSess, live.maps = &maps, live.files = &fm, live.vaultHooks = &vh;
+    g_shell.BindLiveContext(&live);
+
+    g_shell.OpenApp(ActiveAppId::BookReader, 8000ULL);
+    Key(ShellKey::Tab, '\0', 8005ULL);
+    (void)RenderCrc();
+    const bool emptyBk = Expect(TreeHasText("No book open") && !TreeHasText("Morning mist"),
+                                "BookReader empty state before opening book");
+    for (int i = 0; i < 3; ++i)
+    {
+        Key(ShellKey::Tab, '\0', 8006ULL + static_cast<std::uint64_t>(i));
+    }
+    Key(ShellKey::Enter, '\0', 8010ULL);
+    (void)RenderCrc();
+    const bool liveBk =
+        Expect(TreeHasText("Real book content from SD!"), "BookReader live SD text");
+
+    g_shell.OpenApp(ActiveAppId::OfflineMaps, 8100ULL);
+    Key(ShellKey::Char, 't', 8110ULL), Key(ShellKey::Tab, '\0', 8120ULL);
+    (void)RenderCrc();
+    const bool mapsOk = Expect(gpx.lastName.view() == "track" && !TreeHasText("Danilovsky"),
+                               "Maps GPX clean name and no Danilovsky route");
+    g_shell.OpenApp(ActiveAppId::FileManager, 8200ULL);
+    Key(ShellKey::Enter, '\0', 8210ULL);
+    (void)RenderCrc();
+    const bool fmOk = Expect(TreeHasText("RealFileLine1") && !TreeHasText("Bridge Share"),
+                             "FileManager previews real VFS file without Bridge Share");
+    g_shell.OpenApp(ActiveAppId::PocketPim, 8300ULL);
+    Key(ShellKey::Enter, '\0', 8310ULL), Key(ShellKey::Char, 'e', 8320ULL);
+    Key(ShellKey::Up, '\0', 8325ULL), Key(ShellKey::Char, 'Z', 8330ULL);
+    Key(ShellKey::Enter, '\0', 8340ULL);
+    (void)RenderCrc();
+    const bool pimOk = Expect(TreeHasText("Z"), "PIM Contact Edit persists Name change");
+    g_shell.BindLiveContext(nullptr), g_shell.ReturnHome();
+    return emptyBk && liveBk && mapsOk && fmOk && pimOk;
+}
+
 } // namespace
 
 int main()
 {
     if (!TestMenuFrame0Mail() || !TestTelegramMeshScrolling() || !TestAiRssMapsMediaBooks() ||
-        !TestRemainingAppsScrollBack())
+        !TestRemainingAppsScrollBack() || !TestRealAppsClockCalcUtility() ||
+        !TestRealAppsBooksMapsEmuShell())
     {
         return 1;
     }

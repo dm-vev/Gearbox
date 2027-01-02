@@ -1,9 +1,6 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
+/* Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
  * Layer:  Layer 4 — World1 Applications | Module: GbxApplications (DesktopShell)
- * File:   DesktopShellPimView.cpp — Calendar, contacts, notes, and tasks views.
- */
+ * File:   DesktopShellPimView.cpp — Calendar, contacts, notes, and tasks views. */
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include "gbx/Applications/PocketPim/PimNotebookModel.hpp"
 #include "gbx/Applications/PocketPim/PimStorageSync.hpp"
@@ -20,6 +17,8 @@ void BuildContactsListNodes(UiBuilder&, NodeId, std::span<const sv>, sz, sv) noe
 void BuildContactCardNodes(UiBuilder&, NodeId, sv, sv, std::span<const sv>, sz, bool, sz) noexcept;
 void BuildContactEditNodes(UiBuilder&, NodeId, std::span<const sv>, sz) noexcept;
 void BuildEventDetailNodes(UiBuilder&, NodeId, std::span<const sv>, sz) noexcept;
+void BuildPimNotesTasksList(UiBuilder&, NodeId, const pocket_pim::PimNotebookModel&, sz, bool, bool,
+                            sv) noexcept;
 void SeedPimDefaults(pocket_pim::PimNotebookModel&,
                      std::array<std::array<foundation::StaticString<31U>, 4U>,
                                 pocket_pim::PimNotebookModel::kMaxContacts>&) noexcept;
@@ -34,8 +33,6 @@ using u8 = std::uint8_t;
 constexpr sz kMaxC = pocket_pim::PimNotebookModel::kMaxContacts;
 constexpr sv kDue[4]{"Today", "Tomorrow", "+2d", "+3d"};
 constexpr std::uint16_t kCol[4]{0x3C2CU, 0x4BF6U, 0x8315U, 0xCBA4U};
-constexpr u8 kWk[36]{0, 1, 0, 3, 0, 0, 1, 3, 1, 4, 2, 1, 0, 0, 2, 2, 1, 2,
-                     1, 2, 3, 5, 3, 3, 0, 0, 4, 2, 1, 4, 4, 2, 4, 1, 0, 5};
 struct PimState
 {
     pocket_pim::PimNotebookModel m{};
@@ -48,7 +45,7 @@ struct PimState
     sz qL{0U}, dL{0U}, cC{3U}, rC{0U}, oC{0U}, eF{1U}, calC{1U}, evC{0U}, nC{0U}, tC{0U};
     std::uint32_t seq{1U};
     u8 day{4U}, cM{0U};
-    bool optO{false}, wk{false}, det{false}, liveMode{false};
+    bool optO{false}, wk{false}, det{false}, creating{false}, liveMode{false};
 };
 void SavePim(const DesktopShell& sh, PimState& st) noexcept
 {
@@ -74,10 +71,10 @@ sz FilterC(const PimState& st, std::span<sz> out) noexcept
     for (sz i = 0U; i < st.m.GetContactCount() && n < out.size(); ++i)
     {
         const auto c = st.m.GetContactAt(i);
-        const bool ok =
-            c && (q.empty() || foundation::AsciiText::ContainsIgnoreCase(c->name.view(), q) ||
-                  foundation::AsciiText::ContainsIgnoreCase(c->handle.view(), q));
-        n += ok ? (out[n] = i, 1U) : 0U;
+        n += (c && (q.empty() || foundation::AsciiText::ContainsIgnoreCase(c->name.view(), q) ||
+                    foundation::AsciiText::ContainsIgnoreCase(c->handle.view(), q)))
+                 ? (out[n] = i, 1U)
+                 : 0U;
     }
     return n;
 }
@@ -93,12 +90,25 @@ void HandleContacts(DesktopShell& sh, PimState& st, const ShellInputEvent& ev,
     if (st.cM == 2U)
     {
         auto e = [&](sz i) -> sv { return {st.eb[i].data(), st.el[i]}; };
-        return k == K::Enter
-                   ? ((void)mt[1].assign(e(2)), (void)mt[2].assign(e(3)), (void)mt[3].assign(e(5)),
-                      st.cM = 1U, SavePim(sh, st))
-                   : ((k == K::Up || k == K::Down)
-                          ? (st.eF = Step(st.eF, k, 6U), void())
-                          : (void)EditLineInput(st.eb[st.eF].data(), 36U, st.el[st.eF], ev));
+        if (k == K::Enter)
+        {
+            auto saved = mt;
+            (void)saved[1].assign(e(2)), (void)saved[2].assign(e(3)), (void)saved[3].assign(e(5));
+            if (const auto old = st.m.GetContactAt(raw); old.has_value())
+            {
+                (void)st.m.DeleteContact(old->id),
+                    std::shift_left(st.meta.begin() + std::ptrdiff_t(raw), st.meta.end(), 1);
+                if (st.m.AddContact(e(0).empty() ? old->name.view() : e(0), e(1), e(4)).has_value())
+                {
+                    const sz ni = st.m.GetContactCount() - 1U;
+                    (ni < kMaxC) ? (st.meta[ni] = saved, void()) : void(), st.cC = ni;
+                }
+            }
+            return st.cM = 1U, SavePim(sh, st);
+        }
+        return (k == K::Up || k == K::Down)
+                   ? (st.eF = Step(st.eF, k, 6U), void())
+                   : (void)EditLineInput(st.eb[st.eF].data(), 36U, st.el[st.eF], ev);
     }
     if (st.cM == 1U)
     {
@@ -157,27 +167,31 @@ void HandleNotesTasks(DesktopShell& sh, PimState& st, const ShellInputEvent& ev,
         }
         return;
     }
-    std::array<char, 24U> tb{};
+    if (st.creating)
+    {
+        if (!EditLineInput(st.dr.data(), st.dr.size(), st.dL, ev) && k == K::Enter)
+        {
+            std::array<char, 24U> tb{};
+            const sv ttl = st.dL
+                               ? sv{st.dr.data(), st.dL}
+                               : BW{tb}.write(isT ? "Task #" : "Note #").write_u64(st.seq++).view();
+            (void)(isT ? st.m.AddTask(ttl, 1U, 1U) : st.m.AddNote(ttl, "Memo.", 1U));
+            cur = (isT ? st.m.GetTaskCount() : st.m.GetNoteCount()) - 1U;
+            st.creating = false, st.dL = 0U, SavePim(sh, st), sh.SetActiveCursor(cur);
+        }
+        return;
+    }
     const auto tk = st.m.GetTaskAt(idx);
-    const sv lb = BW{tb}.write(isT ? "Task #" : "Note #").write_u64(st.seq).view();
     if (ch == 'n' || ch == 'N')
     {
-        ++st.seq, (void)(isT ? st.m.AddTask(lb, 1U, 1U) : st.m.AddNote(lb, "Memo.", 1U)),
-            cur = (isT ? st.m.GetTaskCount() : st.m.GetNoteCount()) - 1U, SavePim(sh, st);
+        return static_cast<void>((st.creating = true, st.dL = 0U));
     }
-    else if (k == K::Enter && cnt)
-    {
-        isT ? (tk ? ((void)st.m.SetTaskCompleted(tk->id, !tk->completed), SavePim(sh, st)) : void())
-            : (st.det = true, void());
-    }
-    else if (isT && (ch == 's' || ch == 'S'))
-    {
-        st.m.SortTasksByPriority(), cur = 0U;
-    }
-    else
-    {
-        cur = Step(cur, k, cnt);
-    }
+    (k == K::Enter && cnt)
+        ? (isT ? (tk ? ((void)st.m.SetTaskCompleted(tk->id, !tk->completed), SavePim(sh, st))
+                     : void())
+               : static_cast<void>(st.det = true))
+        : ((isT && (ch == 's' || ch == 'S')) ? (st.m.SortTasksByPriority(), cur = 0U, void())
+                                             : static_cast<void>(cur = Step(cur, k, cnt)));
     sh.SetActiveCursor(cur);
 }
 
@@ -222,10 +236,9 @@ void BuildContacts(const PimState& st, UiBuilder& b, NodeId body) noexcept
     const sz n = std::min<sz>(cnt, sc.lines.size());
     for (sz i = 0U; i < n; ++i)
     {
-        if (const auto c = st.m.GetContactAt(hits[i]); c)
-        {
-            (void)sc.lines[i].assign(c->name.view()), sc.lineViews[i] = sc.lines[i].view();
-        }
+        const auto c = st.m.GetContactAt(hits[i]);
+        c ? ((void)sc.lines[i].assign(c->name.view()), sc.lineViews[i] = sc.lines[i].view(), void())
+          : void();
     }
     BuildContactsListNodes(b, body, {sc.lineViews.data(), n}, cur, {st.q.data(), st.qL});
 }
@@ -237,27 +250,12 @@ void BuildNotesTasks(const PimState& st, UiBuilder& b, NodeId body, bool isT) no
     if (!isT && st.det && cnt)
     {
         const auto n = st.m.GetNoteAt(cur);
-        n ? AddDetailPaper(b, body, n->title.view(), kDue[(n->updatedDayKey - 1U) % 4U],
-                           n->body.view())
-          : void();
-        return AddSymbianInput(b, body, {st.dr.data(), st.dL}, "Type to append...", true);
+        return (n ? AddDetailPaper(b, body, n->title.view(), kDue[(n->updatedDayKey - 1U) % 4U],
+                                   n->body.view())
+                  : void()),
+               AddSymbianInput(b, body, {st.dr.data(), st.dL}, "Type to append...", true);
     }
-    const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
-    for (sz i = cur >= 5U ? cur - 4U : 0U, r = 0U; r < 5U && i < cnt; ++i, ++r)
-    {
-        const NodeId row = b.AddNode(paper, UiNodeKind::ListRow, 34, UiSizeMode::Fixed);
-        auto& rn = b.Tree().Node(row);
-        rn.iconSize = E72IconSize::S24, rn.font = E72FontFace::Row17, rn.i0 = rn.i1 = 1;
-        rn.flags |= (i == cur) ? kFlagSelected : kFlagDarkBg;
-        rn.icon = (isT && (i & 1U)) ? E72IconId::Calendar : E72IconId::Notes;
-        const auto tk = st.m.GetTaskAt(i);
-        const auto nt = st.m.GetNoteAt(i);
-        (isT ? bool(tk) : bool(nt))
-            ? (rn.flags |= (isT && tk->completed) ? kFlagExpanded : kFlagNone,
-               b.SetTexts(row, isT ? tk->title.view() : nt->title.view(),
-                          kDue[((isT ? tk->dueDayKey : nt->updatedDayKey) - 1U) % 4U]))
-            : void();
-    }
+    BuildPimNotesTasksList(b, body, st.m, cur, isT, st.creating, {st.dr.data(), st.dL});
 }
 
 void BuildCalendar(const DesktopShell& sh, const PimState& st, UiBuilder& b, NodeId body) noexcept
@@ -270,15 +268,15 @@ void BuildCalendar(const DesktopShell& sh, const PimState& st, UiBuilder& b, Nod
     if (st.det && cnt)
     {
         const auto ev = st.m.GetEventAt(hits[cur]);
-        std::array<char, 36U> pfx{}, sb{}, eb{};
+        std::array<char, 36U> pfx{}, sb{}, eb{}, durB{};
         const sv p = BW{pfx}.write(dayText).write(", ").view();
         const sv vs[7]{ev ? ev->title.view() : "",
                        FmtHm(sb, p, ev ? ev->startMinute : 0U),
                        FmtHm(eb, p, ev ? ev->startMinute + ev->durationMinutes : 0U),
-                       "Studio 2",
-                       "15 minutes before",
-                       "Weekly on Friday",
-                       "Bring the T-Deck prototype"};
+                       "Local",
+                       "On",
+                       "Once",
+                       ev ? BW{durB}.write_u64(ev->durationMinutes).write(" min").view() : sv{"0"}};
         return BuildEventDetailNodes(b, body, vs, st.evC);
     }
     auto& sc = SharedScratch();
@@ -286,17 +284,21 @@ void BuildCalendar(const DesktopShell& sh, const PimState& st, UiBuilder& b, Nod
     (void)sc.labels[7U].assign(dayText);
     ov = {.dayLabel = sc.labels[7U].view(), .weekMode = u8(st.wk ? 1U : 0U), .activeDay = st.day};
     std::array<char, 52U> tb{};
-    for (sz i = 0U; i < (st.wk ? 12U : std::min<sz>(cnt, 4U)); ++i)
+    const sz lim =
+        st.wk ? std::min<sz>(st.m.GetEventCount(), ov.events.size()) : std::min<sz>(cnt, 4U);
+    for (sz i = 0U; i < lim; ++i)
     {
-        auto& o = ov.events[ov.eventCount];
-        if (st.wk)
+        if (const auto ev = st.m.GetEventAt(st.wk ? i : hits[i]))
         {
-            o = {kWk[i * 3U], 1U, kCol[kWk[i * 3U + 1U]], {}, kWk[i * 3U + 2U]}, ++ov.eventCount;
-        }
-        else if (const auto ev = st.m.GetEventAt(hits[i]); ev.has_value())
-        {
-            (void)sc.lines[i].assign(FmtHm(tb, {}, ev->startMinute, ev->title.view()));
-            o = {u8(i), 1U, kCol[i % 4U], sc.lines[i].view(), st.day}, ++ov.eventCount;
+            auto& o = ov.events[ov.eventCount++];
+            st.wk ? (o = {u8(std::min<std::uint16_t>(ev->startMinute / 240U, 5U)),
+                          1U,
+                          kCol[i % 4U],
+                          {},
+                          ev->dayKey ? u8((ev->dayKey - 1U) % 7U) : u8(0U)},
+                     void())
+                  : ((void)sc.lines[i].assign(FmtHm(tb, {}, ev->startMinute, ev->title.view())),
+                     o = {u8(i), 1U, kCol[i % 4U], sc.lines[i].view(), st.day}, void());
         }
     }
     auto& gn = b.Tree().Node(b.AddNode(body, UiNodeKind::CalendarGrid, 0, UiSizeMode::Fill));
@@ -308,31 +310,30 @@ void InitPimView(DesktopShell& sh, std::uint64_t) noexcept
 {
     auto* st = sh.EmplaceActiveState<PimState>();
     auto* c = sh.LiveContext();
-    st->liveMode = (c != nullptr && (c->pimPort != nullptr || c->pim != nullptr));
-    st->day = u8((sh.LiveClock().weekday + 6U) % 7U);
+    st->liveMode = c && (c->pimPort || c->pim), st->day = u8((sh.LiveClock().weekday + 6U) % 7U);
     (c && c->pimPort) ? (void)pocket_pim::PimStorageSync::LoadAll(st->m, *c->pimPort, st->io)
                       : SeedPimDefaults(st->m, st->meta);
 }
-
 void HandlePimInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
     auto* st = sh.ActiveStateAs<PimState>();
     const u8 t = sh.ActiveSubTab() % 4U;
     return !st || ev.key == K::Back
                ? (!st ? void()
-                      : (t == 0U && st->optO
-                             ? (st->optO = false, void())
-                             : (t == 0U && st->cM
-                                    ? (--st->cM, void())
-                                    : (st->det ? (st->det = false, void()) : sh.ReturnHome()))))
+                      : (st->creating ? static_cast<void>((st->creating = false, st->dL = 0U))
+                                      : (t == 0U && st->optO
+                                             ? static_cast<void>(st->optO = false)
+                                             : (t == 0U && st->cM
+                                                    ? static_cast<void>(--st->cM)
+                                                    : (st->det ? static_cast<void>(st->det = false)
+                                                               : sh.ReturnHome())))))
            : ev.key == K::Tab
-               ? (st->det = st->optO = false,
+               ? (st->det = st->optO = st->creating = false,
                   (st->wk = (t == 3U && !st->wk)) ? void() : sh.SetActiveSubTab(u8("\3\2\0\1"[t])))
                : (t == 0U ? HandleContacts(sh, *st, ev, nowMs)
                           : (t == 3U ? HandleCalendar(sh, *st, ev)
                                      : HandleNotesTasks(sh, *st, ev, t == 2U)));
 }
-
 void BuildPimNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 {
     const auto* st = sh.ActiveStateAs<PimState>();

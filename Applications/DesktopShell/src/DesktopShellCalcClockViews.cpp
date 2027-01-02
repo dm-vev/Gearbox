@@ -36,93 +36,47 @@ using u64 = std::uint64_t;
 using i64 = std::int64_t;
 
 constexpr i64 kFix = 100, kMax = 999999900;
-constexpr u64 kEpoch = 10ULL * 3600ULL + 7ULL * 60ULL;
 constexpr auto& kKeys = seeds::kCalcKeys;
 constexpr auto& kSrcU = seeds::kSrcUnits;
 constexpr auto& kDstU = seeds::kDstUnits;
 constexpr auto& kConvO = seeds::kConvOpts;
+constexpr auto& kAlarmReps = seeds::kAlarmReps;
+using seeds::AlarmEntry;
+using seeds::FmtHmAlarm;
+std::array<AlarmEntry, 3U> g_alarms{
+    {{7U, 0U, 0U, false}, {8U, 30U, 1U, false}, {21U, 0U, 2U, false}}};
 
-struct CalcState
-{
-    i64 ent{320}, sto{12450}, res{39840}, mem{4820}, amt{1250};
-    char op{'*'};
-    bool hasS{false}, fresh{true}, err{false}, memA{true}, dec{false}, swap{false}, optO{false};
-    u8 dSc{10U}, foc{17U}, mBtn{0U}, cTyp{0U}, cRow{2U}, oCur{0U};
-    S24 expr{"124.5 * 3.2"};
-    std::array<S24, 4U> tE{S24{"96.4 / 2"}, S24{"48.2 + 76.3"}, S24{"16 / 5"}, S24{"124.5 * 3.2"}};
-    std::array<S16, 4U> tR{S16{"48.20"}, S16{"124.5"}, S16{"3.2"}, S16{"398.4"}};
-};
+using CalcState = seeds::CalcStateData;
 struct ClockState
 {
-    sv aTm[3]{"07:00", "08:30", "21:00"}, aRp[3]{"Mon-Fri", "Weekends", "Once"};
-    bool aOn[3]{true, false, false}, swRun{false};
-    u8 swFoc{0U}, lapN{3U}, lapSc{0U};
-    u64 swSt{0ULL}, swAcc{42870ULL}, now{0ULL}, laps[4]{15230ULL, 30430ULL, 42870ULL, 0ULL};
+    bool swRun{false}, editing{false};
+    u8 swFoc{0U}, lapN{0U}, lapSc{0U}, editField{0U};
+    std::int8_t ringingIdx{-1};
+    std::uint16_t lastTrigMin{0xFFFFU};
+    u64 swSt{0ULL}, swAcc{0ULL}, now{0ULL}, laps[4]{0ULL, 0ULL, 0ULL, 0ULL};
 };
 
 sv FmtFix(i64 s, std::span<char, 28U> out, bool f2 = false) noexcept
 {
-    BW w{out};
-    const i64 m = s < 0 ? (w.write("-"), -s) : s;
-    const u64 f = u64(m % kFix), g = (f2 || f % 10U) ? f : f / 10U;
-    return w.write_u64(u64(m / kFix)),
-           (f2 || f) ? w.write(f < 10U ? ".0" : ".").write_u64(g).view() : w.view();
+    return seeds::FmtFixSeed(s, out, f2);
 }
-
 sv FmtT(u64 v, i32 off, bool sw, bool plus, std::span<char, 20U> out) noexcept
 {
-    const u64 s = u64((i64(v % 86400ULL) + off * 3600 + 86400) % 86400),
-              a = sw ? (v / 60000ULL) % 100ULL : s / 3600ULL,
-              b = sw ? (v / 1000ULL) % 60ULL : (s % 3600ULL) / 60ULL, c = (v / 10ULL) % 100ULL;
-    BW w{out};
-    w.write(plus ? "+" : "").write(a < 10U ? "0" : "").write_u64(a);
-    w.write(b < 10U ? ":0" : ":").write_u64(b);
-    return sw ? w.write(c < 10U ? ".0" : ".").write_u64(c).view() : w.view();
+    return seeds::FmtClockT(v, off, sw, plus, out);
 }
 void ApplyKey(CalcState& st, char k) noexcept
 {
-    std::array<char, 28U> ab{}, bb{}, rb{}, eb{};
-    if (k == 'C' || k == 'c' || k == '.' || k == 'n')
+    seeds::ApplyCalcKey(st, k);
+}
+void CheckAlarmTrigger(DesktopShell& sh, ClockState& st) noexcept
+{
+    const auto& clk = sh.LiveClock();
+    if (const std::int8_t hit =
+            seeds::MatchAlarmMinute(g_alarms, clk.hour, clk.minute, st.lastTrigMin);
+        hit >= 0)
     {
-        return (k == 'C' || k == 'c')
-                   ? (st.ent = st.sto = st.res = 0, st.op = '\0', st.dSc = 10U, st.fresh = true,
-                      st.hasS = st.err = st.dec = false, (void)st.expr.assign("0"))
-                   : (k == '.' ? (st.ent = st.fresh ? 0 : st.ent, st.fresh = false, st.dec = true,
-                                  st.dSc = 10U, void())
-                               : (st.res = st.ent = -st.res, void()));
+        st.ringingIdx = hit, sh.MarkDirty();
     }
-    if (k >= '0' && k <= '9')
-    {
-        st.err ? (st.err = st.hasS = false, st.op = '\0') : '\0';
-        st.fresh ? (st.ent = 0, st.fresh = st.dec = false, st.dSc = 10U) : 0U;
-        const i64 d = k - '0';
-        st.dec ? (st.dSc ? (st.ent += d * st.dSc, st.dSc /= 10U) : 0U)
-               : (st.ent < 99999900 ? (st.ent = (st.ent / kFix * 10 + d) * kFix) : 0);
-        return st.res = st.ent, void();
-    }
-    if (k != '+' && k != '-' && k != '*' && k != '/' && !(k == '=' && st.hasS && st.op))
-    {
-        return;
-    }
-    const i64 cur = st.fresh ? st.res : st.ent, a = st.sto;
-    BW ew{eb};
-    if (st.hasS && st.op && (k == '=' || !st.fresh))
-    {
-        ew.write(FmtFix(a, ab)).write(" ").write_char(st.op).write(" ").write(FmtFix(cur, bb));
-        i64 r = st.op == '+' ? a + cur : (st.op == '-' ? a - cur : (a * cur) / kFix);
-        st.op == '/' ? (r = cur ? (a * kFix) / cur : (st.err = true, 0)) : 0;
-        (void)st.expr.assign(ew.view()), st.sto = st.res = std::clamp(r, -kMax, kMax);
-        std::shift_left(st.tE.begin(), st.tE.end(), 1),
-            std::shift_left(st.tR.begin(), st.tR.end(), 1);
-        (void)st.tE[3].assign(st.expr.view()),
-            (void)st.tR[3].assign(st.err ? "ERR" : FmtFix(st.res, rb));
-    }
-    else
-    {
-        st.sto = st.res = cur,
-        (void)st.expr.assign(ew.write(FmtFix(cur, ab)).write(" ").write_char(k).view());
-    }
-    st.op = k == '=' ? '\0' : k, st.hasS = k != '=', st.fresh = true, st.dec = false;
 }
 
 i64 ConvertAmt(u8 type, bool swap, i64 v) noexcept
@@ -192,21 +146,56 @@ void HandleClockIn(DesktopShell& sh, const ShellInputEvent& ev, u64 nowMs) noexc
     auto* st = sh.ActiveStateAs<ClockState>();
     const K k = ev.key;
     const u8 t = sh.ActiveSubTab() % 4U;
-    if (!st || k == K::Back || k == K::Tab)
+    if (!st)
     {
-        return !st ? void()
-                   : (k == K::Back ? sh.ReturnHome()
-                                   : (st->now = nowMs, sh.SetActiveSubTab(u8((t + 1U) % 4U)),
-                                      sh.SetActiveCursor(0U)));
+        return;
     }
     st->now = nowMs;
+    if (st->ringingIdx >= 0)
+    {
+        return static_cast<void>(st->ringingIdx = -1);
+    }
+    if (st->editing && t == 1U)
+    {
+        auto& al = g_alarms[std::min<sz>(sh.ActiveCursor(), g_alarms.size() - 1U)];
+        if (k == K::Enter || k == K::Back)
+        {
+            return st->editing = false, sh.NotifySettingsChanged();
+        }
+        const int d = (k == K::Up) ? 1 : -1;
+        return (k == K::Left || k == K::Right)
+                   ? static_cast<void>(st->editField ^= 1U)
+                   : ((k == K::Up || k == K::Down)
+                          ? static_cast<void>(st->editField
+                                                  ? (al.minute = u8((al.minute + 60 + d) % 60))
+                                                  : (al.hour = u8((al.hour + 24 + d) % 24)))
+                          : void());
+    }
+    if (k == K::Back || k == K::Tab)
+    {
+        return (k == K::Back) ? sh.ReturnHome()
+                              : (sh.SetActiveSubTab(u8((t + 1U) % 4U)), sh.SetActiveCursor(0U));
+    }
+    const char ch = k == K::Char ? ev.ascii : '\0';
     if (t == 1U || t == 2U)
     {
         const sz n = t == 1U ? 3U : 4U, i = std::min(sh.ActiveCursor(), n - 1U);
-        return (t == 1U && k == K::Enter) ? (st->aOn[i] = !st->aOn[i], void())
-                                          : StepCursor(sh, k, n);
+        if (t == 1U && (k == K::Menu || ch == 'e' || ch == 'E'))
+        {
+            return static_cast<void>((st->editing = true, st->editField = 0U));
+        }
+        if (t == 1U && (k == K::Left || k == K::Right))
+        {
+            const int tot = (int(g_alarms[i].hour) * 60 + int(g_alarms[i].minute) +
+                             (k == K::Right ? 5 : 1435)) %
+                            1440;
+            g_alarms[i].hour = u8(tot / 60), g_alarms[i].minute = u8(tot % 60);
+            return sh.NotifySettingsChanged();
+        }
+        return (t == 1U && k == K::Enter)
+                   ? (g_alarms[i].enabled = !g_alarms[i].enabled, sh.NotifySettingsChanged())
+                   : StepCursor(sh, k, n);
     }
-    const char ch = k == K::Char ? ev.ascii : '\0';
     const bool ent = k == K::Enter, lr = k == K::Left || k == K::Right,
                ud = k == K::Up || k == K::Down, tog = (ent && !st->swFoc) || ch == ' ',
                lap = ((ent && st->swFoc == 1U) || ch == 'l' || ch == 'L') && st->lapN < 4U,
@@ -217,8 +206,9 @@ void HandleClockIn(DesktopShell& sh, const ShellInputEvent& ev, u64 nowMs) noexc
         const u8 mx = st->lapN > 2U ? u8(st->lapN - 2U) : 0U;
         st->lapSc = (k == K::Down) ? std::min<u8>(u8(st->lapSc + 1U), mx)
                                    : (st->lapSc ? u8(st->lapSc - 1U) : 0U);
+        return;
     }
-    else if (t == 3U)
+    if (t == 3U)
     {
         lr    ? (st->swFoc = u8((st->swFoc + (k == K::Left ? 2U : 1U)) % 3U), void())
         : tog ? (st->swRun ? (st->swAcc = el, st->swRun = false)
@@ -239,8 +229,9 @@ void BuildCalc(const CalcState& st, u8 t, UiBuilder& b, NodeId body) noexcept
         (void)sc.labels[0].assign(st.expr.view()),
             (void)sc.labels[1].assign(st.err ? "ERR" : FmtFix(st.res, rb));
         sc.keypad = {kKeys, st.foc, 16U, 0U, st.memA, sc.labels[0].view(), sc.labels[1].view()};
-        tr.Node(b.AddNode(body, UiNodeKind::KeypadGrid, 0, UiSizeMode::Fill)).userData = &sc.keypad;
-        return;
+        return static_cast<void>(
+            tr.Node(b.AddNode(body, UiNodeKind::KeypadGrid, 0, UiSizeMode::Fill)).userData =
+                &sc.keypad);
     }
     AddTabStrip(b, body, {"Calc", "Tape", "Convert"}, t, true);
     if (t == 1U)
@@ -267,23 +258,29 @@ void BuildClock(const DesktopShell& sh, const ClockState& st, u8 t, UiBuilder& b
 {
     AddTabStrip(b, body, {"Clock", "Alarms", "World", "Timer"}, t, true);
     auto& tr = b.Tree();
-    const u64 sec = (st.now / 1000ULL) + kEpoch;
+    const auto& clk = sh.LiveClock();
+    const u64 sec = u64(clk.hour) * 3600ULL + u64(clk.minute) * 60ULL + u64(clk.second);
+    const u64 utcSec = u64((i64(sec) - i64(clk.tzOffsetMinutes) * 60 + 86400) % 86400);
     std::array<char, 20U> sb{}, pb{}, tb{};
+    std::array<char, 16U> ab{};
     std::array<char, 36U> vb{};
     if (t == 0U)
     {
-        const sz idx = st.aOn[0] ? 0U : (st.aOn[1] ? 1U : (st.aOn[2] ? 2U : 3U));
-        const sv aT =
-            idx < 3U ? BW{pb}.write("Next alarm: ").write(st.aTm[idx]).view() : "Next alarm: Off";
-        return BuildClockMainNodes(b, body, i32((sec / 3600ULL) % 24ULL),
-                                   i32((sec / 60ULL) % 60ULL), FmtT(sec, 0, false, false, tb), aT,
-                                   idx < 3U ? st.aRp[idx] : "");
+        const sz idx =
+            g_alarms[0].enabled ? 0U : (g_alarms[1].enabled ? 1U : (g_alarms[2].enabled ? 2U : 3U));
+        const bool ring = (st.ringingIdx >= 0 && sz(st.ringingIdx) < g_alarms.size());
+        return BuildClockMainNodes(
+            b, body, i32(clk.hour), i32(clk.minute), FmtT(sec, 0, false, false, tb),
+            ring ? "ALARM RINGING!"
+                 : (idx < 3U
+                        ? BW{pb}.write("Next alarm: ").write(FmtHmAlarm(g_alarms[idx], ab)).view()
+                        : "Next alarm: Off"),
+            ring ? "Press any key to dismiss"
+                 : (idx < 3U ? kAlarmReps[g_alarms[idx].repeatIdx % 3U] : ""));
     }
     if (t == 1U || t == 2U)
     {
-        constexpr auto& kC = seeds::kWorldCities;
-        constexpr auto& kZ = seeds::kWorldZones;
-        constexpr i32 kO[4]{0, -3, 6, -8};
+        constexpr i32 kO[4]{3, 0, 9, -5};
         const sz n = t == 1U ? 3U : 4U, cur = std::min(sh.ActiveCursor(), n - 1U);
         for (sz i = 0U; i < n; ++i)
         {
@@ -291,10 +288,15 @@ void BuildClock(const DesktopShell& sh, const ClockState& st, u8 t, UiBuilder& b
                 b.AddNode(body, UiNodeKind::ListRow, t == 1U ? 52 : 42, UiSizeMode::Fixed);
             auto& rn = tr.Node(r);
             rn.icon = E72IconId::Clock, rn.iconSize = E72IconSize::S24,
-            rn.font = E72FontFace::Row17;
-            rn.i0 = rn.i1 = 1, rn.flags |= (i == cur) ? kFlagSelected : kFlagNone;
-            t == 1U ? b.SetTexts(r, st.aTm[i], st.aOn[i] ? "On" : "Off", st.aRp[i])
-                    : b.SetTexts(r, kC[i], FmtT(sec, kO[i], false, false, tb), kZ[i]);
+            rn.font = E72FontFace::Row17, rn.i0 = rn.i1 = 1,
+            rn.flags |= (i == cur) ? kFlagSelected : kFlagNone;
+            const bool ed = (t == 1U && st.editing && i == cur);
+            t == 1U ? b.SetTexts(r, FmtHmAlarm(g_alarms[i], ab, ed, st.editField),
+                                 g_alarms[i].enabled ? "On" : "Off",
+                                 ed ? "Up/Dn edit · Enter save"
+                                    : kAlarmReps[g_alarms[i].repeatIdx % 3U])
+                    : b.SetTexts(r, seeds::kWorldCities[i], FmtT(utcSec, kO[i], false, false, tb),
+                                 seeds::kWorldZones[i]);
         }
         return;
     }
@@ -320,8 +322,12 @@ void BuildClock(const DesktopShell& sh, const ClockState& st, u8 t, UiBuilder& b
 
 void InitCalcClockView(DesktopShell& sh, A app, u64 nowMs) noexcept
 {
-    app == A::Calculator ? (void)sh.EmplaceActiveState<CalcState>()
-                         : (sh.EmplaceActiveState<ClockState>()->now = nowMs, void());
+    if (app == A::Calculator)
+    {
+        return static_cast<void>(sh.EmplaceActiveState<CalcState>());
+    }
+    auto* st = sh.EmplaceActiveState<ClockState>();
+    st->now = nowMs, CheckAlarmTrigger(sh, *st);
 }
 void HandleCalcClockInput(DesktopShell& sh, const ShellInputEvent& ev, u64 nowMs) noexcept
 {
@@ -330,7 +336,7 @@ void HandleCalcClockInput(DesktopShell& sh, const ShellInputEvent& ev, u64 nowMs
 void TickCalcClockView(DesktopShell& sh, u64 nowMs) noexcept
 {
     auto* st = sh.CurrentApp() == A::Clock ? sh.ActiveStateAs<ClockState>() : nullptr;
-    st ? (st->now = nowMs, void()) : void();
+    st ? (st->now = nowMs, CheckAlarmTrigger(sh, *st)) : void();
 }
 void BuildCalcClockNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 {

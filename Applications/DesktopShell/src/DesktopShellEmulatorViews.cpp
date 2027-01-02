@@ -17,6 +17,11 @@
 #include <array>
 namespace gbx::apps::desktop_shell::views
 {
+void BuildEmulatorHubRows(const DesktopShell&, UiBuilder&, NodeId,
+                          std::span<const std::string_view>, bool) noexcept;
+void SyncEmulatorBests(const DesktopShell&, bool, std::uint32_t, std::uint32_t, std::uint16_t,
+                       std::uint16_t, native_games::ArcadeHighScores&,
+                       roguelike::DungeonBestRun&) noexcept;
 namespace
 {
 using Cv = api::graphics::Rgb565Canvas;
@@ -32,32 +37,17 @@ struct EmuUi
 {
     std::array<u16, 6U> brk{0x7FFU, 0x7FFU, 0x77FU, 0x63BU, 0x729U, 0x401U};
     std::array<char, 325U> map{};
+    foundation::StaticString<44U> romLabel{};
     int padX{107}, bx{184}, by{96}, vx{3}, vy{-3}, px{11}, py{8}, score{1450}, bkLv{2}, lives{3},
         hp{18}, fl{3}, gold{140}, dgLv{2};
     bool paused{false};
 } g_ui{};
-struct EmuBests
-{
-    native_games::ArcadeHighScores arc{};
-    roguelike::DungeonBestRun dg{};
-} g_best{};
+native_games::ArcadeHighScores g_arcBest{};
+roguelike::DungeonBestRun g_dgBest{};
 void SyncGameBests(const DesktopShell& sh, bool isArcade) noexcept
 {
-    using AP = native_games::ArcadeSavePersistence;
-    using DP = roguelike::DungeonSavePersistence;
-    auto* c = sh.LiveContext();
-    const u32 sc = u32(std::max(0, g_ui.score)), au = u32(std::max(0, g_ui.gold));
-    const u16 fl = u16(std::max(0, g_ui.fl)), lv = u16(std::max(0, g_ui.dgLv));
-    const bool ab = isArcade && sc > g_best.arc.breakoutBest;
-    const bool db =
-        !isArcade && (fl > g_best.dg.maxDepth || lv > g_best.dg.maxLevel || au > g_best.dg.maxGold);
-    ab ? (g_best.arc.breakoutBest = sc,
-          (c && c->arcadePort) ? (void)AP::SaveScores(g_best.arc, *c->arcadePort) : void())
-       : void();
-    db ? (g_best.dg = {std::max(g_best.dg.maxDepth, fl), std::max(g_best.dg.maxLevel, lv),
-                       std::max(g_best.dg.maxGold, au)},
-          (c && c->dungeonPort) ? (void)DP::SaveBestRun(g_best.dg, *c->dungeonPort) : void())
-       : void();
+    SyncEmulatorBests(sh, isArcade, u32(std::max(0, g_ui.score)), u32(std::max(0, g_ui.gold)),
+                      u16(std::max(0, g_ui.fl)), u16(std::max(0, g_ui.dgLv)), g_arcBest, g_dgBest);
 }
 void DrawBreakout(const void*, Cv& c, i32 x, i32 y, i32 w, i32 h) noexcept
 {
@@ -124,6 +114,8 @@ void DrawEmuRuntime(const void* ctx, Cv& c, i32 x, i32 y, i32 w, i32 h) noexcept
     const auto* sh = static_cast<const DesktopShell*>(ctx);
     const u8 core = sh ? (sh->ActiveEmulatorCore() % 4U) : 0U;
     const int sx = x + (w - 160) / 2, sy = y + 20;
+    const std::string_view romTxt =
+        g_ui.romLabel.empty() ? std::string_view{kRom[core]} : g_ui.romLabel.view();
     if (!sh || core == 3U)
     {
         DrawBezel(c, x + 16, y + 10, w - 32, h - 32),
@@ -137,7 +129,7 @@ void DrawEmuRuntime(const void* ctx, Cv& c, i32 x, i32 y, i32 w, i32 h) noexcept
             Txt(c, x + 24, y + 16 + r * 17, 16, rem.substr(0U, nl), 0xD772U, w - 48, 2);
             rem = nl == std::string_view::npos ? std::string_view{} : rem.substr(nl + 1U);
         }
-        return Txt(c, x + w / 2, y + h - 16, 15, kRom[3], 0xFFFFU, 180);
+        return Txt(c, x + w / 2, y + h - 16, 15, romTxt, 0xFFFFU, 180);
     }
     if (core == 2U)
     {
@@ -148,11 +140,11 @@ void DrawEmuRuntime(const void* ctx, Cv& c, i32 x, i32 y, i32 w, i32 h) noexcept
         Box(c, x, y, sx - x, h, 0x39E7U), Box(c, sx + 160, y, w - sx + x - 160, h, 0x39E7U),
             Box(c, sx, y, 160, sy - y, 0x39E7U),
             Box(c, sx, sy + 144, 160, y + h - sy - 144, 0x39E7U);
-        DrawChrome(c, x, y, w, h, kRom[2], g_ui.paused);
+        DrawChrome(c, x, y, w, h, romTxt, g_ui.paused);
         return E72Renderer::StrokeRoundRect(c, sx - 5, sy - 5, 170, 154, 4,
                                             E72Renderer::C565(0xF7DFU));
     }
-    DrawChrome(c, x, y, w, h, kRom[core], g_ui.paused), DrawBezel(c, sx, sy, 160, 144);
+    DrawChrome(c, x, y, w, h, romTxt, g_ui.paused), DrawBezel(c, sx, sy, 160, 144);
     if (const auto* gb = sh->ActiveStateAs<GameBoyVm>();
         core == 1U && gb && sx >= 0 && sy >= 0 && sx + 160 <= c.Width() && sy + 144 <= c.Height())
     {
@@ -182,7 +174,7 @@ void DrawEmuRuntime(const void* ctx, Cv& c, i32 x, i32 y, i32 w, i32 h) noexcept
 PixelViewportCallback g_vpCb{DrawEmuRuntime, nullptr};
 void LoadCore(DesktopShell& sh, u8 core) noexcept
 {
-    core %= 4U, sh.SetActiveEmulatorCore(core);
+    core %= 4U, sh.SetActiveEmulatorCore(core), (void)g_ui.romLabel.assign(kRom[core]);
     auto* v0 = core == 0U ? sh.EmplaceActiveState<Chip8Vm>() : nullptr;
     auto* v1 = core == 1U ? sh.EmplaceActiveState<GameBoyVm>() : nullptr;
     auto* v2 = core == 2U ? sh.EmplaceActiveState<NesVm>() : nullptr;
@@ -195,17 +187,31 @@ void LoadCore(DesktopShell& sh, u8 core) noexcept
 } // namespace
 void InitEmulatorView(DesktopShell& sh, std::uint64_t) noexcept
 {
-    g_ui = {}, g_best = {}, std::copy_n(kDgTpl.data(), 325U, g_ui.map.data());
+    g_ui = {}, g_arcBest = {}, g_dgBest = {}, std::copy_n(kDgTpl.data(), 325U, g_ui.map.data());
     auto* c = sh.LiveContext();
-    (c && c->emulators) ? (void)c->emulators->ScanSystemRoms(EmulatorSystemKind::GameBoy) : void();
-    const auto err = foundation::unexpected(foundation::Status{foundation::StatusCode::NotFound});
-    const auto s = (c && c->arcadePort)
-                       ? native_games::ArcadeSavePersistence::LoadScores(*c->arcadePort)
-                       : foundation::Expected<native_games::ArcadeHighScores>{err};
-    const auto d = (c && c->dungeonPort)
-                       ? roguelike::DungeonSavePersistence::LoadBestRun(*c->dungeonPort)
-                       : foundation::Expected<roguelike::DungeonBestRun>{err};
-    s ? (g_best.arc = *s, void()) : void(), d ? (g_best.dg = *d, void()) : void(), LoadCore(sh, 0U);
+    constexpr EmulatorSystemKind kSys[4]{EmulatorSystemKind::GameBoy, EmulatorSystemKind::Nes,
+                                         EmulatorSystemKind::Chip8,
+                                         EmulatorSystemKind::InteractiveFiction};
+    for (std::size_t i = 0U; c && c->emulators && i < 4U && !c->emulators->RomCount(); ++i)
+    {
+        (void)c->emulators->ScanSystemRoms(kSys[i]);
+    }
+    if (c && c->arcadePort)
+    {
+        const auto s = native_games::ArcadeSavePersistence::LoadScores(*c->arcadePort);
+        g_arcBest = s ? *s : g_arcBest;
+    }
+    if (c && c->dungeonPort)
+    {
+        const auto d = roguelike::DungeonSavePersistence::LoadBestRun(*c->dungeonPort);
+        g_dgBest = d ? *d : g_dgBest;
+    }
+    if (!(c && c->emulators && c->emulators->RomCount() &&
+          LoadLiveRomTemplated<Chip8Vm, GameBoyVm, NesVm, ZMachineVm>(sh, *c->emulators, 0U,
+                                                                      g_ui.romLabel)))
+    {
+        LoadCore(sh, 0U);
+    }
 }
 void HandleEmulatorInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t) noexcept
 {
@@ -226,13 +232,26 @@ void HandleEmulatorInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint6
     }
     if (scr == 1U)
     {
-        const std::size_t cur = std::min<std::size_t>(sh.ActiveCursor(), 5U);
-        return (!en && k != ShellKey::Menu)
-                   ? (tb ? sh.SetActiveSubTab(0U) : StepCursor(sh, k, 6U))
-                   : (u.paused = false,
-                      cur < 2U ? (cur == 0U ? (g_ui = {}, rst(3)) : rst(3))
-                               : LoadCore(sh, kHubCores[cur - 2U]),
-                      sh.SetActiveSubTab(cur < 2U ? static_cast<u8>(cur + 2U) : 0U));
+        auto* lib = sh.LiveContext() ? sh.LiveContext()->emulators : nullptr;
+        const std::size_t n = lib ? std::min<std::size_t>(lib->RomCount(), 4U) : 0U,
+                          rc = n ? 2U + n : 6U, cur = std::min(sh.ActiveCursor(), rc - 1U);
+        if (!en && k != ShellKey::Menu)
+        {
+            return tb ? sh.SetActiveSubTab(0U) : StepCursor(sh, k, rc);
+        }
+        u.paused = false;
+        if (cur < 2U)
+        {
+            return (cur == 0U ? (g_ui = {}, rst(3)) : rst(3)),
+                   sh.SetActiveSubTab(static_cast<u8>(cur + 2U));
+        }
+        if (!(n && lib &&
+              LoadLiveRomTemplated<Chip8Vm, GameBoyVm, NesVm, ZMachineVm>(sh, *lib, cur - 2U,
+                                                                          g_ui.romLabel)))
+        {
+            LoadCore(sh, kHubCores[(cur - 2U) % 4U]);
+        }
+        return sh.SetActiveSubTab(0U);
     }
     if (scr == 2U)
     {
@@ -272,7 +291,7 @@ void TickEmulatorView(DesktopShell& sh, std::uint64_t) noexcept
 {
     auto& u = g_ui;
     const u8 scr = sh.ActiveSubTab() % 4U, c = sh.ActiveEmulatorCore() % 4U;
-    if (u.paused || (scr & 1U) != 0U)
+    if (u.paused || (scr & 1U))
     {
         return;
     }
@@ -290,61 +309,37 @@ void TickEmulatorView(DesktopShell& sh, std::uint64_t) noexcept
         h ? (u.brk[static_cast<std::size_t>(r)] &= u16(~bit), u.score += 50,
              SyncGameBests(sh, true))
           : void();
-        return (u.vy = h ? -u.vy : u.vy, void());
+        return static_cast<void>(u.vy = h ? -u.vy : u.vy);
     }
     auto* v0 = c == 0U ? sh.ActiveStateAs<Chip8Vm>() : nullptr;
     auto* v1 = c == 1U ? sh.ActiveStateAs<GameBoyVm>() : nullptr;
     auto* v2 = c == 2U ? sh.ActiveStateAs<NesVm>() : nullptr;
     auto* v3 = c == 3U ? sh.ActiveStateAs<ZMachineVm>() : nullptr;
-    v0   ? ((void)v0->RunCycles(12U), v0->TickTimers())
-    : v1 ? (void)v1->RunSteps(8U)
-    : v2 ? (void)v2->RunSteps(8U)
-         : ((v3 && !v3->HasQuit()) ? (void)v3->RunSteps(4U) : void());
+    v0 ? ((void)v0->RunCycles(12U), v0->TickTimers())
+       : (v1 ? (void)v1->RunSteps(8U)
+             : (v2 ? (void)v2->RunSteps(8U)
+                   : ((v3 && !v3->HasQuit()) ? (void)v3->RunSteps(4U) : void())));
 }
 void BuildEmulatorViewNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 {
     const u8 scr = sh.ActiveSubTab() % 4U;
-    auto& tr = b.Tree();
     if (scr == 1U)
     {
         auto* lib = sh.LiveContext() ? sh.LiveContext()->emulators : nullptr;
-        const std::size_t n = lib ? std::min<std::size_t>(lib->RomCount(), 4U) : 0U,
-                          rc = n ? 2U + n : 6U, cur = std::min(sh.ActiveCursor(), rc - 1U);
-        const NodeId list = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
-        tr.Node(list).padX = 3;
-        for (std::size_t i = 0U; i < rc; ++i)
+        const std::size_t n = lib ? std::min<std::size_t>(lib->RomCount(), 4U) : 0U;
+        std::array<std::string_view, 6U> lbls{kHub[0], kHub[1], kHub[2], kHub[3], kHub[4], kHub[5]};
+        for (std::size_t i = 0U; i < n; ++i)
         {
-            auto& nd = tr.Node(b.AddNode(list, UiNodeKind::ListRow, 32, UiSizeMode::Fixed));
-            nd.wMode = UiSizeMode::Fixed, nd.fixedW = 305, nd.i0 = 0, nd.i1 = 1;
-            nd.icon = E72IconId::Games, nd.iconSize = E72IconSize::S24,
-            nd.font = E72FontFace::Row17;
-            nd.flags |= i == cur ? kFlagSelected : kFlagNone;
-            const auto* re = (n && i >= 2U) ? lib->RomAt(i - 2U) : nullptr;
-            b.SetTexts(NodeId(&nd - &tr.Node(0U)), re ? re->filename.view() : kHub[i],
-                       i < 2U ? "Built-in" : (n ? "SD:/roms" : "SD"));
+            lbls[2U + i] = lib->RomAt(i) ? lib->RomAt(i)->filename.view() : lbls[2U + i];
         }
-        auto& sb = tr.Node(b.AddAbsolute(body, UiNodeKind::Scrollbar, 311, 25, 6, 190));
-        return (sb.i0 = sb.i1 = i32(rc), sb.i2 = 0, void());
+        return BuildEmulatorHubRows(sh, b, body, {lbls.data(), n ? 2U + n : 6U}, n > 0U);
     }
-    if (scr == 2U || scr == 3U)
-    {
-        auto& sc = SharedScratch();
-        const bool s2 = scr == 2U;
-        std::array<char, 40U> lb{}, rb{};
-        foundation::BufferWriter lw{lb}, rw{rb};
-        lw.write(s2 ? (g_ui.score < 10000 ? "Score 0" : "Score ") : "HP ")
-            .write_u64(u32(s2 ? g_ui.score : g_ui.hp))
-            .write(s2 ? " · Level " : "/20 · Fl ")
-            .write_u64(u32(s2 ? g_ui.bkLv : g_ui.fl));
-        rw.write("Au ").write_u64(u32(g_ui.gold)).write(" · Lv ").write_u64(u32(g_ui.dgLv));
-        (void)sc.labels[0U].assign(lw.view()), (void)sc.labels[1U].assign(rw.view());
-        auto& hn = tr.Node(b.AddNode(body, UiNodeKind::InfoRow, 24, UiSizeMode::Fixed));
-        hn.flags |= kFlagSelected, hn.customColor = s2 ? 0xE146U : 0x10A4U;
-        b.SetTexts(NodeId(&hn - &tr.Node(0U)), sc.labels[0U].view(),
-                   s2 ? kLv[std::clamp(g_ui.lives, 0, 3)] : sc.labels[1U].view());
-    }
+    (scr == 2U || scr == 3U)
+        ? BuildEmuHudRow(b, body, scr == 2U, g_ui.score, g_ui.hp, g_ui.bkLv, g_ui.fl, g_ui.gold,
+                         g_ui.dgLv, kLv[std::clamp(g_ui.lives, 0, 3)])
+        : void();
     g_vpCb = {scr == 2U ? DrawBreakout : (scr == 3U ? DrawDungeon : DrawEmuRuntime), &sh};
-    auto& vn = tr.Node(b.AddNode(body, UiNodeKind::PixelViewport, 0, UiSizeMode::Fill));
+    auto& vn = b.Tree().Node(b.AddNode(body, UiNodeKind::PixelViewport, 0, UiSizeMode::Fill));
     vn.flags |= kFlagAccent, vn.userData = &g_vpCb;
 }
 } // namespace gbx::apps::desktop_shell::views
