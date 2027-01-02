@@ -12,6 +12,7 @@
  */
 
 #include "TDeckRadioAudioPump.hpp"
+#include "TDeckRadioProfile.hpp"
 
 #include <array>
 
@@ -183,11 +184,6 @@ TDeckRadioAudioPump::TDeckRadioAudioPump(TDeckStorageClock& storageClock,
 {
 }
 
-void TDeckRadioAudioPump::AttachLoraGpioHooks(const Sx1262GpioHooks& hooks) noexcept
-{
-    m_sx1262Bus.AttachGpioHooks(hooks);
-}
-
 fnd::Status TDeckRadioAudioPump::Initialize(const hw::Sx1262RfProfile& profile) noexcept
 {
     m_sx1262Bus.SetRadioSlot(m_storageClock.Spi2Slots().radioSlot);
@@ -229,45 +225,13 @@ fnd::Status TDeckRadioAudioPump::Initialize(const hw::Sx1262RfProfile& profile) 
                                                         : fnd::StatusCode::DeviceOffline;
 }
 
-fnd::Status TDeckRadioAudioPump::ApplyRfProfile(const hw::Sx1262RfProfile& profile) noexcept
-{
-    const mesh_svc::LoraRfParams rf{profile.frequencyHz, 250000U, profile.spreadingFactor,
-                                    profile.syncWord};
-    if (m_rfBridgeEndpoint != 0xFFU)
-    {
-        (void)m_loraPipe.UpdateEndpointRf(m_rfBridgeEndpoint, rf);
-    }
-    if (!m_radioInitialized)
-    {
-        return fnd::StatusCode::DeviceOffline;
-    }
-    const auto st = m_sx1262.ApplyRfProfile(profile);
-    return st.is_ok() ? m_sx1262.StartRxContinuous() : st;
-}
-
-fnd::Status TDeckRadioAudioPump::SwitchMeshProtocol(api::mesh_radio::MeshProtocolKind protocol,
-                                                    std::uint64_t nowMs) noexcept
-{
-    const auto preset = (protocol == api::mesh_radio::MeshProtocolKind::MeshCore)
-                            ? api::mesh_radio::ModemPresetKind::MeshCoreStandard
-                            : api::mesh_radio::ModemPresetKind::LongFast;
-    const auto report = m_services.Mesh().HotSwitch(protocol, m_services.Mesh().ActiveRegion(),
-                                                    preset, fnd::MonotonicTime{nowMs * 1000000ULL});
-    if (!report.has_value())
-    {
-        return report.error();
-    }
-    const auto rfParams = m_services.Mesh().CurrentRfParams();
-    hw::Sx1262RfProfile profile = m_sx1262.ActiveProfile();
-    profile.frequencyHz = rfParams.centerFreqHz;
-    profile.bandwidth = MapBandwidth(rfParams.bandwidthHz);
-    profile.spreadingFactor = rfParams.spreadingFactor;
-    profile.syncWord = rfParams.syncWord;
-    return ApplyRfProfile(profile);
-}
-
 void TDeckRadioAudioPump::PumpRadio(std::uint64_t nowMs) noexcept
 {
+    if (!m_radioLock.try_lock())
+    {
+        return;
+    }
+    const auto guard = fnd::make_scope_guard([this]() noexcept { m_radioLock.unlock(); });
     if (!m_radioInitialized || m_rfBridgeEndpoint == 0xFFU)
     {
         return;
@@ -295,6 +259,7 @@ void TDeckRadioAudioPump::PumpRadio(std::uint64_t nowMs) noexcept
     }
     if (!m_radioTxInFlight)
     {
+        (void)m_services.Mesh().Pump(nowMs);
         mesh_svc::PipeRxFrame outFrame{};
         const auto gotTx = m_loraPipe.Receive(m_rfBridgeEndpoint, outFrame);
         if (gotTx.has_value() && gotTx.value() && outFrame.frameLen > 0U &&
@@ -304,46 +269,78 @@ void TDeckRadioAudioPump::PumpRadio(std::uint64_t nowMs) noexcept
             ++m_loraTxFrames;
         }
     }
-    (void)m_services.Mesh().Pump(nowMs);
 }
 
-void TDeckRadioAudioPump::TickCore1Background(std::uint64_t nowMs) noexcept
+fnd::Status TDeckRadioAudioPump::ProgramProfile(const hw::Sx1262RfProfile& profile) noexcept
 {
-    PumpRadio(nowMs);
-    PumpAudio(nowMs);
+    const auto bandwidth = detail::BandwidthHz(profile.bandwidth);
+    if (!bandwidth || m_rfBridgeEndpoint == 0xFFU)
+    {
+        return fnd::StatusCode::InvalidArgument;
+    }
+    if (auto st = m_sx1262.ApplyRfProfile(profile); !st.is_ok())
+    {
+        return st;
+    }
+    if (auto st = m_sx1262.StartRxContinuous(); !st.is_ok())
+    {
+        return st;
+    }
+    return m_loraPipe.UpdateEndpointRf(
+        m_rfBridgeEndpoint,
+        {profile.frequencyHz, bandwidth, profile.spreadingFactor, profile.syncWord});
 }
 
-void TDeckRadioAudioPump::Core1WorkTrampoline(void* ctx, std::uint64_t nowMs) noexcept
+fnd::Status TDeckRadioAudioPump::ApplyRfProfile(const hw::Sx1262RfProfile& profile) noexcept
 {
-    auto* self = static_cast<TDeckRadioAudioPump*>(ctx);
-    if (self != nullptr)
+    const auto guard = LockRadio();
+    if (!m_radioInitialized || m_radioTxInFlight)
     {
-        self->TickCore1Background(nowMs);
+        return fnd::StatusCode::DeviceBusy;
     }
+    const auto previous = m_sx1262.ActiveProfile();
+    const auto st = ProgramProfile(profile);
+    m_radioInitialized = st.is_ok() || ProgramProfile(previous).is_ok();
+    return st;
 }
 
-RadioAudioPumpStats TDeckRadioAudioPump::Stats() const noexcept
+fnd::Status TDeckRadioAudioPump::ConfigureRadio(api::mesh_radio::MeshProtocolKind protocol,
+                                                api::mesh_radio::RadioRegionCode region,
+                                                api::mesh_radio::ModemPresetKind preset,
+                                                std::int8_t powerDbm, std::uint64_t nowMs) noexcept
 {
-    return {m_radioInitialized, m_audioRxInitialized, m_playing,      m_recording,
-            m_loraTxFrames,     m_loraRxFrames,       m_loraRxErrors, m_audioTxSamples,
-            m_audioRxSamples,   m_lastRmsLevel};
-}
-
-hw::Sx1262Bandwidth TDeckRadioAudioPump::MapBandwidth(std::uint32_t hz) noexcept
-{
-    if (hz >= 500000U)
+    namespace mr = api::mesh_radio;
+    const auto band = mr::regulatory_band_for(region);
+    const auto mod = mr::modulation_for_preset(preset);
+    const auto hz = mr::default_center_frequency_for_preset(region, preset);
+    if (!detail::SupportedPreset(protocol, preset) || !band.is_configured() ||
+        !band.permits_channel(hz, mod.bandwidth_hz) || !mod.validate().is_ok())
     {
-        return hw::Sx1262Bandwidth::Bw500k;
+        return foundation::StatusCode::InvalidArgument;
     }
-    if (hz >= 250000U)
+    const auto guard = LockRadio();
+    auto& daemon = m_services.Mesh();
+    if (!m_radioInitialized || m_radioTxInFlight || daemon.Telemetry(nowMs).queuedTxCount != 0U)
     {
-        return hw::Sx1262Bandwidth::Bw250k;
+        return foundation::StatusCode::DeviceBusy;
     }
-    if (hz >= 125000U)
+    const auto previous = m_sx1262.ActiveProfile();
+    const auto profile =
+        detail::MakeRfProfile(previous, mod, hz, band.clamp_sx1262_tx_power_dbm(powerDbm));
+    auto st = ProgramProfile(profile);
+    if (st.is_ok())
     {
-        return hw::Sx1262Bandwidth::Bw125k;
+        const auto report = daemon.HotSwitch(protocol, region, preset,
+                                             foundation::MonotonicTime{nowMs * 1000000ULL});
+        if (report.has_value())
+        {
+            daemon.SetTxPowerDbm(profile.txPowerDbm);
+            return foundation::Status::ok();
+        }
+        st = report.error();
     }
-    return hw::Sx1262Bandwidth::Bw62k5;
+    m_radioInitialized = ProgramProfile(previous).is_ok();
+    return st;
 }
 
 } // namespace gbx::system_image

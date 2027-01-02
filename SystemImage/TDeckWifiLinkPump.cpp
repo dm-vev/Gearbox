@@ -59,9 +59,9 @@ fnd::Status TDeckWifiLinkPump::Start(std::uint64_t nowMs) noexcept
     m_dhcp = net::BareMetalDhcpClient{cfg.localMac, static_cast<std::uint32_t>(nowMs ^ 0x474258U)};
     m_hasGatewayMac = false;
     m_gatewayMac = {};
-    m_tlsFlightLen = 0U;
     m_lastRetryMs = 0ULL;
     m_lastNowMs = nowMs;
+    m_nextStartMs = nowMs + 10000ULL;
     m_bridgeSync.AttachLinkTxCallback(&TDeckWifiLinkPump::OnBridgeLinkTx, this);
     m_phase = m_radio.IsStaConnected() ? WifiLinkPhase::DhcpDiscover : WifiLinkPhase::Associating;
     return fnd::Status::ok();
@@ -77,11 +77,10 @@ void TDeckWifiLinkPump::Tick(std::uint64_t nowMs, std::uint64_t utcEpochSeconds,
     }
     if (!m_radio.IsStaConnected())
     {
-        if (m_phase != WifiLinkPhase::Associating)
+        if (m_phase != WifiLinkPhase::Associating || nowMs >= m_nextStartMs)
         {
-            m_bridgeSync.UpdateWifiLink(false, 0, kZeroIp, kZeroIp);
-            m_hasGatewayMac = false;
-            m_phase = WifiLinkPhase::Associating;
+            Stop();
+            m_nextStartMs = nowMs + kDhcpRetryMs;
         }
         return;
     }
@@ -277,11 +276,14 @@ void TDeckWifiLinkPump::HandleInboundDhcp(std::span<const std::uint8_t> udpPaylo
         cfg.gateway = lease.routerIp;
         cfg.dnsServer = lease.dnsServerIp;
         m_bridgeSync.Netif().Configure(cfg);
-        m_bridgeSync.UpdateWifiLink(true, m_radio.RssiDbm(), lease.offeredIp, lease.routerIp);
         m_phase = m_bridgeSync.Netif().LookupArpEntry(lease.routerIp, nowMs, m_gatewayMac)
                       ? WifiLinkPhase::Ready
                       : WifiLinkPhase::ResolvingGateway;
         m_hasGatewayMac = (m_phase == WifiLinkPhase::Ready);
+        if (m_hasGatewayMac)
+        {
+            m_bridgeSync.UpdateWifiLink(true, m_radio.RssiDbm(), lease.offeredIp, lease.routerIp);
+        }
         m_lastRetryMs = 0ULL;
     }
 }
@@ -314,29 +316,9 @@ void TDeckWifiLinkPump::HandleInboundTcp(const net::Ipv4Header& ipHdr,
         static_cast<void>(SendTcpAck(ipHdr.srcIp, seg->dstPort, seg->srcPort, seg->ackNum,
                                      seg->seqNum + inc, nowMs));
     }
-    if (seg->payload.empty())
+    if (m_attachedTcp == &m_bridgeSync.Tcp())
     {
-        return;
-    }
-    if (!m_bridgeSync.IsBridgeConnected())
-    {
-        if (m_tlsFlightLen + seg->payload.size() <= m_tlsFlightBuf.size())
-        {
-            std::memcpy(m_tlsFlightBuf.data() + m_tlsFlightLen, seg->payload.data(),
-                        seg->payload.size());
-            m_tlsFlightLen += seg->payload.size();
-        }
-        const std::span<const std::uint8_t> flight{m_tlsFlightBuf.data(), m_tlsFlightLen};
-        if (HasCompleteTlsServerFlight(flight))
-        {
-            m_tlsFlightLen = 0U;
-            static_cast<void>(m_bridgeSync.ProcessTlsServerFlight(flight, {}, {}, utcEpochSeconds,
-                                                                  clockSynced, nowMs));
-        }
-    }
-    else
-    {
-        static_cast<void>(m_bridgeSync.ProcessInboundTcpPayload(seg->payload, nowMs));
+        m_bridgeSync.DrainTcp(nowMs, utcEpochSeconds, clockSynced);
     }
 }
 

@@ -122,6 +122,7 @@ public:
     {
         return api::mesh_radio::opposite_mesh_protocol(m_activeProtocol);
     }
+    void SetLocalNodeNumber(std::uint32_t number) noexcept { m_localNode32 = number; }
     [[nodiscard]] std::uint32_t SwitchCount() const noexcept { return m_switchCount; }
     api::mesh_radio::MeshProtocolKind HotSwitchProtocol() noexcept
     {

@@ -33,7 +33,11 @@ inline constexpr std::array<std::string_view, 7U> kTgOptions{
 
 struct TelegramViewState
 {
-    tg::TelegramChatController ctrl{};
+    tg::TelegramChatController local{};
+    tg::TelegramChatController* live{};
+    std::string_view notice{};
+    tg::TelegramChatController& Controller() noexcept { return live ? *live : local; }
+    const tg::TelegramChatController& Controller() const noexcept { return live ? *live : local; }
     std::uint8_t tab{0U};
     std::uint8_t searchTab{0U};
     bool inThread{false};

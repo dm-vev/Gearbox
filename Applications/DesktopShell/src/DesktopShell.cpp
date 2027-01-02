@@ -156,7 +156,8 @@ bool DesktopShell::NeedsContinuousTick() const noexcept
 }
 bool DesktopShell::NeedsRender(std::uint64_t nowMs) const noexcept
 {
-    if (m_dirty || m_animator.IsAnimating() || (nowMs / 60000ULL) != m_lastRenderedMinute)
+    if ((m_liveCtx && m_liveCtx->commsDirty) || m_dirty || m_animator.IsAnimating() ||
+        (nowMs / 60000ULL) != m_lastRenderedMinute)
     {
         return true;
     }

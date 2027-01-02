@@ -13,7 +13,10 @@
 
 #pragma once
 
+#include "gbx/Api/MeshRadio/ModemPreset.hpp"
+#include "gbx/Api/Networking/WifiProfile.hpp"
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 #include "gbx/Foundation/StaticString.hpp"
@@ -153,8 +156,8 @@ struct LiveSettingsSnapshot
     foundation::StaticString<15U> panicPin{};
     foundation::StaticString<47U> bridgeHost{kDefaultBridgeHost};
     foundation::StaticString<31U> bridgeToken{};
-    foundation::StaticString<31U> wifiSsid{};
-    foundation::StaticString<63U> wifiPassword{};
+    foundation::StaticString<32U> wifiSsid{};
+    foundation::StaticString<64U> wifiPassword{};
     std::uint8_t loraRegion{0U};
     std::int16_t tzOffsetMinutes{180};
     bool oobeCompleted{false};
@@ -166,12 +169,21 @@ using SetUsbModeFn = bool (*)(void* ctx, std::uint8_t usbMode) noexcept;
 using ConfigureBridgeFn = bool (*)(void* ctx, std::string_view hostPort,
                                    std::string_view token) noexcept;
 
+struct LiveRadioSettings
+{
+    std::uint8_t region{0U};
+    api::mesh_radio::ModemPresetKind preset{api::mesh_radio::ModemPresetKind::MeshCoreStandard};
+    std::int8_t powerDbm{14};
+};
+
 /// @brief Non-owning live binding table injected into `DesktopShell` by the system image.
 ///
 /// Every pointer defaults to `nullptr` so standalone host rendering and unit tests
 /// remain completely deterministic without requiring live peripherals.
 struct DesktopShellLiveContext
 {
+    bool commsDirty{};
+    foundation::StaticString<47> commsStatus{};
     ai_assistant::AiLiveBinding* ai{nullptr};
     book_reader::BookLibrarySession* books{nullptr};
     emulators::EmulatorLiveLibrary* emulators{nullptr};
@@ -202,6 +214,14 @@ struct DesktopShellLiveContext
     ConfigureBridgeFn configureBridge{nullptr};
 
     LiveBridgeStatus bridgeStatus{};
+    std::span<const api::networking::WifiScanEntry> wifiScan{};
+    bool settingsSaved{true};
+    LiveRadioSettings radio{};
+    bool (*configureRadio)(void*, LiveRadioSettings) noexcept {nullptr};
+    std::uint32_t airtimeMs{0U};
+    std::uint32_t budgetMs{0U};
+    foundation::StaticString<64U> meshStatus{};
+    bool meshChanged{false};
 };
 
 } // namespace gbx::apps::desktop_shell

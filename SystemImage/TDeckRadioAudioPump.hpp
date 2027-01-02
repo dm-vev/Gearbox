@@ -14,8 +14,7 @@
  * Invariants:
  *   - Zero dynamic allocation; zero FreeRTOS / exceptions / RTTI.
  *   - I2S RX DMA ping-pong arena lives strictly in internal DRAM (4 KiB).
- *   - Compressed audio read/decode staging lives strictly in PSRAM
- *     `SystemPsramWorkspace::audioStreamScratch`.
+ *   - Compressed audio staging lives in the PSRAM pump slot and audioStreamScratch.
  */
 
 #pragma once
@@ -26,6 +25,7 @@
 #include <span>
 #include <string_view>
 
+#include "TDeckAudioEqualizer.hpp"
 #include "TDeckLiveServices.hpp"
 #include "TDeckPsramWorkspace.hpp"
 #include "TDeckStorageClock.hpp"
@@ -33,8 +33,10 @@
 #include "gbx/Environment/AudioMixerService/Mp3StreamDecoder.hpp"
 #include "gbx/Environment/AudioMixerService/WavCodec.hpp"
 #include "gbx/Environment/MeshRadioService/VirtualLoraPipe.hpp"
+#include "gbx/Foundation/ScopeGuard.hpp"
 #include "gbx/Foundation/StaticString.hpp"
 #include "gbx/Foundation/Status.hpp"
+#include "gbx/Foundation/Synchronization.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3I2sAudioDriver.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3Sx1262Transceiver.hpp"
 
@@ -121,12 +123,12 @@ enum class ActiveAudioCodec : std::uint8_t
 class TDeckRadioAudioPump
 {
 public:
-    static constexpr std::size_t kPcmChunkSamples = 2304U; // Stereo MP3 max (1152 * 2).
-    static constexpr std::size_t kCodecArenaBytes = 16U * 1024U;
-    static constexpr std::size_t kRawReadOffset = kCodecArenaBytes;
-    static constexpr std::size_t kRawReadBytes = 4U * 1024U;
-    static constexpr std::size_t kPcmScratchOffset = kRawReadOffset + kRawReadBytes;
-    static constexpr std::size_t kMixedScratchOffset = kPcmScratchOffset + (8U * 1024U);
+    // One 4096-frame stereo FLAC block. The mixer supports in-place output.
+    static constexpr std::size_t kPcmChunkSamples = 8192U;
+    static constexpr std::size_t kCodecArenaBytes = 32U * 1024U;
+    static constexpr std::size_t kRawReadBytes = 12U * 1024U;
+    static constexpr std::size_t kPcmScratchOffset = kCodecArenaBytes;
+    static constexpr std::size_t kMixedScratchOffset = kPcmScratchOffset;
     static constexpr std::uint32_t kDefaultRecordRateHz = 16000U;
     static_assert(kMixedScratchOffset + (kPcmChunkSamples * sizeof(std::int16_t)) <=
                       SystemPsramWorkspace::kAudioStreamBytes,
@@ -141,7 +143,10 @@ public:
     TDeckRadioAudioPump& operator=(const TDeckRadioAudioPump&) = delete;
 
     /// @brief Attaches optional host-test GPIO hooks prior to `Initialize()`.
-    void AttachLoraGpioHooks(const Sx1262GpioHooks& hooks) noexcept;
+    void AttachLoraGpioHooks(const Sx1262GpioHooks& hooks) noexcept
+    {
+        m_sx1262Bus.AttachGpioHooks(hooks);
+    }
 
     /// @brief Initializes & calibrates SX1262, attaches `VirtualLoraPipe`, and binds I2S1 RX DMA.
     [[nodiscard]] foundation::Status
@@ -153,12 +158,34 @@ public:
 
     /// @brief Switches `MeshDaemon` protocol and updates SX1262 RF tuning atomically.
     [[nodiscard]] foundation::Status SwitchMeshProtocol(api::mesh_radio::MeshProtocolKind protocol,
-                                                        std::uint64_t nowMs) noexcept;
-
+                                                        std::uint64_t nowMs) noexcept
+    {
+        using P = api::mesh_radio::ModemPresetKind;
+        const auto preset = protocol == api::mesh_radio::MeshProtocolKind::MeshCore
+                                ? P::MeshCoreStandard
+                                : P::LongFast;
+        return ConfigureRadio(protocol, m_services.Mesh().ActiveRegion(), preset,
+                              m_sx1262.ActiveProfile().txPowerDbm, nowMs);
+    }
     /// @brief Pumps outbound `MeshDaemon` frames to SX1262 TX and SX1262 RX frames to `MeshDaemon`.
     void PumpRadio(std::uint64_t nowMs) noexcept;
+    [[nodiscard]] foundation::Status ConfigureRadio(api::mesh_radio::MeshProtocolKind protocol,
+                                                    api::mesh_radio::RadioRegionCode region,
+                                                    api::mesh_radio::ModemPresetKind preset,
+                                                    std::int8_t powerDbm,
+                                                    std::uint64_t nowMs) noexcept;
+
+    // Core 1 skips one poll during a short Core 0 queue operation or retune.
+    // Callers must release this guard before filesystem or UI work.
+    [[nodiscard]] auto LockRadio() const noexcept
+    {
+        m_radioLock.lock();
+        return foundation::make_scope_guard([this]() noexcept { m_radioLock.unlock(); });
+    }
+    [[nodiscard]] bool RadioReady() const noexcept { return m_radioInitialized; }
 
     /// @brief Opens and begins streaming playback from `/sd/music/` (WAV, FLAC, or MP3).
+    [[nodiscard]] std::uint32_t AudioDurationMs(std::string_view path) noexcept;
     [[nodiscard]] foundation::Status StartPlayback(std::string_view path,
                                                    std::uint32_t positionMs) noexcept;
     [[nodiscard]] foundation::Status PausePlayback() noexcept;
@@ -175,12 +202,25 @@ public:
     void PumpAudio(std::uint64_t nowMs) noexcept;
 
     /// @brief Background pump entrypoint intended for direct Core 1 scheduling.
-    void TickCore1Background(std::uint64_t nowMs) noexcept;
+    void TickCore1Background(std::uint64_t nowMs) noexcept { PumpRadio(nowMs); }
 
-    /// @brief Static trampoline compatible with `void (*)(void*, std::uint64_t)`.
-    static void Core1WorkTrampoline(void* ctx, std::uint64_t nowMs) noexcept;
+    static void Core1WorkTrampoline(void* ctx, std::uint64_t nowMs) noexcept
+    {
+        auto* self = static_cast<TDeckRadioAudioPump*>(ctx);
+        if (self != nullptr)
+        {
+            self->TickCore1Background(nowMs);
+        }
+    }
 
-    [[nodiscard]] RadioAudioPumpStats Stats() const noexcept;
+    [[nodiscard]] RadioAudioPumpStats Stats() const noexcept
+    {
+        const auto guard = LockRadio();
+        return {m_radioInitialized, m_audioRxInitialized, m_playing,      m_recording,
+                m_loraTxFrames,     m_loraRxFrames,       m_loraRxErrors, m_audioTxSamples,
+                m_audioRxSamples,   m_lastRmsLevel};
+    }
+
     [[nodiscard]] std::uint16_t LastRmsLevel() const noexcept { return m_lastRmsLevel; }
     [[nodiscard]] bool IsPlaying() const noexcept { return m_playing; }
     [[nodiscard]] bool IsRecording() const noexcept { return m_recording; }
@@ -202,12 +242,12 @@ private:
     HookWavWriteAt(void* ctx, std::uint64_t offset, std::span<const std::uint8_t> data) noexcept;
     [[nodiscard]] static foundation::Status HookWavSync(void* ctx) noexcept;
     [[nodiscard]] static ActiveAudioCodec DetectCodec(std::string_view path) noexcept;
-    [[nodiscard]] static std::uint16_t ComputeRms(std::span<const std::int16_t> samples) noexcept;
-    [[nodiscard]] static hardware::realizations::Sx1262Bandwidth
-    MapBandwidth(std::uint32_t hz) noexcept;
+    [[nodiscard]] foundation::Status
+    ProgramProfile(const hardware::realizations::Sx1262RfProfile& profile) noexcept;
     void ClosePlaybackFile() noexcept;
     void CloseRecordingFile() noexcept;
     void PumpAudioPlayback() noexcept;
+    std::size_t DecodeAudio(std::span<std::int16_t> pcm) noexcept;
     void PumpAudioRecording(std::uint64_t nowMs) noexcept;
 
     TDeckStorageClock& m_storageClock;
@@ -222,6 +262,7 @@ private:
     hardware::realizations::Esp32S3Sx1262Transceiver m_sx1262;
     environment::mesh_radio_service::VirtualLoraPipe m_loraPipe{};
     std::uint8_t m_rfBridgeEndpoint{0xFFU};
+    mutable foundation::SpinLock m_radioLock{};
     bool m_radioInitialized{false};
     bool m_radioTxInFlight{false};
 
@@ -235,6 +276,13 @@ private:
         kernel::virtual_file_system::kInvalidVfsDescriptor};
     std::uint64_t m_playOffset{0ULL};
     std::uint64_t m_playFileBytes{0ULL};
+    std::uint64_t m_discardFrames{};
+    std::size_t m_channels{}, m_pcmOffset{}, m_pendingSamples{};
+    std::uint32_t m_rateHz{};
+    detail::AudioEqualizer m_eq{};
+    // PSRAM in the pump slot. No encoded bytes survive between Core 0 calls.
+    std::array<std::uint8_t, kRawReadBytes> m_encoded{};
+
     kernel::virtual_file_system::VfsDescriptor m_recFd{
         kernel::virtual_file_system::kInvalidVfsDescriptor};
     std::uint64_t m_lastRecCheckpointMs{0ULL};

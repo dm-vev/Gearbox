@@ -335,6 +335,10 @@ void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
     }
     m_lastRenderedDirtyRect = m_dirtyTracker.BoundingRect();
     m_dirtyTracker.Reset();
+    if (m_liveCtx != nullptr)
+    {
+        m_liveCtx->commsDirty = false;
+    }
     m_dirty = false;
     m_hasFullFrameRendered = true;
     m_lastRenderedMinute = m_lastNowMs / 60000ULL;

@@ -12,21 +12,17 @@
  */
 
 #include "TDeckShellBridge.hpp"
-
-#include <algorithm>
-#include <array>
-#include <new>
-
 #include "gbx/Applications/Launcher/LauncherLiveBinding.hpp"
 #include "gbx/Applications/Profiles/ProfileLiveBinding.hpp"
 #include "gbx/Applications/Shell/ShellLiveBindings.hpp"
 #include "gbx/Applications/Terminal/TerminalLiveSession.hpp"
-
+#include <algorithm>
+#include <array>
+#include <new>
 namespace gbx::system_image
 {
 namespace
 {
-
 namespace fnd = gbx::foundation;
 namespace ds = gbx::apps::desktop_shell;
 
@@ -34,23 +30,13 @@ constexpr std::size_t AlignUp16(std::size_t n) noexcept
 {
     return (n + 15U) & ~static_cast<std::size_t>(15U);
 }
-
-[[nodiscard]] fnd::Expected<std::size_t> ReadByteFile(TDeckStorageClock& sc, std::string_view path,
-                                                      std::span<std::uint8_t> out) noexcept
-{
-    std::size_t n = 0U;
-    const auto st = detail::ReadVfsFileHelper(sc, path, out, n);
-    return st.is_ok() ? fnd::Expected<std::size_t>{n} : fnd::unexpected(st);
-}
-
 [[nodiscard]] fnd::Expected<std::size_t> ReadCharFile(TDeckStorageClock& sc, std::string_view path,
                                                       std::span<char> outText) noexcept
 {
-    return ReadByteFile(
+    return detail::ReadByteFile(
         sc, path,
         std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(outText.data()), outText.size()));
 }
-
 [[nodiscard]] fnd::Status WriteCharFile(TDeckStorageClock& sc, std::string_view path,
                                         std::string_view text) noexcept
 {
@@ -59,7 +45,6 @@ constexpr std::size_t AlignUp16(std::size_t n) noexcept
         std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(text.data()),
                                       text.size()));
 }
-
 [[nodiscard]] fnd::Expected<std::size_t> CopyStr(std::string_view s, std::span<char> out) noexcept
 {
     if (out.empty() || s.size() >= out.size())
@@ -127,7 +112,6 @@ public:
 private:
     TDeckStorageClock& m_sc;
 };
-
 class NetShellPort final : public apps::shell::IShellNetPort
 {
 public:
@@ -171,8 +155,18 @@ public:
     }
     fnd::Status Open(std::uint32_t /*baudRate*/) noexcept override
     {
-        m_open =
-            m_svc.Usb().configure_mode(hardware::abstract::UsbDeviceMode::CdcAcmSerial).is_ok();
+        if (m_open)
+        {
+            return fnd::Status::ok();
+        }
+        m_previous = m_svc.Usb().active_mode();
+        if (m_previous == Mode::MassStorageBlockBridge)
+        {
+            return fnd::StatusCode::DeviceBusy;
+        }
+        m_open = m_previous == Mode::CompositeConsoleMassStorage ||
+                 m_previous == Mode::CdcAcmSerial ||
+                 m_svc.Usb().configure_mode(Mode::CdcAcmSerial).is_ok();
         return m_open ? fnd::Status::ok() : fnd::StatusCode::DeviceOffline;
     }
     fnd::Expected<std::size_t> Write(std::span<const char> bytes) noexcept override
@@ -188,11 +182,21 @@ public:
             std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(out.data()), out.size()),
             fnd::Duration::from_milliseconds(5));
     }
-    void Close() noexcept override { m_open = false; }
+    void Close() noexcept override
+    {
+        if (m_open && m_svc.Usb().active_mode() == Mode::CdcAcmSerial &&
+            m_previous != Mode::CdcAcmSerial)
+        {
+            (void)m_svc.Usb().configure_mode(m_previous);
+        }
+        m_open = false;
+    }
     bool IsOpen() const noexcept override { return m_open; }
 
 private:
     TDeckLiveServices& m_svc;
+    using Mode = hardware::abstract::UsbDeviceMode;
+    Mode m_previous{};
     bool m_open{false};
 };
 
@@ -239,7 +243,7 @@ public:
     fnd::Expected<std::size_t> ReadState(std::string_view p,
                                          std::span<std::uint8_t> o) noexcept override
     {
-        return ReadByteFile(m_sc, p, o);
+        return detail::ReadByteFile(m_sc, p, o);
     }
 
 private:
@@ -266,14 +270,13 @@ public:
     fnd::Expected<std::size_t> ReadState(std::string_view p,
                                          std::span<std::uint8_t> o) noexcept override
     {
-        return ReadByteFile(m_sc, p, o);
+        return detail::ReadByteFile(m_sc, p, o);
     }
 
 private:
     TDeckStorageClock& m_sc;
     TDeckRadioAudioPump& m_ra;
 };
-
 } // namespace
 
 struct ShellBridgeSystemState
@@ -283,17 +286,14 @@ struct ShellBridgeSystemState
     UsbSerialPort serialPort;
     RegistryLauncherPort launcherPort;
     HardwareProfilePolicyTarget profileTarget;
-
     apps::shell::ShellCommandRunner shellRunner{};
     apps::terminal::Vt100TerminalCore termCore{};
     apps::launcher::LauncherModel launcherModel{};
     apps::profiles::ProfileSwitcherModel profileModel{};
-
     apps::shell::ShellLiveSession shell;
     apps::terminal::TerminalLiveSession terminal;
     apps::launcher::LauncherLiveBinding launcher;
     apps::profiles::ProfileLiveBinding profiles;
-
     explicit ShellBridgeSystemState(ShellBridgeDeps& d) noexcept
         : shellVfsPort(d.storageClock)
         , shellNetPort(d.bridgeSync)
@@ -307,7 +307,6 @@ struct ShellBridgeSystemState
     {
     }
 };
-
 namespace detail
 {
 
@@ -337,6 +336,7 @@ void DestroySystemBridge(ShellBridgeSystemState* sys) noexcept
 {
     if (sys != nullptr)
     {
+        sys->terminal.CloseSerialMonitor();
         sys->~ShellBridgeSystemState();
     }
 }
@@ -344,6 +344,5 @@ void RefreshSystemBridgeState(ShellBridgeSystemState& sys, std::uint64_t nowMs) 
 {
     (void)sys.profiles.Tick(nowMs);
 }
-
 } // namespace detail
 } // namespace gbx::system_image

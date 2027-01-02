@@ -195,6 +195,12 @@ public:
     {
         return m_switchSm.active_preset();
     }
+    [[nodiscard]] std::uint32_t LocalNodeNumber() const noexcept { return m_localNodeNum; }
+    void SetTxPowerDbm(std::int8_t power) noexcept
+    {
+        m_txPowerDbm =
+            api::mesh_radio::regulatory_band_for(ActiveRegion()).clamp_sx1262_tx_power_dbm(power);
+    }
     [[nodiscard]] std::uint32_t CenterFrequencyHz() const noexcept { return m_centerFreqHz; }
     [[nodiscard]] LoraRfParams CurrentRfParams() const noexcept
     {

@@ -11,9 +11,12 @@
  * `configureBridge`), and VFS-backed Vault hooks.
  */
 
+#include "TDeckDaemonExecutor.hpp"
 #include "TDeckShellBridge.hpp"
 #include "TDeckShellPersistence.hpp"
+#include "TDeckWifiLinkPump.hpp"
 #include "gbx/Api/System/DescriptorHandle.hpp"
+#include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
 
 #include <new>
 
@@ -30,6 +33,10 @@ constexpr std::size_t AlignUp16(std::size_t n) noexcept
     return (n + 15U) & ~static_cast<std::size_t>(15U);
 }
 
+} // namespace
+
+namespace detail
+{
 [[nodiscard]] fnd::Expected<std::size_t> ReadByteFile(TDeckStorageClock& sc, std::string_view path,
                                                       std::span<std::uint8_t> out) noexcept
 {
@@ -37,11 +44,6 @@ constexpr std::size_t AlignUp16(std::size_t n) noexcept
     const auto st = detail::ReadVfsFileHelper(sc, path, out, n);
     return st.is_ok() ? fnd::Expected<std::size_t>{n} : fnd::unexpected(st);
 }
-
-} // namespace
-
-namespace detail
-{
 
 fnd::Status ReadVfsFileHelper(TDeckStorageClock& sc, std::string_view path,
                               std::span<std::uint8_t> outBuf, std::size_t& outBytes) noexcept
@@ -80,7 +82,16 @@ fnd::Status WriteVfsFileHelper(TDeckStorageClock& sc, std::string_view path,
 void PersistShellSettings(ShellBridgeDeps& deps, const ds::LiveSettingsSnapshot& snap) noexcept
 {
     ds::DesktopShellLiveContext scratchCtx{};
-    detail::SavePersistedSettingsSnapshot(deps.storageClock, scratchCtx, snap);
+    auto& live = deps.context ? *deps.context : scratchCtx;
+    live.settingsSaved = SavePersistedSettingsSnapshot(deps.storageClock, live, snap);
+    if (!live.settingsSaved)
+    {
+        return;
+    }
+    if (deps.wifi)
+    {
+        (void)deps.wifi->LoadFromSettings(deps.storageClock.Settings());
+    }
     const std::string_view host =
         snap.bridgeHost.view().empty() ? ds::kDefaultBridgeHost : snap.bridgeHost.view();
     (void)deps.bridgeSync.ConfigureEndpoint(host, snap.bridgeToken.view());
@@ -89,23 +100,7 @@ void PersistShellSettings(ShellBridgeDeps& deps, const ds::LiveSettingsSnapshot&
 bool LaunchShellGbxPackage(ShellBridgeDeps& deps, std::string_view appId,
                            std::uint64_t nowMs) noexcept
 {
-    constexpr std::size_t kOff = 128U * 1024U;
-    constexpr std::size_t kManifestBytes = 16U * 1024U;
-    auto tail = std::span<std::uint8_t>(deps.psramWorkspace.loaderSnapshotScratch.data() + kOff,
-                                        SystemPsramWorkspace::kLoaderSnapshotBytes - kOff);
-    auto img = tail.subspan(0U, tail.size() - kManifestBytes);
-    auto mf = std::span<char>(reinterpret_cast<char*>(tail.data() + img.size()), kManifestBytes);
-    kernel::loader::ImageStorageReader r{};
-    r.context = &deps.storageClock;
-    r.readFile = [](void* ctx, std::string_view path,
-                    std::span<std::uint8_t> out) noexcept -> fnd::Expected<std::size_t>
-    { return ReadByteFile(*static_cast<TDeckStorageClock*>(ctx), path, out); };
-    const GbxSystemCallTableV1 syscalls{};
-    std::int32_t exitCode = 0;
-    return deps.services.ImageLoader()
-        .LoadFromSd(appId, 16U, 0U, r, img, mf, syscalls, GBX_CAP_VFS_READ, {}, nullptr, exitCode,
-                    nowMs)
-        .has_value();
+    return deps.executor && deps.executor->LaunchGbxApplication(appId, nowMs).has_value();
 }
 
 bool ApplyShellUsbMode(ShellBridgeDeps& deps, std::uint8_t usbMode) noexcept
@@ -199,6 +194,22 @@ TDeckShellBridge::PlacementCreateInPsram(std::span<std::uint8_t> arena, TDeckSto
     return self->IsReady() ? self : nullptr;
 }
 
+void TDeckShellBridge::StartRadio() noexcept
+{
+    auto& live = *m_deps.context;
+    auto& ctrl = live.mesh->Controller();
+    ctrl.SetLocalNodeNumber(m_deps.services.Mesh().LocalNodeNumber());
+    auto settings = detail::LoadRadioSettings(m_deps.storageClock, ctrl.ActiveProtocol());
+    if (!live.configureRadio(this, settings))
+    {
+        (void)live.meshStatus.assign("Radio configuration unavailable");
+        if (ctrl.ActiveProtocol() != m_deps.services.Mesh().ActiveProtocol())
+        {
+            (void)ctrl.HotSwitchProtocol();
+        }
+    }
+}
+
 void TDeckShellBridge::PopulateContext(ds::DesktopShellLiveContext& ctx) noexcept
 {
     if (m_core != nullptr)
@@ -217,11 +228,30 @@ void TDeckShellBridge::PopulateContext(ds::DesktopShellLiveContext& ctx) noexcep
     {
         detail::PopulateMapMediaBridgeContext(*m_mapMedia, ctx);
     }
+    m_deps.context = &ctx;
     ctx.hostCtx = this;
+    ctx.configureRadio = [](void* raw, ds::LiveRadioSettings cfg) noexcept
+    {
+        auto& self = *static_cast<TDeckShellBridge*>(raw);
+        auto& deps = self.m_deps;
+        auto& live = *deps.context;
+        const auto region = detail::ResolveRegion(cfg.region);
+        const auto protocol = live.mesh->Controller().ActiveProtocol();
+        const auto st = deps.radioAudio.ConfigureRadio(protocol, region, cfg.preset, cfg.powerDbm,
+                                                       self.m_lastNowMs);
+        if (st.is_ok())
+        {
+            cfg.powerDbm = api::mesh_radio::regulatory_band_for(region).clamp_sx1262_tx_power_dbm(
+                cfg.powerDbm);
+            live.radio = cfg;
+        }
+        return st.is_ok();
+    };
     ctx.persistSettings = &TDeckShellBridge::HookPersistSettings;
     ctx.launchGbxPackage = &TDeckShellBridge::HookLaunchGbxPackage;
     ctx.setUsbMode = &TDeckShellBridge::HookSetUsbMode;
     ctx.configureBridge = &TDeckShellBridge::HookConfigureBridge;
+    ctx.wifiScan = m_deps.services.WifiVault().ScanResults();
     ctx.bridgeStatus = m_deps.bridgeSync.StatusSnapshot();
 }
 
@@ -229,6 +259,10 @@ void TDeckShellBridge::RefreshLiveStatus(ds::DesktopShellLiveContext& ctx,
                                          std::uint64_t nowMs) noexcept
 {
     m_lastNowMs = nowMs;
+    if (m_comms && ctx.mesh)
+    {
+        detail::RefreshCommsBridge(*m_comms, ctx, nowMs);
+    }
     if (m_system != nullptr)
     {
         detail::RefreshSystemBridgeState(*m_system, nowMs);
@@ -237,7 +271,11 @@ void TDeckShellBridge::RefreshLiveStatus(ds::DesktopShellLiveContext& ctx,
     {
         detail::RefreshMapMediaBridgeState(*m_mapMedia, nowMs);
     }
-    ctx.bridgeStatus = m_deps.bridgeSync.StatusSnapshot();
+    ctx.wifiScan = m_deps.services.WifiVault().ScanResults();
+    const auto status = m_deps.bridgeSync.StatusSnapshot();
+    ctx.commsDirty |= ctx.bridgeStatus.bridgeConnected != status.bridgeConnected ||
+                      ctx.bridgeStatus.pendingOutbox != status.pendingOutbox;
+    ctx.bridgeStatus = status;
 }
 
 apps::security_vault::VaultFileHooks TDeckShellBridge::MakeVaultHooks() noexcept

@@ -14,7 +14,7 @@
 
 #include "TDeckBridgeSyncPump.hpp"
 
-#include "gbx/Api/Security/CryptoBackendHook.hpp"
+#include "TDeckBridgeEndpoint.hpp"
 #include "gbx/Environment/CompanionSyncService/TelegramMailBackends.hpp"
 
 namespace gbx::system_image
@@ -25,53 +25,7 @@ namespace
 namespace fnd = gbx::foundation;
 namespace cmp = gbx::api::companion;
 namespace net = gbx::api::networking;
-namespace sec = gbx::api::security;
 namespace sync_svc = gbx::environment::companion_sync_service;
-
-[[nodiscard]] bool ParsePort(std::string_view text, std::uint16_t& outPort) noexcept
-{
-    std::uint32_t value = 0U;
-    for (const char c : text)
-    {
-        if (c < '0' || c > '9')
-        {
-            return false;
-        }
-        value = (value * 10U) + static_cast<std::uint32_t>(c - '0');
-    }
-    if (text.empty() || text.size() > 5U || value == 0U || value > 65535U)
-    {
-        return false;
-    }
-    outPort = static_cast<std::uint16_t>(value);
-    return true;
-}
-
-void FillTrngBytes(std::uint64_t hostSeed, std::span<std::uint8_t> dst) noexcept
-{
-    const auto* backend = sec::ActiveCryptoBackend();
-    std::size_t off = 0U;
-    while (off < dst.size() && backend != nullptr && backend->trngWordFn != nullptr)
-    {
-        std::uint32_t word = 0U;
-        if (!backend->trngWordFn(backend->context, &word))
-        {
-            break;
-        }
-        for (std::size_t b = 0U; b < 4U && off < dst.size(); ++b)
-        {
-            dst[off++] = static_cast<std::uint8_t>((word >> (b * 8U)) & 0xFFU);
-        }
-    }
-    std::uint64_t state = hostSeed ^ 0x9E3779B97F4A7C15ULL;
-    while (off < dst.size())
-    {
-        state ^= state << 13U;
-        state ^= state >> 7U;
-        state ^= state << 17U;
-        dst[off++] = static_cast<std::uint8_t>(state & 0xFFU);
-    }
-}
 
 } // namespace
 
@@ -79,17 +33,6 @@ TDeckBridgeSyncPump::TDeckBridgeSyncPump(TDeckLiveServices& services) noexcept
     : m_services(services)
     , m_syncFsm(services.Outbox())
 {
-}
-
-fnd::Status TDeckBridgeSyncPump::BindPsramScratch(std::span<std::uint8_t> psramScratch) noexcept
-{
-    if (psramScratch.size() < kMinPsramScratchBytes)
-    {
-        return fnd::StatusCode::BufferTooSmall;
-    }
-    m_psramScratch = psramScratch;
-    m_tcp.AttachRxBuffer(m_psramScratch.subspan(0U, kTcpRxRingBytes));
-    return fnd::Status::ok();
 }
 
 fnd::Status TDeckBridgeSyncPump::Initialize() noexcept
@@ -116,39 +59,35 @@ fnd::Status TDeckBridgeSyncPump::Initialize() noexcept
 fnd::Status TDeckBridgeSyncPump::ConfigureEndpoint(std::string_view hostPort,
                                                    std::string_view authToken) noexcept
 {
+    if (hostPort == m_endpointText.view() && authToken == m_authToken.view())
+    {
+        return fnd::Status::ok();
+    }
     std::string_view hostPart = hostPort;
     std::uint16_t port = kDefaultPort;
     if (const std::size_t colon = hostPort.rfind(':'); colon != std::string_view::npos)
     {
         hostPart = hostPort.substr(0U, colon);
-        if (!ParsePort(hostPort.substr(colon + 1U), port))
+        if (!bridge::ParsePort(hostPort.substr(colon + 1U), port))
         {
             return fnd::StatusCode::InvalidArgument;
         }
     }
-    if (hostPart.empty() || !m_host.assign(hostPart) || !m_endpointText.assign(hostPort))
+    if (hostPart.empty() || hostPort.size() > 63U || authToken.size() > 63U)
     {
         return fnd::StatusCode::InvalidArgument;
     }
-    m_serverPort = port;
     net::Ipv4Address parsed{};
-    if (ParseIpv4(hostPart, parsed))
+    if (!ParseIpv4(hostPart, parsed))
     {
-        m_serverIp = parsed;
+        return fnd::StatusCode::InvalidArgument;
     }
-    if (!authToken.empty() && !m_authToken.assign(authToken))
-    {
-        return fnd::StatusCode::BufferTooSmall;
-    }
-    if (authToken.empty())
-    {
-        m_authToken.clear();
-    }
-    m_bridgeConnected = false;
-    m_tcpConnecting = false;
-    m_inFlightEntryId = 0ULL;
-    m_tlsRecord.Wipe();
-    m_tlsHandshake.Wipe();
+    (void)m_host.assign(hostPart);
+    (void)m_endpointText.assign(hostPort);
+    m_serverPort = port;
+    m_serverIp = parsed;
+    (void)m_authToken.assign(authToken);
+    ResetTransport();
     return fnd::Status::ok();
 }
 
@@ -160,11 +99,8 @@ void TDeckBridgeSyncPump::UpdateWifiLink(bool connected, std::int8_t rssiDbm,
     m_wifiRssiDbm = rssiDbm;
     if (!connected)
     {
-        m_bridgeConnected = false;
-        m_tcpConnecting = false;
-        m_inFlightEntryId = 0ULL;
-        m_tlsRecord.Wipe();
-        m_tlsHandshake.Wipe();
+        ResetTransport();
+        m_netif = net::BareMetalNetif{};
         return;
     }
     net::NetifConfig cfg = m_netif.Config();
@@ -173,79 +109,105 @@ void TDeckBridgeSyncPump::UpdateWifiLink(bool connected, std::int8_t rssiDbm,
     m_netif.Configure(cfg);
 }
 
-void TDeckBridgeSyncPump::Tick(std::uint64_t nowMs, std::uint64_t /*utcEpochSeconds*/,
-                               bool /*clockSynced*/) noexcept
+void TDeckBridgeSyncPump::ResetTransport() noexcept
 {
-    (void)m_syncFsm.Tick(nowMs);
-    if (!m_initialized || !m_wifiConnected)
+    if (m_inbox && m_pending.entry)
+    {
+        m_inbox->Failed(m_pending);
+    }
+    m_pending = {};
+    m_recordBytes = m_assemblyBytes = 0;
+    m_pull = m_changes = 0;
+    m_skipChanges = false;
+    m_retryAt = 0;
+    m_tcp = {};
+    if (m_psramScratch.size() >= kTcpRxRingBytes)
+    {
+        m_tcp.AttachRxBuffer(m_psramScratch.first(kTcpRxRingBytes));
+    }
+    if (m_syncFsm.State() != sync_svc::BurstSyncState::Cooldown)
+    {
+        m_syncFsm.Reset(0);
+    }
+    m_bridgeConnected = m_tcpConnecting = false;
+    m_tlsRecord.Wipe();
+    m_tlsHandshake.Wipe();
+}
+
+void TDeckBridgeSyncPump::Abort(std::uint64_t nowMs) noexcept
+{
+    if (m_pending.entry)
+    {
+        if (!m_syncFsm.OnItemFailed(m_pending.entry, nowMs).is_ok())
+        {
+            (void)m_services.Outbox().RecordFailure(m_pending.entry, nowMs);
+        }
+    }
+    if (m_linkTx && m_tcp.State() == net::TcpState::Established)
+    {
+        const auto fin = m_tcp.InitiateClose(nowMs, TxSegment());
+        if (fin)
+        {
+            (void)m_linkTx(m_linkTxCtx, TxSegment().first(*fin));
+        }
+    }
+    ResetTransport();
+    m_retryAt = nowMs + m_syncFsm.Config().cooldownMs;
+}
+
+void TDeckBridgeSyncPump::Tick(std::uint64_t nowMs, std::uint64_t, bool) noexcept
+{
+    m_nowMs = nowMs;
+    using State = sync_svc::BurstSyncState;
+    if (!m_syncFsm.Tick(nowMs).is_ok() ||
+        (m_tcpConnecting &&
+         (m_tcp.State() == net::TcpState::Closed || m_tcp.State() == net::TcpState::CloseWait)))
+    {
+        Abort(nowMs);
+        return;
+    }
+    if (!m_initialized || !m_wifiConnected || !m_linkTx || !HasAuthToken() || nowMs < m_retryAt)
     {
         return;
     }
-    if (m_syncFsm.State() == sync_svc::BurstSyncState::Idle && !m_services.Outbox().IsEmpty())
+    if (m_syncFsm.State() == State::Cooldown)
     {
-        (void)m_syncFsm.RequestBurst(nowMs, true);
+        if (m_tcpConnecting)
+        {
+            Abort(nowMs);
+        }
+        return;
     }
-    if (m_syncFsm.State() == sync_svc::BurstSyncState::Connecting && !m_tcpConnecting &&
-        m_tcp.State() == net::TcpState::Closed)
+    if (m_syncFsm.State() == State::Idle && !m_syncFsm.RequestBurst(nowMs, true).is_ok())
     {
-        (void)StartTcpConnect(nowMs);
+        return;
     }
-    if (m_tcp.State() == net::TcpState::Established &&
-        m_tlsHandshake.State() == net::Tls13HandshakeState::Initial)
+    fnd::Status st = fnd::Status::ok();
+    if (!m_tcpConnecting)
     {
-        (void)StartTlsClientHello(nowMs);
+        st = StartTcpConnect(nowMs);
     }
-    if (m_syncFsm.State() == sync_svc::BurstSyncState::Flushing && m_bridgeConnected &&
-        m_inFlightEntryId == 0ULL)
+    else if (m_tcp.State() == net::TcpState::Established &&
+             m_tlsHandshake.State() == net::Tls13HandshakeState::Initial &&
+             !m_tlsRecord.IsInitialized())
     {
-        FlushPendingOutbox(nowMs);
+        st = StartTlsClientHello(nowMs);
     }
-}
-
-fnd::Status TDeckBridgeSyncPump::QueueTelegramReply(std::int64_t dialogId, std::int64_t messageId,
-                                                    std::string_view textUtf8,
-                                                    std::uint64_t nowMs) noexcept
-{
-    return EnqueueTaggedPayload(sync_svc::OutboxEntryKind::TelegramReply,
-                                static_cast<std::uint32_t>(dialogId & 0xFFFFFFFFLL),
-                                static_cast<std::uint32_t>(messageId & 0xFFFFFFFFLL), textUtf8,
-                                nowMs);
-}
-
-fnd::Status TDeckBridgeSyncPump::QueueMailDraft(std::uint32_t /*queueId*/,
-                                                std::string_view recipient,
-                                                std::string_view subject, std::string_view body,
-                                                std::uint64_t nowMs) noexcept
-{
-    const auto q = sync_svc::MailSyncBackend::QueueOfflineDraft(m_services.Outbox(), 0U, recipient,
-                                                                subject, body, nowMs);
-    return q.has_value() ? fnd::Status::ok() : q.error();
-}
-
-fnd::Status TDeckBridgeSyncPump::QueueAiPrompt(std::uint32_t promptId, std::uint8_t modelPreset,
-                                               std::string_view promptText,
-                                               std::uint64_t nowMs) noexcept
-{
-    return EnqueueTaggedPayload(sync_svc::OutboxEntryKind::AiPrompt, promptId, modelPreset,
-                                promptText, nowMs);
-}
-
-fnd::Status TDeckBridgeSyncPump::RequestRssRefresh(std::uint32_t feedId) noexcept
-{
-    m_lastRssFeedId = feedId;
-    ++m_rssRefreshCount;
-    return fnd::Status::ok();
-}
-
-apps::desktop_shell::LiveBridgeStatus TDeckBridgeSyncPump::StatusSnapshot() const noexcept
-{
-    apps::desktop_shell::LiveBridgeStatus st{};
-    st.wifiConnected = m_wifiConnected;
-    st.bridgeConnected = m_bridgeConnected;
-    st.wifiRssiDbm = m_wifiRssiDbm;
-    st.pendingOutbox = static_cast<std::uint16_t>(m_services.Outbox().Count());
-    (void)st.endpoint.assign(m_endpointText.view());
-    return st;
+    else if (m_pending.op.empty() && m_bridgeConnected)
+    {
+        if (m_syncFsm.State() == State::Syncing)
+        {
+            st = SendPull(nowMs);
+        }
+        else if (m_syncFsm.State() == State::Flushing)
+        {
+            st = FlushPendingOutbox(nowMs);
+        }
+    }
+    if (!st.is_ok())
+    {
+        Abort(nowMs);
+    }
 }
 
 fnd::Status TDeckBridgeSyncPump::StartTcpConnect(std::uint64_t nowMs) noexcept
@@ -254,7 +216,7 @@ fnd::Status TDeckBridgeSyncPump::StartTcpConnect(std::uint64_t nowMs) noexcept
     {
         return fnd::StatusCode::BufferTooSmall;
     }
-    auto segOut = m_psramScratch.subspan(kTcpRxRingBytes, 256U);
+    auto segOut = TxSegment();
     const auto synLen =
         m_tcp.InitiateConnect(m_netif.Config().localIp, m_localPort++, m_serverIp, m_serverPort,
                               static_cast<std::uint32_t>(nowMs ^ 0xA5A55A5AU), nowMs, segOut);
@@ -271,61 +233,118 @@ fnd::Status TDeckBridgeSyncPump::StartTlsClientHello(std::uint64_t nowMs) noexce
 {
     std::array<std::uint8_t, net::Tls13Handshake::kRandomBytes> clientRandom{};
     std::array<std::uint8_t, net::X25519Agreement::kKeyBytes> ephPriv{};
-    FillTrngBytes(nowMs ^ 0x13579BDFULL, clientRandom);
-    FillTrngBytes(nowMs ^ 0x2468ACE0ULL, ephPriv);
-    auto hsOut = m_psramScratch.subspan(kTcpRxRingBytes + 256U, 512U);
-    auto tcpOut = m_psramScratch.subspan(kTcpRxRingBytes + 768U, 1024U);
-    const auto helloLen =
-        m_tlsHandshake.BuildClientHello(m_host.view(), clientRandom, ephPriv, hsOut);
-    const auto segLen =
-        helloLen.has_value()
-            ? m_tcp.BuildDataSegment(hsOut.subspan(0U, helloLen.value()), nowMs, tcpOut)
-            : fnd::Expected<std::size_t>(fnd::unexpected(helloLen.error()));
-    if (!segLen.has_value())
-    {
-        return segLen.error();
-    }
-    return (m_linkTx != nullptr) ? m_linkTx(m_linkTxCtx, tcpOut.subspan(0U, segLen.value()))
-                                 : fnd::Status::ok();
+    bridge::FillTrngBytes(nowMs ^ 0x13579BDFULL, clientRandom);
+    bridge::FillTrngBytes(nowMs ^ 0x2468ACE0ULL, ephPriv);
+    const auto n =
+        m_tlsHandshake.BuildClientHello(m_host.view(), clientRandom, ephPriv, TxRecord());
+    return n ? SendSegment(TxRecord().first(*n), nowMs) : n.error();
 }
 
-void TDeckBridgeSyncPump::FlushPendingOutbox(std::uint64_t nowMs) noexcept
+fnd::Status TDeckBridgeSyncPump::SendSegment(bridge::Bytes data, std::uint64_t nowMs) noexcept
 {
-    if (!m_tlsRecord.IsInitialized() || m_psramScratch.size() < kMinPsramScratchBytes)
+    const auto len = m_tcp.BuildDataSegment(data, nowMs, TxSegment());
+    if (!len)
     {
-        return;
+        return len.error();
     }
+    return m_linkTx(m_linkTxCtx, TxSegment().first(*len));
+}
+
+fnd::Status TDeckBridgeSyncPump::Send(bridge::Length length, std::uint64_t nowMs) noexcept
+{
+    if (!length)
+    {
+        return length.error();
+    }
+    const auto n = m_tlsRecord.SealRecord(net::TlsContentType::ApplicationData,
+                                          TxFrame().first(*length), TxRecord());
+    return n ? SendSegment(TxRecord().first(*n), nowMs) : n.error();
+}
+
+fnd::Status TDeckBridgeSyncPump::SendHello(std::uint64_t nowMs) noexcept
+{
+    m_pending = {"hello", bridge::Type::HelloAck, m_nextSeqId++};
+    return Send(bridge::BuildControl(m_pending, m_authToken.view(), TxFrame()), nowMs);
+}
+
+fnd::Status TDeckBridgeSyncPump::SendPull(std::uint64_t nowMs) noexcept
+{
+    using bridge::Type;
+    if (!m_inbox)
+    {
+        return fnd::StatusCode::InvalidState;
+    }
+    auto& q = m_pending;
+    if (m_pull == 0)
+    {
+        q = {"tg_pull_digests", Type::TelegramDigest, m_nextSeqId++};
+        q.cursor = m_inbox->Cursor(q.data);
+        return Send(sync_svc::TelegramSyncBackend::BuildPullDigestsFrame(q.sequence, q.cursor, 10,
+                                                                         TxFrame()),
+                    nowMs);
+    }
+    if (m_pull == 1)
+    {
+        q = {"mail_pull_digests", Type::MailDigest, m_nextSeqId++};
+        q.cursor = m_inbox->Cursor(q.data);
+        return Send(bridge::BuildControl(q, {}, TxFrame()), nowMs);
+    }
+    if (!m_skipChanges && m_changes < 16)
+    {
+        const auto change = m_inbox->NextChange();
+        if (change.local)
+        {
+            q = {change.remote ? "rss_remove_feed" : "rss_add_feed", Type::OutboxAck,
+                 m_nextSeqId++};
+            q.localFeed = change.local;
+            q.target = change.remote;
+            ++m_changes;
+            return Send(bridge::BuildControl(q, change.url, TxFrame()), nowMs);
+        }
+    }
+    if (m_pull > 2 && !m_rssRefreshCount)
+    {
+        return m_syncFsm.OnDeltasSynced(nowMs);
+    }
+    q = {"rss_pull_items", Type::RssItem, m_nextSeqId++};
+    q.refresh = m_rssRefreshCount > 0;
+    q.localFeed = q.refresh ? m_refresh[0] : 0;
+    q.target = m_inbox->RemoteFeed(q.localFeed);
+    return Send(sync_svc::RssSyncBackend::BuildSyncItemsFrame(q.sequence, q.target != 0, q.target,
+                                                              q.refresh, 0, 16, TxFrame()),
+                nowMs);
+}
+
+fnd::Status TDeckBridgeSyncPump::FlushPendingOutbox(std::uint64_t nowMs) noexcept
+{
+    using Kind = sync_svc::OutboxEntryKind;
     const auto* item = m_syncFsm.NextPendingToFlush(nowMs);
-    if (item == nullptr)
+    if (!item)
     {
-        (void)m_syncFsm.CompleteFlushIfEmpty(nowMs);
-        return;
+        return m_syncFsm.CompleteFlushIfEmpty(nowMs);
     }
-    auto grbxOut = m_psramScratch.subspan(kTcpRxRingBytes + 256U, 512U);
-    auto tlsOut = m_psramScratch.subspan(kTcpRxRingBytes + 1792U, 1024U);
-    auto tcpOut = m_psramScratch.subspan(kTcpRxRingBytes + 768U, 1024U);
-    const auto frameLen = cmp::BridgeFrameCodec::Encode(
-        cmp::BridgeMessageType::OutboxPush, m_nextSeqId++, item->PayloadSpan(), grbxOut);
-    if (!frameLen.has_value() || m_linkTx == nullptr)
+    const bool ai = item->kind == Kind::AiPrompt;
+    m_pending = {ai                              ? "ai_complete"
+                 : item->kind == Kind::MailDraft ? "mail_send"
+                                                 : "tg_send",
+                 ai ? bridge::Type::AiChunk : bridge::Type::OutboxAck, m_nextSeqId++, item->id};
+    if (item->kind == Kind::MailDraft)
     {
-        (void)m_syncFsm.OnItemFailed(item->id, nowMs);
-        return;
+        for (auto link : m_mailQueue)
+        {
+            if (link.entry == item->id)
+            {
+                m_pending.target = link.queueId;
+            }
+        }
     }
-    const auto sealedLen = m_tlsRecord.SealRecord(net::TlsContentType::ApplicationData,
-                                                  grbxOut.subspan(0U, frameLen.value()), tlsOut);
-    const auto segLen =
-        sealedLen.has_value()
-            ? m_tcp.BuildDataSegment(tlsOut.subspan(0U, sealedLen.value()), nowMs, tcpOut)
-            : fnd::Expected<std::size_t>(fnd::unexpected(sealedLen.error()));
-    if (segLen.has_value() && m_linkTx(m_linkTxCtx, tcpOut.subspan(0U, segLen.value())).is_ok())
+    if (!bridge::ReadTarget(*item, m_pending))
     {
-        // Hold item queued until server replies with encrypted GRBX OUTBOX_ACK.
-        m_inFlightEntryId = item->id;
+        return fnd::StatusCode::MalformedPayload;
     }
-    else
-    {
-        (void)m_syncFsm.OnItemFailed(item->id, nowMs);
-    }
+    return Send(cmp::BridgeFrameCodec::Encode(bridge::Type::OutboxPush, m_pending.sequence,
+                                              item->PayloadSpan(), TxFrame()),
+                nowMs);
 }
 
 } // namespace gbx::system_image

@@ -153,6 +153,10 @@ public:
         return m_kbdBacklight;
     }
     [[nodiscard]] environment::mesh_radio_service::MeshDaemon& Mesh() noexcept { return *m_mesh; }
+    [[nodiscard]] environment::network_manager::WifiProfileVault& WifiVault() noexcept
+    {
+        return m_wifiVault;
+    }
     [[nodiscard]] environment::network_manager::WifiBurstFsm& WifiBurst() noexcept
     {
         return m_wifiBurst;

@@ -35,14 +35,12 @@ namespace gbx::apps::desktop_shell::views::live_comms
 
 using SV = std::string_view;
 
-inline constexpr std::size_t kMeshEnvBytes = 11264U;
 inline constexpr std::size_t kTgCkptBytes =
     foundation::CheckpointHeader::kEncodedBytes +
     telegram_detail::tg::TelegramChatController::kMaxCheckpointPayloadBytes;
 struct MeshLiveBox
 {
     mesh_detail::MeshViewState state{};
-    std::array<std::uint8_t, kMeshEnvBytes> env{}, scratch{};
 };
 struct TelegramLiveBox
 {
@@ -50,81 +48,45 @@ struct TelegramLiveBox
     std::array<std::uint8_t, kTgCkptBytes> ckpt{};
 };
 
-[[nodiscard]] std::span<const std::uint8_t> ExtractEnvelope(std::span<const std::uint8_t> buf,
-                                                            std::uint32_t expectedMagic) noexcept;
 [[nodiscard]] SV FormatClockHm(const LiveWallClockSnapshot& clk, std::span<char, 12U> out) noexcept;
 [[nodiscard]] SV FormatClockDateHm(const LiveWallClockSnapshot& clk,
                                    std::span<char, 40U> out) noexcept;
 [[nodiscard]] SV FormatTime12h(std::uint32_t mins, std::span<char, 16U> out) noexcept;
 
-template <typename LoadFn, typename SaveFn, typename RestoreFn>
-inline void SyncCheckpoint(std::span<std::uint8_t> buf, std::uint32_t magic, LoadFn&& loadFn,
-                           SaveFn&& saveFn, RestoreFn&& restoreFn) noexcept
+template <typename Binding>
+inline bool Persist(DesktopShell& sh, Binding& binding, std::span<std::uint8_t> ckpt) noexcept
 {
-    loadFn(buf);
-    auto env = ExtractEnvelope(buf, magic);
-    if (env.empty())
+    if (binding.SaveState(ckpt).is_ok())
     {
-        std::fill_n(buf.data(), foundation::CheckpointHeader::kEncodedBytes, std::uint8_t{0U});
-        saveFn(buf);
-        env = ExtractEnvelope(buf, magic);
+        return true;
     }
-    if (!env.empty())
+    if (auto* ctx = sh.LiveContext())
     {
-        restoreFn(env);
+        (void)ctx->commsStatus.assign("Cache write failed");
+        ctx->commsDirty = true;
     }
+    return false;
 }
 
-[[nodiscard]] inline bool SyncTelegramFromLive(DesktopShell& sh, TelegramLiveBox& box) noexcept
-{
-    auto* ctx = sh.LiveContext();
-    if (ctx == nullptr || ctx->telegram == nullptr)
-    {
-        return false;
-    }
-    SyncCheckpoint(
-        box.ckpt, telegram_detail::tg::TelegramChatController::kCheckpointMagic,
-        [&](std::span<std::uint8_t> b) noexcept { (void)ctx->telegram->LoadState(b); },
-        [&](std::span<std::uint8_t> b) noexcept { (void)ctx->telegram->SaveState(b); },
-        [&](std::span<const std::uint8_t> e) noexcept { (void)box.state.ctrl.LoadCheckpoint(e); });
-    return true;
-}
-
-inline void DispatchTelegramOutgoing(DesktopShell& sh, telegram_detail::TelegramViewState& st,
+inline bool DispatchTelegramOutgoing(DesktopShell& sh, telegram_detail::TelegramViewState& st,
                                      std::int64_t tid, SV text) noexcept
 {
-    const auto localMsg = st.ctrl.QueueOutgoing(tid, text);
     auto* ctx = sh.LiveContext();
-    if (ctx == nullptr || ctx->telegram == nullptr)
+    if (!ctx || !ctx->telegram)
     {
-        return;
+        return st.Controller().QueueOutgoing(tid, text).has_value();
     }
-    const auto liveMsg = ctx->telegram->SendMessage(tid, text);
-    if (localMsg.has_value())
+    const auto sent = ctx->telegram->SendMessage(tid, text);
+    auto* box = sh.ActiveStateAs<TelegramLiveBox>();
+    if (!sent)
     {
-        const auto rc = liveMsg.has_value()
-                            ? (ctx->bridgeStatus.bridgeConnected
-                                   ? telegram_detail::tg::DeliveryReceipt::Delivered
-                                   : telegram_detail::tg::DeliveryReceipt::QueuedOffline)
-                            : telegram_detail::tg::DeliveryReceipt::Failed;
-        (void)st.ctrl.UpdateReceipt(*localMsg, rc);
+        st.notice = "Send failed";
     }
-}
-
-[[nodiscard]] inline bool SyncMailFromLive(DesktopShell& sh, mail_client::MailInboxModel& model,
-                                           std::span<std::uint8_t> ckpt) noexcept
-{
-    auto* ctx = sh.LiveContext();
-    if (ctx == nullptr || ctx->mail == nullptr)
+    if (!Persist(sh, *ctx->telegram, box->ckpt))
     {
-        return false;
+        st.notice = "Cache write failed";
     }
-    SyncCheckpoint(
-        ckpt, mail_client::MailInboxModel::kCheckpointMagic,
-        [&](std::span<std::uint8_t> b) noexcept { (void)ctx->mail->LoadState(b); },
-        [&](std::span<std::uint8_t> b) noexcept { (void)ctx->mail->SaveState(b); },
-        [&](std::span<const std::uint8_t> e) noexcept { (void)model.RestoreCheckpoint(e); });
-    return true;
+    return sent.has_value();
 }
 
 [[nodiscard]] inline bool SyncMeshFromLive(DesktopShell& sh, MeshLiveBox& box) noexcept
@@ -134,21 +96,7 @@ inline void DispatchTelegramOutgoing(DesktopShell& sh, telegram_detail::Telegram
     {
         return false;
     }
-    SyncCheckpoint(
-        box.env, mesh_detail::MeshChatController::kCheckpointMagic,
-        [&](std::span<std::uint8_t> b) noexcept { (void)ctx->mesh->LoadState(b); },
-        [&](std::span<std::uint8_t> b) noexcept { (void)ctx->mesh->SaveState(b, box.scratch); },
-        [&](std::span<const std::uint8_t> e) noexcept
-        { (void)box.state.mesh.RestoreCheckpoint(e); });
-    box.state.ui.feedCount = 0U;
-    for (std::size_t i = 0U; i < box.state.mesh.ThreadCount() && i < box.state.ui.feed.size(); ++i)
-    {
-        if (const auto* th = box.state.mesh.ThreadAt(i); th != nullptr)
-        {
-            mesh_detail::PushFeed(box.state.ui, th->title.view(),
-                                  th->unreadCount > 0U ? "NEW" : "RX", th->lastPreview.view());
-        }
-    }
+    box.state.live = &ctx->mesh->Controller();
     return true;
 }
 
@@ -156,11 +104,26 @@ inline void ToggleMeshProtocol(DesktopShell& sh, mesh_detail::MeshChatController
 {
     if (auto* ctx = sh.LiveContext(); ctx != nullptr && ctx->mesh != nullptr)
     {
-        if (const auto next = ctx->mesh->SwitchProtocol();
-            next.has_value() && mesh.ActiveProtocol() != next.value())
+        if (!ctx->mesh->SwitchProtocol().has_value())
         {
-            (void)mesh.HotSwitchProtocol();
+            (void)ctx->meshStatus.assign("Radio switch failed");
+            return;
         }
+        ctx->radio.preset = mesh.ActiveProtocol() == api::mesh_radio::MeshProtocolKind::MeshCore
+                                ? api::mesh_radio::ModemPresetKind::MeshCoreStandard
+                                : api::mesh_radio::ModemPresetKind::LongFast;
+        if (const auto* th = mesh.ActiveThread(); th && th->parked)
+        {
+            for (std::size_t i = 0U; i < mesh.ThreadCount(); ++i)
+            {
+                if (!mesh.ThreadAt(i)->parked)
+                {
+                    (void)mesh.SelectThread(i);
+                    break;
+                }
+            }
+        }
+        sh.NotifySettingsChanged();
         return;
     }
     (void)mesh.HotSwitchProtocol();
@@ -169,7 +132,7 @@ inline void ToggleMeshProtocol(DesktopShell& sh, mesh_detail::MeshChatController
 inline void DispatchMeshTx(DesktopShell& sh, MeshLiveBox& box, SV text,
                            std::uint64_t nowMs) noexcept
 {
-    auto& mesh = box.state.mesh;
+    auto& mesh = box.state.Controller();
     auto& ui = box.state.ui;
     std::array<std::uint8_t, 256U> wire{};
     std::array<char, 12U> tBuf{};
@@ -180,19 +143,19 @@ inline void DispatchMeshTx(DesktopShell& sh, MeshLiveBox& box, SV text,
     if (isLive)
     {
         const std::uint32_t prevQ = ctx->mesh->OutboxQueuedCount();
-        if (ctx->mesh->ComposeTransmit(text, wire, nowMs).has_value())
+        const auto sent = ctx->mesh->ComposeTransmit(text, wire, nowMs);
+        if (sent.has_value())
         {
-            mesh.MarkActiveRead();
-            mesh_detail::PushFeed(ui, "YOU · TX OK", tm, text);
-            ui.dutyPermille = std::min<std::uint32_t>(ui.dutyPermille + 1U, 10U);
+            (void)ctx->meshStatus.assign("Pending #");
+            (void)ctx->meshStatus.append_unsigned(sent->packetId);
+            (void)ctx->meshStatus.append(" to ");
+            (void)ctx->meshStatus.append_unsigned(mesh.ActiveThread()->peerNode32);
         }
         else
         {
-            const SV hdr =
-                (ctx->mesh->OutboxQueuedCount() > prevQ) ? "YOU · Outbox" : "ERR · TX Failed";
-            mesh_detail::PushFeed(ui, hdr, tm, text);
+            (void)ctx->meshStatus.assign(ctx->mesh->OutboxQueuedCount() > prevQ ? "Saved offline"
+                                                                                : "TX failed");
         }
-        (void)ctx->mesh->SaveState(box.env, box.scratch);
         return;
     }
     if (mesh.ComposeWireMessage(text, wire, nowMs).has_value())
@@ -207,98 +170,26 @@ inline void DispatchMeshTx(DesktopShell& sh, MeshLiveBox& box, SV text,
     }
 }
 
-[[nodiscard]] inline bool SyncRssFromLive(DesktopShell& sh, rss_reader::RssFeedStore& store,
-                                          std::span<std::uint8_t> ckpt,
-                                          std::span<std::uint32_t> feedIds,
-                                          std::size_t& feedCount) noexcept
+inline SV SubmitAiLivePrompt(DesktopShell& sh, std::span<std::uint8_t> ckpt, SV prompt,
+                             std::uint64_t nowMs) noexcept
 {
     auto* ctx = sh.LiveContext();
-    if (ctx == nullptr || ctx->rss == nullptr)
-    {
-        return false;
-    }
-    SyncCheckpoint(
-        ckpt, rss_reader::RssFeedStore::kCheckpointMagic,
-        [&](std::span<std::uint8_t> b) noexcept { (void)ctx->rss->LoadState(b); },
-        [&](std::span<std::uint8_t> b) noexcept { (void)ctx->rss->SaveState(b); },
-        [&](std::span<const std::uint8_t> e) noexcept { (void)store.RestoreCheckpoint(e); });
-    feedCount = 0U;
-    std::array<std::uint32_t, rss_reader::RssFeedStore::kMaxArticles> artIds{};
-    const std::size_t artN = store.FilterArticles({0U, false, false}, artIds);
-    for (std::size_t i = 0U; i < artN && feedCount < feedIds.size(); ++i)
-    {
-        if (const auto* a = store.FindArticle(artIds[i]);
-            a != nullptr && store.FindFeed(a->feedId) != nullptr &&
-            std::find(feedIds.begin(), feedIds.begin() + static_cast<std::ptrdiff_t>(feedCount),
-                      a->feedId) == (feedIds.begin() + static_cast<std::ptrdiff_t>(feedCount)))
-        {
-            feedIds[feedCount++] = a->feedId;
-        }
-    }
-    return true;
-}
-
-[[nodiscard]] inline bool SyncAiFromLive(DesktopShell& sh, ai_assistant::AiSessionModel& model,
-                                         std::span<std::uint8_t> ckpt) noexcept
-{
-    auto* ctx = sh.LiveContext();
-    if (ctx == nullptr || ctx->ai == nullptr)
-    {
-        return false;
-    }
-    SyncCheckpoint(
-        ckpt, ai_assistant::AiSessionModel::kCheckpointMagic,
-        [&](std::span<std::uint8_t> b) noexcept { (void)ctx->ai->LoadState(b); },
-        [&](std::span<std::uint8_t> b) noexcept { (void)ctx->ai->SaveState(b); },
-        [&](std::span<const std::uint8_t> e) noexcept { (void)model.RestoreCheckpoint(e); });
-    model.SetOnline(ctx->bridgeStatus.bridgeConnected);
-    return true;
-}
-
-[[nodiscard]] inline SV SubmitAiLivePrompt(DesktopShell& sh, ai_assistant::AiSessionModel& model,
-                                           std::span<std::uint8_t> ckpt, SV prompt,
-                                           std::uint64_t nowMs) noexcept
-{
-    auto* ctx = sh.LiveContext();
-    model.SetOnline(ctx->bridgeStatus.bridgeConnected);
+    ctx->ai->Model().SetOnline(ctx->bridgeStatus.bridgeConnected);
     const auto res = ctx->ai->SubmitPrompt(prompt, nowMs);
-    (void)ctx->ai->SaveState(ckpt);
-    if (const auto env = ExtractEnvelope(ckpt, ai_assistant::AiSessionModel::kCheckpointMagic);
-        !env.empty())
+    if (!res)
     {
-        (void)model.RestoreCheckpoint(env);
+        return "Dispatch failed";
     }
-    return !res.has_value() ? SV{"Dispatch failed"}
-                            : (res->queuedOffline ? SV{"Queued offline"} : SV{"Sent to bridge"});
-}
-
-inline void RefreshRssLive(DesktopShell& sh, rss_reader::RssFeedStore& store,
-                           std::span<std::uint8_t> ckpt, std::span<std::uint32_t> feedIds,
-                           std::size_t& feedCount) noexcept
-{
-    if (auto* ctx = sh.LiveContext(); ctx != nullptr && ctx->rss != nullptr)
+    if (!Persist(sh, *ctx->ai, ckpt))
     {
-        (void)ctx->rss->RefreshFeed(0U);
-        (void)SyncRssFromLive(sh, store, ckpt, feedIds, feedCount);
+        return "Cache write failed";
     }
-}
-
-inline void DispatchMailOutbox(DesktopShell& sh, std::span<std::uint8_t> ckpt,
-                               std::uint64_t nowMs) noexcept
-{
-    if (auto* ctx = sh.LiveContext(); ctx != nullptr && ctx->mail != nullptr)
-    {
-        (void)ctx->mail->SendDraftToOutbox(nowMs), (void)ctx->mail->SaveState(ckpt);
-    }
+    return res->queuedOffline ? "Queued offline" : "Queued";
 }
 
 [[nodiscard]] SV FormatMailDate(const DesktopShell& sh, std::uint64_t tsMs, std::uint64_t dayMs,
                                 std::span<char, 40U> out) noexcept;
 void StepMeshNodeCursor(DesktopShell& sh, ShellKey k) noexcept;
-void UnsubscribeRssSlot(rss_reader::RssFeedStore& store, std::span<std::uint32_t> feedIds,
-                        std::span<std::uint8_t> extra, std::size_t& feedCount,
-                        std::size_t cur) noexcept;
-
 template <typename ComposeFn>
 inline void ExecMailAction(DesktopShell& sh, mail_client::MailInboxModel& model,
                            std::span<std::uint8_t> ckpt, std::size_t opt,
@@ -319,9 +210,9 @@ inline void ExecMailAction(DesktopShell& sh, mail_client::MailInboxModel& model,
         (void)model.MoveToFolder(id, mail_client::MailFolder::Archive);
         sh.SetActiveDetailOpen(false);
     }
-    else if (opt == 6U && ctx != nullptr && ctx->mail != nullptr)
+    if ((opt == 4 || opt == 5 || opt == 6) && ctx && ctx->mail)
     {
-        (void)SyncMailFromLive(sh, model, ckpt);
+        (void)Persist(sh, *ctx->mail, ckpt);
     }
     else if (opt == 6U && model.PeekNextQueued() != nullptr)
     {

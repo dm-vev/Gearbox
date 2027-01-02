@@ -13,10 +13,10 @@
 #include <array>
 #include <span>
 
+#include "DesktopShellSerialMonitor.hpp"
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 #include "gbx/Applications/NativeGames/ArcadeGameEngine.hpp"
 #include "gbx/Applications/Roguelike/DungeonEngine.hpp"
-#include "gbx/Applications/Terminal/TerminalLiveSession.hpp"
 #include "gbx/Applications/Terminal/Vt100TerminalCore.hpp"
 #include "gbx/Foundation/Format.hpp"
 
@@ -266,8 +266,7 @@ void InitPocketView(DesktopShell& sh, A app, std::uint64_t nowMs) noexcept
     }
     if (app == A::Terminal)
     {
-        return sh.EmplaceActiveState<terminal::Vt100TerminalCore>()->WriteUtf8(
-            "\x1b[32mgbx@tdeck\x1b[0m:~$ uname -a\nGearbox6 bare-metal ESP32-S3\n$ ");
+        return sh.EmplaceActiveState<TerminalView>()->Activate(sh.LiveContext());
     }
     app == A::Roguelike
         ? sh.EmplaceActiveState<DungeonEngine>()->NewGame(0x2468ACE1U)
@@ -305,17 +304,20 @@ void TickPocketView(DesktopShell& sh, std::uint64_t nowMs) noexcept
     const auto dt = std::uint32_t(
         std::min<std::uint64_t>(nowMs > sh.LastTickMs() ? nowMs - sh.LastTickMs() : 0ULL, 500ULL));
     sh.SetLastTickMs(nowMs);
-    if (sh.CurrentApp() == A::Terminal && sh.LiveContext() != nullptr &&
-        sh.LiveContext()->terminal != nullptr)
+    auto* ctx = sh.LiveContext();
+    if (sh.CurrentApp() == A::MeshCommunicator && ctx && ctx->meshChanged)
+    {
+        ctx->meshChanged = false;
+        sh.MarkDirty();
+    }
+    if (sh.CurrentApp() == A::Terminal && ctx && ctx->terminal)
     {
         std::array<char, 64U> rx{};
-        const auto n = sh.LiveContext()->terminal->PollReceive(rx);
-        if (n.has_value() && n.value() > 0U)
+        const auto n = ctx->terminal->PollReceive(rx);
+        if (auto* t = sh.ActiveStateAs<terminal::Vt100TerminalCore>(); t && n.has_value() && *n)
         {
-            if (auto* t = sh.ActiveStateAs<terminal::Vt100TerminalCore>(); t != nullptr)
-            {
-                t->WriteUtf8({rx.data(), n.value()});
-            }
+            t->WriteUtf8({rx.data(), *n});
+            sh.MarkDirty();
         }
         return;
     }

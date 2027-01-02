@@ -6,8 +6,8 @@
  * File:   DesktopShellFeedViews.cpp
  * AI Assist conversation scroll, presets, quick prompts, and feed dispatch.
  */
+#include "DesktopShellAiState.hpp"
 #include "DesktopShellAppSeeds.hpp"
-#include "DesktopShellCommsLive.hpp"
 #include "DesktopShellSeeds.hpp"
 #include "gbx/Applications/AiAssistant/AiSessionModel.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
@@ -27,65 +27,7 @@ using namespace api::graphics::e72;
 using namespace api::user_interface::tree;
 using namespace seeds;
 
-struct AiPreset
-{
-    E72IconId icon;
-    SV name;
-    bool online;
-    AiModelPreset backend;
-};
-
-constexpr std::array<AiPreset, 4U> kAiPresets{{
-    {E72IconId::Aichat, "Local Quick", false, AiModelPreset::FastLocal},
-    {E72IconId::Internet, "Bridge Pro", true, AiModelPreset::BalancedCloud},
-    {E72IconId::ControlPanel, "Code Review", true, AiModelPreset::ReasoningCloud},
-    {E72IconId::Messaging, "Translate RU–EN", false, AiModelPreset::FastLocal},
-}};
-constexpr auto& kAiPrompts = app_seeds::kAiPrompts;
-
-constexpr std::size_t kAiCkptBytes =
-    foundation::CheckpointHeader::kEncodedBytes + AiSessionModel::kMaxPayloadBytes + 64U;
-
-struct AiViewState
-{
-    AiSessionModel model{};
-    std::array<std::uint8_t, kAiCkptBytes> ckpt{};
-    std::uint8_t tabIdx{0U}, presetIdx{1U}, chatScroll{0U};
-    std::size_t optCursor{1U}, inputLen{0U};
-    bool optionsOpen{false};
-    std::uint32_t contextBaseTokens{0U};
-    std::array<char, 65U> input{};
-    SV notice{};
-};
-
-void SubmitAiPrompt(DesktopShell* sh, AiViewState& st, SV prompt, std::uint64_t nowMs) noexcept
-{
-    if (sh && sh->LiveContext() && sh->LiveContext()->ai)
-    {
-        st.notice = live_comms::SubmitAiLivePrompt(*sh, st.model, st.ckpt, prompt, nowMs);
-        return;
-    }
-    const bool localOff = !kAiPresets[st.presetIdx].online && !st.model.IsOnline();
-    st.model.SetOnline(localOff ? true : st.model.IsOnline());
-    const auto res = st.model.SubmitUserPrompt(prompt, nowMs);
-    if (res.has_value() && !res.value().queuedOffline &&
-        st.model.BeginAssistantStream(nowMs).has_value())
-    {
-        SV reply{};
-        for (const auto& [kw, text] : kAiReplies)
-        {
-            reply = (reply.empty() && foundation::AsciiText::ContainsIgnoreCase(prompt, kw))
-                        ? text
-                        : reply;
-        }
-        reply = reply.empty() ? "Ready. Ask about email, LoRa log, C++ diff, or brief." : reply;
-        (void)st.model.AppendStreamChunk(reply, AiSessionModel::EstimateTokens(reply));
-        (void)st.model.FinishAssistantStream();
-    }
-    st.model.SetOnline(localOff ? false : st.model.IsOnline());
-    st.notice = (res.has_value() && res.value().queuedOffline) ? "Queued offline" : SV{};
-}
-
+using namespace ai_detail;
 void AddAiRow(UiBuilder& b, NodeId p, std::int16_t h, E72IconId ic, bool sel, bool dots, SV title,
               SV right) noexcept
 {
@@ -100,40 +42,6 @@ void AddAiRow(UiBuilder& b, NodeId p, std::int16_t h, E72IconId ic, bool sel, bo
         rn.flags |= sel ? kFlagSelected : kFlagNone;
         b.SetTexts(r, title, right);
     }
-}
-
-void ExecAiOption(DesktopShell& sh, AiViewState& st) noexcept
-{
-    st.optionsOpen = false;
-    st.notice = {};
-    if (st.optCursor == 0U || st.optCursor == 3U)
-    {
-        st.model.ClearSession();
-        st.contextBaseTokens = 0U;
-        st.tabIdx = 0U;
-        st.notice = (st.optCursor == 0U) ? "New chat" : "Context cleared";
-        return;
-    }
-    (st.optCursor == 1U || st.optCursor == 6U)
-        ? static_cast<void>(st.tabIdx = 1U, sh.SetActiveCursor(st.presetIdx))
-        : ((st.optCursor == 2U)
-               ? st.model.SetOnline(!st.model.IsOnline())
-               : static_cast<void>(st.notice =
-                                       (st.optCursor == 4U) ? "Saved as Note" : "Reply copied"));
-}
-
-void InitAiView(DesktopShell& sh, std::uint64_t nowMs) noexcept
-{
-    auto* st = sh.EmplaceActiveState<AiViewState>();
-    (void)st->model.SetModelPreset(AiModelPreset::BalancedCloud);
-    if (live_comms::SyncAiFromLive(sh, st->model, st->ckpt))
-    {
-        return;
-    }
-    st->model.SetOnline(true);
-    SubmitAiPrompt(nullptr, *st, "Can you summarize Alex's email?", nowMs);
-    const std::uint32_t used = st->model.UsedTokens();
-    st->contextBaseTokens = (412U > used) ? (412U - used) : 0U;
 }
 
 void HandleAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
@@ -172,7 +80,8 @@ void HandleAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t no
     }
     if (st->tabIdx == 0U && (ev.key == ShellKey::Up || ev.key == ShellKey::Down))
     {
-        const std::size_t maxSc = (st->model.TurnCount() > 2U) ? (st->model.TurnCount() - 2U) : 0U;
+        const std::size_t maxSc =
+            (st->Model().TurnCount() > 2U) ? (st->Model().TurnCount() - 2U) : 0U;
         st->chatScroll = static_cast<std::uint8_t>(
             (ev.key == ShellKey::Up) ? std::min<std::size_t>(st->chatScroll + 1U, maxSc)
                                      : (st->chatScroll ? (st->chatScroll - 1U) : 0U));
@@ -188,9 +97,12 @@ void HandleAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t no
     {
         const std::size_t c = std::min(sh.ActiveCursor(), kAiPresets.size() - 1U);
         (ev.key == ShellKey::Enter)
-            ? static_cast<void>(st->presetIdx = static_cast<std::uint8_t>(c),
-                                (void)st->model.SetModelPreset(kAiPresets[c].backend),
-                                st->model.SetOnline(kAiPresets[c].online))
+            ? static_cast<void>(
+                  st->presetIdx = static_cast<std::uint8_t>(c),
+                  (void)st->Model().SetModelPreset(kAiPresets[c].backend),
+                  st->Model().SetOnline(st->live ? sh.LiveContext()->bridgeStatus.bridgeConnected
+                                                 : kAiPresets[c].online),
+                  st->Persist(sh))
             : StepCursor(sh, ev.key, kAiPresets.size());
     }
     else if (st->tabIdx == 2U)
@@ -215,14 +127,18 @@ void BuildAiChat(const DesktopShell& sh, const AiViewState& st, UiBuilder& b, No
         const bool isLive = (sh.LiveContext() && sh.LiveContext()->ai);
         const auto* ctx = sh.LiveContext();
         std::array<char, 64U> sb{};
+        const SV notice = isLive && !ctx->commsStatus.empty() &&
+                                  (st.notice.empty() || st.notice.starts_with("Queued"))
+                              ? ctx->commsStatus.view()
+                              : st.notice;
         const SV txt =
             foundation::BufferWriter{sb}
                 .write(isLive ? ctx->bridgeStatus.endpoint.view() : kAiPresets[st.presetIdx].name)
-                .write((isLive ? ctx->bridgeStatus.bridgeConnected : st.model.IsOnline())
+                .write((isLive ? ctx->bridgeStatus.bridgeConnected : st.Model().IsOnline())
                            ? " · Online"
                            : " · Offline")
-                .write(st.notice.empty() ? "" : " · ")
-                .write(st.notice)
+                .write(notice.empty() ? "" : " · ")
+                .write(notice)
                 .view();
         const NodeId lbl = b.AddNode(strip, UiNodeKind::Label, 0, UiSizeMode::Fill);
         auto& ln = b.Tree().Node(lbl);
@@ -230,13 +146,13 @@ void BuildAiChat(const DesktopShell& sh, const AiViewState& st, UiBuilder& b, No
     }
     const NodeId feed = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
     b.Tree().Node(feed).wMode = UiSizeMode::Fixed, b.Tree().Node(feed).fixedW = 312;
-    const std::size_t count = st.model.TurnCount();
+    const std::size_t count = st.Model().TurnCount();
     const std::size_t maxSc = (count > 2U) ? (count - 2U) : 0U;
     const std::size_t endIdx = count - std::min<std::size_t>(st.chatScroll, maxSc);
     const std::size_t startIdx = (endIdx > 2U) ? (endIdx - 2U) : 0U;
     for (std::size_t i = startIdx; i < endIdx; ++i)
     {
-        const auto* t = st.model.GetTurnAt(i);
+        const auto* t = st.Model().GetTurnAt(i);
         const bool isAi = (t != nullptr && t->role == AiRole::Assistant);
         if (const NodeId c =
                 b.AddNode(feed, UiNodeKind::ChatMessage, isAi ? 68 : 48, UiSizeMode::Fixed);
@@ -246,7 +162,11 @@ void BuildAiChat(const DesktopShell& sh, const AiViewState& st, UiBuilder& b, No
                 static_cast<std::uint8_t>(kFlagActive | (isAi ? kFlagSelected : kFlagNone));
             std::array<char, 16U> ts{};
             b.SetTexts(c, isAi ? "AI Assist" : "You",
-                       live_comms::FormatTime12h(610U + t->turnId, ts), t->text.view());
+                       st.live ? (t->state == AiTurnState::Canceled    ? "Failed"
+                                  : t->state == AiTurnState::Streaming ? "Receiving"
+                                                                       : "")
+                               : live_comms::FormatTime12h(610U + t->turnId, ts),
+                       t->text.view());
         }
     }
     if (count > 2U)
@@ -262,12 +182,12 @@ void BuildAiPresets(const DesktopShell& sh, const AiViewState& st, UiBuilder& b,
     const std::size_t cur = std::min(sh.ActiveCursor(), kAiPresets.size() - 1U);
     for (std::size_t i = 0U; i < kAiPresets.size(); ++i)
     {
-        const bool on = (i == st.presetIdx) ? st.model.IsOnline() : kAiPresets[i].online;
+        const bool on = (i == st.presetIdx) ? st.Model().IsOnline() : kAiPresets[i].online;
         AddAiRow(b, body, 31, kAiPresets[i].icon, i == cur, false, kAiPresets[i].name,
                  on ? "Online" : "Offline");
     }
-    const std::uint32_t cap = st.model.GetTokenBudget(),
-                        used = std::min(st.contextBaseTokens + st.model.UsedTokens(), cap);
+    const std::uint32_t cap = st.Model().GetTokenBudget(),
+                        used = std::min(st.contextBaseTokens + st.Model().UsedTokens(), cap);
     std::array<char, 32U> tb{};
     const SV tok = foundation::BufferWriter{tb}
                        .write("Tokens: ")
@@ -311,7 +231,7 @@ void BuildAiNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
     if (st->optionsOpen)
     {
         auto opts = kAiOpts;
-        opts[2U] = st->model.IsOnline() ? "Go offline" : "Go online";
+        opts[2U] = st->Model().IsOnline() ? "Go offline" : "Go online";
         AddPopupOverlay(b, body, opts, st->optCursor, 4, 170);
     }
 }
