@@ -41,7 +41,8 @@ struct GbCkptHdr
     u32 romSize{0U}, steps{0U};
     u16 sp{0U}, pc{0U};
     std::array<u8, 8U> r{};
-    u8 bank{1U}, joy{0U}, flags{0U}, pad{0U};
+    u8 bank{1U}, joy{0U}, flags{0U}, channelActive{0U};
+    u32 phase{};
 };
 [[nodiscard]] Expected<std::size_t> SealEnv(u32 magic, u32 ver, std::span<const u8> pl,
                                             std::span<u8> dst) noexcept
@@ -54,28 +55,6 @@ struct GbCkptHdr
               : unexpected(h.GetStatus());
 }
 } // namespace
-
-Status GameBoyVm::SynthesizeAudioFrame(u32 sampleRateHz) noexcept
-{
-    const auto vol = static_cast<std::int16_t>((m_io[0x12U] >> 4U) & 0x0FU);
-    if (m_audioSink == nullptr || sampleRateHz == 0U || (m_io[0x26U] & 0x80U) == 0U ||
-        !m_ch1Active || vol == 0)
-    {
-        return Status::ok();
-    }
-    static constexpr std::array<u8, 4U> kDuty{{1U, 2U, 4U, 6U}};
-    const u32 reg = (static_cast<u32>(m_io[0x14U] & 0x07U) << 8U) | m_io[0x13U];
-    const u32 freq = 131072U / (2048U - reg), duty = kDuty[(m_io[0x11U] >> 6U) & 3U];
-    const u32 rawP = sampleRateHz / (freq > 0U ? freq : 1U), period = (rawP >= 2U) ? rawP : 2U;
-    const auto amp = static_cast<std::int16_t>(vol * 512);
-    std::array<std::int16_t, 256U> pcm{};
-    for (auto& s : pcm)
-    {
-        s = (((m_audioPhase++ % period) * 8U) < (duty * period)) ? amp
-                                                                 : static_cast<std::int16_t>(-amp);
-    }
-    return m_audioSink->SubmitPcmSamples(pcm, sampleRateHz);
-}
 
 void GameBoyVm::ExecAlu(u8 op, u8 rhs) noexcept
 {
@@ -307,7 +286,10 @@ Expected<std::size_t> GameBoyVm::SaveCheckpoint(std::span<u8> dst) const noexcep
     }
     const auto fl =
         static_cast<u8>((m_ime ? 1U : 0U) | (m_halted ? 2U : 0U) | (m_romLoaded ? 4U : 0U));
-    const GbCkptHdr h{m_romSize, m_steps, m_sp, m_pc, m_r, m_romBank, m_joypad, fl, 0U};
+    const GbCkptHdr h{m_romSize,   m_steps, m_sp,
+                      m_pc,        m_r,     m_romBank,
+                      m_joypad,    fl,      static_cast<u8>(m_ch1Active),
+                      m_audioPhase};
     BinaryWriter w{dst.subspan(CheckpointHeader::kEncodedBytes)};
     const bool ok = w.WriteBytes({reinterpret_cast<const u8*>(&h), sizeof(h)}).is_ok() &&
                     w.WriteBytes(m_vram).is_ok() && w.WriteBytes(m_wram).is_ok() &&
@@ -338,6 +320,8 @@ Status GameBoyVm::RestoreCheckpoint(std::span<const u8> envelope) noexcept
     {
         return StatusCode::CheckpointCorrupt;
     }
+    m_ch1Active = h.channelActive != 0;
+    m_audioPhase = h.phase;
     m_romSize = h.romSize, m_steps = h.steps, m_sp = h.sp, m_pc = h.pc, m_r = h.r, m_r[6U] &= 0xF0U,
     m_romBank = h.bank, m_joypad = h.joy, m_ime = (h.flags & 1U) != 0U,
     m_halted = (h.flags & 2U) != 0U, m_romLoaded = (h.flags & 4U) != 0U;

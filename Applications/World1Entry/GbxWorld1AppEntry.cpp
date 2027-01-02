@@ -158,7 +158,7 @@ extern "C"
         __attribute__((weak));
     GBX_WORLD1_EXPORT std::int32_t gbx_app_run(const GbxWorld1AppContext* /*context*/) noexcept
     {
-        return 0;
+        return static_cast<std::int32_t>(gbx::foundation::StatusCode::NotSupported);
     }
 
     extern const World1AppDescriptor gbx_world1_app_descriptor GBX_WORLD1_EXPORT;
@@ -187,36 +187,33 @@ extern "C"
                                                     std::uint32_t processId,
                                                     std::uint32_t bootstrapChannel) noexcept
     {
-        if (syscallTable == nullptr || syscallTable->invoke == nullptr || processId == 0U)
+        if (!syscallTable || syscallTable->structSize != sizeof(World1SyscallTableV1) ||
+            !syscallTable->invoke || !processId)
         {
             return -1;
         }
-        if (syscallTable->abiVersion.major != 1U)
+        if (syscallTable->abiVersion.major != 1U || syscallTable->abiVersion.minor != 0U)
         {
             return -2;
         }
+        const auto* previous = g_activeSyscallTable;
         g_activeSyscallTable = syscallTable;
-        gbx::api::system::SetSystemRuntimeHooks(&kWorld1SyscallHooks);
-
-        std::uintptr_t nowLo = 0U;
-        std::uintptr_t nowHi = 0U;
-        if (InvokeSyscall(syscallTable, gbx::api::system::syscall_op::kClockRead, 0U, &nowLo,
-                          &nowHi) != 0)
+        gbx::api::system::ScopedSystemRuntimeHooks hooks{&kWorld1SyscallHooks};
+        std::uintptr_t lo{}, hi{};
+        namespace op = gbx::api::system::syscall_op;
+        auto result = InvokeSyscall(syscallTable, op::kClockRead, 0, &lo, &hi);
+        if (!result)
+            result = InvokeSyscall(syscallTable, op::kSystemInfo, 0, &lo, &hi);
+        if (!result)
         {
-            return -3;
+            const GbxWorld1AppContext appContext{syscallTable, processId, bootstrapChannel,
+                                                 &gbx_world1_app_descriptor};
+            result = gbx_app_run(&appContext);
         }
-        std::uintptr_t info0 = 0U;
-        std::uintptr_t info1 = 0U;
-        (void)InvokeSyscall(syscallTable, gbx::api::system::syscall_op::kSystemInfo, 0U, &info0,
-                            &info1);
-
-        const GbxWorld1AppContext appContext{syscallTable, processId, bootstrapChannel,
-                                             &gbx_world1_app_descriptor};
-        const std::int32_t exitCode = gbx_app_run(&appContext);
-
-        (void)InvokeSyscall(syscallTable, gbx::api::system::syscall_op::kProcessExit,
-                            static_cast<std::uintptr_t>(exitCode), nullptr, nullptr);
-        return exitCode;
+        const auto exitStatus = InvokeSyscall(
+            syscallTable, op::kProcessExit, static_cast<std::uintptr_t>(result), nullptr, nullptr);
+        g_activeSyscallTable = previous;
+        return exitStatus ? exitStatus : result;
     }
 
 } // extern "C"
@@ -243,10 +240,10 @@ foundation::Expected<UtcTimestamp> SystemClock::now_utc() noexcept
     }
     std::uintptr_t lo = 0U;
     std::uintptr_t hi = 0U;
-    if (InvokeSyscall(g_activeSyscallTable, syscall_op::kClockRead, 1U, &lo, &hi) != 0)
-    {
-        return foundation::unexpected(foundation::Status{foundation::StatusCode::NotSupported});
-    }
+    const auto rc = InvokeSyscall(g_activeSyscallTable, syscall_op::kClockRead,
+                                  static_cast<std::uintptr_t>(ClockKind::WallUtc), &lo, &hi);
+    if (rc)
+        return foundation::unexpected(foundation::Status{rc});
     return UtcTimestamp::from_unix_seconds(static_cast<std::int64_t>(JoinU64(lo, hi)));
 }
 
@@ -258,8 +255,7 @@ foundation::Status DescriptorHandle::close_raw_handle(RawHandleValue raw) noexce
     }
     const std::int32_t rc =
         InvokeSyscall(g_activeSyscallTable, syscall_op::kHandleClose, raw, nullptr, nullptr);
-    return (rc == 0) ? foundation::Status::ok()
-                     : foundation::Status{foundation::StatusCode::InvalidHandle};
+    return foundation::Status{rc};
 }
 
 } // namespace gbx::api::system

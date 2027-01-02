@@ -139,7 +139,7 @@ Status Esp32S3SdSpiDevice::read_blocks(std::uint64_t firstBlock, std::size_t blo
     {
         return Status::ok();
     }
-    if (destination.size() < blockCount * kSectorBytes || firstBlock >= m_geometry.total_blocks ||
+    if (blockCount > destination.size() / kSectorBytes || firstBlock >= m_geometry.total_blocks ||
         blockCount > (m_geometry.total_blocks - firstBlock))
     {
         return StatusCode::OutOfRange;
@@ -183,8 +183,13 @@ Status Esp32S3SdSpiDevice::read_blocks(std::uint64_t firstBlock, std::size_t blo
         }
         if (multi)
         {
-            (void)SendCommand(ticket, kCmdStopTransmission, 0U, 0xFFU);
-            (void)WaitCardReady(ticket);
+            const auto stop = SendCommand(ticket, kCmdStopTransmission, 0U, 0xFFU);
+            const Status ready = WaitCardReady(ticket);
+            if (status.is_ok())
+            {
+                status = !stop ? stop.error()
+                               : (*stop == 0U ? ready : Status{StatusCode::ProtocolError});
+            }
         }
         const Status relSt = m_arbiter.ReleaseBus(ticket);
         if (!status.is_ok() || !relSt.is_ok())
@@ -206,7 +211,7 @@ Status Esp32S3SdSpiDevice::write_blocks(std::uint64_t firstBlock, std::size_t bl
     {
         return m_geometry.read_only ? StatusCode::ReadOnlyFileSystem : StatusCode::Ok;
     }
-    if (source.size() < blockCount * kSectorBytes || firstBlock >= m_geometry.total_blocks ||
+    if (blockCount > source.size() / kSectorBytes || firstBlock >= m_geometry.total_blocks ||
         blockCount > (m_geometry.total_blocks - firstBlock))
     {
         return StatusCode::OutOfRange;
@@ -251,8 +256,9 @@ Status Esp32S3SdSpiDevice::write_blocks(std::uint64_t firstBlock, std::size_t bl
         if (multi)
         {
             const std::array<std::uint8_t, 2U> stopSeq{kTokenStopTran, 0xFFU};
-            (void)m_arbiter.Transfer(ticket, stopSeq, {});
-            (void)WaitCardReady(ticket);
+            const auto stop = m_arbiter.Transfer(ticket, stopSeq, {});
+            const auto ready = WaitCardReady(ticket);
+            status = status.is_ok() ? (stop.is_ok() ? ready : stop) : status;
         }
         const Status relSt = m_arbiter.ReleaseBus(ticket);
         if (!status.is_ok() || !relSt.is_ok())
@@ -262,7 +268,6 @@ Status Esp32S3SdSpiDevice::write_blocks(std::uint64_t firstBlock, std::size_t bl
     }
     return Status::ok();
 }
-
 Status Esp32S3SdSpiDevice::erase_blocks(std::uint64_t firstBlock, std::size_t blockCount) noexcept
 {
     if (!m_mediaPresent.load(std::memory_order_acquire) || !CheckCardDetectPin())
@@ -299,7 +304,6 @@ Status Esp32S3SdSpiDevice::erase_blocks(std::uint64_t firstBlock, std::size_t bl
     const Status relSt = m_arbiter.ReleaseBus(ticket);
     return status.is_ok() ? relSt : status;
 }
-
 Status Esp32S3SdSpiDevice::flush() noexcept
 {
     if (!m_mediaPresent.load(std::memory_order_acquire) || !CheckCardDetectPin())
@@ -327,7 +331,6 @@ Status Esp32S3SdSpiDevice::flush() noexcept
     const Status relSt = m_arbiter.ReleaseBus(ticket);
     return st.is_ok() ? relSt : st;
 }
-
 void Esp32S3SdSpiDevice::NotifyHotEject() noexcept
 {
     m_stats.media_removal_count +=
@@ -335,16 +338,13 @@ void Esp32S3SdSpiDevice::NotifyHotEject() noexcept
     m_mediaGeneration.fetch_add(1U, std::memory_order_acq_rel);
     m_geometry.total_blocks = 0ULL;
 }
-
 bool Esp32S3SdSpiDevice::CheckCardDetectPin() const noexcept
 {
     return (m_cardDetectFn == nullptr) ? true : m_cardDetectFn(m_cardDetectCtx);
 }
-
 std::uint32_t Esp32S3SdSpiDevice::TranslateBlockAddress(std::uint64_t blockIndex) const noexcept
 {
     return m_highCapacity ? static_cast<std::uint32_t>(blockIndex)
                           : static_cast<std::uint32_t>(blockIndex * kSectorBytes);
 }
-
 } // namespace gbx::hardware::realizations

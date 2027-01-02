@@ -10,7 +10,7 @@ inline int SoftKeyTop(const DesktopShell& sh) noexcept
     const auto app = sh.CurrentApp();
     if (app == ActiveAppId::MailClient)
         return 219;
-    if (app == ActiveAppId::PocketPim && (sh.ActiveSubTab() == 0 || sh.ActiveSubTab() == 3))
+    if (app == ActiveAppId::PocketPim)
     {
         const auto& tree = DesktopShell::LastUiTree();
         if (tree.NodeCount() > 1 && tree.Node(1).fixedH == 21)

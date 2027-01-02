@@ -1,6 +1,7 @@
 // Gearbox6 OS - hit testing for composite controls in the application body.
 #include "DesktopShellActions.hpp"
 #include "DesktopShellMailLayout.hpp"
+#include "DesktopShellPimState.hpp"
 #include "DesktopShellRssEditor.hpp"
 namespace gbx::apps::desktop_shell::views
 {
@@ -11,6 +12,26 @@ using A = ActiveAppId;
 using K = ShellKey;
 using Hit = UiHitResult;
 using u64 = std::uint64_t;
+bool PimTap(DesktopShell& sh, const Hit& hit, int x, int y, u64 ms) noexcept
+{
+    auto* st = sh.ActiveStateAs<pim::State>();
+    if (!st)
+        return true;
+    if (st->unavailable)
+    {
+        if (y >= 122 && y < 146)
+            sh.HandleInput({K::Enter, 0, true}, ms);
+        return true;
+    }
+    if (hit.m_kind == UiNodeKind::SearchBar)
+        st->searching = true;
+    else if (hit.m_kind == UiNodeKind::CalendarGrid)
+        pim::TapCalendar(sh, *st, DesktopShell::LastUiTree().Node(hit.m_nodeId), x, y, ms);
+    else
+        return false;
+    return true;
+}
+
 bool MailTap(DesktopShell& sh, const Hit& hit, int x, int y, u64 ms) noexcept
 {
     auto* st = sh.ActiveStateAs<mail_detail::InboxState>();
@@ -112,6 +133,8 @@ bool FileTap(DesktopShell& sh, int x, int y, u64 ms) noexcept
 bool AppControlTap(DesktopShell& sh, const Hit& hit, int x, int y, u64 ms) noexcept
 {
     const auto app = sh.CurrentApp();
+    if (app == A::PocketPim)
+        return PimTap(sh, hit, x, y, ms);
     if (app == A::MailClient)
         return MailTap(sh, hit, x, y, ms);
     if (app == A::MeshCommunicator)
@@ -186,14 +209,14 @@ std::string_view LeftAction(const DesktopShell& sh) noexcept
         if (auto* st = sh.ActiveStateAs<rss_detail::RssViewState>(); st && st->editing)
             return "Add feed";
         break;
+    case A::PocketPim:
+        if (auto* st = sh.ActiveStateAs<pim::State>(); st && st->unavailable)
+            return sh.Tr("Retry", "Повторить");
+        break;
     case A::Profiles:
         return sh.ActiveSubTab() == 2 ? "Boot" : "Select";
-    case A::PocketPim:
-        return sh.ActiveSubTab() == 0 ? "Open" : sh.ActiveSubTab() == 3 ? "View" : "New/save";
     case A::SecurityVault:
         return "Select";
-    case A::Terminal:
-        return "Next tab";
     case A::NativeGames:
         return "Pause/play";
     case A::Roguelike:

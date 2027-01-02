@@ -10,7 +10,6 @@
  * mapTileCache (RadioAudio + DaemonExec + WifiLink), PID 1 arena (ShellBridge + 18).
  * Core 0 (32 KiB) runs audio decode; Core 1 (8 KiB) runs SX1262 LoRa + WDT.
  */
-
 #pragma once
 
 #include <atomic>
@@ -33,7 +32,6 @@
 
 namespace gbx::system_image
 {
-
 [[nodiscard]] constexpr std::size_t AlignPsram32(std::size_t v) noexcept
 {
     return (v + 31U) & ~static_cast<std::size_t>(31U);
@@ -109,9 +107,10 @@ public:
             std::span{psram.loaderSnapshotScratch}.subspan(Wave5PsramLayout::kLoaderTailOffset);
         m_daemonExec = new (tiles + Wave5PsramLayout::kDaemonExecOffset)
             TDeckDaemonExecutor(kernel, storageClock, services, loaderTail);
+        m_daemonExec->BindProductionServices();
         m_daemonExec->SetAppCapabilityCeiling(GBX_CAP_VFS_READ);
         services.SetDaemonIpcCallbacks(m_daemonExec->MakeSupervisorCallbacks());
-        rep.daemonExecReady = true;
+        rep.daemonExecReady = m_daemonExec->HasSyscallBackend();
         rep.psramLayoutOk = AllocateShellBridge(kernel, storageClock, services, psram);
         m_wifiLinkSlot = tiles + Wave5PsramLayout::kWifiLinkOffset;
         EnsureWifiLinkAttached(0ULL);
@@ -124,6 +123,7 @@ public:
         if (rep.shellBridgeOk)
         {
             m_shellBridge->BindRuntime(m_daemonExec, m_wifiLink);
+            m_shellBridge->BindPool(kernel.PsramPool());
             m_shellBridge->PopulateContext(liveCtx);
             rep.all18Bound = AreAll18BindingsNonNull(liveCtx);
         }
@@ -289,21 +289,19 @@ private:
         auto arenaExp =
             m_psramPool->AllocateProcessArena(Wave5PsramLayout::kShellBridgeOwnerPid,
                                               Wave5PsramLayout::kShellBridgeArenaBytes, 0ULL, true);
-        if (!arenaExp.has_value() || arenaExp.value() == nullptr)
-        {
-            return false;
-        }
         constexpr auto scratch = TDeckBridgeSyncPump::kMinPsramScratchBytes;
-        if (shellBytes > Wave5PsramLayout::kShellBridgeArenaBytes - scratch)
-        {
+        if (!arenaExp || !*arenaExp ||
+            shellBytes > Wave5PsramLayout::kShellBridgeArenaBytes - scratch)
             return false;
-        }
-        auto* raw =
-            static_cast<std::uint8_t*>(arenaExp.value()->Allocate(shellBytes + scratch, 16U));
-        if (raw == nullptr || !m_bridgeSync->BindPsramScratch({raw + shellBytes, scratch}).is_ok())
-        {
+
+        // A combined TLSF request can round up to the full arena size class,
+        // which excludes the free block once allocator metadata is reserved.
+        auto* raw = static_cast<std::uint8_t*>((*arenaExp)->Allocate(shellBytes, 16U));
+        if (!raw)
             return false;
-        }
+        auto* buffer = static_cast<std::uint8_t*>((*arenaExp)->Allocate(scratch, 16U));
+        if (!buffer || !m_bridgeSync->BindPsramScratch({buffer, scratch}).is_ok())
+            return false;
         m_shellBridge = TDeckShellBridge::PlacementCreateInPsram(
             std::span<std::uint8_t>(raw, shellBytes), storageClock, services, *m_radioAudio,
             *m_bridgeSync, psram);

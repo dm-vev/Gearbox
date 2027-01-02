@@ -124,7 +124,6 @@ Expected<std::uint32_t> Esp32S3Spi2BusArbiter::EnqueueRequest(std::uint8_t clien
     const auto enq = m_queue.Enqueue(clientSlot, false);
     if (enq.has_value())
     {
-        TrackPendingLocked(enq.value());
         return enq.value().ticketId;
     }
     return foundation::unexpected(enq.error());
@@ -142,19 +141,13 @@ Expected<Spi2BusLease> Esp32S3Spi2BusArbiter::GrantNextLease() noexcept
     {
         return foundation::unexpected(grant.error());
     }
-    UntrackPendingLocked(grant.value().ticketId, true, grant.value().enqueueSequence);
     return ActivateTicketLocked(grant.value());
 }
 
 Status Esp32S3Spi2BusArbiter::CancelRequest(std::uint32_t ticketId) noexcept
 {
     ScopedInterruptLock guard(m_lock);
-    const Status st = m_queue.CancelTicket(ticketId);
-    if (st.is_ok())
-    {
-        UntrackPendingLocked(ticketId, false);
-    }
-    return st;
+    return m_queue.CancelTicket(ticketId);
 }
 
 Expected<Spi2BusLease> Esp32S3Spi2BusArbiter::AcquireBus(std::uint8_t clientSlot,
@@ -167,24 +160,22 @@ Expected<Spi2BusLease> Esp32S3Spi2BusArbiter::AcquireBus(std::uint8_t clientSlot
     }
     const std::uint32_t myTicketId = ticketRes.value();
     const std::uint64_t startUs = m_port.CurrentTimeUs();
-    for (;;)
+    // Independent ceiling also covers a stalled or unimplemented timer.
+    for (std::uint32_t spins = 0U;; ++spins)
     {
         {
             ScopedInterruptLock guard(m_lock);
-            if (!m_queue.HasActiveClient() && IsNextGrantTicketLocked(myTicketId))
+            if (!m_queue.HasActiveClient() && m_queue.IsNext(myTicketId))
             {
                 if (const auto grant = m_queue.GrantNext(); grant.has_value())
                 {
-                    UntrackPendingLocked(grant.value().ticketId, true,
-                                         grant.value().enqueueSequence);
                     return ActivateTicketLocked(grant.value());
                 }
             }
             const std::uint64_t nowUs = m_port.CurrentTimeUs();
-            if (timeoutUs == 0U || (nowUs >= startUs && (nowUs - startUs) >= timeoutUs))
+            if (spins >= 200000U || nowUs < startUs || nowUs - startUs >= timeoutUs)
             {
                 (void)m_queue.CancelTicket(myTicketId);
-                UntrackPendingLocked(myTicketId, false);
                 return foundation::unexpected(Status{StatusCode::TimedOut});
             }
         }

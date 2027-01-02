@@ -118,7 +118,7 @@ bool ApplyShellUsbMode(ShellBridgeDeps& deps, std::uint8_t usbMode) noexcept
             ? hardware::abstract::UsbDeviceMode::CdcAcmSerial
             : ((usbMode == 3U) ? hardware::abstract::UsbDeviceMode::CompositeConsoleMassStorage
                                : hardware::abstract::UsbDeviceMode::ChargingOnly);
-    return deps.services.Usb().configure_mode(mode).is_ok();
+    return deps.services.SetUsbMode(mode).is_ok();
 }
 
 bool ConfigureShellBridgeEndpoint(ShellBridgeDeps& deps, std::string_view hostPort,

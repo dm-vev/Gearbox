@@ -1,17 +1,13 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications | Module: GbxApplications (DesktopShell)
- * File:   DesktopShell.cpp — Lifecycle, app navigation, Power Menu, and tick orchestration.
- */
-
+// Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
+// Layer: Applications. Desktop shell lifecycle and tick scheduling.
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
-
+#include "DesktopShellEmulatorSession.hpp"
+#include "DesktopShellGameSession.hpp"
 #include "DesktopShellStatus.hpp"
+#include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
+#include "gbx/Applications/Shell/ShellLiveBindings.hpp"
 #include <algorithm>
 #include <array>
-
-#include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
 namespace gbx::apps::desktop_shell
 {
@@ -23,7 +19,17 @@ DesktopShell::DesktopShell() noexcept
 }
 void DesktopShell::BindLiveContext(DesktopShellLiveContext* ctx) noexcept
 {
+    const bool reload = m_activeApp == ActiveAppId::PocketPim && m_liveCtx != ctx;
+    if (ctx != m_liveCtx &&
+        (m_activeApp == ActiveAppId::Terminal || m_activeApp == ActiveAppId::Shell ||
+         m_activeApp == ActiveAppId::Emulators || m_activeApp == ActiveAppId::NativeGames ||
+         m_activeApp == ActiveAppId::Roguelike))
+        ReturnHome();
     m_liveCtx = ctx;
+    if (reload)
+    {
+        views::InitPimView(*this, m_lastNowMs);
+    }
     m_agenda = {};
     m_indicators = {};
     indicators::ResetTasks(*this, m_recentApps);
@@ -32,6 +38,8 @@ void DesktopShell::BindLiveContext(DesktopShellLiveContext* ctx) noexcept
 }
 DesktopShell::~DesktopShell() noexcept
 {
+    views::FlushGameSession(*this);
+    views::CloseLiveEmulator(*this);
     DestroyActiveState();
 }
 
@@ -97,6 +105,8 @@ void DesktopShell::OpenApp(ActiveAppId appId, std::uint64_t nowMs) noexcept
     {
         indicators::RecordRecentApp(m_recentApps, appId);
     }
+    views::FlushGameSession(*this);
+    views::CloseLiveEmulator(*this);
     DestroyActiveState();
     m_activeApp = appId;
     m_activeCursor = 0U;
@@ -113,6 +123,8 @@ void DesktopShell::OpenApp(ActiveAppId appId, std::uint64_t nowMs) noexcept
 }
 void DesktopShell::ReturnHome() noexcept
 {
+    views::FlushGameSession(*this);
+    views::CloseLiveEmulator(*this);
     DestroyActiveState();
     m_activeApp = ActiveAppId::None;
     m_agenda = {};
@@ -122,25 +134,6 @@ void DesktopShell::ReturnHome() noexcept
     m_activeDetailOpen = false;
     MarkDirty();
     SyncStatusBar(m_lastNowMs);
-}
-bool DesktopShell::NeedsContinuousTick() const noexcept
-{
-    return (m_viewMode == ShellViewMode::ActiveApp &&
-            (m_activeApp == ActiveAppId::Emulators || m_activeApp == ActiveAppId::MediaPlayer ||
-             m_activeApp == ActiveAppId::Clock || m_activeApp == ActiveAppId::SecurityVault)) ||
-           (m_viewMode == ShellViewMode::LockScreen &&
-            m_security.m_lock.m_lockoutUntilMs > m_lastNowMs) ||
-           m_security.m_powerHeld;
-}
-bool DesktopShell::NeedsRender(std::uint64_t nowMs) const noexcept
-{
-    if ((m_liveCtx && m_liveCtx->commsDirty) || m_dirty || m_animator.IsAnimating() ||
-        (nowMs / 60000ULL) != m_lastRenderedMinute)
-    {
-        return true;
-    }
-    const std::uint64_t intervalMs = (m_activeApp == ActiveAppId::SecurityVault) ? 1000ULL : 16ULL;
-    return NeedsContinuousTick() && (nowMs - m_lastRealtimeRenderMs) >= intervalMs;
 }
 bool DesktopShell::NeedsGpsFix() const noexcept
 {
@@ -172,13 +165,12 @@ void DesktopShell::SetLiveWallClock(const LiveWallClockSnapshot& c) noexcept
 void DesktopShell::SetBatteryState(std::uint8_t percent, bool charging) noexcept
 {
     const std::uint8_t clamped = (percent <= 100U) ? percent : 100U;
-    // A demo shell already displays the initial reading. Live shells start unknown.
-    if ((m_batteryKnown || !m_liveCtx) && clamped == m_batteryPercent && charging == m_charging)
+    const bool firstLiveSample = m_liveCtx && !m_batteryKnown;
+    m_batteryKnown = true;
+    if (!firstLiveSample && clamped == m_batteryPercent && charging == m_charging)
     {
-        m_batteryKnown = true;
         return;
     }
-    m_batteryKnown = true;
     m_batteryPercent = clamped;
     m_charging = charging;
     SyncStatusBar(m_lastNowMs);

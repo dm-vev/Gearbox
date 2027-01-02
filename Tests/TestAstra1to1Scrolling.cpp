@@ -2,10 +2,6 @@
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
  * Copyright (c) 2026 Gearbox6 Project
  *
- * Layer:  Host Verification Suite
- * Module: TestAstra1to1Scrolling
- * File:   TestAstra1to1Scrolling.cpp
- *
  * Comprehensive host ASan+UBSan verification of Astra 1:1 visual invariants,
  * real scrolling, Back-key popup dismissal, and natural touch drag/tap routing
  * across all 17 DesktopShell applications.
@@ -23,6 +19,7 @@
 #include <cstdio>
 
 #include "../Applications/DesktopShell/src/DesktopShellSeeds.hpp"
+#include "PocketPimPort.hpp"
 #include "Stage4LiveTestHarness.hpp"
 #include "gbx/Api/Graphics/Point.hpp"
 #include "gbx/Api/Graphics/Rgb565Canvas.hpp"
@@ -393,6 +390,8 @@ bool TestRealAppsBooksMapsEmuShell() noexcept
     vh.writeFile = [](void* c, std::string_view p, std::span<const std::uint8_t> d) noexcept
     { return static_cast<MemFs*>(c)->Put(p, d); };
     gbx::apps::desktop_shell::DesktopShellLiveContext live{};
+    gbx::test::pim::Port pim{};
+    live.pimPort = &pim;
     live.books = &bookSess, live.maps = &maps, live.files = &fm, live.vaultHooks = &vh;
     g_shell.BindLiveContext(&live);
 
@@ -421,11 +420,16 @@ bool TestRealAppsBooksMapsEmuShell() noexcept
     const bool fmOk = Expect(TreeHasText("RealFileLine1") && !TreeHasText("Bridge Share"),
                              "FileManager previews real VFS file without Bridge Share");
     g_shell.OpenApp(ActiveAppId::PocketPim, 8300ULL);
-    Key(ShellKey::Enter, '\0', 8310ULL), Key(ShellKey::Char, 'e', 8320ULL);
-    Key(ShellKey::Up, '\0', 8325ULL), Key(ShellKey::Char, 'Z', 8330ULL);
+    Key(ShellKey::Char, 'n', 8301ULL);
+    Key(ShellKey::Char, 'A', 8302ULL);
+    Key(ShellKey::Enter, '\0', 8303ULL);
+    Key(ShellKey::Enter, '\0', 8310ULL);
+    Key(ShellKey::Char, 'e', 8320ULL);
+    Key(ShellKey::Char, 'Z', 8330ULL);
     Key(ShellKey::Enter, '\0', 8340ULL);
+    g_shell.OpenApp(ActiveAppId::PocketPim, 8350ULL);
     (void)RenderCrc();
-    const bool pimOk = Expect(TreeHasText("Z"), "PIM Contact Edit persists Name change");
+    const bool pimOk = Expect(pim.cards.writes == 2 && TreeHasText("AZ"), "Contact edit reloads");
     g_shell.BindLiveContext(nullptr), g_shell.ReturnHome();
     return emptyBk && liveBk && mapsOk && fmOk && pimOk;
 }

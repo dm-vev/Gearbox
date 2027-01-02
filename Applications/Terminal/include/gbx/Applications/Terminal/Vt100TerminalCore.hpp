@@ -22,6 +22,7 @@
 #include "gbx/Foundation/Expected.hpp"
 #include "gbx/Foundation/StaticString.hpp"
 #include "gbx/Foundation/Status.hpp"
+#include "gbx/Foundation/Utf8.hpp"
 
 namespace gbx::apps::terminal
 {
@@ -111,12 +112,57 @@ public:
         }
         m_headRow = m_cursorCol = m_scrollOffset = m_csiLength = 0U;
         m_totalLines = 1U;
+        m_softWrap.fill(false);
+        m_partialSize = 0;
         m_currentColor = AnsiColor::DefaultText;
         m_currentBold = false;
         m_escapeState = EscapeState::Ground;
     }
     /// Decodes UTF-8 bytes and ANSI/CSI sequences into the cell ring.
     void WriteUtf8(std::string_view text) noexcept;
+    [[nodiscard]] std::size_t Columns() const noexcept { return m_columns; }
+    [[nodiscard]] std::size_t VisibleRows() const noexcept { return m_visible; }
+
+    // The view supplies PSRAM scratch for reflow. Keep hard newlines, colors and parser state.
+    void SetViewport(std::size_t columns, std::size_t rows, Vt100TerminalCore& scratch) noexcept
+    {
+        if (&scratch == this || !columns || columns > kColumns || !rows || rows > kRows)
+            return;
+        m_visible = rows;
+        if (columns != m_columns)
+        {
+            scratch = *this;
+            const auto count = std::min(m_totalLines, kRows);
+            m_columns = columns;
+            m_headRow = m_cursorCol = m_scrollOffset = 0U;
+            m_totalLines = 1U;
+            m_ring[0].fill(TerminalCell{});
+            m_softWrap.fill(false);
+            for (std::size_t back = count; back > 0; --back)
+            {
+                const auto idx = (scratch.m_headRow + kRows + 1U - back) % kRows;
+                if (back < count && !scratch.m_softWrap[idx])
+                    AdvanceNewline();
+                const auto& row = scratch.m_ring[idx];
+                auto end = scratch.m_columns;
+                if (back == 1U || !scratch.m_softWrap[(idx + 1U) % kRows])
+                {
+                    while (end && row[end - 1U].GetGlyph() == U' ')
+                        --end;
+                }
+                if (back == 1U)
+                    end = std::max(end, scratch.m_cursorCol);
+                for (std::size_t col = 0; col < end; ++col)
+                {
+                    if (m_cursorCol >= m_columns)
+                        AdvanceNewline(true);
+                    m_ring[m_headRow][m_cursorCol++] = row[col];
+                }
+            }
+            m_scrollOffset = scratch.m_scrollOffset;
+        }
+        m_scrollOffset = std::min(m_scrollOffset, MaxScrollOffset());
+    }
     /// Shifts the viewport scroll offset (positive scrolls upward into history).
     void ScrollBy(std::int32_t deltaUp) noexcept
     {
@@ -161,12 +207,35 @@ private:
         InCsi = 2U,
     };
 
-    void AdvanceNewline() noexcept
+    void PutGlyph(char32_t glyph) noexcept
+    {
+        if (m_cursorCol >= m_columns)
+            AdvanceNewline(true);
+        m_ring[m_headRow][m_cursorCol++] = TerminalCell{glyph, m_currentColor, m_currentBold};
+    }
+
+    void FeedByte(char ch) noexcept
+    {
+        m_partial[m_partialSize++] = ch;
+        const auto lead = static_cast<std::uint8_t>(m_partial[0]);
+        const unsigned length = lead >= 0xF0U ? 4U : lead >= 0xE0U ? 3U : lead >= 0xC2U ? 2U : 1U;
+        if (m_partialSize < length && lead <= 0xF4U)
+            return;
+        const auto scalar = foundation::utf8::decode_one({m_partial.data(), m_partialSize});
+        m_partialSize = 0;
+        if (scalar.codepoint >= 0x20U)
+            PutGlyph(scalar.codepoint);
+    }
+
+    void AdvanceNewline(bool wrapped = false) noexcept
     {
         m_cursorCol = 0U;
         m_headRow = (m_headRow + 1U) % kRows;
         m_ring[m_headRow].fill(TerminalCell{});
+        m_softWrap[m_headRow] = wrapped;
         ++m_totalLines;
+        if (m_scrollOffset)
+            m_scrollOffset = std::min(m_scrollOffset + 1U, MaxScrollOffset());
     }
     void HandleControlChar(char ch) noexcept
     {
@@ -185,11 +254,11 @@ private:
         else if (ch == '\t')
         {
             const std::size_t stop = ((m_cursorCol / 4U) + 1U) * 4U;
-            while (m_cursorCol < stop && m_cursorCol < kColumns)
+            while (m_cursorCol < stop && m_cursorCol < m_columns)
             {
                 m_ring[m_headRow][m_cursorCol++] = TerminalCell{U' ', m_currentColor, false};
             }
-            if (m_cursorCol >= kColumns)
+            if (m_cursorCol >= m_columns)
             {
                 AdvanceNewline();
             }
@@ -220,10 +289,14 @@ private:
     [[nodiscard]] std::size_t MaxScrollOffset() const noexcept
     {
         const std::size_t usable = std::min(m_totalLines, kRows);
-        return usable > 1U ? usable - 1U : 0U;
+        return usable > m_visible ? usable - m_visible : 0U;
     }
 
     std::array<std::array<TerminalCell, kColumns>, kRows> m_ring{};
+    std::array<bool, kRows> m_softWrap{};
+    std::array<char, 4> m_partial{};
+    std::size_t m_partialSize{};
+    std::size_t m_columns{kColumns}, m_visible{1U};
     std::array<char, 24U> m_csiBuffer{};
     std::size_t m_csiLength{0U};
     std::size_t m_headRow{0U};

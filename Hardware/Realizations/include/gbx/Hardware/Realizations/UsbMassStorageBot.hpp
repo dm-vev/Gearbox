@@ -75,6 +75,7 @@ public:
 
     /// @brief Detaches the active LUN and clears transient command state.
     void DetachLun() noexcept;
+    void ResetTransport() noexcept { m_phase = UsbMscPhase::CommandIdle; }
 
     /// @brief Parses and dispatches a 31-byte Bulk-Only Transport CBW packet.
     [[nodiscard]] foundation::Status ProcessCbw(std::span<const std::uint8_t> cbwBytes) noexcept;
@@ -119,6 +120,13 @@ private:
 
     abstract::IBlockStorageDevice* m_device{nullptr};
     std::span<std::uint8_t> m_bounce{};
+    [[nodiscard]] bool MediaReady() const noexcept
+    {
+        return !m_hostEjected && m_device && m_device->is_media_present() &&
+               m_device->media_generation() == m_generation;
+    }
+    [[nodiscard]] foundation::Status SyncMedia(bool eject) noexcept;
+    std::uint32_t m_generation{0U};
     bool m_readOnly{false};
     bool m_hostEjected{false};
     bool m_mediaChanged{false};

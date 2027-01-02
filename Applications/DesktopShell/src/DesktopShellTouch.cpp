@@ -3,7 +3,6 @@
 #include "DesktopShellAppSeeds.hpp"
 #include "gbx/Api/UserInterface/UiGestureRouter.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cstdlib>

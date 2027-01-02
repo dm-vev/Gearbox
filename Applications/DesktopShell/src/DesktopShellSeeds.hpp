@@ -27,9 +27,9 @@ namespace gbx::apps::desktop_shell::views::seeds
 
 using SV = std::string_view;
 
-inline constexpr std::array<SV, 7U> kShellOptions{
-    "Next tab",     "Cancel input", "Clear input",    "History",
-    "Color scheme", "Clear buffer", "Save log to SD",
+inline constexpr std::array<SV, 8U> kShellOptions{
+    "Next tab",     "Cancel input", "Clear input",    "Font size",
+    "Color scheme", "Clear buffer", "Save log to SD", "History",
 };
 
 inline constexpr std::array<SV, 7U> kSshSeedLines{

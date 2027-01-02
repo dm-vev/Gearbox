@@ -10,25 +10,30 @@ function(gbx_add_world1_app target_name)
     message(FATAL_ERROR "gbx_add_world1_app(${target_name}): SOURCES is required")
   endif()
   if(NOT ARG_ENTRY_SYMBOL)
-    set(ARG_ENTRY_SYMBOL "gbx_app_main")
+    set(ARG_ENTRY_SYMBOL "gbx_world1_entry")
   endif()
 
   set(_ld_dir "${CMAKE_SOURCE_DIR}/Bootloader/ld")
-  add_executable("${target_name}.gbx" ${ARG_SOURCES})
-  target_compile_options("${target_name}.gbx" PRIVATE
+  set(_elf_target "${target_name}.gbx")
+  if(ARG_MANIFEST)
+    set(_elf_target "${target_name}.gbx.elf")
+  endif()
+  add_executable("${_elf_target}" ${ARG_SOURCES})
+  target_compile_options("${_elf_target}" PRIVATE
     -std=c++20 -Os -fno-exceptions -fno-rtti -fPIC -fvisibility=hidden
     -ffunction-sections -fdata-sections
     -Wall -Wextra -Werror -Wpedantic -Wshadow
   )
-  target_compile_definitions("${target_name}.gbx" PRIVATE GEARBOX_TARGET_ESP32S3=1)
+  target_compile_definitions("${_elf_target}" PRIVATE GEARBOX_TARGET_ESP32S3=1)
   if(ARG_MANIFEST AND EXISTS "${ARG_MANIFEST}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ARG_MANIFEST}")
     file(READ "${ARG_MANIFEST}" _manifest_json)
     string(JSON _app_id GET "${_manifest_json}" app_id)
     string(JSON _app_ver GET "${_manifest_json}" version)
     string(JSON _psram_quota GET "${_manifest_json}" psram_quota_bytes)
     string(JSON _stack_bytes GET "${_manifest_json}" main_thread_stack_bytes)
     string(JSON _ckpt_magic GET "${_manifest_json}" checkpoint_magic)
-    target_compile_definitions("${target_name}.gbx" PRIVATE
+    target_compile_definitions("${_elf_target}" PRIVATE
       "GBX_WORLD1_APP_ID=\"${_app_id}\""
       "GBX_WORLD1_APP_VERSION=\"${_app_ver}\""
       "GBX_WORLD1_PSRAM_QUOTA=${_psram_quota}U"
@@ -37,21 +42,21 @@ function(gbx_add_world1_app target_name)
     )
   endif()
   if(ARG_COMPILE_DEFS)
-    target_compile_definitions("${target_name}.gbx" PRIVATE ${ARG_COMPILE_DEFS})
+    target_compile_definitions("${_elf_target}" PRIVATE ${ARG_COMPILE_DEFS})
   endif()
   if(ARG_INCLUDE_DIRS)
-    target_include_directories("${target_name}.gbx" PRIVATE ${ARG_INCLUDE_DIRS})
+    target_include_directories("${_elf_target}" PRIVATE ${ARG_INCLUDE_DIRS})
   endif()
   if(ARG_LIBS)
-    target_link_libraries("${target_name}.gbx" PRIVATE ${ARG_LIBS})
+    target_link_libraries("${_elf_target}" PRIVATE ${ARG_LIBS})
   endif()
-  target_link_options("${target_name}.gbx" PRIVATE
+  target_link_options("${_elf_target}" PRIVATE
     -shared -nostdlib -nostartfiles -Wl,-Bsymbolic -Wl,--no-undefined -Wl,-z,noexecstack
     "-Wl,-e${ARG_ENTRY_SYMBOL}"
     "-L${_ld_dir}" "-T${_ld_dir}/esp32s3_world1_gbx.ld"
     "-Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/${target_name}.gbx.map"
   )
-  set_target_properties("${target_name}.gbx" PROPERTIES
+  set_target_properties("${_elf_target}" PROPERTIES
     LINK_DEPENDS "${_ld_dir}/esp32s3_world1_gbx.ld"
   )
 endfunction()

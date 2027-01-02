@@ -23,9 +23,9 @@ void SendKey(DesktopShell& sh, ShellKey key, std::uint64_t nowMs) noexcept
     sh.HandleInput(ShellInputEvent{key, '\0', true}, nowMs);
 }
 
-[[nodiscard]] bool IsSelectableRow(UiNodeKind k, bool setup = false) noexcept
+[[nodiscard]] bool IsSelectableRow(UiNodeKind k, bool includeFields = false) noexcept
 {
-    return (setup && k == UiNodeKind::InfoRow) || k == UiNodeKind::ListRow ||
+    return (includeFields && k == UiNodeKind::InfoRow) || k == UiNodeKind::ListRow ||
            k == UiNodeKind::SettingRow || k == UiNodeKind::MailItemRow;
 }
 
@@ -44,12 +44,13 @@ void SendKey(DesktopShell& sh, ShellKey key, std::uint64_t nowMs) noexcept
 void StepActivateRowHit(DesktopShell& sh, const UiTree& tree, NodeId target,
                         std::uint64_t nowMs) noexcept
 {
+    const bool fields = sh.IsOobeActive() || sh.CurrentApp() == ActiveAppId::PocketPim;
     std::int32_t targetIdx = -1, selectedIdx = -1, rowIdx = 0;
     for (std::size_t i = 0U; i < tree.NodeCount(); ++i)
     {
         const auto nid = static_cast<NodeId>(i);
         const UiNode& n = tree.Node(nid);
-        if (IsSelectableRow(n.kind, sh.IsOobeActive()))
+        if (IsSelectableRow(n.kind, fields))
         {
             targetIdx = (nid == target) ? rowIdx : targetIdx;
             selectedIdx = ((n.flags & kFlagSelected) != 0U) ? rowIdx : selectedIdx;
@@ -65,7 +66,8 @@ void StepActivateRowHit(DesktopShell& sh, const UiTree& tree, NodeId target,
     const auto distance = targetIdx - selectedIdx;
     for (auto step = 0; step < std::abs(distance); ++step)
         SendKey(sh, distance > 0 ? ShellKey::Down : ShellKey::Up, nowMs);
-    if (sh.IsOobeActive() && (tree.Node(target).flags & kFlagExpanded))
+    if ((sh.IsOobeActive() || (fields && tree.Node(target).kind == UiNodeKind::InfoRow)) &&
+        (tree.Node(target).flags & kFlagExpanded))
     {
         return;
     }
@@ -91,22 +93,6 @@ void SwitchTabStripTarget(DesktopShell& sh, const UiNode& tn, std::int8_t subIdx
     {
         if (sub != cur)
             SendKey(sh, sub == 0 ? ShellKey::Left : ShellKey::Right, nowMs);
-        return;
-    }
-    if (sh.CurrentApp() == ActiveAppId::PocketPim && sub != cur)
-    {
-        for (unsigned i = 0; i < 5; ++i)
-        {
-            SendKey(sh, ShellKey::Tab, nowMs);
-            if (sub >= 2 && sh.ActiveSubTab() == sub - 1U)
-                break;
-            if (sub < 2 && sh.ActiveSubTab() == 3U)
-            {
-                if (sub)
-                    SendKey(sh, ShellKey::Tab, nowMs);
-                break;
-            }
-        }
         return;
     }
     const auto steps = static_cast<std::uint8_t>((sub + data->count - cur) % data->count);
@@ -178,7 +164,7 @@ bool HandleActiveAppTreeTap(DesktopShell& sh, const api::input::TouchGestureEven
         SwitchTabStripTarget(sh, tree.Node(hit.m_nodeId), hit.m_subIndex, nowMs);
         return true;
     }
-    if (IsSelectableRow(hit.m_kind))
+    if (IsSelectableRow(hit.m_kind, app == ActiveAppId::PocketPim))
     {
         StepActivateRowHit(sh, tree, hit.m_nodeId, nowMs);
         return true;

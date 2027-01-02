@@ -11,6 +11,7 @@
  */
 
 #include "TDeckWifiLinkPump.hpp"
+#include "TDeckShellNetwork.hpp"
 
 #include <cstring>
 
@@ -66,6 +67,12 @@ fnd::Status TDeckWifiLinkPump::Start(std::uint64_t nowMs) noexcept
     m_bridgeSync.AttachLinkTxCallback(&TDeckWifiLinkPump::OnBridgeLinkTx, this);
     m_phase = m_radio.IsStaConnected() ? WifiLinkPhase::DhcpDiscover : WifiLinkPhase::Associating;
     return fnd::Status::ok();
+}
+
+void TDeckWifiLinkPump::NotifyDisconnect() noexcept
+{
+    if (m_shell)
+        m_shell->LinkLost();
 }
 
 void TDeckWifiLinkPump::Tick(std::uint64_t nowMs, std::uint64_t utcEpochSeconds,
@@ -250,6 +257,8 @@ void TDeckWifiLinkPump::HandleInboundIpv4(std::span<const std::uint8_t> ipBytes,
     {
         return;
     }
+    if (m_shell && m_shell->Receive(ipHdr, *l4, nowMs))
+        return;
     if (ipHdr.protocol == net::IpProtocol::Udp)
     {
         const auto udp = net::BareMetalNetif::DecodeUdp(ipHdr.srcIp, ipHdr.dstIp, l4.value());

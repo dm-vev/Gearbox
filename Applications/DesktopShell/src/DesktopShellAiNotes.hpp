@@ -10,7 +10,7 @@ namespace gbx::apps::desktop_shell::views::live_comms
 struct AiNotes
 {
     pocket_pim::PimNotebookModel notebook{};
-    std::array<char, 4096> data{};
+    std::array<char, pocket_pim::PimStorageSync::kNotesBufferBytes> data{};
 
     SV Save(DesktopShell& shell, const ai_assistant::AiSessionModel& session) noexcept
     {
@@ -53,7 +53,8 @@ struct AiNotes
         std::destroy_at(&notebook);
         std::construct_at(&notebook);
         const SV original{data.data(), size};
-        PimFormatCodec::ParseNotesMarkdown(original, notebook);
+        if (!PimFormatCodec::ParseNotesMarkdown(original, notebook).is_ok())
+            return "Check notes file";
         const auto count = notebook.GetNoteCount();
         if (count >= PimNotebookModel::kMaxNotes)
         {
@@ -80,7 +81,8 @@ struct AiNotes
         std::destroy_at(&notebook);
         std::construct_at(&notebook);
         const SV output{data.data(), size + *len};
-        PimFormatCodec::ParseNotesMarkdown(output, notebook);
+        if (!PimFormatCodec::ParseNotesMarkdown(output, notebook).is_ok())
+            return "Check notes file";
         const auto note = notebook.GetNoteAt(count);
         if (notebook.GetNoteCount() != count + 1 || !note || note->body.view() != reply ||
             note->updatedDayKey != day)

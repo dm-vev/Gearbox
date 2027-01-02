@@ -57,7 +57,7 @@ inline constexpr std::array<AppUiEntry, 20U> kApps{{
     {"gbx.music", ActiveAppId::MediaPlayer, 0U, "Music", "Музыка"},
     {"gbx.calc", ActiveAppId::Calculator, 0U, "Calculator", "Калькулятор"},
     {"gbx.clock", ActiveAppId::Clock, 0U, "Clock", "Часы"},
-    {"", ActiveAppId::Emulators, 0U, "Emulators", "Эмуляторы"},
+    {"gbx.emulators", ActiveAppId::Emulators, 0U, "Emulators", "Эмуляторы"},
 }};
 
 // Single shared zero-heap scratch buffer in .bss (only one app renders at a time).

@@ -135,6 +135,70 @@ void Popup(A app, int count) noexcept
     Tap(284, 230);
     Check(!Node(UiNodeKind::PopupMenu), "Popup Cancel");
 }
+void Catalog() noexcept
+{
+    DesktopShellLiveContext live{};
+    int calls = 0;
+    live.hostCtx = &calls;
+    live.launchGbxPackage = [](void* ctx, std::string_view id) noexcept
+    {
+        ++*static_cast<int*>(ctx);
+        return id == "gbx.clock";
+    };
+    Home();
+    sh.BindLiveContext(&live);
+    sh.OpenCatalogApp("gbx.clock", ++now);
+    Check(calls == 1 && sh.ViewMode() == V::HomeGrid, "Successful package launch stops fallback");
+    sh.OpenCatalogApp("gbx.emulators", ++now);
+    Check(calls == 2 && sh.CurrentApp() == A::Emulators && sh.ActiveSubTab() == 1,
+          "Live catalog preserves the browser tab");
+    sh.OpenCatalogApp("gbx.ssh", ++now);
+    Frame();
+    const auto* strip = Node(UiNodeKind::TabStrip);
+    Check(calls == 3 && sh.CurrentApp() == A::Terminal && strip && strip->userData &&
+              static_cast<const TabStripData*>(strip->userData)->active == 1,
+          "Live SSH shortcut opens the SSH tab");
+    sh.BindLiveContext(nullptr);
+    sh.OpenCatalogApp("gbx.books", ++now);
+    Check(sh.CurrentApp() == A::BookReader, "Books alias");
+    sh.OpenCatalogApp("gbx.telegram", ++now);
+    Check(sh.CurrentApp() == A::TelegramCommunicator, "Telegram alias");
+    Home();
+}
+
+void Console() noexcept
+{
+    Popup(A::Terminal, 7);
+    const auto* bar = Node(UiNodeKind::SoftKeyBar);
+    Check(bar && DesktopShell::LastUiTree().TextOf(bar->text0) == "Options",
+          "Terminal menu matches softkey");
+    Tap(270, 32);
+    const auto* strip = Node(UiNodeKind::TabStrip);
+    Check(strip && strip->userData &&
+              static_cast<const TabStripData*>(strip->userData)->active == 2,
+          "Terminal UART tab");
+    Popup(A::Shell, 8);
+    for (char c : std::string_view{"help"})
+        Key(K::Char, c);
+    Key(K::Enter);
+    Key(K::Tab);
+    Tap(22, 228);
+    Key(K::Up);
+    const auto* menu = Node(UiNodeKind::PopupMenu);
+    if (menu)
+        Tap(menu->x + 10, menu->y + 5 + 5 * 21 + 9);
+    const auto* pane = Node(UiNodeKind::TerminalPane);
+    Check(pane && pane->i0 && pane->userData &&
+              static_cast<const std::string_view*>(pane->userData)[pane->i0 - 1] == "gbx$ help_",
+          "Last shell option restores history");
+    Tap(22, 228);
+    menu = Node(UiNodeKind::PopupMenu);
+    if (menu)
+        Tap(menu->x + 10, menu->y + 5 + 3 * 21 + 9);
+    pane = Node(UiNodeKind::TerminalPane);
+    Check(pane && pane->i1 == 2, "Font size remains independently selectable");
+}
+
 void Input() noexcept
 {
     Popup(A::MailClient, 8);
@@ -220,6 +284,8 @@ int main()
 {
     sh.SetThemeEffectsEnabled(false);
     Destinations();
+    Catalog();
+    Console();
     Input();
     return failures ? 1 : 0;
 }

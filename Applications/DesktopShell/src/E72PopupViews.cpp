@@ -12,6 +12,7 @@
  *   - Freestanding C++20 (-fno-exceptions -fno-rtti); deterministic bounded memory.
  */
 
+#include "DesktopShellSerialMonitor.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
@@ -128,7 +129,8 @@ void DesktopShell::OpenCatalogApp(std::string_view appId, std::uint64_t nowMs) n
 {
     if (!appId.empty() && m_liveCtx != nullptr && m_liveCtx->launchGbxPackage != nullptr)
     {
-        static_cast<void>(m_liveCtx->launchGbxPackage(m_liveCtx->hostCtx, appId));
+        if (m_liveCtx->launchGbxPackage(m_liveCtx->hostCtx, appId))
+            return;
     }
     if (appId == "gbx.telegram" || appId == "gbx.mesh")
         return OpenApp(appId == "gbx.mesh" ? ActiveAppId::MeshCommunicator
@@ -137,7 +139,9 @@ void DesktopShell::OpenCatalogApp(std::string_view appId, std::uint64_t nowMs) n
     if (appId == "gbx.ssh")
     {
         OpenApp(ActiveAppId::Terminal, nowMs);
-        return HandleInput({ShellKey::Tab, 0, true}, nowMs);
+        if (auto* view = ActiveStateAs<views::TerminalView>())
+            view->Screen().SetActiveTab(terminal::TerminalTab::SshSession);
+        return;
     }
     if (appId == "gbx.books")
         appId = "gbx.reader";
@@ -148,7 +152,8 @@ void DesktopShell::OpenCatalogApp(std::string_view appId, std::uint64_t nowMs) n
         if (!entry.id.empty() && entry.id == appId)
         {
             OpenApp(entry.app, nowMs);
-            m_activeSubTab = entry.subTab;
+            if (entry.app != ActiveAppId::Emulators)
+                m_activeSubTab = entry.subTab;
             return;
         }
     }
