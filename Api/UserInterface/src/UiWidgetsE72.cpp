@@ -14,6 +14,7 @@
 
 namespace gbx::api::user_interface::tree::detail
 {
+void DrawVoiceRecorderDeck(const UiTree&, const UiNode&, graphics::Rgb565Canvas&) noexcept;
 namespace
 {
 
@@ -172,29 +173,30 @@ void DrawNowPlayingDeck(const UiTree& tree, const UiNode& node, Rgb565Canvas& ca
     const std::string_view meta = tree.TextOf(node.text2);
     const std::size_t sep = meta.find('|');
     const std::string_view album = (sep != std::string_view::npos) ? meta.substr(0U, sep) : meta;
-    const std::string_view codec =
-        (sep != std::string_view::npos) ? meta.substr(sep + 1U) : "FLAC · 44.1 kHz · Stereo";
+    const std::string_view codec = (sep != std::string_view::npos) ? meta.substr(sep + 1U) : "";
     R::DrawTextVertCentered(canvas, node.x + 116, node.y + 56, 18, album, R::C565(0xE71CU),
                             F::Title16, node.w - 124);
     R::DrawTextVertCentered(canvas, node.x + 116, node.y + 79, 16, codec, R::C565(0xE71CU),
                             F::Small13, node.w - 124);
     const auto packed = static_cast<std::uint32_t>(std::max<std::int32_t>(node.i2, 0));
-    const std::uint32_t vol = packed & 0x7FU, posSec = (packed >> 7U) & 0x3FFU;
-    const std::uint32_t durSec = std::max<std::uint32_t>((packed >> 17U) & 0x3FFU, 1U);
-    std::array<char, 8U> t0{}, t1{};
+    const auto progress = static_cast<std::uint32_t>(node.i1);
+    const auto vol = packed & 127U, posSec = progress >> 7U, durSec = packed >> 7U;
+    std::array<char, 12U> t0{}, t1{};
     std::snprintf(t0.data(), t0.size(), "%02u:%02u", static_cast<unsigned>(posSec / 60U),
                   static_cast<unsigned>(posSec % 60U));
     std::snprintf(t1.data(), t1.size(), "%02u:%02u", static_cast<unsigned>(durSec / 60U),
                   static_cast<unsigned>(durSec % 60U));
     const std::int32_t barY = node.y + 114;
-    R::DrawTextVertCentered(canvas, node.x + 10, barY - 2, 16, t0.data(), R::C565(0xFFFFU),
+    R::DrawTextVertCentered(canvas, node.x + 10, barY - 2, 16,
+                            tree.TextOf(node.text1).empty() ? "--:--" : t0.data(), R::C565(0xFFFFU),
                             F::Small13, 42);
-    R::DrawTextVertCentered(canvas, node.x + node.w - 10, barY - 2, 16, t1.data(), R::C565(0xFFFFU),
+    R::DrawTextVertCentered(canvas, node.x + node.w - 10, barY - 2, 16,
+                            tree.TextOf(node.text1).empty() ? "--:--" : t1.data(), R::C565(0xFFFFU),
                             F::Small13, 42, A::End);
     DrawBevelBox(canvas, node.x + 53, barY, 214, 13, 6, R::C565(0x2104U), R::C565(0xBDD8U),
                  R::C565(0x18C4U));
     R::FillRoundRect(canvas, node.x + 55, barY + 2, 210, 9, 4, R::C565(0x31A7U));
-    const std::int32_t fillW = (208 * std::clamp<std::int32_t>(node.i1, 0, 100)) / 100;
+    const std::int32_t fillW = (208 * (node.i1 & 127)) / 100;
     R::FillRoundGradV(canvas, node.x + 56, barY + 3, std::max<std::int32_t>(fillW, 6), 7, 3,
                       R::C565(0xE7BFU), R::C565(0x3334U));
     const std::int32_t kx = node.x + 56 + fillW;
@@ -204,103 +206,12 @@ void DrawNowPlayingDeck(const UiTree& tree, const UiNode& node, Rgb565Canvas& ca
     DrawNowPlayingFooter(canvas, node.x, node.y + 162, vol, (node.flags & kFlagActive) != 0U);
 }
 
-void DrawRecordingsPanel(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) noexcept
-{
-    const auto& th = PaletteFor(node.theme);
-    const ColorRgb565 ink = R::C565(0x18C4U);
-    const std::int32_t py = node.y + 103;
-    DrawBevelBox(canvas, node.x + 8, py, 304, 82, 5, R::C565(th.paper), R::C565(th.paper),
-                 R::C565(th.rim));
-    R::FillRoundGradV(canvas, node.x + 10, py + 2, 300, 22, 3, R::C565(0xFFFFU), R::C565(0xDEDCU));
-    R::DrawTextVertCentered(canvas, node.x + 16, py + 2, 22, "Recordings", ink, F::Bold14, 140);
-    const std::array<std::string_view, 2U> rows{tree.TextOf(node.text1), tree.TextOf(node.text2)};
-    for (std::size_t r = 0U; r < 2U; ++r)
-    {
-        if (!rows[r].empty())
-        {
-            const std::int32_t ry = py + 25 + static_cast<std::int32_t>(r) * 26;
-            DrawDottedLine(canvas, node.x + 16, node.x + 304, ry, R::C565(0x9493U));
-            DrawBevelBox(canvas, node.x + 21, ry + 4, 8, 12, 4, R::C565(0xD7FFU), R::C565(0x1B10U),
-                         ink);
-            R::StrokeRoundRect(canvas, node.x + 19, ry + 11, 12, 8, 4, R::C565(0xDEDCU));
-            R::FillRect(canvas, node.x + 21, ry + 21, 8, 2, ink);
-            const std::size_t bar = rows[r].find('|');
-            const std::string_view nm =
-                bar != std::string_view::npos ? rows[r].substr(0U, bar) : rows[r];
-            const std::string_view dr =
-                bar != std::string_view::npos ? rows[r].substr(bar + 1U) : "";
-            R::DrawTextVertCentered(canvas, node.x + 44, ry + 2, 24, nm, ink, F::Title16, 194);
-            R::DrawTextVertCentered(canvas, node.x + 302, ry + 2, 24, dr, R::C565(0x4A28U),
-                                    F::Small13, 60, A::End);
-        }
-    }
-}
-
-void DrawVoiceRecorderDeck(const UiTree& tree, const UiNode& node, Rgb565Canvas& c) noexcept
-{
-    const auto& th = PaletteFor(node.theme);
-    const ColorRgb565 ink = R::C565(0x18C4U);
-    DrawBevelBox(c, node.x + 8, node.y + 6, 303, 89, 5, R::C565(0xFFDFU), R::C565(0xBDD8U), ink);
-    const bool rec = (node.flags & kFlagActive) != 0U;
-    DrawBevelBox(c, node.x + 17, node.y + 23, 16, 16, 8, rec ? R::C565(0xFCB1U) : R::C565(0x8C71U),
-                 rec ? R::C565(0x9801U) : R::C565(0x4208U),
-                 rec ? R::C565(0x7842U) : R::C565(0x3186U));
-    R::DrawTextVertCentered(c, node.x + 37, node.y + 22, 18, "REC", R::C565(0x9863U), F::Bold14,
-                            34);
-    R::DrawTextVertCentered(c, node.x + 74, node.y + 18, 26, tree.TextOf(node.text0), ink, F::Row17,
-                            82);
-    R::DrawTextVertCentered(c, node.x + 166, node.y + 13, 12, "-24    -12     -6     0",
-                            R::C565(0x4A28U), F::Small13, 138);
-    DrawBevelBox(c, node.x + 163, node.y + 28, 139, 18, 3, R::C565(0x31A7U), R::C565(0xFFDFU),
-                 R::C565(0x8C32U));
-    R::FillRect(c, node.x + 165, node.y + 30, 135, 14, R::C565(0x2125U));
-    const std::int32_t lit = std::clamp<std::int32_t>(node.i1, 0, 22);
-    for (std::int32_t s = 0; s < 22; ++s)
-    {
-        const ColorRgb565 col =
-            (s >= lit)
-                ? R::C565(0x4249U)
-                : (s >= 19 ? R::C565(0xFA05U) : (s >= 15 ? R::C565(0xFDE3U) : R::C565(0x8666U)));
-        R::FillRect(c, node.x + 168 + s * 6, node.y + 32, 4, 11, col);
-        s < lit
-            ? R::FillRectAlpha(c, node.x + 168 + s * 6, node.y + 32, 4, 3, R::C565(0xFFFFU), 120U)
-            : void();
-    }
-    static constexpr std::array<std::string_view, 3U> kBtns{"Rec", "Stop", "Play"};
-    const std::int32_t focusBtn = std::clamp<std::int32_t>(node.i2, 0, 2);
-    for (std::int32_t i = 0; i < 3; ++i)
-    {
-        const std::int32_t bx = node.x + 19 + i * 97, by = node.y + 55;
-        DrawBevelBox(c, bx, by, 87, 32, 5, R::C565(0x31A7U), R::C565(0xFFDFU), R::C565(0x9CD4U));
-        (i == focusBtn) ? DrawSelectionCard(c, bx + 2, by + 2, 83, 28, th)
-                        : DrawBevelBox(c, bx + 2, by + 2, 83, 28, 4, R::C565(0xFFFFU),
-                                       R::C565(0xB597U), R::C565(0x528BU));
-        if (i < 2)
-        {
-            i == 0 ? DrawBevelBox(c, bx + 16, by + 9, 14, 14, 7, R::C565(0xFC0EU), R::C565(0xA001U),
-                                  R::C565(0x7083U))
-                   : R::FillRoundRect(c, bx + 16, by + 10, 12, 12, 1, ink);
-        }
-        else
-        {
-            for (std::int32_t d = 0; d < 12; ++d)
-            {
-                const std::int32_t hh = ((12 - d) * 7) / 12;
-                R::FillRect(c, bx + 17 + d, by + 16 - hh, 1, hh * 2 + 1, ink);
-            }
-        }
-        R::DrawTextVertCentered(c, bx + 37, by + 2, 28, kBtns[i], ink, F::Title16, 46);
-    }
-    DrawRecordingsPanel(tree, node, c);
-}
-
 void DrawEqPresetList(const UiNode& node, Rgb565Canvas& c) noexcept
 {
     static constexpr std::array<std::string_view, 6U> kP{
         "Default preset", "Bass booster", "Classical", "Jazz", "Pop", "Rock"};
     const auto& th = PaletteFor(node.theme);
-    const std::int32_t cur = std::clamp<std::int32_t>(node.i1, 0, 5),
-                       act = std::clamp<std::int32_t>(node.i2, 0, 5);
+    const std::int32_t cur = std::clamp<std::int32_t>(node.i1, 0, 5), act = node.i2;
     for (std::int32_t i = 0; i < 6; ++i)
     {
         const std::int32_t ry = node.y + 4 + i * 30, cx = node.x + 6, cy = ry + 5;

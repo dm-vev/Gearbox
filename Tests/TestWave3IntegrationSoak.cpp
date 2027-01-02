@@ -161,8 +161,8 @@ void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
 
 #include "TDeckBridgeActions.hpp"
 
+#include "TDeckMediaChecks.hpp"
 #include "TDeckMeshChecks.hpp"
-#include "TDeckPeripheralChecks.hpp"
 #include "TDeckWifiChecks.hpp"
 
 void CheckTelemetry(SoakEnv& env, sys::TDeckStorageClock& clock,
@@ -215,7 +215,9 @@ void CheckRefresh(sys::TDeckRuntimeAssembly& assembly, sys::TDeckStorageClock& c
 void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
 {
     auto* ws = sys::detail::ResolveSystemPsramWorkspace();
-    tw::MockSdDevice sd{true};
+    // A temporary FAT image large enough to exercise the production free-space guard.
+    static std::array<std::uint8_t, 2U * 1024U * 1024U> image{};
+    tw::MockSdDevice sd{true, image};
     sys::TDeckStorageClock clock(env.rawFlash);
     ui_apps::DesktopShellLiveContext temp{};
     auto snap = SyntheticWifi();
@@ -274,7 +276,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     VerifySavedSetup(*shell, liveCtx, clock);
     VerifySerial(*shell, svc, sd);
     VerifyLaunch(assembly, liveCtx, clock);
-    VerifyAudio(assembly, liveCtx, clock);
+    VerifyMedia(assembly, liveCtx, clock, *shell);
     VerifyMesh(assembly, liveCtx, svc, *shell);
     svc.Outbox().Clear();
     BridgeWire wirePeer{*assembly.BridgeSync()};
