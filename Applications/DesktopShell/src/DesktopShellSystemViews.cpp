@@ -36,9 +36,8 @@ struct FilesViewState
     std::array<foundation::StaticString<46U>, 4U> preview{};
     std::array<char, 32U> renameBuf{};
     std::size_t itemCount{0U}, previewCount{0U}, renameLen{0U};
-    std::uint16_t flashCount{0U}, sdCount{0U};
     std::uint8_t tab{0U}, driveIdx{1U}, popupCursor{0U};
-    bool popupOpen{false}, renaming{false}, liveMode{false}, flashMounted{false}, sdMounted{false};
+    bool popupOpen{false}, renaming{false};
 };
 
 file_manager::FileBrowserLiveVfs* LiveFiles(DesktopShell& sh) noexcept
@@ -259,17 +258,11 @@ void InitFilesView(DesktopShell& shell, std::uint64_t) noexcept
     {
         return SeedDefaultDirectory(*st), st->tab = 0U, shell.SetActiveCursor(1U);
     }
-    st->liveMode = true;
-    if (vfs->NavigateTo("/flash").is_ok())
-    {
-        st->flashMounted = true, st->flashCount = static_cast<std::uint16_t>(vfs->EntryCount());
-    }
     if (vfs->NavigateTo("/sd").is_ok())
     {
-        st->sdMounted = true, st->sdCount = static_cast<std::uint16_t>(vfs->EntryCount());
         return SyncFromLiveVfs(*vfs, *st), st->tab = 1U, shell.SetActiveCursor(0U);
     }
-    (st->flashMounted && vfs->NavigateTo("/flash").is_ok())
+    vfs->NavigateTo("/flash").is_ok()
         ? (st->driveIdx = 0U, SyncFromLiveVfs(*vfs, *st), st->tab = 1U, shell.SetActiveCursor(0U))
         : (st->tab = 0U, shell.SetActiveCursor(0U));
 }
@@ -340,8 +333,7 @@ void BuildFilesNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexc
         return AddTabStrip(b, body, {"Roots", "Browse", "Info"}, 0U);
     }
     const auto tab = static_cast<std::uint8_t>(st->tab % 3U);
-    (tab == 0U)   ? app_seeds::BuildFilesRootsView(shell, b, body, st->liveMode, st->flashMounted,
-                                                   st->flashCount, st->sdMounted, st->sdCount)
+    (tab == 0U)   ? app_seeds::BuildFilesRootsView(shell, b, body)
     : (tab == 2U) ? BuildFilePreview(shell, *st, b, body)
                   : BuildDirectoryBrowser(shell, *st, b, body);
     st->popupOpen ? AddPopupOverlay(b, body, kFileOptions, st->popupCursor, 4, 160) : void();
