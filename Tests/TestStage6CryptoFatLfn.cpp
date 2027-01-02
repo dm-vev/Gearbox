@@ -149,6 +149,7 @@ void TestFat32LfnLookup()
     dev.mem[12] = 2U;
     dev.mem[13] = dev.mem[14] = dev.mem[16] = dev.mem[36] = 1U;
     dev.mem[44] = 2U;
+    gbx::foundation::write_little_endian_u32(dev.mem.data() + 32U, dev.SectorCount());
     dev.mem[510] = 0x55U;
     dev.mem[511] = 0xAAU;
     gbx::foundation::write_little_endian_u32(dev.mem.data() + 520U, 0x0FFFFFFFU);
@@ -183,10 +184,19 @@ void TestFat32LfnLookup()
               std::memcmp(out.data(), "GBX_LFN_OKAY", 12U) == 0,
           "FAT32 LFN read payload");
 
+    dev.mem[1568U] = 2U;
+    Check(!fat.OpenFile("/sd/update/gearbox_ota.bin", fh).is_ok(), "reject out of order LFN");
+    dev.mem[1568U] = 1U;
+    gbx::foundation::write_little_endian_u32(dev.mem.data() + 528U, 4U);
+    Check(fat.OpenFile("/sd/update/gearbox_ota.bin", fh).is_ok() &&
+              fat.ReadFile(fh, out.data(), out.size()) == 0U,
+          "reject circular cluster chain");
     // Corrupt LFN checksum must reject LFN match.
     dev.mem[1536U + 13U] ^= 0xFFU;
     Check(!fat.OpenFile("/sd/update/gearbox_ota.bin", fh).is_ok(),
           "corrupt LFN checksum must fail");
+    gbx::foundation::write_little_endian_u32(dev.mem.data() + 36U, UINT32_MAX);
+    Check(!fat.Mount().is_ok(), "reject FAT extending beyond volume");
 }
 
 } // namespace

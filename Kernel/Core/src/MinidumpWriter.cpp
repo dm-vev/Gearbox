@@ -146,22 +146,21 @@ MinidumpWriter::RecordWorld0Panic(const GbxCrashMinidump& dump, std::uint32_t fa
                                             sizeof(PanicSlotPacket)};
     packet.crc32 = foundation::Crc32::Compute(raw.subspan(0U, offsetof(PanicSlotPacket, crc32)));
 
-    bool stored = false;
-    if (m_hooks.rtcSlowPanicSlot.size() >= sizeof(PanicSlotPacket))
+    const bool rtcReady = m_hooks.rtcSlowPanicSlot.size() >= sizeof(PanicSlotPacket);
+    if (rtcReady)
     {
         std::memcpy(m_hooks.rtcSlowPanicSlot.data(), raw.data(), sizeof(PanicSlotPacket));
-        stored = true;
     }
-    if (m_hooks.writeRawSector != nullptr)
+    if (m_hooks.writeRawSector)
     {
-        const foundation::Status secSt =
-            m_hooks.writeRawSector(kPanicReservedFlashOffset, raw, m_hooks.context);
-        stored = stored || secSt.is_ok();
+        const auto st = m_hooks.writeRawSector(kPanicReservedFlashOffset, raw, m_hooks.context);
+        // The retained RTC copy is still usable after a warm reset. Report loss of Flash
+        // redundancy.
+        if (!st.is_ok())
+            return st;
     }
-    if (!stored)
-    {
+    else if (!rtcReady)
         return foundation::Status{foundation::StatusCode::BufferTooSmall};
-    }
     if (m_hooks.updateBootMeta != nullptr)
     {
         const CrashBootMetaFields fields =
@@ -175,36 +174,34 @@ MinidumpWriter::RecordWorld0Panic(const GbxCrashMinidump& dump, std::uint32_t fa
     return seq;
 }
 
-bool MinidumpWriter::LoadPendingPanicPacket(PanicSlotPacket& outPacket,
-                                            bool& outFromFlash) const noexcept
+foundation::Status MinidumpWriter::LoadPendingPanicPacket(PanicSlotPacket& packet,
+                                                          bool& clearFlash) const noexcept
 {
-    outFromFlash = false;
-    if (m_hooks.rtcSlowPanicSlot.size() >= sizeof(PanicSlotPacket) &&
-        VerifyPanicPacket(m_hooks.rtcSlowPanicSlot, outPacket))
+    const bool rtc = VerifyPanicPacket(m_hooks.rtcSlowPanicSlot, packet);
+    clearFlash = false;
+    if (m_hooks.readRawSector)
     {
-        return true;
+        std::array<std::uint8_t, kPanicSlotBytes> raw{};
+        const auto st = m_hooks.readRawSector(kPanicReservedFlashOffset, raw, m_hooks.context);
+        if (!st.is_ok())
+            return st;
+        // Only retire a matching Flash mirror. A different pending crash needs its own harvest.
+        if (rtc)
+            clearFlash = std::memcmp(raw.data(), &packet, raw.size()) == 0;
+        else
+            clearFlash = VerifyPanicPacket(raw, packet);
     }
-    if (m_hooks.readRawSector != nullptr)
-    {
-        std::array<std::uint8_t, sizeof(PanicSlotPacket)> sectorBuf{};
-        if (m_hooks.readRawSector(kPanicReservedFlashOffset, sectorBuf, m_hooks.context).is_ok() &&
-            VerifyPanicPacket(sectorBuf, outPacket))
-        {
-            outFromFlash = true;
-            return true;
-        }
-    }
-    return false;
+    if (!rtc && !clearFlash)
+        return foundation::StatusCode::ChecksumMismatch;
+    return foundation::Status::ok();
 }
 
 foundation::Expected<MinidumpWriteResult> MinidumpWriter::HarvestPendingKernelPanic() noexcept
 {
     PanicSlotPacket packet{};
-    bool fromFlash = false;
-    if (!LoadPendingPanicPacket(packet, fromFlash))
-    {
-        return foundation::Status{foundation::StatusCode::ChecksumMismatch};
-    }
+    bool clearFlash = false;
+    if (const auto st = LoadPendingPanicPacket(packet, clearFlash); !st.is_ok())
+        return st;
     const std::span<const std::uint8_t> encoded{packet.payload.data(), packet.payloadLength};
     const auto decoded = MinidumpCodec::Deserialize(encoded);
     if (!decoded.has_value())
@@ -228,15 +225,20 @@ foundation::Expected<MinidumpWriteResult> MinidumpWriter::HarvestPendingKernelPa
         FormatCrashPath("/sd/sys/crash/kernel_", packet.sequence, sdPathBuf);
     const foundation::Status sdSt = m_hooks.writeFile(sdPath, encoded, m_hooks.context);
 
-    // Clear harvested slots so the record is never re-ingested on subsequent boots.
-    if (m_hooks.rtcSlowPanicSlot.size() >= sizeof(PanicSlotPacket))
+    // The file is durable. Keep RTC available for a retry if Flash retirement fails.
+    if (clearFlash)
     {
-        std::memset(m_hooks.rtcSlowPanicSlot.data(), 0, sizeof(PanicSlotPacket));
+        if (!m_hooks.writeRawSector)
+            return foundation::Status{foundation::StatusCode::NotSupported};
+        const std::array<std::uint8_t, kPanicSlotBytes> zeros{};
+        const auto st = m_hooks.writeRawSector(kPanicReservedFlashOffset, zeros, m_hooks.context);
+        if (!st.is_ok())
+            return st;
     }
-    if (fromFlash && m_hooks.writeRawSector != nullptr)
+    if (m_hooks.rtcSlowPanicSlot.size() >= sizeof(packet) &&
+        std::memcmp(m_hooks.rtcSlowPanicSlot.data(), &packet, sizeof(packet)) == 0)
     {
-        const std::array<std::uint8_t, sizeof(PanicSlotPacket)> zeros{};
-        (void)m_hooks.writeRawSector(kPanicReservedFlashOffset, zeros, m_hooks.context);
+        std::memset(m_hooks.rtcSlowPanicSlot.data(), 0, sizeof(packet));
     }
     if (packet.sequence >= m_kernelSeq)
     {

@@ -72,7 +72,7 @@ private:
     u32 m_dataStartLba{0U};
     u32 m_sectorsPerCluster{0U};
     u32 m_rootCluster{0U};
-    u32 m_fatSectors{0U};
+    u32 m_clusterEnd{0U};
     bool m_mounted{false};
 };
 

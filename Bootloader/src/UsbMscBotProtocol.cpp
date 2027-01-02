@@ -141,7 +141,7 @@ bool UsbMscBotEngine::LoadCurrentReadSector() noexcept
     return true;
 }
 
-void UsbMscBotEngine::HandleRead10(const u8* cdb) noexcept
+void UsbMscBotEngine::HandleBlockTransfer(const u8* cdb) noexcept
 {
     if (!m_dev.IsReady())
     {
@@ -167,44 +167,14 @@ void UsbMscBotEngine::HandleRead10(const u8* cdb) noexcept
     m_sectorsRemaining = blocks;
     m_isBlockTransfer = true;
     m_cswStatus = kCswPassed;
-    m_residue = (m_dataTransferLength > blocks * kMscSectorBytes)
-                    ? (m_dataTransferLength - blocks * kMscSectorBytes)
-                    : 0U;
-    if (LoadCurrentReadSector())
+    m_residue = 0;
+    if (cdb[0] == kScsiWrite10)
     {
+        m_sectorPos = 0;
+        m_phase = MscBotPhase::DataOut;
+    }
+    else if (LoadCurrentReadSector())
         m_phase = MscBotPhase::DataIn;
-    }
-}
-
-void UsbMscBotEngine::HandleWrite10(const u8* cdb) noexcept
-{
-    if (!m_dev.IsReady())
-    {
-        SetSense(kSenseNotReady, kAscMediumNotPresent, 0U);
-        FinishCommand(kCswFailed, m_dataTransferLength);
-        return;
-    }
-    const u32 lba = foundation::read_big_endian_u32(cdb + 2U);
-    const u32 blocks = foundation::read_big_endian_u16(cdb + 7U);
-    const u32 total = m_dev.SectorCount();
-    if (blocks == 0U)
-    {
-        FinishCommand(kCswPassed, 0U);
-        return;
-    }
-    if (lba >= total || blocks > (total - lba))
-    {
-        SetSense(kSenseIllegalRequest, kAscLbaOutOfRange, 0U);
-        FinishCommand(kCswFailed, m_dataTransferLength);
-        return;
-    }
-    m_currentLba = lba;
-    m_sectorsRemaining = blocks;
-    m_sectorPos = 0U;
-    m_isBlockTransfer = true;
-    m_cswStatus = kCswPassed;
-    m_residue = 0U;
-    m_phase = MscBotPhase::DataOut;
 }
 
 bool UsbMscBotEngine::HandleCbw(std::span<const u8> cbw) noexcept
@@ -217,6 +187,18 @@ bool UsbMscBotEngine::HandleCbw(std::span<const u8> cbw) noexcept
     m_tag = foundation::read_little_endian_u32(cbw.data() + 4U);
     m_dataTransferLength = foundation::read_little_endian_u32(cbw.data() + 8U);
     const u8* cdb = cbw.data() + 15U;
+    if (cdb[0] == kScsiRead10 || cdb[0] == kScsiWrite10)
+    {
+        const u32 blocks = foundation::read_big_endian_u16(cdb + 7U);
+        const bool input = (cbw[12] & 0x80U) != 0;
+        if (cbw[14] != 10 || (blocks && input != (cdb[0] == kScsiRead10)) ||
+            blocks * kMscSectorBytes != m_dataTransferLength)
+        {
+            SetSense(kSenseIllegalRequest, kAscInvalidCommand, 0U);
+            FinishCommand(kCswFailed, m_dataTransferLength);
+            return true;
+        }
+    }
     switch (cdb[0])
     {
     case kScsiTestUnitReady:
@@ -237,10 +219,8 @@ bool UsbMscBotEngine::HandleCbw(std::span<const u8> cbw) noexcept
         HandleModeSense6(cdb);
         return true;
     case kScsiRead10:
-        HandleRead10(cdb);
-        return true;
     case kScsiWrite10:
-        HandleWrite10(cdb);
+        HandleBlockTransfer(cdb);
         return true;
     case kScsiStartStopUnit:
     case kScsiPreventAllowRemoval:
