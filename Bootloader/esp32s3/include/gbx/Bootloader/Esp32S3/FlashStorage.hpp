@@ -19,6 +19,14 @@
 namespace gbx::bootloader::esp32s3
 {
 
+/// Optional peer-core parking callbacks invoked before/after XIP cache suspension.
+struct FlashCoreParkCallbacks
+{
+    bool (*parkOtherCore)(void* ctx) noexcept {nullptr};
+    void (*resumeOtherCore)(void* ctx) noexcept {nullptr};
+    void* ctx{nullptr};
+};
+
 /// Concrete SPI NOR flash backend backed by ESP32-S3 ROM SPI routines.
 class FlashStorage final : public IBootFlashStorage
 {
@@ -32,6 +40,12 @@ public:
     /// Configures SPI flash geometry and attaches ROM flash routines.
     [[nodiscard]] foundation::Status Init() noexcept;
 
+    /// Registers optional peer-core park/resume callbacks guarding SPI1 flash ops.
+    void SetCoreParkCallbacks(const FlashCoreParkCallbacks& callbacks) noexcept
+    {
+        m_parkCallbacks = callbacks;
+    }
+
     /// Returns total addressable flash size in bytes.
     [[nodiscard]] u32 TotalBytes() const noexcept override;
     /// Returns the erase sector granularity in bytes (4096).
@@ -44,6 +58,7 @@ public:
     [[nodiscard]] foundation::Status Write(u32 offset, const u8* src, usize len) noexcept override;
 
 private:
+    FlashCoreParkCallbacks m_parkCallbacks{};
     bool m_useCacheSuspend{false};
     bool m_initialized{false};
 };

@@ -328,7 +328,8 @@ void DesktopShell::HandleTouchGesture(const Ev& g, u64 nowMs) noexcept
                           m_homeMode != E72HomeMode::Basic &&
                           (!m_liveCtx || m_statusBar.m_unreadCount) &&
                           InRect(x, g.y, 234, 196, 309, 218);
-        (IsTap(g.kind) && g.y >= views::SoftKeyTop(*this) && !pill)
+        (IsTap(g.kind) &&
+         (g.y >= views::SoftKeyTop(*this) || g.startY >= views::SoftKeyTop(*this)) && !pill)
             ? TouchDispatch::SoftKey(*this, g.x, nowMs)
         : (m_modalKind != MenuModalKind::None) ? TouchDispatch::Modal(*this, g, nowMs)
         : (vm == ShellViewMode::HomeGrid)      ? TouchDispatch::Home(*this, g, nowMs)

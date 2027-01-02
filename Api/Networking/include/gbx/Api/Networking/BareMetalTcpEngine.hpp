@@ -97,6 +97,29 @@ public:
     InitiateClose(std::uint64_t nowMs, std::span<std::uint8_t> outFinSegment) noexcept;
 
     [[nodiscard]] bool NeedsRetransmit(std::uint64_t nowMs) const noexcept;
+    void Reset() noexcept
+    {
+        m_state = TcpState::Closed;
+        m_sndUna = m_sndNxt = m_rcvNxt = 0U;
+        m_lastTxMs = 0ULL;
+        m_rxHead = m_rxCount = 0U;
+    }
+    [[nodiscard]] foundation::Expected<std::size_t>
+    RetransmitSyn(std::uint64_t nowMs, std::span<std::uint8_t> outSynSegment) noexcept
+    {
+        if (m_state != TcpState::SynSent)
+        {
+            return foundation::unexpected(foundation::Status{foundation::StatusCode::InvalidState});
+        }
+        const TcpSegment seg{m_localPort, m_remotePort,   m_sndUna,
+                             0U,          TcpFlags::kSyn, AdvertisedWindow()};
+        const auto len = EncodeSegment(m_localIp, m_remoteIp, seg, outSynSegment);
+        if (len.has_value())
+        {
+            m_lastTxMs = nowMs;
+        }
+        return len;
+    }
     [[nodiscard]] std::size_t ReadAvailable(std::span<std::uint8_t> dst) noexcept;
 
     [[nodiscard]] TcpState State() const noexcept { return m_state; }

@@ -185,6 +185,7 @@ public:
     void Changed(Type type) noexcept
     {
         m_live->commsDirty = true;
+        ++m_live->bridgeStatus.commsVersion;
         m_dirty |= 1U << static_cast<unsigned>(type);
     }
     void Notify(Text text) noexcept

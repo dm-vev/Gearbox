@@ -211,6 +211,13 @@ Esp32S3I2sAudioOutput::write_samples(std::span<const std::int16_t> samples) noex
     const auto space = (slot - m_txRingCount) / 2U;
     const auto written = std::min(samples.size(), space);
     auto offset = slot * m_activeDescIndex + m_txRingCount;
+#if !defined(__XTENSA__)
+    std::array<std::int16_t, 256U> hostBatch{};
+    std::size_t hostBatchLen = 0U;
+    const std::uint32_t hostRate =
+        (m_format.sample_rate_hz != 0U) ? m_format.sample_rate_hz : 44100U;
+    const std::uint8_t hostCh = (m_format.channels != 0U) ? m_format.channels : 1U;
+#endif
     for (const auto sample : samples.first(written))
     {
         const auto channel = (m_txRingCount / 2U) % m_format.channels;
@@ -218,7 +225,27 @@ Esp32S3I2sAudioOutput::write_samples(std::span<const std::int16_t> samples) noex
         m_txArena[offset++] = static_cast<std::uint8_t>(word);
         m_txArena[offset++] = static_cast<std::uint8_t>(word >> 8);
         m_txRingCount += 2;
+#if !defined(__XTENSA__)
+        if (m_hostTxSink != nullptr)
+        {
+            hostBatch[hostBatchLen++] = static_cast<std::int16_t>(word);
+            if (hostBatchLen == hostBatch.size())
+            {
+                m_hostTxSink(m_hostTxSinkCtx,
+                             std::span<const std::int16_t>{hostBatch.data(), hostBatchLen},
+                             hostRate, hostCh);
+                hostBatchLen = 0U;
+            }
+        }
+#endif
     }
+#if !defined(__XTENSA__)
+    if (m_hostTxSink != nullptr && hostBatchLen > 0U)
+    {
+        m_hostTxSink(m_hostTxSinkCtx, std::span<const std::int16_t>{hostBatch.data(), hostBatchLen},
+                     hostRate, hostCh);
+    }
+#endif
     return written;
 }
 

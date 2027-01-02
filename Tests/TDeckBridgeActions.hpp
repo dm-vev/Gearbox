@@ -284,12 +284,13 @@ void CheckBridgeFailures(BridgeWire& w, cache::Context& ctx, sys::TDeckLiveServi
     // Full text slots now continue in another turn. Force a real capacity failure.
     const auto budgetBeforeFailure = model.GetTokenBudget();
     Check(model.SetTokenBudget(model.UsedTokens()).is_ok(), "Exhaust response quota");
-
     std::array<char, 192> oversized{};
     oversized.fill('X');
     AppendChunk(w, 9, 1, {oversized.data(), oversized.size()}, true);
-    Check(!w.Deliver() && !model.IsStreaming() &&
-              model.GetTurnAt(model.TurnCount() - 1)->state == cache::ai::AiTurnState::Canceled,
+    const bool rejected = !w.Deliver();
+    const auto* last = model.TurnCount() ? model.GetTurnAt(model.TurnCount() - 1) : nullptr;
+    Check(rejected && !model.IsStreaming() && last &&
+              last->state == cache::ai::AiTurnState::Canceled,
           "Capacity failure cancels incomplete assistant turn");
     Check(model.SetTokenBudget(budgetBeforeFailure).is_ok(), "Restore response quota");
 
@@ -297,8 +298,7 @@ void CheckBridgeFailures(BridgeWire& w, cache::Context& ctx, sys::TDeckLiveServi
     w.EmptyPulls();
     (void)w.Take(FrameType::OutboxPush);
     constexpr Text error = R"({"ok":false,"error":"ai_error"})";
-    w.Add(FrameType::OutboxAck,
-          {reinterpret_cast<const std::uint8_t*>(error.data()), error.size()});
+    w.Add(FrameType::OutboxAck, AsBridgeBytes(error));
     Check(w.Deliver(true) && svc.Outbox().Count() == 1 &&
               ctx.commsStatus.view() == "AI service rejected",
           "Fragmented JSON rejection retains the prompt and surfaces the reason");

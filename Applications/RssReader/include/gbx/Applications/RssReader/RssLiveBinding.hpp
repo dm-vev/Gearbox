@@ -84,8 +84,6 @@ public:
             envScratch.subspan(0U, std::min(n.value(), envScratch.size())));
     }
 
-    [[nodiscard]] RssFeedStore& Store() noexcept { return m_store; }
-
     void ScrollFeeds(std::int32_t delta) noexcept
     {
         const std::size_t n = m_store.FeedCount();
@@ -104,6 +102,8 @@ public:
                                           static_cast<std::int64_t>(n - 1U)));
     }
 
+    [[nodiscard]] RssFeedStore& Store() noexcept { return m_store; }
+    [[nodiscard]] const RssFeedStore& Store() const noexcept { return m_store; }
     [[nodiscard]] std::size_t FeedCursor() const noexcept { return m_feedCursor; }
     [[nodiscard]] std::size_t ArticleCursor() const noexcept { return m_articleCursor; }
 

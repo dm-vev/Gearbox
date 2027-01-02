@@ -232,7 +232,7 @@ Mp3StreamDecoder::ParseSideInfo(const api::media::Mp3FrameHeaderInfo& header,
 {
     const std::size_t sideOff = 4U + (header.crcProtected ? 2U : 0U);
     const std::size_t sideLen = SideInfoLength(header);
-    if (sideOff + sideLen > frameBytes.size())
+    if (header.channels == 0U || header.channels > 2U || sideOff + sideLen > frameBytes.size())
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::MalformedPayload});
     }

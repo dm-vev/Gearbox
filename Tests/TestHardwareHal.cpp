@@ -12,8 +12,8 @@
  *   - Freestanding C++20 (-fno-exceptions -fno-rtti); deterministic bounded memory.
  */
 
+#include "TestAssert.hpp"
 #include <array>
-#include <cassert>
 #include <cstdint>
 #include <cstdio>
 #include <span>

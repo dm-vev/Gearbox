@@ -70,8 +70,33 @@ class MediaPreviewBlob:
     data: bytes
 
 
+@dataclass(frozen=True)
+class TelegramAuthState:
+    state: str
+    mode: str
+    qr_url: str = ""
+    expires_at: int = 0
+    account: str = ""
+    error: str = ""
+
+
 class TelegramGateway(ABC):
     """Abstract Telegram bridge gateway."""
+
+    def auth_status(self) -> TelegramAuthState:
+        return TelegramAuthState(state="authorized", mode="default")
+
+    def start_qr_login(self) -> TelegramAuthState:
+        return self.auth_status()
+
+    def poll_qr_login(self) -> TelegramAuthState:
+        return self.auth_status()
+
+    def submit_2fa_password(self, password: str) -> TelegramAuthState:
+        return self.auth_status()
+
+    def logout(self) -> TelegramAuthState:
+        return TelegramAuthState(state="unauthenticated", mode="default")
 
     @abstractmethod
     def list_folders(self) -> list[TelegramFolderInfo]:
@@ -125,6 +150,9 @@ class LoopbackTelegramGateway(TelegramGateway):
         self._media: dict[tuple[int, int], MediaPreviewBlob] = {}
         self._next_msg_id = 100
         self._sent_receipts: dict[str, SendReceipt] = {}
+        self._auth_state = TelegramAuthState(state="unauthenticated", mode="loopback")
+        self._test_2fa_password = ""
+        self._test_pending_2fa = False
         if self._state_path is not None and self._state_path.is_file():
             self._load_state()
         elif seed_default_data:
@@ -238,9 +266,56 @@ class LoopbackTelegramGateway(TelegramGateway):
     def list_receipts(self) -> list[dict[str, Any]]:
         return [asdict(r) for r in self._sent_receipts.values()]
 
+    def auth_status(self) -> TelegramAuthState:
+        return self._auth_state
+
+    def start_qr_login(self) -> TelegramAuthState:
+        token = secrets.token_urlsafe(32)
+        exp = int(time.time()) + 30
+        self._test_pending_2fa = False
+        self._auth_state = TelegramAuthState(
+            state="qr_pending",
+            mode="loopback",
+            qr_url=f"tg://login?token={token}",
+            expires_at=exp,
+        )
+        return self._auth_state
+
+    def poll_qr_login(self) -> TelegramAuthState:
+        return self._auth_state
+
+    def approve_qr_login_for_test(self, *, require_2fa: bool = False, password: str = "", account: str = "Gearbox User") -> None:
+        if require_2fa:
+            self._test_pending_2fa = True
+            self._test_2fa_password = password
+            self._auth_state = TelegramAuthState(state="2fa_required", mode="loopback")
+        else:
+            self._test_pending_2fa = False
+            self._auth_state = TelegramAuthState(state="authorized", mode="loopback", account=account)
+
+    def submit_2fa_password(self, password: str) -> TelegramAuthState:
+        if self._auth_state.state != "2fa_required":
+            return self._auth_state
+        if self._test_2fa_password and password != self._test_2fa_password:
+            self._auth_state = TelegramAuthState(
+                state="2fa_required", mode="loopback", error="wrong_password"
+            )
+        else:
+            self._test_pending_2fa = False
+            self._auth_state = TelegramAuthState(
+                state="authorized", mode="loopback", account="Gearbox User"
+            )
+        return self._auth_state
+
+    def logout(self) -> TelegramAuthState:
+        self._test_pending_2fa = False
+        self._auth_state = TelegramAuthState(state="unauthenticated", mode="loopback")
+        return self._auth_state
+
     def status(self) -> dict[str, Any]:
         return {
             "mode": "loopback",
+            "auth_state": self._auth_state.state,
             "dialogs": len(self._dialogs),
             "digests": len(self._digests),
             "sent_receipts": len(self._sent_receipts),
@@ -430,8 +505,14 @@ class UnavailableTelegram(LoopbackTelegramGateway):
 
 
 def create_telegram_gateway(data_dir: str | Path | None = None) -> TelegramGateway:
-    """Create live Bot API gateway when GBX_TG_BOT_TOKEN is set, else loopback."""
+    """Create Telethon QR gateway when API ID/hash are set, else Bot API, else loopback."""
     state_path = (Path(data_dir) / "telegram_state.json") if data_dir is not None else None
+    api_id = os.environ.get("GBX_TG_API_ID", "").strip()
+    api_hash = os.environ.get("GBX_TG_API_HASH", "").strip()
+    if api_id and api_hash and data_dir is not None:
+        from telegram_telethon import TelethonTelegramGateway
+
+        return TelethonTelegramGateway(int(api_id), api_hash, Path(data_dir) / "telegram_user")
     token = os.environ.get("GBX_TG_BOT_TOKEN", "").strip()
     if token:
         base_url = os.environ.get("GBX_TG_API_BASE", "https://api.telegram.org").strip()

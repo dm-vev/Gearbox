@@ -96,12 +96,14 @@ void TDeckRuntimeAssembly::ReadStorageTelemetry(ds::LiveTelemetry& sample) noexc
 #endif
 }
 
-TDeckStorageClock::TDeckStorageClock(bootloader::esp32s3::FlashStorage& rawFlash) noexcept
+TDeckStorageClock::TDeckStorageClock(bootloader::esp32s3::FlashStorage& rawFlash,
+                                     TDeckStorageMetadata& metadata) noexcept
     : m_arbiter(m_spiPort)
     , m_romFlashPort(rawFlash)
     , m_flashDevice(&m_romFlashPort)
     , m_rtcAdapter(m_rtcClock)
-    , m_vfs(m_mountTable)
+    , m_metadata(metadata)
+    , m_vfs(m_metadata.mounts)
     , m_vfsAdapter(m_vfs)
     , m_storage(m_vfsAdapter)
 {
@@ -141,12 +143,12 @@ StorageMountReport TDeckStorageClock::MountAll(const StorageClockConfig& config)
         if (!result.has_value())
             report.panicStatus = result.error();
     }
-    report.settingsLoaded = m_settings.LoadFlashState(m_storage).is_ok();
+    report.settingsLoaded = m_metadata.settings.LoadFlashState(m_storage).is_ok();
     if (report.sdMounted)
     {
-        (void)m_settings.LoadContactsFromSd(m_storage);
+        (void)m_metadata.settings.LoadContactsFromSd(m_storage);
     }
-    report.clockRestored = m_clock.BootRestore(m_storage, &m_rtcAdapter).is_ok();
+    report.clockRestored = m_metadata.clock.BootRestore(m_storage, &m_rtcAdapter).is_ok();
     return report;
 }
 
@@ -157,17 +159,17 @@ foundation::Status TDeckStorageClock::SyncAllMounted() noexcept
 
 foundation::Status TDeckStorageClock::SyncWakeTimer() noexcept
 {
-    return m_clock.SyncWakeTimer(&m_rtcAdapter, m_rtcAdapter);
+    return m_metadata.clock.SyncWakeTimer(&m_rtcAdapter, m_rtcAdapter);
 }
 
 api::system::CivilDateTime TDeckStorageClock::NowLocal() const noexcept
 {
-    return m_clock.NowLocal(&m_rtcAdapter);
+    return m_metadata.clock.NowLocal(&m_rtcAdapter);
 }
 
 api::system::UtcTimestamp TDeckStorageClock::NowUtc() const noexcept
 {
-    return m_clock.NowUtc(&m_rtcAdapter);
+    return m_metadata.clock.NowUtc(&m_rtcAdapter);
 }
 
 bool TDeckStorageClock::ShouldDisplayYieldCallback(void* ctx) noexcept
@@ -200,6 +202,12 @@ bool TDeckStorageClock::InitializeSpi2() noexcept
 bool TDeckStorageClock::MountFlashVolume(const StorageClockConfig& config,
                                          StorageMountReport& report) noexcept
 {
+    m_flashParkHooks = config.flashParkHooks;
+    if (m_flashParkHooks.parkPeerCore != nullptr)
+    {
+        m_romFlashPort.RawFlash().SetCoreParkCallbacks(
+            {&HookParkRawFlash, &HookResumeRawFlash, this});
+    }
     auto* port = (config.flashPortOverride != nullptr) ? config.flashPortOverride : &m_romFlashPort;
     m_flashDevice = hardware::realizations::Esp32S3FlashBlockDevice{port, config.flashParkHooks};
     if (!m_flashDevice.initialize().is_ok())
@@ -221,11 +229,12 @@ bool TDeckStorageClock::MountFlashVolume(const StorageClockConfig& config,
             return false;
         }
     }
+    static_cast<void>(m_littleFs.ReapStaleEntries());
     vfs_ns::MountOptions opts{};
     opts.readCapability = GBX_CAP_VFS_READ;
     opts.writeCapability = GBX_CAP_VFS_WRITE;
     opts.ownerDomain = GBX_SECURITY_DOMAIN_SYSTEM;
-    if (!m_mountTable.Mount("/flash", &m_littleFs, opts).has_value())
+    if (!m_metadata.mounts.Mount("/flash", &m_littleFs, opts).has_value())
     {
         return false;
     }
@@ -256,7 +265,7 @@ bool TDeckStorageClock::MountSdVolume(const StorageClockConfig& config) noexcept
     opts.readCapability = GBX_CAP_VFS_READ;
     opts.writeCapability = GBX_CAP_VFS_WRITE;
     opts.ownerDomain = GBX_SECURITY_DOMAIN_SYSTEM;
-    if (!m_mountTable.Mount("/sd", &m_fat32, opts).has_value())
+    if (!m_metadata.mounts.Mount("/sd", &m_fat32, opts).has_value())
     {
         return false;
     }
@@ -267,6 +276,23 @@ bool TDeckStorageClock::MountSdVolume(const StorageClockConfig& config) noexcept
         m_activeSdDevice = nullptr;
     }
     return m_sdMounted;
+}
+
+bool TDeckStorageClock::HookParkRawFlash(void* ctx) noexcept
+{
+    auto* self = static_cast<TDeckStorageClock*>(ctx);
+    return (self != nullptr && self->m_flashParkHooks.parkPeerCore != nullptr)
+               ? self->m_flashParkHooks.parkPeerCore(self->m_flashParkHooks.context).is_ok()
+               : true;
+}
+
+void TDeckStorageClock::HookResumeRawFlash(void* ctx) noexcept
+{
+    auto* self = static_cast<TDeckStorageClock*>(ctx);
+    if (self != nullptr && self->m_flashParkHooks.resumePeerCore != nullptr)
+    {
+        self->m_flashParkHooks.resumePeerCore(self->m_flashParkHooks.context);
+    }
 }
 
 } // namespace gbx::system_image

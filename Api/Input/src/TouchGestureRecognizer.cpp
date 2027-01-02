@@ -147,6 +147,12 @@ TouchGestureEvent TouchGestureRecognizer::ClassifyRelease(const TouchPointSample
         return TouchGestureEvent{
             TouchGestureKind::EdgeSwipeUp, sample.x, sample.y, m_startX, m_startY, dxi, dyi};
     }
+    if (m_startY >= 216 && absDx < kSwipeThresholdPx && absDy < kSwipeThresholdPx)
+    {
+        m_hasLastTap = false;
+        return TouchGestureEvent{
+            TouchGestureKind::Tap, m_startX, m_startY, m_startX, m_startY, 0, 0};
+    }
     if (absDx >= kSwipeThresholdPx || absDy >= kSwipeThresholdPx)
     {
         m_hasLastTap = false;
@@ -169,34 +175,40 @@ TouchGestureEvent TouchGestureRecognizer::ClassifyRelease(const TouchPointSample
     }
     if (!m_dragged && finalDrift < kTapSlopPx)
     {
-        if (sample.timestampMs >= m_downMs && sample.timestampMs - m_downMs >= kLongPressMs)
-        {
-            m_hasLastTap = false;
-            return {TouchGestureKind::LongPress, sample.x, sample.y, m_startX, m_startY, dxi, dyi};
-        }
-        const bool isDouble =
-            m_hasLastTap && sample.timestampMs >= m_lastTapMs &&
-            (sample.timestampMs - m_lastTapMs) <= kDoubleTapWindowMs &&
-            AbsI32(static_cast<std::int32_t>(sample.x) - static_cast<std::int32_t>(m_lastTapX)) <=
-                kDoubleTapRadiusPx &&
-            AbsI32(static_cast<std::int32_t>(sample.y) - static_cast<std::int32_t>(m_lastTapY)) <=
-                kDoubleTapRadiusPx;
-        if (isDouble)
-        {
-            m_hasLastTap = false;
-            return TouchGestureEvent{
-                TouchGestureKind::DoubleTap, sample.x, sample.y, m_startX, m_startY, dxi, dyi};
-        }
-        m_hasLastTap = true;
-        m_lastTapMs = sample.timestampMs;
-        m_lastTapX = sample.x;
-        m_lastTapY = sample.y;
-        return TouchGestureEvent{
-            TouchGestureKind::Tap, sample.x, sample.y, m_startX, m_startY, dxi, dyi};
+        return ClassifyTap(sample, dxi, dyi);
     }
 
     m_hasLastTap = false;
     return TouchGestureEvent{};
+}
+
+TouchGestureEvent TouchGestureRecognizer::ClassifyTap(const TouchPointSample& sample,
+                                                      std::int16_t dxi, std::int16_t dyi) noexcept
+{
+    if (sample.timestampMs >= m_downMs && sample.timestampMs - m_downMs >= kLongPressMs)
+    {
+        m_hasLastTap = false;
+        return {TouchGestureKind::LongPress, sample.x, sample.y, m_startX, m_startY, dxi, dyi};
+    }
+    const bool isDouble =
+        m_hasLastTap && sample.timestampMs >= m_lastTapMs &&
+        (sample.timestampMs - m_lastTapMs) <= kDoubleTapWindowMs &&
+        AbsI32(static_cast<std::int32_t>(sample.x) - static_cast<std::int32_t>(m_lastTapX)) <=
+            kDoubleTapRadiusPx &&
+        AbsI32(static_cast<std::int32_t>(sample.y) - static_cast<std::int32_t>(m_lastTapY)) <=
+            kDoubleTapRadiusPx;
+    if (isDouble)
+    {
+        m_hasLastTap = false;
+        return TouchGestureEvent{
+            TouchGestureKind::DoubleTap, sample.x, sample.y, m_startX, m_startY, dxi, dyi};
+    }
+    m_hasLastTap = true;
+    m_lastTapMs = sample.timestampMs;
+    m_lastTapX = sample.x;
+    m_lastTapY = sample.y;
+    return TouchGestureEvent{
+        TouchGestureKind::Tap, sample.x, sample.y, m_startX, m_startY, dxi, dyi};
 }
 
 } // namespace gbx::api::input

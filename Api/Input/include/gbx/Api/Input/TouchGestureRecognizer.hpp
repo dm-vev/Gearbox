@@ -77,6 +77,8 @@ public:
     [[nodiscard]] bool IsPressed() const noexcept { return m_active; }
 
 private:
+    [[nodiscard]] TouchGestureEvent ClassifyTap(const TouchPointSample& sample, std::int16_t dx,
+                                                std::int16_t dy) noexcept;
     [[nodiscard]] TouchGestureEvent ClassifyRelease(const TouchPointSample& sample) noexcept;
 
     bool m_active{false};

@@ -120,8 +120,6 @@ public:
             envScratch.subspan(0U, std::min(n.value(), envScratch.size())));
     }
 
-    [[nodiscard]] TelegramChatController& Controller() noexcept { return m_ctrl; }
-
     void ScrollDialogs(std::int32_t delta) noexcept
     {
         const std::size_t n = m_ctrl.DialogCount();
@@ -153,6 +151,8 @@ public:
         return m_port.HasMediaCache(fileId);
     }
 
+    [[nodiscard]] TelegramChatController& Controller() noexcept { return m_ctrl; }
+    [[nodiscard]] const TelegramChatController& Controller() const noexcept { return m_ctrl; }
     [[nodiscard]] std::size_t DialogCursor() const noexcept { return m_dialogCursor; }
     [[nodiscard]] std::size_t MessageCursor() const noexcept { return m_messageCursor; }
 

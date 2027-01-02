@@ -558,6 +558,7 @@ class CompanionBridgeE2ETest(unittest.TestCase):
             )
             server = CompanionBridgeServer(cfg, ai_proxy=ai_proxy, backup_store=store, telegram=LoopbackTelegramGateway(), mail_relay=LoopbackMailRelay(), rss_fetcher=RssFetcherService(seed_default_data=True))
             await server.start()
+            w = None
             client_ctx = _client_ssl_ctx(cert_path)
             try:
                 # 1. Bad token rejection & TLS 1.3 version assertion
@@ -757,9 +758,41 @@ class CompanionBridgeE2ETest(unittest.TestCase):
                 http_health = json.loads(http_raw.decode("utf-8"))
                 self.assertTrue(http_health["ok"] and http_health["tls_port"] == server.bound_port)
 
-                w.close()
-                await w.wait_closed()
+                # Telegram QR login flow over TLS 1.3 (JSON control frames)
+                await write_frame(w, MessageType.OUTBOX_PUSH, 27, b'{"op":"tg_auth_status"}')
+                st0 = json.loads((await read_frame(r)).payload.decode("utf-8"))
+                self.assertTrue(st0["ok"] and st0["state"] == "unauthenticated")
+
+                await write_frame(w, MessageType.OUTBOX_PUSH, 28, b'{"op":"tg_qr_start"}')
+                st1 = json.loads((await read_frame(r)).payload.decode("utf-8"))
+                self.assertTrue(st1["ok"] and st1["state"] == "qr_pending" and st1["qr_url"].startswith("tg://login?token="))
+
+                await write_frame(w, MessageType.OUTBOX_PUSH, 29, b'{"op":"tg_qr_poll"}')
+                st2 = json.loads((await read_frame(r)).payload.decode("utf-8"))
+                self.assertTrue(st2["ok"] and st2["state"] == "qr_pending")
+
+                # Simulate phone scan triggering 2FA requirement
+                server.telegram.approve_qr_login_for_test(require_2fa=True, password="secret", account="Tikhon")  # type: ignore[attr-defined]
+                await write_frame(w, MessageType.OUTBOX_PUSH, 30, b'{"op":"tg_qr_poll"}')
+                st3 = json.loads((await read_frame(r)).payload.decode("utf-8"))
+                self.assertTrue(st3["ok"] and st3["state"] == "2fa_required")
+
+                await write_frame(w, MessageType.OUTBOX_PUSH, 31, b'{"op":"tg_qr_2fa","password":"bad"}')
+                st4 = json.loads((await read_frame(r)).payload.decode("utf-8"))
+                self.assertTrue(st4["ok"] and st4["state"] == "2fa_required" and st4["error"] == "wrong_password")
+
+                await write_frame(w, MessageType.OUTBOX_PUSH, 32, b'{"op":"tg_qr_2fa","password":"secret"}')
+                st5 = json.loads((await read_frame(r)).payload.decode("utf-8"))
+                self.assertTrue(st5["ok"] and st5["state"] == "authorized")
+
+                await write_frame(w, MessageType.OUTBOX_PUSH, 33, b'{"op":"tg_logout"}')
+                st6 = json.loads((await read_frame(r)).payload.decode("utf-8"))
+                self.assertTrue(st6["ok"] and st6["state"] == "unauthenticated")
+
             finally:
+                if w is not None:
+                    w.close()
+                    await w.wait_closed()
                 await server.stop()
 
 

@@ -14,14 +14,13 @@
  *   - Polling faster than GT911's ~60 Hz scan rate frequently observes
  *     `(status & 0x80) == 0`; that means "no new sample yet", NOT finger-up.
  *   - Real releases arrive via `(status & 0x80) != 0 && (status & 0x0F) == 0`.
- *     Missing frames can cancel a stale contact but never produce a tap.
+ *     A missing release cancels a stale contact without generating a tap.
  */
 
 #include "gbx/Bootloader/Esp32S3/TouchGt911.hpp"
 
 #include <algorithm>
 #include <array>
-#include <cstdlib>
 
 #include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"
 #include "gbx/Bootloader/Esp32S3/RegistersPower.hpp"
@@ -39,11 +38,36 @@ constexpr std::array<u8, 3> kClearStatusCmd{0x81u, 0x4Eu, 0x00u};
 constexpr u32 kStaleContactMs = 800U;
 constexpr u32 kReleaseWindowMs = 32U;
 
+[[nodiscard]] bool ReadGt911Reg(InputTDeck& i2c, u8 addr, const u8 reg[2], u8* out,
+                                usize len) noexcept
+{
+    // Prefer split Write-STOP + Read-STOP (matches LilyGO SensorLib / Arduino Wire on GT911).
+    if (i2c.I2cWriteBytes(addr, reg, 2u) && i2c.I2cWriteRead(addr, nullptr, 0u, out, len))
+    {
+        return true;
+    }
+    return i2c.I2cWriteRead(addr, reg, 2u, out, len);
+}
+
+[[nodiscard]] bool IsDigitAscii(u8 ch) noexcept
+{
+    return ch >= '0' && ch <= '9';
+}
+
 } // namespace
 
 bool TouchGt911::IsValidProductId(const u8 id[4]) noexcept
 {
-    return (id != nullptr) && id[0] == '9' && id[1] == '1' && id[2] == '1';
+    if (id == nullptr)
+    {
+        return false;
+    }
+    // Accept GT911 ("911\0"), GT9147, GT9271, GT928, GT1151, or any 3-digit Goodix 9xx ID.
+    if (id[0] == '9' && IsDigitAscii(id[1]) && IsDigitAscii(id[2]))
+    {
+        return true;
+    }
+    return id[0] == '1' && id[1] == '1' && id[2] == '5' && id[3] == '1';
 }
 
 bool TouchGt911::ParsePointSample(u8 status, const u8 rx[4], u32 nowMs,
@@ -73,30 +97,66 @@ bool TouchGt911::ParsePointSample(u8 status, const u8 rx[4], u32 nowMs,
 
 bool TouchGt911::Init(InputTDeck& i2c) noexcept
 {
-    HardwareBringup::Instance().ConfigureGpioInputPullup(regs::kPinTouchIrq);
+    HardwareBringup& hw = HardwareBringup::Instance();
     m_detected = false;
+    m_idleIrqLevel = true;
     m_addr7 = 0u;
+    m_productId.fill(0u);
     ResetContact();
-    m_lastPollMs = 0u;
     m_lastContactMs = 0u;
+    m_lastPollMs = 0u;
     m_lastX = 0;
     m_lastY = 0;
 
-    for (const u8 addr : kProbeAddresses)
+    auto tryProbe = [&]() noexcept -> bool
     {
-        std::array<u8, 4> id{};
-        if (i2c.I2cWriteRead(addr, kRegProductId.data(), kRegProductId.size(), id.data(),
-                             id.size()) &&
-            IsValidProductId(id.data()))
+        for (const u8 addr : kProbeAddresses)
         {
-            m_addr7 = addr;
-            m_detected = true;
-            static_cast<void>(
-                i2c.I2cWriteBytes(m_addr7, kClearStatusCmd.data(), kClearStatusCmd.size()));
-            return true;
+            std::array<u8, 4> id{};
+            if (ReadGt911Reg(i2c, addr, kRegProductId.data(), id.data(), id.size()) &&
+                IsValidProductId(id.data()))
+            {
+                m_addr7 = addr;
+                m_productId = id;
+                m_detected = true;
+                static_cast<void>(
+                    i2c.I2cWriteBytes(m_addr7, kClearStatusCmd.data(), kClearStatusCmd.size()));
+                hw.DelayUs(2000u);
+                m_idleIrqLevel = hw.ReadGpio(regs::kPinTouchIrq);
+                return true;
+            }
         }
+        return false;
+    };
+
+    // 1. Try probing directly in case GT911 is already awake.
+    if (tryProbe())
+    {
+        return true;
     }
+    // 2. Wake pulse on INT (GPIO 16) matching Goodix GT911 wake sequence.
+    hw.ConfigureGpioOutput(regs::kPinTouchIrq, true);
+    hw.DelayUs(5000u);
+    hw.ConfigureGpioInputPullup(regs::kPinTouchIrq);
+    hw.DelayUs(50000u);
+    if (tryProbe())
+    {
+        return true;
+    }
+    // 3. Fallback to 100 kHz I2C0 (LilyGO T-Deck factory bus speed).
+    i2c.SetI2cClockKhz(100U);
+    hw.DelayUs(20000u);
+    return tryProbe();
+}
+
+bool TouchGt911::HasIrqActivity() const noexcept
+{
+#if defined(__XTENSA__)
+    return m_detected &&
+           (HardwareBringup::Instance().ReadGpio(regs::kPinTouchIrq) != m_idleIrqLevel);
+#else
     return false;
+#endif
 }
 
 void TouchGt911::ResetContact(bool waitForLift) noexcept
@@ -165,9 +225,19 @@ bool TouchGt911::ConsumeFrame(u8 status, const u8* point, u32 nowMs, TouchRawSam
 
 bool TouchGt911::Poll(InputTDeck& i2c, u32 nowMs, TouchRawSample& out) noexcept
 {
+    bool hadActivity = false;
+    return PollWithActivity(i2c, nowMs, out, hadActivity);
+}
+
+bool TouchGt911::PollWithActivity(InputTDeck& i2c, u32 nowMs, TouchRawSample& out,
+                                  bool& outHadActivity) noexcept
+{
+    const bool irqActive = HasIrqActivity();
+    outHadActivity = irqActive;
     if (!m_detected || i2c.IsI2cSuspended())
+    {
         return false;
-    const bool irqActive = !HardwareBringup::Instance().ReadGpio(regs::kPinTouchIrq);
+    }
     if (!ShouldPollAt(nowMs, m_lastPollMs, m_hasPolled, irqActive, m_wasTouched))
         return false;
 
@@ -177,15 +247,14 @@ bool TouchGt911::Poll(InputTDeck& i2c, u32 nowMs, TouchRawSample& out) noexcept
     m_hasPolled = true;
     m_lastPollMs = nowMs;
     u8 status = 0U;
-    if (!i2c.I2cWriteRead(m_addr7, kRegStatus.data(), kRegStatus.size(), &status, 1U) ||
-        (status & 0x80U) == 0U)
+    if (!ReadGt911Reg(i2c, m_addr7, kRegStatus.data(), &status, 1U) || (status & 0x80U) == 0U)
         return ConsumeFrame(0U, nullptr, nowMs, out);
 
+    outHadActivity = true;
     std::array<u8, 4> point{};
     if ((status & 0x0FU) == 1U)
     {
-        if (!i2c.I2cWriteRead(m_addr7, kRegPoint0.data(), kRegPoint0.size(), point.data(),
-                              point.size()))
+        if (!ReadGt911Reg(i2c, m_addr7, kRegPoint0.data(), point.data(), point.size()))
             return ConsumeFrame(0U, nullptr, nowMs, out);
         TouchRawSample next{};
         if (m_releasePending && ParsePointSample(status, point.data(), nowMs, next) &&

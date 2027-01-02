@@ -131,6 +131,12 @@ foundation::Status TDeckKernelRuntime::Boot(const KernelRuntimeConfig& config) n
     {
         return routeSt;
     }
+#if defined(__XTENSA__)
+    // Clear PS.INTLEVEL so routed Wi-Fi Level-1 interrupts can fire on Core 0.
+    std::uint32_t oldPs = 0U;
+    asm volatile("rsil %0, 0" : "=r"(oldPs)::"memory");
+    static_cast<void>(oldPs);
+#endif
 
     // 3. Place non-DMA IPC brokers & ArenaManager inside PSRAM workspace.
     if (const auto placeSt = PlacePsramKernelServices(config.psramWorkspace); !placeSt.is_ok())
@@ -279,10 +285,23 @@ void TDeckKernelRuntime::RunCore1Entry() noexcept
     if (!m_dualCore.StartCore1Runtime().is_ok())
         return;
 #if defined(__XTENSA__)
+    // Clear PS.INTLEVEL so routed Wi-Fi Level-1 interrupts can fire on Core 1.
+    std::uint32_t oldPs = 0U;
+    asm volatile("rsil %0, 0" : "=r"(oldPs)::"memory");
+    static_cast<void>(oldPs);
     while (!m_dualCore.StopRequested())
     {
-        RunCore1Step(NowMs());
-        asm volatile("waiti 0" ::: "memory");
+        ServiceCore1RadioYield(m_socRuntime.ReadSystimerNanoseconds() / 1000000ULL);
+        if (auto entry = __atomic_exchange_n(&m_core1WifiTaskEntry, nullptr, __ATOMIC_ACQ_REL))
+        {
+            entry(m_core1WifiTaskArg);
+            continue;
+        }
+        for (std::uint32_t p = 0U;
+             p < 64U && !m_dualCore.IsFlashParkRequested() && !IsCore1ParkedForSleep(); ++p)
+        {
+            foundation::PlatformSyncHooks::cpu_pause();
+        }
     }
     m_dualCore.FinishCore1();
 #else
@@ -299,51 +318,6 @@ KernelRuntimeStatus TDeckKernelRuntime::QueryStatus() const noexcept
             m_psramPoolReady,   m_core1Booted,          m_dualCore.IsCore1Running(),
             m_watchdogsArmed,   m_watchdog.TripCount(), poolStats.totalPages,
             poolStats.freePages};
-}
-
-foundation::Status
-TDeckKernelRuntime::PlacePsramKernelServices(SystemPsramWorkspace* workspace) noexcept
-{
-    if (workspace == nullptr)
-    {
-        return foundation::StatusCode::InvalidArgument;
-    }
-    static_assert(sizeof(kernel::messaging::PubSubBroker) +
-                          sizeof(kernel::messaging::RpcChannelBroker) + 64U <=
-                      SystemPsramWorkspace::kReservedMarginBytes,
-                  "IPC brokers exceed reservedMargin PSRAM slot");
-    static_assert(sizeof(kernel::memory::ArenaManager) + 64U <=
-                      SystemPsramWorkspace::kLoaderSnapshotBytes,
-                  "ArenaManager exceeds loaderSnapshotScratch PSRAM slot");
-    auto* marginPtr = workspace->reservedMargin.data();
-    m_pubSub = new (marginPtr) kernel::messaging::PubSubBroker();
-    const std::size_t rpcOff =
-        (sizeof(kernel::messaging::PubSubBroker) + 31U) & ~static_cast<std::size_t>(31U);
-    m_rpc = new (marginPtr + rpcOff) kernel::messaging::RpcChannelBroker();
-    m_arenaManager = new (workspace->loaderSnapshotScratch.data()) kernel::memory::ArenaManager();
-    m_psramPool = new (m_psramPoolStorage.data()) kernel::memory::PsramPoolManager(*m_arenaManager);
-    return foundation::Status::ok();
-}
-
-foundation::Status
-TDeckKernelRuntime::InitializePsramPool(const KernelRuntimeConfig& config) noexcept
-{
-#if defined(__XTENSA__)
-    // NEVER call InitializeHardwareWindow() — 0x3C800000..0x3C8FFFFF is SystemPsramWorkspace.
-    (void)config;
-    auto* appBase = reinterpret_cast<std::uint8_t*>(kAppPsramBase);
-    const std::size_t appBytes = kAppPsramBytes;
-#else
-    std::uint8_t* appBase = config.psramAppBaseOverride;
-    const std::size_t appBytes = config.psramAppBytesOverride;
-    if (appBase == nullptr || appBytes == 0U)
-    {
-        return foundation::StatusCode::InvalidArgument;
-    }
-#endif
-    const auto st = m_psramPool->Initialize(appBase, appBytes);
-    m_psramPoolReady = st.is_ok();
-    return st;
 }
 
 } // namespace gbx::system_image

@@ -6,56 +6,197 @@
  * Module: gbx_sim
  * File:   SimulatorMain.cpp
  *
- * CLI entrypoint for the host simulator supporting `--headless --smoke-test`,
- * deterministic PPM framebuffer export, virtual SD backing, and optional SDL2
- * interactive presentation of `DesktopShell`.
+ * CLI entrypoint for the full-parity host simulator supporting interactive
+ * SDL2 execution of `HostOsRuntime`, `--parity-check` automated verification,
+ * `--headless --smoke-test`, `--mode`, `--bridge`, `--gps`, `--lora-udp-port`,
+ * `--fastboot-port`, persistent `--state-dir` / `--sd-dir`, and PPM export.
  */
 
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <new>
 #include <span>
 #include <string_view>
 
-#include "gbx/Api/Input/TouchGestureRecognizer.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
-#include "gbx/Devices/HostSimulatorDevice/VirtualSdStorageDevice.hpp"
-#include "gbx/Simulator/HostDirectoryBlockBackend.hpp"
+#include "gbx/Simulator/HostOsRuntime.hpp"
 #include "gbx/Simulator/HostSimulatorRunner.hpp"
 #include "gbx/Simulator/PpmFrameExporter.hpp"
-
-#if defined(GEARBOX_HAVE_SDL2) && GEARBOX_HAVE_SDL2
-#include <SDL2/SDL.h>
-#endif
+#include "gbx/Simulator/SimulatorSdl2Frontend.hpp"
 
 namespace
 {
 
-using gbx::api::input::TouchGestureRecognizer;
-using gbx::api::input::TouchPointSample;
 using gbx::apps::desktop_shell::DesktopShell;
-using gbx::apps::desktop_shell::ShellInputEvent;
-using gbx::apps::desktop_shell::ShellKey;
-using gbx::apps::desktop_shell::SystemAction;
+using gbx::simulator::HostBootMode;
+using gbx::simulator::HostOsConfig;
+using gbx::simulator::HostOsRuntime;
+using gbx::simulator::PpmFrameExporter;
 
 constexpr std::uint16_t kWidth = DesktopShell::kDisplayWidth;
 constexpr std::uint16_t kHeight = DesktopShell::kDisplayHeight;
 
 struct CliOptions
 {
-    gbx::simulator::HostSimulatorConfig simConfig{};
-    std::string_view dumpPpmPath{}, dumpShellPpmPath{}, sdDirectoryPath{};
+    bool headless{false};
+    bool smokeTest{false};
+    bool parityCheck{false};
+    bool skipOobe{false};
+    bool resetOobe{false};
+    bool gpsEnabled{true};
+    double gpsLatDeg{55.7558};
+    double gpsLonDeg{37.6173};
+    std::uint16_t loraUdpPort{4403U};
+    std::uint16_t fastbootTcpPort{5554U};
+    HostBootMode initialMode{HostBootMode::NormalOs};
+    std::uint8_t scale{3U};
+    std::string_view dumpPpmPath{};
+    std::string_view dumpShellPpmPath{};
+    std::string_view stateDir{".gbx_host_state"};
+    std::string_view sdDir{};
+    std::string_view sdImportDir{};
+    std::string_view bridgeEndpoint{};
+    std::string_view bridgeToken{};
+    std::string_view bridgeSpkiPin{};
 };
 
-struct ShellLoopState
-{
-    bool quitRequested{false}, hasAction{false};
-    SystemAction lastAction{SystemAction::PowerOff};
-};
+alignas(HostOsRuntime) std::array<std::uint8_t, sizeof(HostOsRuntime)> g_hostOsStorage{};
 
-void OnShellSystemAction(void* ctx, SystemAction action) noexcept
+HostOsRuntime* CreateStaticHostOs() noexcept
 {
-    *static_cast<ShellLoopState*>(ctx) = ShellLoopState{true, true, action};
+    return new (g_hostOsStorage.data()) HostOsRuntime();
+}
+
+void PrintUsage() noexcept
+{
+    (void)std::printf(
+        "Usage: gbx_sim [options]\n"
+        "  --state-dir <path>      Persistent /flash & default /sd dir (default .gbx_host_state)\n"
+        "  --sd-dir <path>         Override virtual FAT32 SD directory\n"
+        "  --sd-import <dir>       Import host directory files into /sd/\n"
+        "  --scale <1..6>          SDL2 window integer scale (default 3 -> 960x720)\n"
+        "  --mode <name>           Initial mode: normal | recovery | fastboot\n"
+        "  --bridge <host:port>    CompanionBridge TCP endpoint override\n"
+        "  --bridge-token <tok>    CompanionBridge bearer auth token\n"
+        "  --bridge-spki <b64>     CompanionBridge SPKI SHA-256 pin override\n"
+        "  --gps <lat>,<lon>       Override simulated GNSS coordinates (default 55.7558,37.6173)\n"
+        "  --no-gps                Start with simulated GNSS disabled (toggle live via F6)\n"
+        "  --lora-udp-port <port>  UDP multicast LoRa port (default 4403, 0 disables)\n"
+        "  --fastboot-port <port>  Localhost Fastboot TCP port (default 5554, 0 disables)\n"
+        "  --skip-oobe             Mark Setup Wizard done and jump to Home\n"
+        "  --reset-oobe            Reset Setup Wizard flag and launch OOBE\n"
+        "  --parity-check          Run automated full-parity host OS verification\n"
+        "  --headless              Skip SDL2 window\n"
+        "  --smoke-test            Run lightweight HostSimulatorRunner smoke pipeline\n"
+        "  --dump-ppm <path>       Write smoke framebuffer PPM\n"
+        "  --dump-shell-ppm <path> Write full-parity framebuffer PPM\n");
+}
+
+bool ParseU16(std::string_view text, std::uint16_t& outVal) noexcept
+{
+    std::uint32_t v = 0U;
+    if (text.empty() || text.size() > 5U)
+    {
+        return false;
+    }
+    for (const char c : text)
+    {
+        if (c < '0' || c > '9')
+        {
+            return false;
+        }
+        v = (v * 10U) + static_cast<std::uint32_t>(c - '0');
+    }
+    if (v > 65535U)
+    {
+        return false;
+    }
+    outVal = static_cast<std::uint16_t>(v);
+    return true;
+}
+
+bool ParseGpsPair(std::string_view text, double& outLat, double& outLon) noexcept
+{
+    const std::size_t comma = text.find(',');
+    if (comma == std::string_view::npos)
+    {
+        return false;
+    }
+    std::array<char, 32U> a{};
+    std::array<char, 32U> b{};
+    const auto s1 = text.substr(0U, comma);
+    const auto s2 = text.substr(comma + 1U);
+    if (s1.empty() || s2.empty() || s1.size() >= a.size() || s2.size() >= b.size())
+    {
+        return false;
+    }
+    s1.copy(a.data(), s1.size());
+    s2.copy(b.data(), s2.size());
+    char* endA = nullptr;
+    char* endB = nullptr;
+    outLat = std::strtod(a.data(), &endA);
+    outLon = std::strtod(b.data(), &endB);
+    return (*endA == '\0') && (*endB == '\0') && outLat >= -90.0 && outLat <= 90.0 &&
+           outLon >= -180.0 && outLon <= 180.0;
+}
+
+bool ParseMode(std::string_view text, HostBootMode& outMode) noexcept
+{
+    if (text == "normal")
+        return (outMode = HostBootMode::NormalOs), true;
+    if (text == "recovery")
+        return (outMode = HostBootMode::Recovery), true;
+    if (text == "fastboot")
+        return (outMode = HostBootMode::Fastboot), true;
+    return false;
+}
+
+bool ParseValueOption(std::string_view arg, std::string_view val, CliOptions& out) noexcept
+{
+    if (arg == "--scale")
+    {
+        if (val.size() != 1U || val[0U] < '1' || val[0U] > '6')
+        {
+            return false;
+        }
+        out.scale = static_cast<std::uint8_t>(val[0U] - '0');
+        return true;
+    }
+    if (arg == "--mode")
+    {
+        return ParseMode(val, out.initialMode);
+    }
+    if (arg == "--gps")
+    {
+        return ParseGpsPair(val, out.gpsLatDeg, out.gpsLonDeg);
+    }
+    if (arg == "--lora-udp-port")
+    {
+        return ParseU16(val, out.loraUdpPort);
+    }
+    if (arg == "--fastboot-port")
+    {
+        return ParseU16(val, out.fastbootTcpPort);
+    }
+    if (arg == "--bridge")
+        out.bridgeEndpoint = val;
+    else if (arg == "--bridge-token")
+        out.bridgeToken = val;
+    else if (arg == "--bridge-spki")
+        out.bridgeSpkiPin = val;
+    else if (arg == "--sd-import")
+        out.sdImportDir = val;
+    else if (arg == "--dump-ppm")
+        out.dumpPpmPath = val;
+    else if (arg == "--dump-shell-ppm")
+        out.dumpShellPpmPath = val;
+    else if (arg == "--state-dir")
+        out.stateDir = val;
+    else
+        out.sdDir = val;
+    return true;
 }
 
 bool ParseArgs(int argc, char** argv, CliOptions& out, bool& exitEarly) noexcept
@@ -64,232 +205,82 @@ bool ParseArgs(int argc, char** argv, CliOptions& out, bool& exitEarly) noexcept
     for (int i = 1; i < argc; ++i)
     {
         const std::string_view arg{argv[i]};
-        if (arg == "--headless" || arg == "--smoke-test")
+        if (arg == "--headless")
         {
-            (arg == "--headless" ? out.simConfig.headless : out.simConfig.smoke_test) = true;
+            out.headless = true;
         }
-        else if (arg == "--dump-ppm" || arg == "--dump-shell-ppm" || arg == "--sd-dir")
+        else if (arg == "--smoke-test")
         {
-            if ((i + 1) >= argc)
-            {
-                return std::fprintf(stderr, "gbx_sim: missing value for '%s'\n", argv[i]), false;
-            }
-            const std::string_view val{argv[++i]};
-            (arg == "--dump-ppm"         ? out.dumpPpmPath
-             : arg == "--dump-shell-ppm" ? out.dumpShellPpmPath
-                                         : out.sdDirectoryPath) = val;
+            out.smokeTest = true;
+        }
+        else if (arg == "--parity-check")
+        {
+            out.parityCheck = true;
+        }
+        else if (arg == "--skip-oobe")
+        {
+            out.skipOobe = true;
+        }
+        else if (arg == "--reset-oobe")
+        {
+            out.resetOobe = true;
+        }
+        else if (arg == "--no-gps")
+        {
+            out.gpsEnabled = false;
         }
         else if (arg == "--help" || arg == "-h")
         {
-            std::printf("Usage: gbx_sim [--headless] [--smoke-test] "
-                        "[--dump-ppm p] [--dump-shell-ppm p] [--sd-dir p]\n");
+            PrintUsage();
             return exitEarly = true;
+        }
+        else if (arg == "--dump-ppm" || arg == "--dump-shell-ppm" || arg == "--sd-dir" ||
+                 arg == "--sd-import" || arg == "--state-dir" || arg == "--scale" ||
+                 arg == "--mode" || arg == "--gps" || arg == "--bridge" ||
+                 arg == "--bridge-token" || arg == "--bridge-spki" || arg == "--lora-udp-port" ||
+                 arg == "--fastboot-port")
+        {
+            if ((i + 1) >= argc || !ParseValueOption(arg, argv[++i], out))
+            {
+                (void)std::fprintf(stderr, "gbx_sim: invalid or missing value for '%s'\n", argv[i]);
+                return false;
+            }
         }
         else
         {
-            return std::fprintf(stderr, "gbx_sim: unknown argument '%s'\n", argv[i]), false;
+            (void)std::fprintf(stderr, "gbx_sim: unknown argument '%s'\n", argv[i]);
+            return false;
         }
     }
     return true;
 }
 
-bool InitializeVirtualSd(std::string_view dirPath, gbx::simulator::HostDirectoryBlockBackend& be,
-                         gbx::devices::host_simulator::VirtualSdStorageDevice& sd) noexcept
+int RunSmokeMode(const CliOptions& opt) noexcept
 {
-    if (dirPath.empty())
+    gbx::simulator::HostSimulatorRunner runner{};
+    const auto result = runner.run_smoke_pipeline();
+    if (!result.has_value() || !result.value().all_passed())
     {
-        return true;
-    }
-    if (!be.Open(dirPath, 128U, false).is_ok())
-    {
-        return std::fprintf(stderr, "gbx_sim: failed to open virtual SD dir\n"), false;
-    }
-    sd.AttachBackend(&be);
-    return sd.initialize().is_ok() && sd.is_media_present();
-}
-
-#if defined(GEARBOX_HAVE_SDL2) && GEARBOX_HAVE_SDL2
-struct TouchInputState
-{
-    TouchGestureRecognizer recognizer{};
-    bool down{false};
-    std::int16_t lastX{0}, lastY{0};
-};
-
-ShellKey MapSdlKey(SDL_Keycode sym) noexcept
-{
-    constexpr std::array<std::pair<SDL_Keycode, ShellKey>, 11U> kMap{{
-        {SDLK_UP, ShellKey::Up},
-        {SDLK_DOWN, ShellKey::Down},
-        {SDLK_LEFT, ShellKey::Left},
-        {SDLK_RIGHT, ShellKey::Right},
-        {SDLK_RETURN, ShellKey::Enter},
-        {SDLK_KP_ENTER, ShellKey::Enter},
-        {SDLK_ESCAPE, ShellKey::Back},
-        {SDLK_BACKSPACE, ShellKey::Backspace},
-        {SDLK_TAB, ShellKey::Tab},
-        {SDLK_F1, ShellKey::Menu},
-        {SDLK_F10, ShellKey::Power},
-    }};
-    for (const auto& [code, key] : kMap)
-    {
-        if (sym == code)
-        {
-            return key;
-        }
-    }
-    return ShellKey::None;
-}
-
-constexpr std::int16_t ClampPx(int v, int maxVal) noexcept
-{
-    return static_cast<std::int16_t>(v < 0 ? 0 : (v > maxVal ? maxVal : v));
-}
-
-void FeedTouch(DesktopShell& shell, TouchInputState& t, SDL_Window* win, bool down, int mx, int my,
-               std::uint64_t nowMs) noexcept
-{
-    int w = kWidth, h = kHeight;
-    if (win != nullptr)
-    {
-        SDL_GetWindowSize(win, &w, &h);
-    }
-    t.down = down;
-    t.lastX = ClampPx(w > 0 ? (mx * kWidth) / w : mx, kWidth - 1);
-    t.lastY = ClampPx(h > 0 ? (my * kHeight) / h : my, kHeight - 1);
-    shell.HandleTouchGesture(t.recognizer.Update(TouchPointSample{down, t.lastX, t.lastY, nowMs}),
-                             nowMs);
-}
-
-void DispatchText(DesktopShell& shell, const char* utf8, std::uint64_t nowMs) noexcept
-{
-    for (std::size_t i = 0U; i < SDL_TEXTINPUTEVENT_TEXT_SIZE && utf8[i] != '\0'; ++i)
-    {
-        const auto b = static_cast<unsigned char>(utf8[i]);
-        if ((b >= 0x20U && b < 0x7FU) || b >= 0x80U)
-        {
-            shell.HandleInput(ShellInputEvent{ShellKey::Char, static_cast<char>(b), true}, nowMs);
-        }
-    }
-}
-
-void HandleSdlEvent(DesktopShell& shell, ShellLoopState& st, TouchInputState& touch,
-                    SDL_Window* win, const SDL_Event& ev, std::uint64_t nowMs, bool& mouse) noexcept
-{
-    if (ev.type == SDL_QUIT || (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F12))
-    {
-        st.quitRequested = true;
-    }
-    else if (ev.type == SDL_KEYDOWN)
-    {
-        if (const ShellKey k = MapSdlKey(ev.key.keysym.sym); k != ShellKey::None)
-        {
-            shell.HandleInput(ShellInputEvent{k, '\0', true}, nowMs);
-        }
-    }
-    else if (ev.type == SDL_TEXTINPUT)
-    {
-        DispatchText(shell, ev.text.text, nowMs);
-    }
-    else if ((ev.type == SDL_MOUSEBUTTONDOWN || ev.type == SDL_MOUSEBUTTONUP) &&
-             ev.button.button == SDL_BUTTON_LEFT)
-    {
-        mouse = true;
-        FeedTouch(shell, touch, win, ev.type == SDL_MOUSEBUTTONDOWN, ev.button.x, ev.button.y,
-                  nowMs);
-    }
-    else if (ev.type == SDL_MOUSEMOTION && (touch.down || (ev.motion.state & SDL_BUTTON_LMASK)))
-    {
-        mouse = true;
-        FeedTouch(shell, touch, win, true, ev.motion.x, ev.motion.y, nowMs);
-    }
-    else if (ev.type == SDL_MOUSEWHEEL)
-    {
-        const int dy = (ev.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) ? -ev.wheel.y : ev.wheel.y;
-        const ShellKey k = (dy > 0) ? ShellKey::Up : ShellKey::Down;
-        for (int i = 0, n = (dy < 0) ? -dy : dy; i < n && i < 4; ++i)
-        {
-            shell.HandleInput(ShellInputEvent{k, '\0', true}, nowMs);
-        }
-    }
-}
-
-void RunInteractiveLoop(DesktopShell& shell, ShellLoopState& state, std::span<std::uint16_t> pixels,
-                        SDL_Window* win, SDL_Renderer* ren, SDL_Texture* tex) noexcept
-{
-    SDL_StartTextInput();
-    TouchInputState touch{};
-    for (std::uint64_t nowMs = 0ULL; !state.quitRequested; nowMs += 16ULL)
-    {
-        bool sawMouse = false;
-        SDL_Event ev{};
-        while (SDL_PollEvent(&ev) != 0)
-        {
-            HandleSdlEvent(shell, state, touch, win, ev, nowMs, sawMouse);
-        }
-        if (touch.down && !sawMouse)
-        {
-            shell.HandleTouchGesture(
-                touch.recognizer.Update(TouchPointSample{true, touch.lastX, touch.lastY, nowMs}),
-                nowMs);
-        }
-        shell.Tick(nowMs);
-        shell.Render(pixels);
-        SDL_UpdateTexture(tex, nullptr, pixels.data(), static_cast<int>(kWidth * 2U));
-        SDL_RenderClear(ren);
-        SDL_RenderCopy(ren, tex, nullptr, nullptr);
-        SDL_RenderPresent(ren);
-        SDL_Delay(16U);
-    }
-    SDL_StopTextInput();
-}
-
-int PresentSdl2Shell(DesktopShell& shell, std::span<std::uint16_t> pixels,
-                     std::uint8_t scale) noexcept
-{
-    if (SDL_Init(SDL_INIT_VIDEO) != 0)
-    {
+        (void)std::fprintf(stderr, "gbx_sim: smoke pipeline FAILED\n");
         return 1;
     }
-    ShellLoopState state{};
-    shell.SetSystemActionCallback(OnShellSystemAction, &state);
-    auto* win =
-        SDL_CreateWindow("Gearbox6 OS Simulator (320x240 RGB565)", SDL_WINDOWPOS_CENTERED,
-                         SDL_WINDOWPOS_CENTERED, kWidth * scale, kHeight * scale, SDL_WINDOW_SHOWN);
-    auto* ren =
-        win ? SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC)
-            : nullptr;
-    auto* tex = ren ? SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING,
-                                        kWidth, kHeight)
-                    : nullptr;
-    const bool ok = (win && ren && tex);
-    if (ok)
+    const auto fb = runner.front_framebuffer();
+    const std::span<const std::uint16_t> px{reinterpret_cast<const std::uint16_t*>(fb.data()),
+                                            static_cast<std::size_t>(fb.stride_pixels()) *
+                                                fb.height()};
+    const std::uint32_t crc = PpmFrameExporter::ComputeGoldenCrc32(px);
+    if (!opt.dumpPpmPath.empty() &&
+        !PpmFrameExporter::WritePpmFile(opt.dumpPpmPath, fb.width(), fb.height(), px,
+                                        fb.stride_pixels())
+             .is_ok())
     {
-        RunInteractiveLoop(shell, state, pixels, win, ren, tex);
+        (void)std::fprintf(stderr, "gbx_sim: failed to write PPM dump\n");
+        return 1;
     }
-    if (tex)
-    {
-        SDL_DestroyTexture(tex);
-    }
-    if (ren)
-    {
-        SDL_DestroyRenderer(ren);
-    }
-    if (win)
-    {
-        SDL_DestroyWindow(win);
-    }
-    SDL_Quit();
-    if (ok && state.hasAction)
-    {
-        std::printf("gbx_sim: system action=%u\n", static_cast<unsigned>(state.lastAction));
-    }
-    return ok ? 0 : 1;
+    (void)std::printf("gbx_sim: OK (pixels=%zu, crc32=0x%08x, headless=%d)\n",
+                      result.value().rendered_non_black_pixels, crc, opt.headless ? 1 : 0);
+    return 0;
 }
-#endif
-
-DesktopShell g_desktopShell{};
-std::array<std::uint16_t, DesktopShell::kFramebufferPixels> g_shellPixels{};
 
 } // namespace
 
@@ -301,48 +292,55 @@ int main(int argc, char** argv)
     {
         return exitEarly ? 0 : 2;
     }
-    gbx::simulator::HostDirectoryBlockBackend sdBackend{};
-    gbx::devices::host_simulator::VirtualSdStorageDevice sdDevice{};
-    if (!InitializeVirtualSd(opt.sdDirectoryPath, sdBackend, sdDevice))
+    if (opt.smokeTest)
     {
-        return 1;
+        return RunSmokeMode(opt);
     }
-    gbx::simulator::HostSimulatorRunner runner{};
-    const auto result = runner.run_smoke_pipeline();
-    if (!result.has_value() || !result.value().all_passed())
+    HostOsRuntime* os = CreateStaticHostOs();
+    const HostOsConfig cfg{opt.stateDir,        opt.sdDir,       opt.sdImportDir,
+                           opt.bridgeEndpoint,  opt.bridgeToken, opt.bridgeSpkiPin,
+                           opt.skipOobe,        opt.resetOobe,   opt.gpsEnabled,
+                           opt.gpsLatDeg,       opt.gpsLonDeg,   opt.loraUdpPort,
+                           opt.fastbootTcpPort, opt.initialMode};
+    int rc = 0;
+    if (opt.parityCheck)
     {
-        return std::fprintf(stderr, "gbx_sim: smoke pipeline FAILED\n"), 1;
+        rc = gbx::simulator::RunHostParityCheck(*os, cfg);
     }
-    const auto fb = runner.front_framebuffer();
-    const std::span<const std::uint16_t> px{reinterpret_cast<const std::uint16_t*>(fb.data()),
-                                            static_cast<std::size_t>(fb.stride_pixels()) *
-                                                fb.height()};
-    const std::uint32_t crc = gbx::simulator::PpmFrameExporter::ComputeGoldenCrc32(px);
-    if (!opt.dumpPpmPath.empty() &&
-        !gbx::simulator::PpmFrameExporter::WritePpmFile(opt.dumpPpmPath, fb.width(), fb.height(),
-                                                        px, fb.stride_pixels())
-             .is_ok())
+    else if (!os->Boot(cfg, 1000ULL))
     {
-        return std::fprintf(stderr, "gbx_sim: failed to write PPM dump\n"), 1;
+        (void)std::fprintf(stderr, "gbx_sim: HostOsRuntime boot FAILED\n");
+        rc = 1;
     }
-    if (!opt.dumpShellPpmPath.empty())
+    else
     {
-        g_desktopShell.Render(g_shellPixels);
-        if (!gbx::simulator::PpmFrameExporter::WritePpmFile(opt.dumpShellPpmPath, kWidth, kHeight,
-                                                            g_shellPixels, kWidth)
-                 .is_ok())
+        const auto h = os->QueryHealth();
+        (void)std::printf("gbx_sim: OS booted (flash=%d sd=%d daemons=%zu b18=%d oobe=%d audio=%d "
+                          "tcp=%d lora=%d)\n",
+                          h.flashMounted ? 1 : 0, h.sdMounted ? 1 : 0, h.daemonsStarted,
+                          h.all18Bound ? 1 : 0, h.oobeCompleted ? 1 : 0,
+                          h.audioSinkAttached ? 1 : 0, h.bridgeTransportAttached ? 1 : 0,
+                          h.loraUdpOpen ? 1 : 0);
+        if (!opt.dumpShellPpmPath.empty())
         {
-            return std::fprintf(stderr, "gbx_sim: failed to write shell PPM dump\n"), 1;
+            os->Render();
+            if (!PpmFrameExporter::WritePpmFile(opt.dumpShellPpmPath, kWidth, kHeight,
+                                                os->FramebufferPixels(), kWidth)
+                     .is_ok())
+            {
+                (void)std::fprintf(stderr, "gbx_sim: failed to write shell PPM dump\n");
+                rc = 1;
+            }
+        }
+        if (rc == 0 && opt.headless && !opt.bridgeEndpoint.empty())
+        {
+            rc = gbx::simulator::RunHeadlessBridgeSync(*os);
+        }
+        else if (rc == 0 && !opt.headless)
+        {
+            rc = gbx::simulator::RunSdl2HostFrontend(*os, opt.scale);
         }
     }
-    std::printf("gbx_sim: OK (pixels=%zu, crc32=0x%08x, sd_attached=%d, headless=%d)\n",
-                result.value().rendered_non_black_pixels, crc, sdDevice.is_media_present() ? 1 : 0,
-                opt.simConfig.headless ? 1 : 0);
-#if defined(GEARBOX_HAVE_SDL2) && GEARBOX_HAVE_SDL2
-    if (!opt.simConfig.headless && !opt.simConfig.smoke_test)
-    {
-        return PresentSdl2Shell(g_desktopShell, g_shellPixels, opt.simConfig.window_scale);
-    }
-#endif
-    return 0;
+    os->~HostOsRuntime();
+    return rc;
 }

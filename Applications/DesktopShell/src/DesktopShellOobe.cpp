@@ -16,15 +16,12 @@ namespace
 using namespace api::graphics::e72;
 using namespace api::user_interface::tree;
 
+using setup::kRegionIds;
+using setup::kTzOffsets;
 constexpr std::uint8_t kOobeStepCount = 6U;
-constexpr std::array<LoraRegionId, 5U> kRegionIds{LoraRegionId::Eu868, LoraRegionId::Us915,
-                                                  LoraRegionId::As923, LoraRegionId::Anz915,
-                                                  LoraRegionId::Ru868};
 constexpr std::array<std::string_view, 5U> kLoraChoices{
     "EU868 (868 MHz)", "US915 (915 MHz)", "AS923 (923 MHz)", "ANZ915 (915 MHz)", "RU868 (868 MHz)",
 };
-constexpr std::array<std::int16_t, 6U> kTzOffsets{180, 0, 60, -300, 540, 0};
-
 [[nodiscard]] TimezoneId TzFromOffset(std::int16_t off) noexcept
 {
     for (std::size_t i = 0U; i < kTzOffsets.size(); ++i)
@@ -43,24 +40,6 @@ std::size_t OptionCountForStep(OobeStep step) noexcept
            : step == OobeStep::Timezone ? kTzOffsets.size()
            : step == OobeStep::Bridge   ? 3U
                                         : 2U;
-}
-
-bool ApplySetupRegion(DesktopShell& shell, OobeConfig& ob) noexcept
-{
-    const auto id = kRegionIds[ob.m_cursor];
-    if (auto* ctx = shell.LiveContext())
-    {
-        auto cfg = ctx->radio;
-        cfg.region = static_cast<std::uint8_t>(id);
-        if (!ctx->configureRadio || !ctx->configureRadio(ctx->hostCtx, cfg))
-        {
-            (void)ctx->meshStatus.assign("Radio busy or unavailable");
-            return false;
-        }
-        ctx->meshStatus.clear();
-    }
-    ob.m_loraRegion = id;
-    return true;
 }
 
 void EnterStep(DesktopShell& shell, OobeConfig& ob, OobeStep step) noexcept
@@ -93,7 +72,6 @@ void EnterStep(DesktopShell& shell, OobeConfig& ob, OobeStep step) noexcept
 
 bool CommitChoice(DesktopShell& shell, OobeConfig& ob, OobeStep step) noexcept
 {
-    auto* live = shell.LiveContext();
     switch (step)
     {
     case OobeStep::Language:
@@ -102,21 +80,9 @@ bool CommitChoice(DesktopShell& shell, OobeConfig& ob, OobeStep step) noexcept
                                            : DesktopShell::Locale::English);
         return true;
     case OobeStep::LoraRegion:
-        return ApplySetupRegion(shell, ob);
+        return setup::ApplyRegion(shell, kRegionIds[ob.m_cursor]);
     case OobeStep::Timezone:
-    {
-        const auto minutes = kTzOffsets[ob.m_cursor];
-        if (live && (!live->applyTimeZone || !live->applyTimeZone(live->hostCtx, minutes)))
-        {
-            ob.m_invalid = true;
-            return false;
-        }
-        ob.m_timezone = static_cast<TimezoneId>(ob.m_cursor);
-        auto clock = shell.LiveClock();
-        clock.tzOffsetMinutes = minutes;
-        shell.SetLiveWallClock(clock);
-        return true;
-    }
+        return setup::ApplyTimezone(shell, ob.m_cursor);
     case OobeStep::Pin:
         ob.m_invalid = !ValidSetupPins(ob.m_pin.view(), ob.m_panicDraft.view());
         return !ob.m_invalid;
@@ -217,7 +183,9 @@ void DesktopShell::HandleOobeInput(const ShellInputEvent& ev, std::uint64_t nowM
     auto& ob = m_security.m_oobe;
     const auto step = static_cast<OobeStep>(ob.m_step);
     ob.m_invalid = false;
-    if (ev.key == ShellKey::Back)
+    const bool editing = step == OobeStep::Pin || (step == OobeStep::Bridge && ob.m_cursor < 2U) ||
+                         (step == OobeStep::Wifi && (ob.m_cursor == 1U || ob.m_cursor == 2U));
+    if (ev.key == ShellKey::Back || (ev.key == ShellKey::Backspace && !editing))
     {
         if (step == OobeStep::Wifi)
         {

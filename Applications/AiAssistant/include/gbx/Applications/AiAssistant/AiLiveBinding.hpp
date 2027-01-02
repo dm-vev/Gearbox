@@ -109,8 +109,6 @@ public:
             envScratch.subspan(0U, std::min(n.value(), envScratch.size())));
     }
 
-    [[nodiscard]] AiSessionModel& Model() noexcept { return m_model; }
-
     void ScrollTurns(std::int32_t delta) noexcept
     {
         const std::size_t n = m_model.TurnCount();
@@ -120,6 +118,8 @@ public:
                                        static_cast<std::int64_t>(n - 1U)));
     }
 
+    [[nodiscard]] AiSessionModel& Model() noexcept { return m_model; }
+    [[nodiscard]] const AiSessionModel& Model() const noexcept { return m_model; }
     [[nodiscard]] std::size_t TurnCursor() const noexcept { return m_turnCursor; }
 
 private:

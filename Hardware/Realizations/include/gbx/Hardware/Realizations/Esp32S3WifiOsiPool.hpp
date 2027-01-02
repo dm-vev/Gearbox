@@ -46,7 +46,9 @@ class Esp32S3WifiOsiPool
 public:
     static constexpr std::size_t kDramTargetBytes = 32U * 1024U;
     static constexpr std::size_t kDramDmaSlotBytes = 1600U;
-    static constexpr std::size_t kMaxDramSlots = 20U;
+    static constexpr std::size_t kDramBlockBytes = 64U;
+    static constexpr std::size_t kMaxDramBlocks = kDramTargetBytes / kDramBlockBytes;
+    static constexpr std::size_t kMaxDramSlots = kMaxDramBlocks;
     static constexpr std::size_t kPsramTargetBytes = 128U * 1024U;
     static constexpr std::size_t kPsramBlockBytes = 256U;
     static constexpr std::size_t kMaxPsramBlocks = 512U;
@@ -66,25 +68,30 @@ public:
     [[nodiscard]] WifiOsiPoolStats Stats() const noexcept;
 
 private:
-    struct PsramBlockMeta
+    struct BlockMeta
     {
         std::uint16_t runBlocks{0U};
         std::uint16_t requestedBytes{0U};
         bool occupied{false};
     };
 
-    [[nodiscard]] void* AllocDramSlot(std::size_t sizeBytes) noexcept;
-    [[nodiscard]] void* AllocPsramRun(std::size_t sizeBytes) noexcept;
-    [[nodiscard]] std::size_t FindDramSlot(const void* pointer) const noexcept;
-    [[nodiscard]] std::size_t FindPsramBlock(const void* pointer) const noexcept;
+    [[nodiscard]] static void* AllocBlockRun(std::span<std::uint8_t> baseSpan,
+                                             std::span<BlockMeta> meta, std::size_t blockBytes,
+                                             std::size_t sizeBytes, std::size_t& usedBlocks,
+                                             std::size_t& activeBytes) noexcept;
+    [[nodiscard]] static std::size_t FindBlockRun(std::span<std::uint8_t> baseSpan,
+                                                  std::span<const BlockMeta> meta,
+                                                  std::size_t blockBytes,
+                                                  const void* pointer) noexcept;
 
     std::span<std::uint8_t> m_dramSpan{};
     std::span<std::uint8_t> m_psramSpan{};
-    std::size_t m_dramSlotCount{0U};
+    std::size_t m_dramBlockCount{0U};
     std::size_t m_psramBlockCount{0U};
-    std::array<std::uint16_t, kMaxDramSlots> m_dramSlotUsedBytes{};
-    std::array<PsramBlockMeta, kMaxPsramBlocks> m_psramMeta{};
-    std::size_t m_dramUsedSlots{0U};
+    std::array<BlockMeta, kMaxDramBlocks> m_dramMeta{};
+    std::array<BlockMeta, kMaxPsramBlocks> m_psramMeta{};
+    std::size_t m_dramUsedBlocks{0U};
+    std::size_t m_dramUsedAllocs{0U};
     std::size_t m_psramUsedBlocks{0U};
     std::size_t m_activeBytes{0U};
     std::uint32_t m_allocFailures{0U};

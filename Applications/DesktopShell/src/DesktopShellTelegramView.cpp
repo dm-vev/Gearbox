@@ -273,6 +273,14 @@ void InitTelegramView(DesktopShell& sh, std::uint64_t /*nowMs*/) noexcept
         box->state.live = &ctx->telegram->Controller();
         auto& c = *box->state.live;
         c.CloseDialog();
+        if (ctx->telegramAuthAction && ctx->telegramAuth.state != TelegramAuthState::Authorized &&
+            ctx->telegramAuth.state != TelegramAuthState::Unknown && !c.DialogCount())
+        {
+            box->state.qrMode = true;
+            if (ctx->bridgeStatus.bridgeConnected &&
+                ctx->telegramAuth.state == TelegramAuthState::Unauthenticated)
+                (void)ctx->telegramAuthAction(ctx->hostCtx, 1U, {});
+        }
         for (std::size_t i = 0; i < c.FolderCount(); ++i)
             if (c.FolderAt(i)->folderId == c.ActiveFolderId())
                 box->state.tab = i + 1;
@@ -309,6 +317,9 @@ void BuildTelegramNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexc
     if (const auto* box = sh.ActiveStateAs<live_comms::TelegramLiveBox>(); box != nullptr)
     {
         const auto* st = &box->state;
+        const auto* ctx = sh.LiveContext();
+        if (st->qrMode && ctx && ctx->telegramAuth.state != TelegramAuthState::Authorized)
+            return BuildTelegramQrNodes(sh, *st, b, body);
         st->inThread
             ? BuildThread(sh, *st, b, body)
             : (st->searchMode ? BuildSearch(sh, *st, b, body) : BuildDialogList(sh, *st, b, body));
@@ -320,7 +331,11 @@ void BuildTelegramNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexc
             if (st->inThread)
                 opts = {"Reply",       "Forward",    "Search in chat",   "Search all chats",
                         "Toggle mute", "Toggle pin", "Delete local chat"};
-            AddPopupOverlay(b, body, opts, st->optionsCursor, 4, 163);
+            const bool auth = !st->inThread && ctx && ctx->telegramAuthAction;
+            if (auth && ctx->telegramAuth.state == TelegramAuthState::Authorized)
+                opts[7] = "Log out";
+            AddPopupOverlay(b, body, std::span<const std::string_view>{opts}.first(auth ? 8 : 7),
+                            st->optionsCursor, 4, 163);
         }
     }
 }

@@ -6,7 +6,7 @@
  * Module: gbx_tdeck_os
  * File:   TDeckStorageClock.hpp
  *
- * Internal-DRAM storage, VFS, persistent settings, and wall-clock subsystem:
+ * Storage, VFS, persistent settings, and wall-clock subsystem:
  *   - `Esp32S3Spi2BusArbiter` (Display, microSD, SX1262 LoRa slots)
  *   - `Esp32S3FlashBlockDevice` (`0x520000`, 2 MiB) with Core 1 park hooks
  *   - `LittleFsVolume` mounted at `/flash` (auto-format if virgin)
@@ -71,6 +71,7 @@ public:
     [[nodiscard]] foundation::Status
     ProgramBytes(std::uint32_t offsetBytes, std::span<const std::uint8_t> src) noexcept override;
     [[nodiscard]] foundation::Status EraseSector(std::uint32_t sectorIndex) noexcept override;
+    [[nodiscard]] bootloader::esp32s3::FlashStorage& RawFlash() noexcept { return m_flash; }
 
 private:
     bootloader::esp32s3::FlashStorage& m_flash;
@@ -145,11 +146,27 @@ struct StorageMountReport
     bool clockRestored{false};
 };
 
-/// @brief Internal-DRAM owner of SPI2 arbiter, `/flash`, `/sd`, settings, and wall clock.
+/// CPU-only metadata. Flash I/O still uses LittleFS sector scratch in internal DRAM.
+struct TDeckStorageMetadata
+{
+    kernel::virtual_file_system::MountTable mounts{};
+    environment::settings_broker_service::PersistentSettingsRepository settings{};
+    environment::settings_broker_service::WallClockManager clock{};
+};
+
+/// @brief Internal-DRAM owner of SPI2, block devices, LittleFS and the storage adapters.
 class TDeckStorageClock
 {
 public:
-    explicit TDeckStorageClock(bootloader::esp32s3::FlashStorage& rawFlash) noexcept;
+    TDeckStorageClock(bootloader::esp32s3::FlashStorage& rawFlash,
+                      TDeckStorageMetadata& metadata) noexcept;
+#if !defined(GEARBOX_TARGET_ESP32S3)
+    // Host fixtures can mount multiple independent volumes at once.
+    explicit TDeckStorageClock(bootloader::esp32s3::FlashStorage& rawFlash) noexcept
+        : TDeckStorageClock(rawFlash, m_hostMetadata)
+    {
+    }
+#endif
     ~TDeckStorageClock() noexcept;
     TDeckStorageClock(const TDeckStorageClock&) = delete;
     TDeckStorageClock& operator=(const TDeckStorageClock&) = delete;
@@ -210,11 +227,11 @@ public:
     [[nodiscard]] environment::settings_broker_service::PersistentSettingsRepository&
     Settings() noexcept
     {
-        return m_settings;
+        return m_metadata.settings;
     }
     [[nodiscard]] environment::settings_broker_service::WallClockManager& Clock() noexcept
     {
-        return m_clock;
+        return m_metadata.clock;
     }
     [[nodiscard]] RtcClockAdapter& RtcAdapter() noexcept { return m_rtcAdapter; }
 
@@ -227,6 +244,8 @@ private:
     [[nodiscard]] static foundation::Status
     HookReadRawPanic(std::uint32_t offset, std::span<std::uint8_t> outData, void* ctx) noexcept;
 
+    [[nodiscard]] static bool HookParkRawFlash(void* ctx) noexcept;
+    static void HookResumeRawFlash(void* ctx) noexcept;
     [[nodiscard]] bool InitializeSpi2() noexcept;
     [[nodiscard]] bool MountFlashVolume(const StorageClockConfig& config,
                                         StorageMountReport& report) noexcept;
@@ -236,6 +255,7 @@ private:
     hardware::realizations::Esp32S3Spi2BusArbiter m_arbiter;
     hardware::realizations::Spi2DefaultDeviceSlots m_spiSlots{};
     RomNorFlashPort m_romFlashPort;
+    hardware::realizations::FlashCoreParkHooks m_flashParkHooks{};
     hardware::realizations::Esp32S3FlashBlockDevice m_flashDevice;
     alignas(hardware::realizations::Esp32S3SdSpiDevice) std::array<
         std::uint8_t, sizeof(hardware::realizations::Esp32S3SdSpiDevice)> m_sdSpiStorage{};
@@ -245,12 +265,13 @@ private:
     RtcClockAdapter m_rtcAdapter;
     kernel::virtual_file_system::LittleFsVolume m_littleFs{};
     kernel::virtual_file_system::Fat32FileSystem m_fat32{};
-    kernel::virtual_file_system::MountTable m_mountTable{};
+#if !defined(GEARBOX_TARGET_ESP32S3)
+    TDeckStorageMetadata m_hostMetadata{};
+#endif
+    TDeckStorageMetadata& m_metadata;
     kernel::virtual_file_system::VfsRouter m_vfs;
     VfsStorageFileAdapter m_vfsAdapter;
     environment::storage_mount_service::StoragePersistenceCoordinator m_storage;
-    environment::settings_broker_service::PersistentSettingsRepository m_settings{};
-    environment::settings_broker_service::WallClockManager m_clock{};
     bool m_flashMounted{false};
     bool m_sdMounted{false};
 };

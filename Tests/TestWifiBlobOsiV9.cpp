@@ -24,23 +24,7 @@
 namespace
 {
 
-using gbx::hardware::realizations::BindWifiBlobOsiRuntime;
-using gbx::hardware::realizations::BuildDefaultWifiInitConfig;
-using gbx::hardware::realizations::Esp32S3WifiBlobBridge;
-using gbx::hardware::realizations::Esp32S3WifiOsiAdapter;
-using gbx::hardware::realizations::Esp32S3WifiOsiExtended;
-using gbx::hardware::realizations::Esp32S3WifiOsiPool;
-using gbx::hardware::realizations::Esp32S3Wpa2PskSupplicant;
-using gbx::hardware::realizations::EspWifiInitConfig;
-using gbx::hardware::realizations::EspWifiOsiFuncsV9;
-using gbx::hardware::realizations::GetWifiOsiFuncsV9;
-using gbx::hardware::realizations::kEspWifiInitConfigMagic;
-using gbx::hardware::realizations::kEspWifiOsAdapterMagic;
-using gbx::hardware::realizations::kEspWifiOsAdapterVersion;
-using gbx::hardware::realizations::kEspWifiOsiSlotCount;
-using gbx::hardware::realizations::Wpa2KeyInstallCallbacks;
-using gbx::hardware::realizations::Wpa2PskConfig;
-using gbx::hardware::realizations::Wpa2SupplicantState;
+using namespace gbx::hardware::realizations;
 
 int g_failures = 0;
 
@@ -115,6 +99,18 @@ void TestTieredAllocatorNetifBridge()
     Check(osi->queueSend(q, &txWord, 0U) == 1, "queueSend(u32) failed");
     Check(osi->queueRecv(q, &rxWord, 0U) == 1 && rxWord == txWord, "queueRecv(u32) mismatch");
     osi->queueDelete(q);
+    void* qClamped = osi->wifiCreateQueue(200, 8);
+    Check(qClamped != nullptr, "wifiCreateQueue(200, 8) must clamp to kQueueMaxItems");
+    void* qClampedHandle = *static_cast<void**>(qClamped);
+    Check(qClampedHandle != nullptr, "wifiCreateQueue must return valid wifi_static_queue_t*");
+    std::uint64_t item64 = 0x1122334455667788ULL;
+    for (std::size_t i = 0U; i < Esp32S3WifiOsiAdapter::kQueueMaxItems; ++i)
+    {
+        Check(osi->queueSend(qClampedHandle, &item64, 0U) == 1, "clamped queue enqueue failed");
+    }
+    Check(osi->queueMsgWaiting(qClampedHandle) == Esp32S3WifiOsiAdapter::kQueueMaxItems,
+          "clamped queue depth mismatch");
+    osi->wifiDeleteQueue(qClamped);
 
     // Verify SPSC RX/TX Ethernet II frame bridge.
     Esp32S3WifiBlobBridge bridge{};
@@ -302,7 +298,6 @@ void TestPacketQueue()
 
 void TestRadioHooks() noexcept
 {
-    using namespace gbx::hardware::realizations;
     Esp32S3WifiOsiAdapter base{};
     unsigned changes{};
     WifiOsiSchedulerHooks hooks{};

@@ -13,6 +13,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 #include "gbx/Bootloader/Esp32S3/InputTDeck.hpp"
@@ -67,6 +68,11 @@ public:
         }
         return wasTouched || irqActive || (elapsed >= kIdlePollIntervalMs);
     }
+    /// Reads touch sample and also reports any active-low IRQ or buffer-ready frame activity.
+    [[nodiscard]] bool PollWithActivity(InputTDeck& i2c, u32 nowMs, TouchRawSample& out,
+                                        bool& outHadActivity) noexcept;
+    /// Returns true when the detected GT911 asserts its active-low interrupt pin.
+    [[nodiscard]] bool HasIrqActivity() const noexcept;
 
     /// @brief Maps raw portrait GT911 (240x320) coords into landscape ST7789 (320x240) space.
     [[nodiscard]] static bool ParsePointSample(u8 status, const u8 rx[4], u32 nowMs,
@@ -81,16 +87,19 @@ public:
 
     [[nodiscard]] bool IsDetected() const noexcept { return m_detected; }
     [[nodiscard]] u8 Address7Bit() const noexcept { return m_addr7; }
+    [[nodiscard]] const std::array<u8, 4>& ProductId() const noexcept { return m_productId; }
 
 private:
     bool m_detected{false};
+    bool m_idleIrqLevel{true};
     u8 m_addr7{0u};
+    std::array<u8, 4> m_productId{};
     bool m_wasTouched{false};
     bool m_hasPolled{false};
     bool m_releasePending{};
     bool m_waitForLift{};
-    u32 m_lastPollMs{0u};
     u32 m_lastContactMs{0u};
+    u32 m_lastPollMs{0u};
     i16 m_lastX{0};
     i16 m_lastY{0};
 };

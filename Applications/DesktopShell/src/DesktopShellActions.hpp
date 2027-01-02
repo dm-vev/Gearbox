@@ -3,6 +3,16 @@
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 namespace gbx::apps::desktop_shell::views
 {
+inline ShellInputEvent NavigationEvent(ShellInputEvent ev, ShellViewMode mode,
+                                       MenuModalKind modal) noexcept
+{
+    if (ev.key == ShellKey::Backspace &&
+        (modal != MenuModalKind::None || mode == ShellViewMode::MainMenu ||
+         mode == ShellViewMode::TaskSwitcher))
+        ev.key = ShellKey::Back;
+    return ev;
+}
+
 inline int SoftKeyTop(const DesktopShell& sh) noexcept
 {
     if (sh.ViewMode() != ShellViewMode::ActiveApp)

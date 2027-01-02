@@ -2,22 +2,9 @@
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
  * Copyright (c) 2026 Gearbox6 Project
  *
- * Layer:  Layer 4 — Applications (World1)
- * Module: FileManager
- * File:   FileBrowserLiveVfs.hpp
- *
- * Live portable VFS session binding for FileManager replacing static demo seeds
- * with real `/sd`, `/flash`, `/dev`, `/sys`, and `/srv` directory enumeration,
- * file operations (copy, move, rename, delete, mkdir, stat, open), and list
- * scrolling/navigation state.
- *
- * Invariants:
- *   - Freestanding C++20 (-fno-exceptions -fno-rtti); zero dynamic allocation.
- *   - Zero static mutable `.bss`/`.data`; callers provide scratch buffers.
- *   - Enforces read-only protection on `/`, `/flash`, `/dev`, `/sys`, and `/srv`.
- *
- * Concurrency:
- *   - Single-threaded UI/app-loop ownership per session instance.
+ * FileManager live VFS session. The UI loop owns each instance and supplies
+ * scratch buffers. The session uses no dynamic storage or shared mutable state.
+ * Writes to protected roots are rejected by FileBrowserVfsHelpers.
  */
 
 #pragma once
@@ -277,6 +264,17 @@ public:
         return FileBrowserVfsHelpers::ClassifyFile(entry->name.view());
     }
 
+    [[nodiscard]] foundation::Expected<std::size_t>
+    ReadSelectedFile(std::span<std::uint8_t> outBuffer) const noexcept
+    {
+        const FileEntry* entry = SelectedEntry();
+        if (entry == nullptr)
+        {
+            return foundation::unexpected(foundation::Status{foundation::StatusCode::NotFound});
+        }
+        return m_fs.ReadFile(entry->path.view(), outBuffer);
+    }
+
     [[nodiscard]] std::string_view CurrentPath() const noexcept { return m_currentPath.view(); }
     [[nodiscard]] bool HasListing() const noexcept { return m_listingValid; }
     [[nodiscard]] std::size_t EntryCount() const noexcept { return m_entryCount; }
@@ -288,10 +286,7 @@ public:
     {
         return (idx < m_entryCount) ? &m_entries[idx] : nullptr;
     }
-    [[nodiscard]] const FileEntry* SelectedEntry() const noexcept
-    {
-        return (m_cursor < m_entryCount) ? &m_entries[m_cursor] : nullptr;
-    }
+    [[nodiscard]] const FileEntry* SelectedEntry() const noexcept { return EntryAt(m_cursor); }
 
 private:
     // Re-select the new path after sorting, or the nearest surviving row after deletion.

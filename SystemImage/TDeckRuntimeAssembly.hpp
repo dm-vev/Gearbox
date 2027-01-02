@@ -3,7 +3,6 @@
  * Copyright (c) 2026 Gearbox6 Project
  *
  * Layer:  System Image — LilyGO T-Deck Plus Integration | Module: gbx_tdeck_os
- * File:   TDeckRuntimeAssembly.hpp
  *
  * The shell and bridge scratch space share the PID 1 arena. Core 0 decodes audio
  * while Core 1 services the SX1262 even when the ES7210 is unavailable.
@@ -19,6 +18,7 @@
 #include "TDeckDaemonExecutor.hpp"
 #include "TDeckKernelRuntime.hpp"
 #include "TDeckLiveServices.hpp"
+#include "TDeckOsServices.hpp"
 #include "TDeckPsramWorkspace.hpp"
 #include "TDeckRadioAudioPump.hpp"
 #include "TDeckShellBridge.hpp"
@@ -37,7 +37,7 @@ namespace gbx::system_image
 struct Wave5PsramLayout
 {
     static constexpr std::size_t kBridgeScratchOffset = 48U * 1024U;
-    static constexpr std::size_t kLoaderTailOffset = 128U * 1024U;
+    static constexpr std::size_t kLoaderTailOffset = SystemPsramWorkspace::kLoaderTailOffset;
     static constexpr GbxProcessId kShellBridgeOwnerPid = 1U;
     static constexpr std::size_t kShellBridgeArenaBytes = 192U * 1024U;
     static constexpr std::size_t kKernelIpcBytes =
@@ -72,7 +72,8 @@ static_assert(Wave5PsramLayout::kLoaderTailOffset < SystemPsramWorkspace::kLoade
 
 struct RuntimeAssemblyReport
 {
-    bool psramLayoutOk{}, bridgeSyncOk{}, daemonExecReady{}, shellBridgeOk{}, all18Bound{};
+    bool osServicesOk{}, psramLayoutOk{}, bridgeSyncOk{}, daemonExecReady{}, shellBridgeOk{},
+        all18Bound{};
     std::size_t reservedMarginUsedBytes{}, mapTileCacheUsedBytes{}, shellBridgeBytes{};
 };
 
@@ -109,6 +110,12 @@ public:
         services.SetDaemonIpcCallbacks(m_daemonExec->MakeSupervisorCallbacks());
         rep.daemonExecReady = m_daemonExec->HasSyscallBackend();
         rep.psramLayoutOk = AllocateShellBridge(kernel, storageClock, services, psram);
+        if (rep.psramLayoutOk)
+        {
+            m_osServices = PlacementCreateOsServicesInPsram(
+                kernel, storageClock, services, *m_radioAudio, *m_bridgeSync, *m_daemonExec, 0ULL);
+            rep.osServicesOk = m_osServices && m_osServices->IsReady();
+        }
         m_wifiLinkSlot = tiles + Wave5PsramLayout::kWifiLinkOffset;
         EnsureWifiLinkAttached(0ULL);
         rep.bridgeSyncOk =
@@ -121,6 +128,7 @@ public:
         {
             m_shellBridge->BindRuntime(m_daemonExec, m_wifiLink);
             m_shellBridge->BindPool(kernel.PsramPool());
+            m_bridgeSync->BindAuth(&liveCtx.telegramAuth);
             m_shellBridge->PopulateContext(liveCtx);
             rep.all18Bound = AreAll18BindingsNonNull(liveCtx);
         }
@@ -190,6 +198,11 @@ public:
             *m_liveCtx = {};
         }
         DestroyPtr(m_shellBridge);
+        if (m_osServices)
+        {
+            DestroyPtr(m_osServices);
+            (void)m_psramPool->ReleaseProcessArena(kOsServicesOwnerPid, true);
+        }
         if (m_psramPool != nullptr)
         {
             (void)m_psramPool->ReleaseProcessArena(Wave5PsramLayout::kShellBridgeOwnerPid, false);
@@ -215,6 +228,7 @@ public:
     [[nodiscard]] TDeckBridgeSyncPump* BridgeSync() noexcept { return m_bridgeSync; }
     [[nodiscard]] TDeckWifiLinkPump* WifiLink() noexcept { return m_wifiLink; }
     [[nodiscard]] TDeckDaemonExecutor* DaemonExecutor() noexcept { return m_daemonExec; }
+    TDeckOsServices* OsServices() noexcept { return m_osServices; }
     [[nodiscard]] TDeckShellBridge* ShellBridge() noexcept { return m_shellBridge; }
     [[nodiscard]] std::uint32_t Core1RadioTicks() const noexcept
     {
@@ -249,6 +263,8 @@ private:
             }
             m_wifiLink = new (m_wifiLinkSlot)
                 TDeckWifiLinkPump(*m_services->WifiBlobBridge(), *m_bridgeSync);
+            if (m_osServices)
+                m_osServices->AttachWifiLink(m_wifiLink);
             m_services->SetExternalWifiPump(true);
             (void)m_wifiLink->LoadFromSettings(m_storageClock->Settings());
             if (m_shellBridge)
@@ -323,6 +339,7 @@ private:
     TDeckBridgeSyncPump* m_bridgeSync{nullptr};
     TDeckWifiLinkPump* m_wifiLink{nullptr};
     std::uint8_t* m_wifiLinkSlot{nullptr};
+    TDeckOsServices* m_osServices{};
     TDeckDaemonExecutor* m_daemonExec{nullptr};
     TDeckShellBridge* m_shellBridge{nullptr};
     std::atomic<bool> m_core1Ready{false};

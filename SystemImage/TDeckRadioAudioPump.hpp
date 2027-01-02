@@ -214,6 +214,10 @@ public:
     {
         return m_audioIn;
     }
+    [[nodiscard]] environment::mesh_radio_service::VirtualLoraPipe& LoraPipe() noexcept
+    {
+        return m_loraPipe;
+    }
 
 private:
     [[nodiscard]] static foundation::Status

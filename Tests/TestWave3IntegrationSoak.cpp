@@ -85,7 +85,7 @@ constexpr net::MacAddress kMeMac{0x02U, 0x47U, 0x42U, 0x58U, 0x06U, 0x01U};
 constexpr net::Ipv4Address kLanGw{192U, 168U, 1U, 1U}, kLanIp{192U, 168U, 1U, 42U};
 constexpr net::Ipv4Address kSrvIp{198U, 244U, 165U, 114U};
 constexpr std::size_t kTestFlashBytes = 64U * 4096U;
-constexpr std::size_t kTestPsramPoolBytes = 8U * 65536U;
+constexpr auto kTestPsramPoolBytes = 10U * gbx::kernel::memory::PsramPoolManager::kPageSizeBytes;
 int g_failures = 0;
 void Check(bool cond, const char* msg) noexcept
 {

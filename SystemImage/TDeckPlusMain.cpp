@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <new>
 
+#include "TDeckBoardStartup.hpp"
 #include "TDeckFrameSchedule.hpp"
 #include "TDeckInputPump.hpp"
 #include "TDeckKernelRuntime.hpp"
@@ -17,11 +18,9 @@
 #include "TDeckPsramWorkspace.hpp"
 #include "TDeckRuntimeAssembly.hpp"
 #include "TDeckStorageClock.hpp"
+#include "TDeckUsbDiag.hpp"
 #include "gbx/Bootloader/Esp32S3/BoardConfig.hpp"
 #include "gbx/Bootloader/Esp32S3/BootStartup.hpp"
-#include "gbx/Bootloader/Esp32S3/Registers.hpp"
-#include "gbx/Bootloader/Esp32S3/RegistersPower.hpp"
-#include "gbx/Bootloader/Esp32S3/SocBringup.hpp"
 
 namespace gbx::system_image
 {
@@ -46,7 +45,8 @@ public:
         , m_battery(esp::BatteryAdcEsp32S3::Instance())
         , m_flash(true)
         , m_store(m_flash)
-        , m_storageClock(m_flash)
+        , m_psram(detail::PrepareBoard(m_hw, m_power, m_battery, m_flash, m_store))
+        , m_storageClock(m_flash, detail::InitStorageMetadata(*m_psram))
         , m_powerSup(m_power, m_battery, m_store, m_storageClock)
     {
     }
@@ -65,24 +65,6 @@ public:
 private:
     void InitHardwareKernel() noexcept
     {
-        m_hw.DisableWatchdogs();
-        m_hw.ConfigureWatchdog(esp::board::kBootWatchdogTimeoutMs);
-        m_hw.EnableSystimer();
-        m_hw.LatchBoardPower();
-        m_power.GateUnusedPeripherals();
-        m_battery.Init();
-        (void)esp::SocBringup::ConfigureCpuPll240Mhz();
-        const bool flashReady = m_flash.Init().is_ok();
-        if (!flashReady || !esp::SocBringup::ConfigureExtMemCaches())
-        {
-            m_hw.LogLine("[OS] Memory init failed -> Recovery");
-            if (flashReady)
-                detail::RebootWithBcbMode(m_store, m_hw, bl::BootRequestMode::Recovery);
-            esp::regs::WriteReg(esp::regs::kRtcCntlStore0Reg, bl::kRtcRecoveryFallback);
-            m_hw.Reboot();
-            __builtin_unreachable(); // HardwareBringup::Reboot never returns on Xtensa.
-        }
-        m_psram = InitSystemPsramWorkspace();
         if (g_cryptoContext.Initialize())
         {
             gbx::api::security::RegisterCryptoBackend(&g_cryptoBackend);
@@ -100,11 +82,14 @@ private:
         m_display.Init();
         m_input.Init(true);
         (void)m_touch.Init(m_input);
+        detail::LogTouchBootStatus(m_hw, m_touch, m_input);
         StorageClockConfig sCfg{};
         sCfg.flashParkHooks = m_kernel.MakeFlashCoreParkHooks();
         sCfg.minidumpWriter = &m_kernel.Minidump();
         const StorageMountReport sRep = m_storageClock.MountAll(sCfg);
-        m_hw.LogLine(sRep.flashMounted ? "[OS] /flash online" : "[OS] /flash failed");
+        m_hw.LogLine(sRep.flashMounted ? (sRep.flashFormatted ? "[OS] /flash online (fmt=1)"
+                                                              : "[OS] /flash online (fmt=0)")
+                                       : "[OS] /flash failed");
         m_hw.LogLine(sRep.sdMounted ? "[OS] /sd online" : "[OS] /sd absent");
     }
     void InitUiShell() noexcept
@@ -120,14 +105,17 @@ private:
         shell.SetSystemActionCallback(&TDeckOsRunner::OnSystemAction, this);
         live.hostCtx = this;
         live.persistSettings = &TDeckOsRunner::OnPersistSettings;
-        live.wifiRssiMeasured = false; // The STA callback supplies a nominal RSSI.
+        live.wifiRssiMeasured = true;
         shell.BindLiveContext(&live);
         detail::LoadPersistedSettingsIntoShell(m_storageClock, shell, live, m_kernel.NowMs());
+        const auto t0 = esp::DisplaySt7789::ReadSystimerUs();
         shell.Render(m_psram->FramebufferPixels());
+        const auto t1 = esp::DisplaySt7789::ReadSystimerUs();
         detail::DisplayPump first(shell.LastRenderedRegions());
         m_firstFrameOk =
             first.Present(m_storageClock.Arbiter(), m_storageClock.Spi2Slots().displaySlot,
                           m_display, m_psram->FramebufferPixels().data(), 10U);
+        detail::LogFrame0Timing(m_hw, t0, t1, esp::DisplaySt7789::ReadSystimerUs());
         if (!m_firstFrameOk)
         {
             shell.MarkDirty();
@@ -140,8 +128,8 @@ private:
         m_ui->shell.SetInputLayout(
             api::input::KeyboardLayout::is_russian(services->Ime().ActiveLayout()));
         services->SetFastbootLatchCallback(&TDeckOsRunner::OnFastbootLatch, this);
-        const auto aRep =
-            m_assembly.Initialize(m_kernel, m_storageClock, *services, *m_psram, m_ui->live);
+        const auto aRep = m_assembly.Initialize(m_kernel, m_storageClock, *services, *m_psram,
+                                                m_ui->live, &m_store);
         const auto lRep = services->StartAll(m_kernel.NowMs());
         if (auto* pump = m_assembly.RadioAudio())
             pump->AttachMicrophone(detail::Microphone(m_input));
@@ -207,6 +195,9 @@ private:
                 m_manualSleep, br.usbPresent});
             detail::UpdateKeyboardLight(m_input, services, shell, target, nowMs);
             const bool ready = ApplyPowerTarget(shell, target, br, services);
+            if (input && !target.displaySleep &&
+                m_power.CurrentFrequency() != detail::MapCpuFreq(240U))
+                (void)m_power.SetCpuFrequency(detail::MapCpuFreq(240U));
             if (ready && !target.displaySleep)
             {
                 if (frame.Present(shell, m_kernel.NowMs(), input, m_storageClock.Arbiter(),
@@ -249,6 +240,8 @@ private:
         }
         if (frame.ServicesDue(nowMs))
         {
+            detail::PollUsbDiagCommand(m_hw, m_touch, m_input, m_storageClock, m_assembly,
+                                       m_ui->live, shell);
             services.TickAll(nowMs);
         }
         else if (frame.LinkDue(nowMs))
@@ -264,7 +257,8 @@ private:
         }
         m_powerSup.SetWakeLock(WakeLockFlag::WifiBurst, services.IsWifiBurstActive());
         m_powerSup.SetWakeLock(WakeLockFlag::AudioStream, services.IsAudioStreamActive());
-        m_powerSup.SetWakeLock(WakeLockFlag::UsbMsc, services.IsUsbMscActive());
+        m_powerSup.SetWakeLock(WakeLockFlag::UsbMsc,
+                               services.IsUsbMscActive() || detail::IsUsbSerialHostActive(nowMs));
     }
     bool ApplyPowerTarget(DesktopShell& shell, const pwr::PowerTargetState& t,
                           const esp::BatteryReading& br, TDeckLiveServices& services) noexcept
@@ -308,6 +302,8 @@ private:
     static void OnSystemAction(void* ctx, SystemAction action) noexcept
     {
         auto* s = static_cast<TDeckOsRunner*>(ctx);
+        if (action == SystemAction::PanicWipe && s->m_assembly.OsServices())
+            s->m_assembly.OsServices()->ExecutePanicWipe();
         detail::DispatchShellSystemAction(action, s->m_storageClock, s->m_ui->live, s->m_store,
                                           s->m_hw, [s]() noexcept { s->m_sleepRequested = true; });
     }
@@ -322,11 +318,11 @@ private:
     detail::TDeckKeyboardState m_keyboard{};
     bl::BootMetadataStore m_store;
     TDeckKernelRuntime m_kernel{};
+    SystemPsramWorkspace* m_psram;
     TDeckStorageClock m_storageClock;
     TDeckPowerSupervisor m_powerSup;
     TDeckRuntimeAssembly m_assembly{};
     ShellWorkspace* m_ui{};
-    SystemPsramWorkspace* m_psram{};
     alignas(TDeckLiveServices) std::array<std::uint8_t, sizeof(TDeckLiveServices)> m_svcBuf{};
     std::uint64_t m_lastInputMs{};
     bool m_manualSleep{};

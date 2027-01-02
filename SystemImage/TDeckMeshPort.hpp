@@ -280,6 +280,8 @@ private:
             {
                 (void)ctx.meshStatus.assign("RX failed or thread list full");
             }
+            else
+                ++ctx.bridgeStatus.commsVersion;
             m_dirty = true;
             ctx.meshChanged = true;
         }

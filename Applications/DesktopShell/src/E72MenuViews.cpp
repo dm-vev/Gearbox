@@ -23,28 +23,9 @@ using e72_ui::E72FolderId;
 using e72_ui::E72MenuStyle;
 
 using menu_defs::kControlFolder;
-using menu_defs::kGamesFolder;
-using menu_defs::kMediaFolder;
-using menu_defs::kOfficeFolder;
 using menu_defs::kRootMenu;
 using menu_defs::MenuSlot;
-
-[[nodiscard]] std::span<const MenuSlot> SlotsForFolder(E72FolderId folder) noexcept
-{
-    switch (folder)
-    {
-    case E72FolderId::Office:
-        return kOfficeFolder;
-    case E72FolderId::Media:
-        return kMediaFolder;
-    case E72FolderId::Games:
-        return kGamesFolder;
-    case E72FolderId::ControlPanel:
-        return kControlFolder;
-    default:
-        return kRootMenu;
-    }
-}
+using menu_defs::SlotsForFolder;
 
 [[nodiscard]] e72_ui::AnimRect GridCardRect(std::size_t idx) noexcept
 {
@@ -74,6 +55,12 @@ void DesktopShell::ActivateMenuSlot(std::size_t index, std::uint64_t nowMs) noex
     const MenuSlot& slot = slots[index];
     if (m_activeFolder == E72FolderId::ControlPanel)
     {
+        if (index == 7U)
+        {
+            OpenApp(ActiveAppId::Profiles, nowMs);
+            m_activeSubTab = 1U;
+            return;
+        }
         if (index == 6U)
         {
             StartWifiPicker(nowMs);
@@ -82,16 +69,19 @@ void DesktopShell::ActivateMenuSlot(std::size_t index, std::uint64_t nowMs) noex
         if (index == 1U)
         {
             CycleE72Theme();
+            NotifySettingsChanged();
             return;
         }
         if (index == 2U)
         {
             SetThemeEffectsEnabled(!ThemeEffectsEnabled());
+            NotifySettingsChanged();
             return;
         }
         if (index == 3U)
         {
             ToggleLocale();
+            NotifySettingsChanged();
             return;
         }
     }

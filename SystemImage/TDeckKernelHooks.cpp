@@ -15,6 +15,9 @@
 #include <new>
 
 #include "gbx/Kernel/Architecture/Isa/Xtensa/XtensaExceptionHandler.hpp"
+#if defined(__XTENSA__)
+#include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"
+#endif
 
 namespace gbx::system_image
 {
@@ -22,9 +25,54 @@ namespace
 {
 
 namespace xt = gbx::kernel::architecture::isa::xtensa;
-constexpr std::uint32_t kFlashParkMaxSpins = 200000U;
+constexpr std::uint32_t kFlashParkMaxSpins = 24000000U;
 
 } // namespace
+
+foundation::Status
+TDeckKernelRuntime::PlacePsramKernelServices(SystemPsramWorkspace* workspace) noexcept
+{
+    if (workspace == nullptr)
+    {
+        return foundation::StatusCode::InvalidArgument;
+    }
+    static_assert(sizeof(kernel::messaging::PubSubBroker) +
+                          sizeof(kernel::messaging::RpcChannelBroker) + 64U <=
+                      SystemPsramWorkspace::kReservedMarginBytes,
+                  "IPC brokers exceed reservedMargin PSRAM slot");
+    static_assert(sizeof(kernel::memory::ArenaManager) + 64U <=
+                      SystemPsramWorkspace::kLoaderSnapshotBytes,
+                  "ArenaManager exceeds loaderSnapshotScratch PSRAM slot");
+    auto* marginPtr = workspace->reservedMargin.data();
+    m_pubSub = new (marginPtr) kernel::messaging::PubSubBroker();
+    const std::size_t rpcOff =
+        (sizeof(kernel::messaging::PubSubBroker) + 31U) & ~static_cast<std::size_t>(31U);
+    m_rpc = new (marginPtr + rpcOff) kernel::messaging::RpcChannelBroker();
+    m_arenaManager = new (workspace->loaderSnapshotScratch.data()) kernel::memory::ArenaManager();
+    m_psramPool = new (m_psramPoolStorage.data()) kernel::memory::PsramPoolManager(*m_arenaManager);
+    return foundation::Status::ok();
+}
+
+foundation::Status
+TDeckKernelRuntime::InitializePsramPool(const KernelRuntimeConfig& config) noexcept
+{
+#if defined(__XTENSA__)
+    // NEVER call InitializeHardwareWindow() — 0x3C800000..0x3C8FFFFF is SystemPsramWorkspace.
+    (void)config;
+    auto* appBase = reinterpret_cast<std::uint8_t*>(kAppPsramBase);
+    const std::size_t appBytes = kAppPsramBytes;
+#else
+    std::uint8_t* appBase = config.psramAppBaseOverride;
+    const std::size_t appBytes = config.psramAppBytesOverride;
+    if (appBase == nullptr || appBytes == 0U)
+    {
+        return foundation::StatusCode::InvalidArgument;
+    }
+#endif
+    const auto st = m_psramPool->Initialize(appBase, appBytes);
+    m_psramPoolReady = st.is_ok();
+    return st;
+}
 
 foundation::Status TDeckKernelRuntime::BindIpc() noexcept
 {
@@ -123,6 +171,37 @@ void TDeckKernelRuntime::HookWdtPanic(std::uint8_t stalledCoreId, std::uint64_t 
         // Avoid additional I/O in a fault handler. Inhibit health confirmation on failure.
         __atomic_store_n(&self->m_panicStorageFailed, true, __ATOMIC_RELEASE);
     }
+#if defined(__XTENSA__)
+    bootloader::TextBuffer<64> msg{"[OS] WDT core="};
+    msg.AppendUint(stalledCoreId);
+    msg.Append(" ms=");
+    msg.AppendUint(stallMs);
+    bootloader::esp32s3::HardwareBringup::Instance().LogLine(msg.View());
+    for (;;)
+    {
+        __asm__ volatile("waiti 15");
+    }
+#endif
+}
+
+void TDeckKernelRuntime::ServiceCore1RadioYield(std::uint64_t nowMs) noexcept
+{
+#if defined(__XTENSA__)
+    m_dualCore.ServicePendingFlashPark();
+    if (m_core1LastWorkMs == 0ULL || (nowMs - m_core1LastWorkMs) >= 20ULL)
+    {
+        m_core1LastWorkMs = nowMs;
+        (void)m_dualCore.RunCore1Iteration();
+        PumpCore1(nowMs);
+    }
+    if (m_core1LastFeedMs == 0ULL || (nowMs - m_core1LastFeedMs) >= 100ULL)
+    {
+        m_core1LastFeedMs = nowMs;
+        (void)FeedCore1Watchdog(nowMs);
+    }
+#else
+    (void)nowMs;
+#endif
 }
 
 foundation::Status TDeckKernelRuntime::HookParkCore1ForFlash(void* ctx) noexcept
@@ -132,9 +211,21 @@ foundation::Status TDeckKernelRuntime::HookParkCore1ForFlash(void* ctx) noexcept
 #if defined(__XTENSA__)
     if (self->m_parkFault.load(std::memory_order_acquire))
         return foundation::StatusCode::HardwareFault;
-    return self->m_dualCore.IsCore1Running()
-               ? self->m_dualCore.ParkCore1ForFlashOp(kFlashParkMaxSpins)
-               : foundation::Status::ok();
+    if (!self->m_dualCore.IsCore1Running())
+    {
+        return foundation::Status::ok();
+    }
+    if (self->m_flashParkDepth > 0U)
+    {
+        ++self->m_flashParkDepth;
+        return foundation::Status::ok();
+    }
+    const foundation::Status st = self->m_dualCore.ParkCore1ForFlashOp(kFlashParkMaxSpins);
+    if (st.is_ok())
+    {
+        self->m_flashParkDepth = 1U;
+    }
+    return st;
 #else
     (void)self;
     (void)kFlashParkMaxSpins;
@@ -146,7 +237,12 @@ void TDeckKernelRuntime::HookResumeCore1AfterFlash(void* ctx) noexcept
 {
     auto* self = static_cast<TDeckKernelRuntime*>(ctx);
 #if defined(__XTENSA__)
-    if (self->m_dualCore.IsCore1Running())
+    if (self->m_flashParkDepth == 0U)
+    {
+        return;
+    }
+    --self->m_flashParkDepth;
+    if (self->m_flashParkDepth == 0U && self->m_dualCore.IsCore1Running())
     {
         self->m_dualCore.ResumeCore1AfterFlashOp();
         if (!self->m_dualCore.WaitForResume(kFlashParkMaxSpins))
@@ -177,6 +273,43 @@ void TDeckKernelRuntime::OnXtensaException(const GbxXtensaIsaRegisters& frame,
         // Avoid additional I/O in a fault handler. Inhibit health confirmation on failure.
         __atomic_store_n(&self->m_panicStorageFailed, true, __ATOMIC_RELEASE);
     }
+#if defined(__XTENSA__)
+    bootloader::TextBuffer<128> msg{"[OS] EXC core="};
+    msg.AppendUint(coreId);
+    msg.Append(" pc=");
+    msg.AppendHex(static_cast<bootloader::u32>(frame.pc), false, true, 8);
+    msg.Append(" cause=");
+    msg.AppendHex(frame.exccause, false, true, 2);
+    msg.Append(" vaddr=");
+    msg.AppendHex(static_cast<bootloader::u32>(frame.excvaddr), false, true, 8);
+    msg.Append(" a0=");
+    msg.AppendHex(static_cast<bootloader::u32>(frame.a[0]), false, true, 8);
+    msg.Append(" sp=");
+    msg.AppendHex(static_cast<bootloader::u32>(frame.a[1]), false, true, 8);
+    bootloader::esp32s3::HardwareBringup::Instance().LogLine(msg.View());
+    for (;;)
+    {
+        __asm__ volatile("waiti 15");
+    }
+#endif
 }
 
 } // namespace gbx::system_image
+
+#if defined(__XTENSA__)
+extern "C" void GbxWifiDiagLog(const char* msg) noexcept
+{
+    if (msg != nullptr)
+    {
+        gbx::bootloader::esp32s3::HardwareBringup::Instance().LogLine(msg);
+    }
+}
+
+extern "C" void GbxWifiDiagLogRc(const char* tag, int rc) noexcept
+{
+    gbx::bootloader::TextBuffer<96> msg{};
+    msg.Append(tag != nullptr ? tag : "[WiFi] rc=");
+    msg.AppendHex(static_cast<gbx::bootloader::u32>(rc), false, true, 8);
+    gbx::bootloader::esp32s3::HardwareBringup::Instance().LogLine(msg.View());
+}
+#endif

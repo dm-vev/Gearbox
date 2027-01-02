@@ -278,6 +278,30 @@ void TestLiveBatteryUpdates() noexcept
     Expect(!shell.NeedsRender(1003ULL), "Repeated live sample stays clean");
 }
 
+void CheckHomeClock(DesktopShell& shell,
+                    std::array<std::uint16_t, DesktopShell::kFramebufferPixels>& fb) noexcept
+{
+    gbx::apps::desktop_shell::LiveWallClockSnapshot wc{};
+    wc.year = 2026U;
+    wc.month = 12U;
+    wc.day = 27U;
+    wc.hour = 13U;
+    wc.minute = 42U;
+    wc.second = 10U;
+    wc.synced = true;
+    shell.SetLiveWallClock(wc);
+    shell.SetBatteryState(78U, false);
+    shell.Render(fb);
+    Expect(!shell.NeedsRender(3050ULL), "clean after clock+battery render");
+    wc.second = 11U;
+    shell.SetLiveWallClock(wc);
+    shell.SetBatteryState(78U, false);
+    Expect(!shell.NeedsRender(3060ULL), "unchanged minute/battery stays clean on Home");
+    wc.minute = 43U;
+    shell.SetLiveWallClock(wc);
+    Expect(shell.NeedsRender(3070ULL), "changed minute marks dirty");
+}
+
 void TestDesktopShellPowerHooks() noexcept
 {
     auto shell = std::make_unique<DesktopShell>();
@@ -336,6 +360,11 @@ void TestDesktopShellPowerHooks() noexcept
     shell->Render(*fb);
     shell->SetPowerTelemetry(tel);
     Expect(!shell->NeedsRender(3042ULL), "identical telemetry stays clean");
+
+    shell->ReturnHome();
+    CheckHomeClock(*shell, *fb);
+    shell->OpenApp(ActiveAppId::NativeGames, 4000ULL);
+    Expect(shell->NeedsContinuousTick(), "NativeGames needs continuous tick");
 }
 
 } // namespace

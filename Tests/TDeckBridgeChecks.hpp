@@ -10,6 +10,11 @@ using DigestCodec = wire::BridgeMessageCodec;
 constexpr std::uint64_t kDialog = 0x10000000AULL, kMessage = 0x10000000BULL, kFeed = 0x10000000CULL;
 constexpr Text kBanner = "GBX-BRIDGE-V1";
 
+WireBytes AsBridgeBytes(Text text) noexcept
+{
+    return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
+}
+
 struct BridgeWire
 {
     sys::TDeckBridgeSyncPump& pump;
@@ -27,9 +32,7 @@ struct BridgeWire
     {
         auto& self = *static_cast<BridgeWire*>(raw);
         if (bytes.size() > self.sent.size())
-        {
             return fnd::StatusCode::BufferTooSmall;
-        }
         self.length = bytes.size();
         std::copy(bytes.begin(), bytes.end(), self.sent.begin());
         return fnd::Status::ok();
@@ -38,9 +41,7 @@ struct BridgeWire
     wire::BridgeFrame Take(FrameType type, bool tick = true) noexcept
     {
         if (tick)
-        {
             Tick();
-        }
         const auto tcp =
             net::BareMetalTcpConnection::DecodeSegment(kLanIp, kSrvIp, {sent.data(), length});
         length = 0;
@@ -187,11 +188,7 @@ struct BridgeWire
         Tcp(next.subspan(6));
         return pump.IsBridgeConnected();
     }
-    void Hello(Text banner = kBanner) noexcept
-    {
-        Add(FrameType::HelloAck,
-            {reinterpret_cast<const std::uint8_t*>(banner.data()), banner.size()});
-    }
+    void Hello(Text banner = kBanner) noexcept { Add(FrameType::HelloAck, AsBridgeBytes(banner)); }
     void Authenticate() noexcept
     {
         Start();
@@ -248,8 +245,14 @@ void CheckBridgeAuth(BridgeWire& w) noexcept
     Check(!w.pump.IsBridgeConnected(), "Post-handshake record cannot authenticate");
     w.Hello();
     Check(w.Deliver(true), "Full TLS record fits scratch and ring wraps");
-    auto q = w.Take(FrameType::TelegramDigest);
-    Check(!q.payload.empty(), "First active pull");
+    // Initial setup queued a Telegram status query before the first digest pull.
+    const auto status = w.Take(FrameType::OutboxPush).payload;
+    const auto query = AsBridgeBytes(R"({"op":"tg_auth_status"})");
+    Check(std::ranges::equal(status, query), "Initial account status query");
+    constexpr Text reply = R"({"op":"tg_auth_status","ok":true,"state":"unauthenticated"})";
+    w.Add(FrameType::OutboxAck, AsBridgeBytes(reply));
+    Check(w.Deliver(), "Account status ACK before digest pulls");
+    Check(!w.Take(FrameType::TelegramDigest).payload.empty(), "First active pull");
     w.Ack("mail_pull_digests");
     Check(!w.Deliver(), "Wrong pull op rejected");
     w.Authenticate();

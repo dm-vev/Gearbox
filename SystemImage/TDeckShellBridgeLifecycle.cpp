@@ -6,12 +6,13 @@
  * Module: gbx_tdeck_os
  * File:   TDeckShellBridgeLifecycle.cpp
  *
- * PSRAM-placed `TDeckShellBridge` lifecycle, VFS read/write helpers, shell
+ * PSRAM-placed `TDeckShellBridge` lifecycle, shell
  * callbacks (`persistSettings`, `launchGbxPackage`, `setUsbMode`,
  * `configureBridge`), and VFS-backed Vault hooks.
  */
 
 #include "TDeckDaemonExecutor.hpp"
+#include "TDeckOsServices.hpp"
 #include "TDeckShellBridge.hpp"
 #include "TDeckShellPersistence.hpp"
 #include "TDeckVaultHooks.hpp"
@@ -29,6 +30,7 @@ namespace
 namespace fnd = gbx::foundation;
 namespace ds = gbx::apps::desktop_shell;
 
+TDeckStorageClock* g_activeStorageClock = nullptr;
 constexpr std::size_t AlignUp16(std::size_t n) noexcept
 {
     return (n + 15U) & ~static_cast<std::size_t>(15U);
@@ -38,52 +40,11 @@ constexpr std::size_t AlignUp16(std::size_t n) noexcept
 
 namespace detail
 {
-[[nodiscard]] fnd::Expected<std::size_t> ReadByteFile(TDeckStorageClock& sc, std::string_view path,
-                                                      std::span<std::uint8_t> out) noexcept
-{
-    std::size_t n = 0U;
-    const auto st = detail::ReadVfsFileHelper(sc, path, out, n);
-    return st.is_ok() ? fnd::Expected<std::size_t>{n} : fnd::unexpected(st);
-}
-
-fnd::Status ReadVfsFileHelper(TDeckStorageClock& sc, std::string_view path,
-                              std::span<std::uint8_t> outBuf, std::size_t& outBytes) noexcept
-{
-    const auto caller = VfsStorageFileAdapter::SystemCaller();
-    const auto fd = sc.Vfs().Open(path, GBX_OPEN_READ, caller);
-    if (!fd.has_value())
-    {
-        return fd.error();
-    }
-    const auto n = sc.Vfs().Read(fd.value(), caller.processId, 0ULL, outBuf);
-    (void)sc.Vfs().Close(fd.value(), caller.processId);
-    if (!n.has_value())
-    {
-        return n.error();
-    }
-    outBytes = n.value();
-    return fnd::Status::ok();
-}
-
-fnd::Status WriteVfsFileHelper(TDeckStorageClock& sc, std::string_view path,
-                               std::span<const std::uint8_t> data) noexcept
-{
-    const auto caller = VfsStorageFileAdapter::SystemCaller();
-    if (const std::size_t slash = path.rfind('/'); slash != std::string_view::npos && slash > 0U)
-    {
-        const std::string_view parent = path.substr(0U, slash);
-        if (parent.rfind('/') > 0U)
-        {
-            (void)sc.Vfs().Mkdir(parent, caller);
-        }
-    }
-    return sc.Vfs().WriteFileAtomic(path, data, caller);
-}
-
 void PersistShellSettings(ShellBridgeDeps& deps, const ds::LiveSettingsSnapshot& snap) noexcept
 {
-    ds::DesktopShellLiveContext scratchCtx{};
-    auto& live = deps.context ? *deps.context : scratchCtx;
+    if (!deps.context)
+        return;
+    auto& live = *deps.context;
     const std::string_view host =
         snap.bridgeHost.view().empty() ? ds::kDefaultBridgeHost : snap.bridgeHost.view();
     if (!deps.bridgeSync.ConfigureEndpoint(host, snap.bridgeToken.view()).is_ok())
@@ -96,6 +57,10 @@ void PersistShellSettings(ShellBridgeDeps& deps, const ds::LiveSettingsSnapshot&
     {
         return;
     }
+#if defined(__XTENSA__)
+    bootloader::esp32s3::HardwareBringup::Instance().LogLine(
+        snap.oobeCompleted ? "[OS] Settings saved oobe=1" : "[OS] Settings saved oobe=0");
+#endif
     if (deps.wifi)
     {
         (void)deps.wifi->LoadFromSettings(deps.storageClock.Settings());
@@ -125,7 +90,10 @@ bool ApplyShellUsbMode(ShellBridgeDeps& deps, std::uint8_t usbMode) noexcept
 bool ConfigureShellBridgeEndpoint(ShellBridgeDeps& deps, std::string_view hostPort,
                                   std::string_view token) noexcept
 {
-    return deps.bridgeSync.ConfigureEndpoint(hostPort, token).is_ok();
+    if (!deps.bridgeSync.ConfigureEndpoint(hostPort, token).is_ok())
+        return false;
+    deps.bridgeSync.RequestSyncNow();
+    return true;
 }
 
 apps::security_vault::VaultFileHooks MakeVfsVaultHooks(ShellBridgeDeps& deps) noexcept
@@ -156,6 +124,8 @@ TDeckShellBridge::~TDeckShellBridge() noexcept
     detail::DestroyCommsBridge(m_comms);
     detail::DestroySystemBridge(m_system);
     detail::DestroyCoreBridge(m_core);
+    if (g_activeStorageClock == &m_deps.storageClock)
+        g_activeStorageClock = nullptr;
     m_mapMedia = nullptr;
     m_comms = nullptr;
     m_system = nullptr;
@@ -228,6 +198,7 @@ void TDeckShellBridge::PopulateContext(ds::DesktopShellLiveContext& ctx) noexcep
     {
         detail::PopulateMapMediaBridgeContext(*m_mapMedia, ctx);
     }
+    g_activeStorageClock = &m_deps.storageClock;
     m_deps.context = &ctx;
     ctx.hostCtx = this;
     ctx.configureRadio = [](void* raw, ds::LiveRadioSettings cfg) noexcept
@@ -258,6 +229,9 @@ void TDeckShellBridge::PopulateContext(ds::DesktopShellLiveContext& ctx) noexcep
     ctx.launchGbxPackage = &TDeckShellBridge::HookLaunchGbxPackage;
     ctx.setUsbMode = &TDeckShellBridge::HookSetUsbMode;
     ctx.configureBridge = &TDeckShellBridge::HookConfigureBridge;
+    ctx.scanWifiNetworks = &TDeckShellBridge::HookScanWifiNetworks;
+    ctx.connectWifi = &TDeckShellBridge::HookConnectWifi;
+    ctx.telegramAuthAction = &TDeckShellBridge::HookTelegramAuthAction;
     ctx.wifiScan = m_deps.services.WifiVault().ScanResults();
     ctx.bridgeStatus = m_deps.bridgeSync.StatusSnapshot();
 }
@@ -284,12 +258,17 @@ void TDeckShellBridge::RefreshLiveStatus(ds::DesktopShellLiveContext& ctx,
         detail::RefreshMapMediaBridgeState(*m_mapMedia, nowMs);
     }
     detail::RefreshWifiDiscovery(m_deps, ctx, nowMs);
-    const auto status = m_deps.bridgeSync.StatusSnapshot();
+    auto status = m_deps.bridgeSync.StatusSnapshot();
+    // The transport snapshot does not own the live inbox and radio revision.
+    status.commsVersion = ctx.bridgeStatus.commsVersion;
     ctx.commsDirty |= ctx.bridgeStatus.wifiConnected != status.wifiConnected ||
                       ctx.bridgeStatus.wifiRssiDbm != status.wifiRssiDbm ||
                       ctx.bridgeStatus.bridgeConnected != status.bridgeConnected ||
                       ctx.bridgeStatus.pendingOutbox != status.pendingOutbox;
     ctx.bridgeStatus = status;
+    if (refresh)
+        if (auto* os = TDeckOsServices::Active())
+            os->PopulateSystemStats(ctx.sysStats);
 }
 
 apps::security_vault::VaultFileHooks TDeckShellBridge::MakeVaultHooks() noexcept
@@ -320,7 +299,6 @@ bool TDeckShellBridge::HookConfigureBridge(void* ctx, std::string_view h,
 }
 
 } // namespace gbx::system_image
-
 #if defined(__XTENSA__)
 namespace gbx::api::system
 {
@@ -330,8 +308,12 @@ namespace gbx::api::system
 __attribute__((weak)) foundation::Status
 DescriptorHandle::close_raw_handle(RawHandleValue raw) noexcept
 {
-    return (raw == kInvalidRawHandle) ? foundation::Status::ok()
-                                      : foundation::Status{foundation::StatusCode::NotSupported};
+    if (raw == kInvalidRawHandle)
+        return foundation::Status::ok();
+    if (auto* sc = gbx::system_image::g_activeStorageClock; sc != nullptr)
+        return sc->Vfs().Close(static_cast<kernel::virtual_file_system::VfsDescriptor>(raw),
+                               gbx::system_image::VfsStorageFileAdapter::SystemCaller().processId);
+    return foundation::Status{foundation::StatusCode::InvalidHandle};
 }
 } // namespace gbx::api::system
 #endif

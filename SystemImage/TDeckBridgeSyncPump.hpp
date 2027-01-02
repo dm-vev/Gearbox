@@ -87,6 +87,12 @@ public:
     QueueTelegramReply(std::int64_t dialogId, std::int64_t messageId, std::string_view textUtf8,
                        std::uint64_t nowMs, std::uint64_t reply = 0) noexcept;
     [[nodiscard]] bool CancelMail(std::uint32_t id) noexcept;
+    [[nodiscard]] foundation::Status ConfigureSpkiPin(std::string_view base64Pin) noexcept;
+    [[nodiscard]] foundation::Status SendControlJson(std::string_view json,
+                                                     std::uint64_t nowMs) noexcept;
+    void RequestSyncNow() noexcept;
+    [[nodiscard]] bool IsHelloAcked() const noexcept { return m_bridgeConnected; }
+    void BindAuth(apps::desktop_shell::LiveTelegramAuthStatus* auth) noexcept { m_auth = auth; }
     void RequestSync() noexcept { m_mailRefresh = true; }
 
     [[nodiscard]] foundation::Status QueueMailDraft(std::uint32_t queueId,
@@ -216,7 +222,7 @@ private:
     std::span<std::uint8_t> m_psramScratch{};
     foundation::StaticString<63U> m_host{kDefaultHost};
     foundation::StaticString<63U> m_endpointText{kDefaultHostPort};
-    foundation::StaticString<63U> m_authToken{};
+    foundation::StaticString<79U> m_authToken{};
     api::networking::Ipv4Address m_serverIp{198U, 244U, 165U, 114U};
     std::uint16_t m_serverPort{kDefaultPort};
     std::uint16_t m_localPort{49152U};
@@ -225,6 +231,10 @@ private:
     std::array<std::uint32_t, 9> m_refresh{};
     std::size_t m_recordBytes{}, m_assemblyBytes{};
     bridge::Request m_pending{};
+    apps::desktop_shell::LiveTelegramAuthStatus* m_auth{};
+    foundation::StaticString<255> m_control{};
+    [[nodiscard]] foundation::Status SendControl(std::uint64_t nowMs) noexcept;
+    [[nodiscard]] foundation::Status AcceptControl(bridge::Bytes payload) noexcept;
     bridge::Inbox* m_inbox{};
     bridge::svc::ISyncFileStore* m_disk{};
     bridge::Buffer m_diskBuffer{};

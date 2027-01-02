@@ -148,6 +148,9 @@ private:
     [[nodiscard]] foundation::Status
     DecodeContactsEnvelope(std::span<const std::uint8_t> envelope) noexcept;
 
+    // One workspace per repository. Settings and Wi-Fi checkpoints are processed serially.
+    std::array<std::uint8_t, SettingsStore::kMaxCheckpointBytes> m_envelope{};
+    std::array<std::uint8_t, SettingsStore::kMaxSerializedPayloadBytes> m_scratch{};
     SettingsStore m_store{};
     std::array<WifiProfileRecord, kMaxWifiProfiles> m_wifiProfiles{};
     std::array<ContactRecord, kMaxContacts> m_contacts{};

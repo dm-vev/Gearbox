@@ -23,11 +23,22 @@ void HandleTelegramOptions(DesktopShell& sh, TelegramViewState& st, ShellKey k) 
     }
     else if (k == ShellKey::Enter)
     {
-        ExecTelegramOption(sh, st);
+        if (st.optionsCursor == 7 && sh.LiveContext() && sh.LiveContext()->telegramAuthAction)
+        {
+            auto& ctx = *sh.LiveContext();
+            const bool logout = ctx.telegramAuth.state == TelegramAuthState::Authorized;
+            st.qrMode = !logout;
+            st.optionsOpen = false;
+            (void)ctx.telegramAuthAction(ctx.hostCtx, logout ? 4U : 1U, {});
+        }
+        else
+            ExecTelegramOption(sh, st);
     }
     else if (k == ShellKey::Up || k == ShellKey::Down)
     {
-        st.optionsCursor = (st.optionsCursor + (k == ShellKey::Up ? 6U : 1U)) % 7U;
+        const auto count =
+            !st.inThread && sh.LiveContext() && sh.LiveContext()->telegramAuthAction ? 8U : 7U;
+        st.optionsCursor = (st.optionsCursor + (k == ShellKey::Up ? count - 1U : 1U)) % count;
     }
 }
 
@@ -148,8 +159,7 @@ static void HandleThread(DesktopShell& sh, TelegramViewState* st,
     }
 }
 
-void HandleTelegramInput(DesktopShell& sh, const ShellInputEvent& ev,
-                         std::uint64_t /*nowMs*/) noexcept
+void HandleTelegramInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
     auto* box = sh.ActiveStateAs<live_comms::TelegramLiveBox>();
     if (box == nullptr)
@@ -157,6 +167,14 @@ void HandleTelegramInput(DesktopShell& sh, const ShellInputEvent& ev,
         return;
     }
     auto* st = &box->state;
+    if (st->qrMode)
+    {
+        if (auto* ctx = sh.LiveContext();
+            ctx && ctx->telegramAuth.state == TelegramAuthState::Authorized)
+            st->qrMode = false;
+        else if (HandleTelegramQrInput(sh, *st, ev, nowMs))
+            return;
+    }
     st->notice = {};
     const auto k = ev.key;
     if (st->optionsOpen)

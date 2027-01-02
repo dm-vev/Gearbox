@@ -97,7 +97,13 @@ void DesktopShell::ActivateStandby(E72HomeMode mode, std::uint64_t nowMs) noexce
         return OpenMainMenu(nowMs);
     if (m_standbyFocus == 10U)
     {
-        StartWifiPicker(nowMs);
+        if (m_liveCtx && m_liveCtx->scanWifiNetworks)
+        {
+            OpenApp(ActiveAppId::Profiles, nowMs);
+            m_activeSubTab = 4U;
+        }
+        else
+            StartWifiPicker(nowMs);
         return static_cast<void>(m_activeFolder = e72_ui::E72FolderId::Root);
     }
     const auto target = standby::ResolveApp(business, m_standbyFocus);

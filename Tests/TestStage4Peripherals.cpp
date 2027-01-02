@@ -11,8 +11,8 @@
  * synthesizer, WAV recorder, GPX track logger, and `.gbt` tile cache.
  */
 
+#include "TestAssert.hpp"
 #include <array>
-#include <cassert>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>

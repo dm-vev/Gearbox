@@ -147,6 +147,9 @@ bool HandleActiveAppTreeTap(DesktopShell& sh, const api::input::TouchGestureEven
         }
         return true;
     }
+    if (sh.CurrentApp() == ActiveAppId::Profiles && g.y >= 22 &&
+        (g.y <= 45 || sh.ActiveSubTab() == 4 || (sh.ActiveSubTab() == 1 && sh.LiveContext())))
+        return views::HandleProfilesAppTouch(sh, g.x, g.y, nowMs);
     if (views::AppControlTap(sh, hit, g.x, g.y, nowMs))
         return true;
     const ActiveAppId app = sh.CurrentApp();

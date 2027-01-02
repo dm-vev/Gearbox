@@ -47,6 +47,13 @@ fnd::Status TDeckWifiLinkPump::Start(std::uint64_t nowMs) noexcept
     {
         return fnd::StatusCode::InvalidState;
     }
+    if (!m_radio.IsInitialized())
+    {
+        const auto initSt =
+            m_radio.Initialize(hardware::realizations::BuildDefaultWifiInitConfig());
+        if (!initSt.is_ok())
+            return initSt;
+    }
     const auto st = m_radio.StartSta(m_ssid.view(), m_passphrase.view());
     if (!st.is_ok())
     {
@@ -105,6 +112,8 @@ void TDeckWifiLinkPump::Tick(std::uint64_t nowMs, std::uint64_t utcEpochSeconds,
         net::NetifConfig cfg = m_bridgeSync.Netif().Config();
         cfg.localMac = ToMac(m_radio.StaMac());
         m_bridgeSync.Netif().Configure(cfg);
+        m_dhcp =
+            net::BareMetalDhcpClient{cfg.localMac, static_cast<std::uint32_t>(nowMs ^ 0x474258U)};
         m_phase = WifiLinkPhase::DhcpDiscover;
         m_lastRetryMs = 0ULL;
     }
@@ -227,6 +236,8 @@ void TDeckWifiLinkPump::HandleInboundIpv4(std::span<const std::uint8_t> ipBytes,
     {
         return;
     }
+    if (m_ipObserverFn)
+        m_ipObserverFn(m_ipObserverCtx, ipHdr, *l4, nowMs);
     if (m_shell && m_shell->Receive(ipHdr, *l4, nowMs))
         return;
     if (ipHdr.protocol == net::IpProtocol::Udp)

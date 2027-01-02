@@ -8,7 +8,9 @@
  *
  * Minimal IRAM-resident freestanding C runtime primitives (memcpy, memmove,
  * memset, memcmp, strlen) so flash-cache-suspended routines never call into
- * XIP flash or libstdc++. Byte-wise volatile loops prevent recursive libcalls.
+ * XIP flash or libstdc++. Uses 32-bit word-aligned volatile loops for APB/MMIO
+ * safety (e.g., ESP32-S3 Wi-Fi hardware crypto key RAM) and to prevent
+ * recursive libcalls.
  */
 
 #include <cstddef>
@@ -25,10 +27,22 @@ extern "C"
 
     GBX_IRAM_RT void* memcpy(void* dst, const void* src, std::size_t count)
     {
+        std::size_t i = 0U;
+        if (((reinterpret_cast<std::uintptr_t>(dst) | reinterpret_cast<std::uintptr_t>(src)) &
+             3U) == 0U)
+        {
+            auto* out32 = static_cast<volatile std::uint32_t*>(dst);
+            const auto* in32 = static_cast<const volatile std::uint32_t*>(src);
+            const std::size_t words = count >> 2U;
+            for (std::size_t w = 0U; w < words; ++w)
+            {
+                out32[w] = in32[w];
+            }
+            i = words << 2U;
+        }
         auto* out = static_cast<volatile std::uint8_t*>(dst);
         const auto* in = static_cast<const volatile std::uint8_t*>(src);
-
-        for (std::size_t i = 0; i < count; ++i)
+        for (; i < count; ++i)
         {
             out[i] = in[i];
         }
@@ -61,10 +75,21 @@ extern "C"
 
     GBX_IRAM_RT void* memset(void* dst, int value, std::size_t count)
     {
-        auto* out = static_cast<volatile std::uint8_t*>(dst);
         const auto byte = static_cast<std::uint8_t>(value);
-
-        for (std::size_t i = 0; i < count; ++i)
+        std::size_t i = 0U;
+        if ((reinterpret_cast<std::uintptr_t>(dst) & 3U) == 0U)
+        {
+            auto* out32 = static_cast<volatile std::uint32_t*>(dst);
+            const std::uint32_t word = static_cast<std::uint32_t>(byte) * 0x01010101U;
+            const std::size_t words = count >> 2U;
+            for (std::size_t w = 0U; w < words; ++w)
+            {
+                out32[w] = word;
+            }
+            i = words << 2U;
+        }
+        auto* out = static_cast<volatile std::uint8_t*>(dst);
+        for (; i < count; ++i)
         {
             out[i] = byte;
         }

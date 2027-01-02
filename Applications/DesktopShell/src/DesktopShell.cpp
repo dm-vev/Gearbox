@@ -1,6 +1,7 @@
 // Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
 // Layer: Applications. Desktop shell lifecycle and tick scheduling.
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
+#include "DesktopShellActions.hpp"
 #include "DesktopShellAvailability.hpp"
 #include "DesktopShellEmulatorSession.hpp"
 #include "DesktopShellGameSession.hpp"
@@ -23,11 +24,6 @@ bool DesktopShell::CheckpointBattery() noexcept
     // Live settings are saved when edited. Battery-backed RAM may still be dirty during play.
     return !m_liveCtx || !m_liveCtx->emulators || views::FlushBattery(*m_liveCtx->emulators);
 }
-const ShellPowerTelemetry& DesktopShell::PowerTelemetry() const noexcept
-{
-    return m_powerTelemetry;
-}
-
 void DesktopShell::BindLiveContext(DesktopShellLiveContext* ctx) noexcept
 {
     const bool changed = ctx != m_liveCtx;
@@ -108,6 +104,8 @@ std::string_view DesktopShell::ActiveTitle() const noexcept
         return (m_activeApp == ActiveAppId::TelegramCommunicator) ? Tr("Telegram", "Телеграм")
                                                                   : Tr("LoRa Mesh", "LoRa Mesh");
     }
+    if (m_activeApp == ActiveAppId::Profiles && m_liveCtx)
+        return views::SettingsTabTitle(*this);
     std::string_view fallback = Tr("App", "Прилож.");
     for (const auto& entry : views::kApps)
     {
@@ -230,14 +228,9 @@ void DesktopShell::SyncStatusBar(std::uint64_t nowMs) noexcept
     static_cast<void>(m_statusBar.m_localeBadge.assign(russian ? "RU" : "EN"));
     static_cast<void>(m_statusBar.m_profileLabel.assign(IsRussian() ? pol.nameRu : pol.nameEn));
 }
-void DesktopShell::SaveRadioRegion(std::uint8_t region) noexcept
+void DesktopShell::HandleInput(const ShellInputEvent& input, std::uint64_t nowMs) noexcept
 {
-    m_security.m_oobe.m_loraRegion = static_cast<LoraRegionId>(region);
-    NotifySettingsChanged();
-}
-
-void DesktopShell::HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
-{
+    const auto ev = views::NavigationEvent(input, m_viewMode, m_modalKind);
     if (!m_touch.scrolling && m_touch.router.IsCoasting())
         m_touch.router.Reset();
     m_lastNowMs = nowMs;
@@ -286,6 +279,7 @@ void DesktopShell::HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) n
                 ReturnHome();
             return;
         }
+        views::TickLiveStatus(*this, nowMs);
         views::IsCoreApp(m_activeApp) ? views::HandleCoreInput(*this, ev, nowMs)
                                       : views::HandlePocketInput(*this, ev, nowMs);
     }
@@ -328,7 +322,10 @@ void DesktopShell::Tick(std::uint64_t nowMs) noexcept
     {
         MarkDirty();
     }
+    const bool coasting = m_touch.router.IsCoasting();
     StepTouchGestures(nowMs);
+    if (coasting && !m_touch.router.IsCoasting())
+        MarkDirty();
     if (m_security.m_powerHeld && !m_security.m_powerMenuOpenedOnHold &&
         nowMs >= m_security.m_powerDownMs &&
         (nowMs - m_security.m_powerDownMs) >= kPowerLongPressMs)
@@ -341,6 +338,7 @@ void DesktopShell::Tick(std::uint64_t nowMs) noexcept
         views::TickVaultView(*this, nowMs);
     if (m_viewMode == ShellViewMode::ActiveApp)
     {
+        views::TickLiveStatus(*this, nowMs);
         views::IsCoreApp(m_activeApp) ? views::TickCoreView(*this, nowMs)
                                       : views::TickPocketView(*this, nowMs);
     }

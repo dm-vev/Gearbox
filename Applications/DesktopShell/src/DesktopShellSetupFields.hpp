@@ -6,6 +6,47 @@
 
 namespace gbx::apps::desktop_shell::setup
 {
+inline constexpr std::array<LoraRegionId, 5U> kRegionIds{LoraRegionId::Eu868, LoraRegionId::Us915,
+                                                         LoraRegionId::As923, LoraRegionId::Anz915,
+                                                         LoraRegionId::Ru868};
+inline constexpr std::array<std::int16_t, 6U> kTzOffsets{180, 0, 60, -300, 540, 0};
+
+inline bool ApplyRegion(DesktopShell& shell, LoraRegionId id) noexcept
+{
+    if (auto* ctx = shell.LiveContext())
+    {
+        auto cfg = ctx->radio;
+        cfg.region = static_cast<std::uint8_t>(id);
+        if (!ctx->configureRadio || !ctx->configureRadio(ctx->hostCtx, cfg))
+        {
+            (void)ctx->meshStatus.assign("Radio busy or unavailable");
+            return false;
+        }
+        ctx->meshStatus.clear();
+    }
+    shell.MutableSetup().m_loraRegion = id;
+    return true;
+}
+
+inline bool ApplyTimezone(DesktopShell& shell, std::size_t index) noexcept
+{
+    auto& ob = shell.MutableSetup();
+    auto* live = shell.LiveContext();
+    if (index >= kTzOffsets.size())
+        return false;
+    const auto minutes = kTzOffsets[index];
+    if (live && (!live->applyTimeZone || !live->applyTimeZone(live->hostCtx, minutes)))
+    {
+        ob.m_invalid = true;
+        return false;
+    }
+    ob.m_timezone = static_cast<TimezoneId>(index);
+    auto clock = shell.LiveClock();
+    clock.tzOffsetMinutes = minutes;
+    shell.SetLiveWallClock(clock);
+    return true;
+}
+
 inline std::span<const std::string_view> TimezoneChoices(bool russian) noexcept
 {
     static constexpr std::array<std::string_view, 6U> en{
@@ -41,7 +82,7 @@ inline std::string_view StepTitle(const DesktopShell& sh, OobeStep step) noexcep
 inline void BuildFields(const DesktopShell& sh, const OobeConfig& ob, OobeStep step, UiBuilder& b,
                         NodeId paper) noexcept
 {
-    std::array<char, 32U> mask{};
+    std::array<char, 79U> mask{};
     mask.fill('*');
     if (step == OobeStep::Pin)
     {
@@ -52,7 +93,7 @@ inline void BuildFields(const DesktopShell& sh, const OobeConfig& ob, OobeStep s
                           sh.Tr("Different PIN", "Другой PIN"), ob.m_cursor == 1U, 92);
         return;
     }
-    views::AddFormRow(b, paper, sh.Tr("Host", "Сервер"), ob.m_bridgeHost.view(), "IPv4[:port]",
+    views::AddFormRow(b, paper, sh.Tr("Host", "Хост"), ob.m_bridgeHost.view(), "IPv4[:port]",
                       ob.m_cursor == 0U, 60);
     views::AddFormRow(b, paper, sh.Tr("Token", "Токен"), {mask.data(), ob.m_bridgeToken.size()},
                       sh.Tr("Pairing token", "Код связи"), ob.m_cursor == 1U, 60);

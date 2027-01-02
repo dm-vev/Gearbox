@@ -3,8 +3,8 @@
  * Copyright (c) 2026 Gearbox6 Project
  * Layer: Verification | Module: TestStage2GbxLoaderMmu | File: TestStage2GbxLoaderMmu.cpp
  */
+#include "TestAssert.hpp"
 #include <array>
-#include <cassert>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>

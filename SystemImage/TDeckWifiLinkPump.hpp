@@ -206,6 +206,22 @@ public:
     }
 
     /// @brief Attaches `TDeckBridgeSyncPump`'s TCP FSM so SYN-ACK advances to Established.
+    using InboundIpFn = void (*)(void* ctx, const api::networking::Ipv4Header& hdr,
+                                 std::span<const std::uint8_t> l4Payload,
+                                 std::uint64_t nowMs) noexcept;
+    void SetInboundIpObserver(InboundIpFn fn, void* ctx) noexcept
+    {
+        m_ipObserverFn = fn;
+        m_ipObserverCtx = ctx;
+    }
+    [[nodiscard]] foundation::Status SendRawIpv4(api::networking::IpProtocol proto,
+                                                 api::networking::Ipv4Address dstIp,
+                                                 std::span<const std::uint8_t> bytes,
+                                                 std::uint64_t nowMs) noexcept
+    {
+        return SendIp(dstIp, proto, bytes, nowMs);
+    }
+    hardware::realizations::Esp32S3WifiBlobBridge& Radio() noexcept { return m_radio; }
     void AttachTcpConnection(api::networking::BareMetalTcpConnection* tcp) noexcept;
 
     /// @brief Advances STA state, DHCPv4 lease negotiation, ARP resolution, and L2 RX/TX pump.
@@ -224,7 +240,10 @@ public:
         if (!netif.LookupArpEntry(next, nowMs, mac))
         {
             auto st = SendArpRequest(next, nowMs);
-            return st.is_ok() ? foundation::Status{foundation::StatusCode::WouldBlock} : st;
+            if (m_hasGatewayMac && next == m_dhcp.Lease().routerIp)
+                mac = m_gatewayMac;
+            else
+                return st.is_ok() ? foundation::Status{foundation::StatusCode::WouldBlock} : st;
         }
         return WrapTransmitIp(netif.Config().localIp, destination, protocol, bytes, mac, nowMs);
     }
@@ -315,6 +334,8 @@ private:
     std::uint32_t m_tcpForwarded{0U};
     std::uint64_t m_nextRssiMs{};
     WifiLinkPhase m_phase{WifiLinkPhase::Idle};
+    InboundIpFn m_ipObserverFn{};
+    void* m_ipObserverCtx{};
     bool m_hasGatewayMac{false};
 };
 

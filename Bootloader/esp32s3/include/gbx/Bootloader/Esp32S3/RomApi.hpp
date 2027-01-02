@@ -123,6 +123,7 @@ extern "C"
     int Cache_Dbus_MMU_Set(u32 extRam, u32 vaddr, u32 paddr, u32 psizeKb, u32 numPages, u32 fixed);
     void Cache_Invalidate_ICache_All(void);
     void Cache_Invalidate_DCache_All(void);
+    void Cache_WriteBack_All(void);
     void Cache_Disable_ICache(void);
     void Cache_Enable_ICache(u32 autoload);
     void Cache_Disable_DCache(void);

@@ -54,6 +54,8 @@ void TDeckRuntimeAssembly::TickCore0(std::uint64_t nowMs, bool telemetryDue) noe
         m_wifiLink->Tick(nowMs, m_cachedEpoch, synced);
     }
     m_bridgeSync->Tick(nowMs, m_cachedEpoch, synced);
+    if (m_osServices)
+        m_osServices->TickCore0(nowMs);
     if (telemetryDue)
     {
         RefreshTelemetry(nowMs);
@@ -113,7 +115,7 @@ void TDeckLiveServices::ScanPackages() noexcept
         return foundation::unexpected(foundation::Status{foundation::StatusCode::NotFound});
     };
     // Use remaining 128 KiB tail of loaderSnapshotScratch (after ArenaManager & MeshDaemon).
-    constexpr std::size_t kPkgScratchOffset = 128U * 1024U;
+    constexpr std::size_t kPkgScratchOffset = SystemPsramWorkspace::kLoaderTailOffset;
     (void)m_pkgScanner.ScanAll(
         callbacks,
         std::span<std::uint8_t>{m_psramWorkspace.loaderSnapshotScratch.data() + kPkgScratchOffset,
@@ -136,6 +138,10 @@ void TDeckLiveServices::ApplyGnssPower(bool backup, std::uint32_t nowMs) noexcep
 
 void TDeckLiveServices::PumpGnssClock(std::uint64_t nowMs) noexcept
 {
+    if (m_gpsInBackup)
+    {
+        return;
+    }
     const auto pumped = m_gnss.pump_serial_stream();
     if (!pumped.has_value())
     {

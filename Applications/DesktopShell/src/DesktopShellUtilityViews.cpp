@@ -13,20 +13,6 @@
 #include <array>
 namespace gbx::apps::desktop_shell::views
 {
-std::string_view app_seeds::FormatUsage(LiveUsage usage, std::span<char> buffer,
-                                        std::string_view unavailable) noexcept
-{
-    if (!usage.totalBytes || usage.usedBytes > usage.totalBytes)
-    {
-        return unavailable;
-    }
-    foundation::BufferWriter writer{buffer};
-    WriteSize(writer, usage.usedBytes);
-    writer.write(" / ");
-    WriteSize(writer, usage.totalBytes);
-    return writer.view();
-}
-
 namespace
 {
 using namespace api::user_interface::tree;
@@ -93,7 +79,7 @@ void AddReading(const DesktopShell& shell, UiBuilder& b, NodeId body, std::strin
                 std::string_view value) noexcept
 {
     // The System tab has 170 pixels for ten readings once a wake reason is available.
-    const bool showWake = shell.ActiveSubTab() % 4U == 2U && shell.PowerTelemetry().wakeReason;
+    const bool showWake = shell.ActiveSubTab() % 5U == 2U && shell.PowerTelemetry().wakeReason;
     const auto id = b.AddNode(body, UiNodeKind::InfoRow, showWake ? 17 : 18, UiSizeMode::Fixed);
     b.SetTexts(id, label, value.empty() ? shell.Tr("Unavailable", "Нет данных") : value);
 }
@@ -102,8 +88,11 @@ void BuildTelemetryTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noe
     const auto* ctx = shell.LiveContext();
     const auto data = ctx ? ctx->telemetry : LiveTelemetry{};
     std::array<char, 48> buf{};
-    AddReading(shell, b, body, shell.Tr("Static SRAM", "Статич. SRAM"),
-               app_seeds::FormatUsage(data.dram, buf, {}));
+    if (ctx && !data.dram.totalBytes && ctx->sysStats.sramTotalKb)
+        BuildLiveSramBar(ctx, b, body);
+    else
+        AddReading(shell, b, body, shell.Tr("Static SRAM", "Статич. SRAM"),
+                   app_seeds::FormatUsage(data.dram, buf, {}));
     AddReading(shell, b, body, shell.Tr("Core 0 stack free", "Стек ядра 0, своб."),
                data.stackFreeBytes != UINT32_MAX
                    ? foundation::BufferWriter{buf}.write_u64(data.stackFreeBytes).write(" B").view()
@@ -143,7 +132,13 @@ void BuildTelemetryTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noe
 void BuildBootControlTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const auto* ctx = shell.LiveContext();
-    const auto boot = ctx ? ctx->telemetry.boot : LiveBootStatus{};
+    auto boot = ctx ? ctx->telemetry.boot : LiveBootStatus{};
+    if (ctx && !boot.slot && ctx->sysStats.bootVerified)
+    {
+        boot.slot = ctx->sysStats.activeSlot == 0 ? 'A' : 'B';
+        boot.confirmed = true;
+        boot.rollbacks = ctx->sysStats.rollbackIndex;
+    }
     std::array<char, 24> buf{};
     AddReading(shell, b, body, shell.Tr("Active slot", "Активный слот"),
                boot.slot ? foundation::BufferWriter{buf}
@@ -199,18 +194,23 @@ void HandleProfilesInput(DesktopShell& shell, const ShellInputEvent& ev,
     if (ev.key == ShellKey::Menu)
         return HandleProfilesInput(
             shell, {shell.ActiveSubTab() == 2 ? ShellKey::Tab : ShellKey::Enter, 0, true}, nowMs);
-    if (ev.key == ShellKey::Back)
+    if (ev.key == ShellKey::Back || (ev.key == ShellKey::Backspace && shell.ActiveSubTab() != 4U))
     {
         return shell.ReturnHome();
     }
-    if (ev.key == ShellKey::Tab)
+    if (ev.key == ShellKey::Tab || ev.key == ShellKey::Right || ev.key == ShellKey::Left)
     {
-        const auto next = static_cast<std::uint8_t>((shell.ActiveSubTab() + 1U) % 4U);
+        const auto next = static_cast<std::uint8_t>(
+            (shell.ActiveSubTab() + (ev.key == ShellKey::Left ? 4U : 1U)) % 5U);
         return shell.SetActiveSubTab(next),
                shell.SetActiveCursor(
                    (next == 0U) ? RowIndexForProfile(shell.Profiles().ActiveProfile()) : 0U);
     }
-    const std::uint8_t tab = static_cast<std::uint8_t>(shell.ActiveSubTab() % 4U);
+    const std::uint8_t tab = static_cast<std::uint8_t>(shell.ActiveSubTab() % 5U);
+    if (tab == 4U)
+        return HandleWifiSettingsInput(shell, ev, nowMs);
+    if (tab == 1U && shell.LiveContext())
+        return HandleSettingsTabInput(shell, ev, nowMs);
     if (tab == 0U)
     {
         (ev.key == ShellKey::Enter)
@@ -241,11 +241,15 @@ void HandleProfilesInput(DesktopShell& shell, const ShellInputEvent& ev,
 
 void BuildProfilesNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
-    const std::uint8_t tab = static_cast<std::uint8_t>(shell.ActiveSubTab() % 4U);
+    const std::uint8_t tab = static_cast<std::uint8_t>(shell.ActiveSubTab() % 5U);
     AddTabStrip(b, body,
                 {shell.Tr("Profiles", "Профили"), shell.Tr("Control", "Настройки"),
-                 shell.Tr("System", "Система"), shell.Tr("Boot", "Загрузка")},
+                 shell.Tr("System", "Система"), shell.Tr("Boot", "Загрузка"), "Wi-Fi"},
                 tab);
+    if (tab == 4U)
+        return BuildWifiSettingsNodes(shell, b, body);
+    if (tab == 1U && shell.LiveContext())
+        return BuildSettingsTabNodes(shell, b, body);
     (tab == 1U)   ? BuildControlPanelTab(shell, b, body)
     : (tab == 2U) ? BuildTelemetryTab(shell, b, body)
     : (tab == 3U) ? BuildBootControlTab(shell, b, body)

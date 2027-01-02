@@ -59,13 +59,14 @@ extern "C"
 namespace gbx::system_image
 {
 
-/// @brief Dedicated 24 KiB internal-DRAM stacks (`Core0Isr 8K + Core1 8K + Core1Isr 8K`).
+/// @brief Dedicated 32 KiB internal-DRAM stacks (`Core0Isr 8K + Core1 16K + Core1Isr 8K`).
 ///
 /// Core 0 uses the top 16 KiB of internal DRAM. The 16 KiB directly below it
 /// holds four worker stacks, protected by the `_bss_end <= _worker_stack_bottom` assertion.
 struct alignas(16) KernelSecondaryStacks
 {
-    alignas(16) std::array<std::uint8_t, kernel::process::kCore1KernelStackBytes> m_core1Kernel{};
+    alignas(
+        16) std::array<std::uint8_t, kernel::process::kCore1KernelStackBytes * 2U> m_core1Kernel{};
     alignas(16) std::array<std::uint8_t, kernel::process::kCore0IsrStackBytes> m_core0Isr{};
     alignas(16) std::array<std::uint8_t, kernel::process::kCore1IsrStackBytes> m_core1Isr{};
 
@@ -73,8 +74,8 @@ struct alignas(16) KernelSecondaryStacks
     [[nodiscard]] kernel::process::DualCoreStackLayout Layout() const noexcept;
 };
 
-static_assert(sizeof(KernelSecondaryStacks) == 24U * 1024U,
-              "Secondary kernel stacks must occupy exactly 24 KiB internal DRAM");
+static_assert(sizeof(KernelSecondaryStacks) == 32U * 1024U,
+              "Secondary kernel stacks must occupy exactly 32 KiB internal DRAM");
 
 /// @brief Optional injectable configuration for booting `TDeckKernelRuntime` (host or hardware).
 struct KernelRuntimeConfig
@@ -153,11 +154,21 @@ public:
 
     /// @brief Callback invoked on Core 1 during every scheduler iteration.
     using Core1WorkFn = void (*)(std::uint64_t nowMs, void* ctx) noexcept;
+    using WifiTaskEntryFn = void (*)(void* arg) noexcept;
 
     /// @brief Registers background work executed by Core 1 on every tick.
     void SetCore1WorkCallback(Core1WorkFn fn, void* ctx) noexcept;
     [[nodiscard]] foundation::Status ParkCore1ForSleep(std::uint32_t maxSpins = 200000U) noexcept;
     void ResumeCore1AfterSleep(std::uint32_t maxSpins = 200000U) noexcept;
+    void LaunchCore1WifiTask(WifiTaskEntryFn entry, void* arg, std::uint32_t taskId) noexcept
+    {
+        m_core1WifiTaskArg = arg;
+        m_core1WifiTaskId = taskId;
+        __atomic_store_n(&m_core1WifiTaskEntry, entry, __ATOMIC_RELEASE);
+    }
+    [[nodiscard]] std::uint32_t Core1WifiTaskId() const noexcept { return m_core1WifiTaskId; }
+    void ServiceCore1RadioYield(std::uint64_t nowMs) noexcept;
+
     [[nodiscard]] bool IsCore1ParkedForSleep() const noexcept
     {
         return m_sleeping.load(std::memory_order_acquire);
@@ -259,8 +270,14 @@ private:
     std::atomic<bool> m_parkFault{false};
     foundation::InterruptSafeSpinLock m_workLock{};
     std::atomic<bool> m_workActive{false};
+    std::uint32_t m_flashParkDepth{};
     Core1WorkFn m_core1WorkFn{nullptr};
     void* m_core1WorkCtx{nullptr};
+    WifiTaskEntryFn m_core1WifiTaskEntry{nullptr};
+    void* m_core1WifiTaskArg{nullptr};
+    std::uint32_t m_core1WifiTaskId{0xFFFFFFFFU};
+    std::uint64_t m_core1LastWorkMs{0ULL};
+    std::uint64_t m_core1LastFeedMs{0ULL};
 };
 
 } // namespace gbx::system_image

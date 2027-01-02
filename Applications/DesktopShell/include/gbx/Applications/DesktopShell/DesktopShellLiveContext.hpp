@@ -145,6 +145,7 @@ struct LiveBridgeStatus
     bool bridgeConnected{false};
     std::int8_t wifiRssiDbm{0};
     std::uint16_t pendingOutbox{0U};
+    std::uint32_t commsVersion{0U};
     foundation::StaticString<47U> endpoint{kDefaultBridgeHost};
 };
 
@@ -156,7 +157,7 @@ struct LiveSettingsSnapshot
     foundation::StaticString<15U> unlockPin{};
     foundation::StaticString<15U> panicPin{};
     foundation::StaticString<47U> bridgeHost{kDefaultBridgeHost};
-    foundation::StaticString<31U> bridgeToken{};
+    foundation::StaticString<79U> bridgeToken{};
     foundation::StaticString<32U> wifiSsid{};
     foundation::StaticString<64U> wifiPassword{};
     std::uint8_t loraRegion{0U};
@@ -176,12 +177,67 @@ struct LiveSettingsSnapshot
     };
     return valid(unlock) && valid(panic) && unlock != panic;
 }
+/// @brief Single real nearby Wi-Fi AP returned by the ESP32-S3 radio scanner.
+struct LiveWifiScanEntry
+{
+    foundation::StaticString<32U> ssid{};
+    std::int8_t rssiDbm{-100};
+    std::uint8_t channel{0U};
+    std::uint8_t authMode{0U};
+};
 
 using PersistSettingsFn = void (*)(void* ctx, const LiveSettingsSnapshot& snapshot) noexcept;
 using LaunchGbxPackageFn = bool (*)(void* ctx, std::string_view appId) noexcept;
 using SetUsbModeFn = bool (*)(void* ctx, std::uint8_t usbMode) noexcept;
 using ConfigureBridgeFn = bool (*)(void* ctx, std::string_view hostPort,
                                    std::string_view token) noexcept;
+using ScanWifiNetworksFn = bool (*)(void* ctx, LiveWifiScanEntry* outEntries,
+                                    std::size_t maxEntries, std::size_t& outCount) noexcept;
+using ConnectWifiFn = bool (*)(void* ctx, std::string_view ssid,
+                               std::string_view password) noexcept;
+using TelegramQrActionFn = bool (*)(void* ctx, std::uint8_t action, std::string_view arg) noexcept;
+
+/// @brief Live Telegram QR authentication state relayed by CompanionBridge.
+enum class TelegramAuthState : std::uint8_t
+{
+    Unknown = 0U,
+    Unauthenticated = 1U,
+    QrPending = 2U,
+    TwoFaRequired = 3U,
+    Authorized = 4U,
+    Error = 5U,
+};
+
+/// @brief Snapshot of Telegram QR/2FA login state rendered by `DesktopShell`.
+struct LiveTelegramAuthStatus
+{
+    TelegramAuthState state{TelegramAuthState::Unknown};
+    std::uint32_t authVersion{0U};
+    std::uint64_t expiresAtSec{0ULL};
+    foundation::StaticString<95U> qrUrl{};
+    foundation::StaticString<31U> accountLabel{};
+    foundation::StaticString<39U> errorText{};
+};
+
+/// @brief Live hardware memory, storage mount, boot metadata, and notification counters.
+struct LiveSystemStats
+{
+    std::uint32_t psramFreeKb{0U};
+    std::uint32_t psramTotalKb{0U};
+    std::uint32_t sramUsedKb{0U};
+    std::uint32_t sramTotalKb{0U};
+    std::uint32_t flashFreeKb{0U};
+    std::uint32_t flashTotalKb{0U};
+    std::uint32_t sdFreeKb{0U};
+    std::uint32_t sdTotalKb{0U};
+    std::uint32_t rollbackIndex{0U};
+    std::uint16_t unreadNotifications{0U};
+    std::uint8_t activeSlot{0U}; // 0 = Slot A, 1 = Slot B.
+    bool bootVerified{false};
+    bool bootLocked{false};
+    bool flashMounted{false};
+    bool sdMounted{false};
+};
 
 struct LiveRadioSettings
 {
@@ -251,6 +307,9 @@ struct DesktopShellLiveContext
     LaunchGbxPackageFn launchGbxPackage{nullptr};
     SetUsbModeFn setUsbMode{nullptr};
     ConfigureBridgeFn configureBridge{nullptr};
+    ScanWifiNetworksFn scanWifiNetworks{nullptr};
+    ConnectWifiFn connectWifi{nullptr};
+    TelegramQrActionFn telegramAuthAction{nullptr};
 
     LiveBridgeStatus bridgeStatus{};
     std::span<const api::networking::WifiScanEntry> wifiScan{};
@@ -272,6 +331,8 @@ struct DesktopShellLiveContext
     std::uint64_t meshHeardMs{};
     // Some Wi-Fi adapters only report association, with a nominal RSSI.
     bool wifiRssiMeasured{true};
+    LiveSystemStats sysStats{};
+    LiveTelegramAuthStatus telegramAuth{};
 };
 
 } // namespace gbx::apps::desktop_shell

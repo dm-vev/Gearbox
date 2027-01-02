@@ -51,9 +51,7 @@ constexpr std::array<DaemonSpec, TDeckLiveServices::kDaemonCount> kDaemonTable{{
 }
 
 #if defined(GEARBOX_TARGET_ESP32S3)
-alignas(16) std::array<
-    std::uint8_t,
-    10U * hardware::realizations::Esp32S3WifiOsiPool::kDramDmaSlotBytes> g_wifiDramDmaArena{};
+alignas(16) std::array<std::uint8_t, 24U * 1024U> g_wifiDramDmaArena{};
 hardware::realizations::Esp32S3WifiBlobBridge* g_wifiBlobBridge = nullptr;
 #endif
 void HookBlobRxToNetif(void* ctx, std::span<const std::uint8_t> ethFrame) noexcept
@@ -81,33 +79,38 @@ void HookBlobRxToNetif(void* ctx, std::span<const std::uint8_t> ethFrame) noexce
 
 } // namespace
 
+TDeckLiveServices::ServiceRecords&
+TDeckLiveServices::InitRecords(SystemPsramWorkspace& workspace) noexcept
+{
+    constexpr auto meshEnd =
+        SystemPsramWorkspace::kMeshOffset + sizeof(environment::mesh_radio_service::MeshDaemon);
+    constexpr auto offset = (meshEnd + 31U) & ~std::size_t{31U};
+    static_assert(alignof(ServiceRecords) <= 32U);
+    static_assert(offset + sizeof(ServiceRecords) <= SystemPsramWorkspace::kLoaderTailOffset);
+    return *new (workspace.loaderSnapshotScratch.data() + offset) ServiceRecords();
+}
+
 TDeckLiveServices::TDeckLiveServices(
     TDeckKernelRuntime& kernel, TDeckStorageClock& storageClock,
     SystemPsramWorkspace& psramWorkspace,
     const kernel::architecture::IBinaryRelocator* relocator) noexcept
     : m_storageClock(storageClock)
     , m_psramWorkspace(psramWorkspace)
+    , m_records(InitRecords(psramWorkspace))
     , m_imageLoader(kernel::loader::XipMmuBridge{this, &TDeckLiveServices::HookMapXipSegment,
                                                  &TDeckLiveServices::HookEvictXipOwner,
                                                  &TDeckLiveServices::HookFlushXipCaches},
                     relocator ? *relocator : m_relocator, kernel.PsramPool())
-    , m_pkgScanner(m_pkgIndex)
-    , m_wifiOsi(hardware::realizations::WifiOsiHooks{&TDeckLiveServices::HookOsiNowUs, &CurrentCpu,
-                                                     &wifi_hooks::IrqSave, &wifi_hooks::IrqRestore,
-                                                     this})
+    , m_pkgScanner(m_records.pkgIndex)
+    , m_wifiOsi(hardware::realizations::WifiOsiHooks{&TDeckLiveServices::HookOsiNowUs,
+                                                     &wifi_hooks::ReadCoreId, &wifi_hooks::IrqSave,
+                                                     &wifi_hooks::IrqRestore, this})
     , m_wifiController(m_wifiBurst, m_wifiVault, m_netif)
-    , m_syncFsm(m_outbox)
+    , m_syncFsm(m_records.outbox)
 {
     // Place non-DMA MeshDaemon protocol state machine in PSRAM workspace after ArenaManager.
-    constexpr std::size_t kMeshOffset = 64U * 1024U;
-    constexpr std::size_t kPkgScratchOffset = 128U * 1024U;
-    static_assert(sizeof(kernel::memory::ArenaManager) <= kMeshOffset,
-                  "ArenaManager overlaps MeshDaemon slot in loaderSnapshotScratch");
-    static_assert(kMeshOffset + sizeof(environment::mesh_radio_service::MeshDaemon) <=
-                      kPkgScratchOffset,
-                  "MeshDaemon overlaps package scratch slot in loaderSnapshotScratch");
-    static_assert(kPkgScratchOffset < SystemPsramWorkspace::kLoaderSnapshotBytes,
-                  "Package scratch offset exceeds loaderSnapshotScratch");
+    constexpr auto kMeshOffset = SystemPsramWorkspace::kMeshOffset;
+    static_assert(sizeof(kernel::memory::ArenaManager) <= kMeshOffset);
     m_mesh = new (m_psramWorkspace.loaderSnapshotScratch.data() + kMeshOffset)
         environment::mesh_radio_service::MeshDaemon();
 }
@@ -119,6 +122,7 @@ TDeckLiveServices::~TDeckLiveServices() noexcept
         m_mesh->~MeshDaemon();
         m_mesh = nullptr;
     }
+    m_records.~ServiceRecords();
 }
 
 LiveServicesBootReport TDeckLiveServices::StartAll(std::uint64_t nowMs) noexcept
@@ -126,23 +130,18 @@ LiveServicesBootReport TDeckLiveServices::StartAll(std::uint64_t nowMs) noexcept
     LiveServicesBootReport report{};
     report.xipMmuReady = m_xipMmu.Initialize().is_ok();
     if (!m_hasDaemonCallbacks)
-    {
-        m_supervisor.AttachIpcCallbacks(init_ns::DaemonIpcCallbacks{
-            this,
-            &TDeckLiveServices::HookStartDaemon,
-            &TDeckLiveServices::HookStopDaemon,
-            &TDeckLiveServices::HookPollHeartbeat,
-        });
-    }
+        m_records.supervisor.AttachIpcCallbacks(init_ns::DaemonIpcCallbacks{
+            this, &TDeckLiveServices::HookStartDaemon, &TDeckLiveServices::HookStopDaemon,
+            &TDeckLiveServices::HookPollHeartbeat});
     if (RegisterAllDaemons())
     {
-        if (const auto booted = m_supervisor.BootAll(nowMs); booted.has_value())
+        if (const auto booted = m_records.supervisor.BootAll(nowMs); booted.has_value())
         {
             report.daemonsStarted = booted.value();
         }
     }
     ScanPackages();
-    report.packagesRegistered = m_pkgIndex.Count();
+    report.packagesRegistered = m_records.pkgIndex.Count();
     environment::mesh_radio_service::MeshDaemonConfig meshCfg{};
     meshCfg.capabilityMask = environment::mesh_radio_service::MeshDaemon::kCapMeshRadioRaw;
     meshCfg.capabilityName = environment::mesh_radio_service::MeshDaemon::kRequiredCapability;
@@ -172,7 +171,7 @@ LiveServicesBootReport TDeckLiveServices::StartAll(std::uint64_t nowMs) noexcept
 
 void TDeckLiveServices::TickAll(std::uint64_t nowMs) noexcept
 {
-    (void)m_supervisor.Tick(nowMs);
+    (void)m_records.supervisor.Tick(nowMs);
     if (!m_externalMeshPump)
     {
         (void)m_mesh->Pump(nowMs);
@@ -241,9 +240,9 @@ bool TDeckLiveServices::RegisterAllDaemons() noexcept
         desc.name.assign(spec.name);
         desc.criticality = spec.criticality;
         desc.autoStart = true;
-        if (!m_supervisor.RegisterDaemon(desc, spec.binaryPath).is_ok() ||
+        if (!m_records.supervisor.RegisterDaemon(desc, spec.binaryPath).is_ok() ||
             (!spec.dependency.empty() &&
-             !m_supervisor.AddDependency(spec.name, spec.dependency).is_ok()))
+             !m_records.supervisor.AddDependency(spec.name, spec.dependency).is_ok()))
         {
             return false;
         }
@@ -305,7 +304,10 @@ void TDeckLiveServices::HookEvictXipOwner(void* ctx, GbxProcessId ownerId) noexc
 std::uint64_t TDeckLiveServices::HookOsiNowUs(void* ctx) noexcept
 {
     auto* self = static_cast<TDeckLiveServices*>(ctx);
-    return self->m_storageClock.RtcAdapter().ReadMonotonicRtcUs();
+    const std::uint32_t ps = wifi_hooks::IrqSave(nullptr);
+    const std::uint64_t us = self->m_storageClock.RtcAdapter().ReadMonotonicRtcUs();
+    wifi_hooks::IrqRestore(nullptr, ps);
+    return us;
 }
 
 } // namespace gbx::system_image

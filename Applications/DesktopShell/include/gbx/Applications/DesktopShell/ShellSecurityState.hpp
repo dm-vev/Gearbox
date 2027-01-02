@@ -152,7 +152,7 @@ struct OobeConfig
     foundation::StaticString<64U> m_wifiPassword{};
     foundation::StaticString<47U> m_bridgeHost{kDefaultBridgeHost};
     foundation::StaticString<47U> m_bridgeSpkiPin{kDefaultBridgeSpkiPin};
-    foundation::StaticString<31U> m_bridgeToken{};
+    foundation::StaticString<79U> m_bridgeToken{};
     foundation::StaticString<8U> m_pin{};
     foundation::StaticString<8U> m_panicDraft{};
     bool m_wifiOnly{};

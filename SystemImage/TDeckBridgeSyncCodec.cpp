@@ -243,6 +243,8 @@ fnd::Status TDeckBridgeSyncPump::Dispatch(const cmp::BridgeFrame& frame,
     }
     if (frame.msgType == Type::OutboxAck)
     {
+        if (q.op == "auth_control")
+            return AcceptControl(frame.payload);
         bridge::Ack ack{};
         if (!bridge::DecodeAck(frame.payload, ack) || (!ack.op.empty() && ack.op != q.op) ||
             (ack.ok && q.entry &&

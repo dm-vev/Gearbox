@@ -274,9 +274,19 @@ void BuildCoreViewNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) no
 void InitFilesView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
 void HandleFilesInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
 void BuildFilesNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
-void HandleProfilesInput(DesktopShell& shell, const ShellInputEvent& ev,
-                         std::uint64_t nowMs) noexcept;
+void HandleProfilesInput(DesktopShell&, const ShellInputEvent&, std::uint64_t nowMs) noexcept;
 void BuildProfilesNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
+void HandleWifiSettingsInput(DesktopShell&, const ShellInputEvent&, std::uint64_t nowMs) noexcept;
+void BuildWifiSettingsNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
+void TickLiveStatus(DesktopShell& shell, std::uint64_t nowMs) noexcept;
+void FormatLiveDriveStats(const DesktopShellLiveContext* ctx, std::size_t driveIdx,
+                          std::string_view& outUsage, std::int32_t& outUsed,
+                          std::int32_t& outTotal) noexcept;
+void BuildLiveFilePreviewNodes(const file_manager::FileBrowserLiveVfs& vfs, bool isDir,
+                               UiBuilder& b, NodeId paper) noexcept;
+void BuildLivePsramBar(const DesktopShellLiveContext* ctx, UiBuilder& b, NodeId panel) noexcept;
+void BuildLiveSramBar(const DesktopShellLiveContext* ctx, UiBuilder& b, NodeId panel) noexcept;
+void BuildLiveBootFields(const DesktopShellLiveContext* ctx, UiBuilder& b, NodeId body) noexcept;
 void BuildTerminalNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
 void InitFeedView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) noexcept;
 void HandleFeedInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
@@ -289,20 +299,17 @@ void HandleRssAiInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
 void BuildRssNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
 void BuildAiNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
 void InitTelegramView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
-void HandleTelegramInput(DesktopShell& shell, const ShellInputEvent& ev,
-                         std::uint64_t nowMs) noexcept;
+void HandleTelegramInput(DesktopShell&, const ShellInputEvent&, std::uint64_t nowMs) noexcept;
 void BuildTelegramNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
 void InitMeshView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
 void HandleMeshInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
 void BuildMeshNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
 void InitPocketView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) noexcept;
-void HandlePocketInput(DesktopShell& shell, const ShellInputEvent& ev,
-                       std::uint64_t nowMs) noexcept;
+void HandlePocketInput(DesktopShell&, const ShellInputEvent&, std::uint64_t nowMs) noexcept;
 void TickPocketView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
 void BuildPocketViewNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
 void InitUtilityView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) noexcept;
-void HandleUtilityInput(DesktopShell& shell, const ShellInputEvent& ev,
-                        std::uint64_t nowMs) noexcept;
+void HandleUtilityInput(DesktopShell&, const ShellInputEvent&, std::uint64_t nowMs) noexcept;
 void TickUtilityView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
 void BuildUtilityViewNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
 void InitMapsView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
@@ -319,8 +326,7 @@ void InitPimView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
 void HandlePimInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept;
 void BuildPimNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
 void InitCalcClockView(DesktopShell& shell, ActiveAppId appId, std::uint64_t nowMs) noexcept;
-void HandleCalcClockInput(DesktopShell& shell, const ShellInputEvent& ev,
-                          std::uint64_t nowMs) noexcept;
+void HandleCalcClockInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t now) noexcept;
 void TickCalcClockView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
 void BuildCalcClockNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
 void InitVaultView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
@@ -328,9 +334,13 @@ void HandleVaultInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint6
 void TickVaultView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
 void BuildVaultNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
 void InitEmulatorView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
-void HandleEmulatorInput(DesktopShell& shell, const ShellInputEvent& ev,
-                         std::uint64_t nowMs) noexcept;
+void HandleEmulatorInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t now) noexcept;
 void TickEmulatorView(DesktopShell& shell, std::uint64_t nowMs) noexcept;
 void BuildEmulatorViewNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
-
+std::string_view SettingsTabTitle(const DesktopShell& shell) noexcept;
+void BuildSettingsTabNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
+void HandleSettingsTabInput(DesktopShell&, const ShellInputEvent&, std::uint64_t nowMs) noexcept;
+bool HandleProfilesAppTouch(DesktopShell& sh, std::int32_t x, std::int32_t y,
+                            std::uint64_t nowMs) noexcept;
+bool HandleWifiSettingsTouch(DesktopShell& shell, std::int32_t y, std::uint64_t nowMs) noexcept;
 } // namespace gbx::apps::desktop_shell::views

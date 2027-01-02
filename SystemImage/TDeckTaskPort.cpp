@@ -5,6 +5,7 @@
 
 #include "TDeckTaskPort.hpp"
 #include "TDeckKernelRuntime.hpp"
+#include "TDeckWifiBlobHooks.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3WifiBlobOsiV9.hpp"
 #include "gbx/Kernel/Architecture/Isa/Xtensa/XtensaExceptionHandler.hpp"
 #include <cstring>
@@ -43,8 +44,10 @@ Runtime& Tasks(void* ctx) noexcept
     return static_cast<TDeckKernelRuntime*>(ctx)->DualCore();
 }
 
-std::uint32_t Current(void*) noexcept
+std::uint32_t Current(void* ctx) noexcept
 {
+    if (CurrentCpu(nullptr) == 1U)
+        return static_cast<TDeckKernelRuntime*>(ctx)->Core1WifiTaskId();
     return g_current ? static_cast<std::uint32_t>(g_current - g_workers.data()) : kSlots;
 }
 
@@ -94,6 +97,14 @@ Frame* Select(Frame* outgoing, std::uint8_t core, void* ctx) noexcept
 bool Start(void* ctx, std::uint32_t index, hw::WifiOsiTaskEntry entry, void* arg,
            std::uint32_t bytes, std::uint32_t priority) noexcept
 {
+#if defined(__XTENSA__)
+    // The first radio worker (ppTask) requires the dedicated Core 1 stack.
+    if (index == 0 && !InInterrupt() && Tasks(ctx).IsCore1Running())
+    {
+        static_cast<TDeckKernelRuntime*>(ctx)->LaunchCore1WifiTask(entry, arg, index);
+        return true;
+    }
+#endif
     if (index >= kSlots || priority >= 25U || !bytes || bytes > kStackBytes || InInterrupt() ||
         CurrentCpu(nullptr) != 0)
         return false;
@@ -138,6 +149,14 @@ void Delay(void* ctx, std::uint32_t ticks) noexcept
 {
     if (InInterrupt())
         return;
+    if (CurrentCpu(nullptr) == 1U)
+    {
+        do
+        {
+            (void)wifi_hooks::YieldWaitTickHook(&wifi_hooks::g_wifiSchedCtx, ticks);
+        } while (ticks && --ticks);
+        return;
+    }
     if (!g_current)
     {
         if (ticks)
@@ -154,6 +173,9 @@ void Delay(void* ctx, std::uint32_t ticks) noexcept
 
 bool YieldForeground(void* ctx, std::uint32_t) noexcept
 {
+    if (!InInterrupt() && (CurrentCpu(nullptr) == 1U || !g_current) &&
+        wifi_hooks::g_wifiSchedCtx.osi)
+        return wifi_hooks::YieldWaitTickHook(&wifi_hooks::g_wifiSchedCtx, 1U);
     if (g_current || InInterrupt() || CurrentCpu(nullptr) != 0U)
         return false;
 #if defined(__XTENSA__)
@@ -168,7 +190,7 @@ bool YieldForeground(void* ctx, std::uint32_t) noexcept
 
 bool Wait(void* ctx, std::uint32_t key, std::uint32_t ticks) noexcept
 {
-    if (!g_current)
+    if (CurrentCpu(nullptr) != 0U || !g_current)
         return false;
     const auto now = static_cast<TDeckKernelRuntime*>(ctx)->SocRuntime().ReadSystimerNanoseconds();
     const auto deadline =

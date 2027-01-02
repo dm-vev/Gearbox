@@ -32,6 +32,7 @@
 #include "TDeckPsramWorkspace.hpp"
 #include "TDeckRadioAudioPump.hpp"
 #include "TDeckStorageClock.hpp"
+#include "TDeckWifiLinkPump.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellLiveContext.hpp"
 #include "gbx/Applications/SecurityVault/TotpVaultPersistence.hpp"
 #include "gbx/Foundation/Status.hpp"
@@ -167,6 +168,12 @@ private:
     static bool HookSetUsbMode(void* ctx, std::uint8_t usbMode) noexcept;
     static bool HookConfigureBridge(void* ctx, std::string_view hostPort,
                                     std::string_view token) noexcept;
+    static bool HookScanWifiNetworks(void* ctx, apps::desktop_shell::LiveWifiScanEntry* outEntries,
+                                     std::size_t maxEntries, std::size_t& outCount) noexcept;
+    static bool HookConnectWifi(void* ctx, std::string_view ssid,
+                                std::string_view password) noexcept;
+    static bool HookTelegramAuthAction(void* ctx, std::uint8_t action,
+                                       std::string_view arg) noexcept;
 
     ShellBridgeDeps m_deps;
     ShellBridgeCoreState* m_core{nullptr};

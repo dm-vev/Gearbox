@@ -311,4 +311,29 @@ Status LittleFsVolume::CommitSuperblock(const SuperblockImage& nextImg) noexcept
     return Status::ok();
 }
 
+Status LittleFsVolume::FormatIfErased(hardware::abstract::IBlockStorageDevice& device) noexcept
+{
+    const auto geom = device.geometry();
+    if (m_mounted || geom.block_size_bytes != kBlockSizeBytes || geom.total_blocks < kMinBlocks ||
+        geom.total_blocks > kMaxBlocks)
+    {
+        return StatusCode::InvalidState;
+    }
+    for (std::uint32_t block = 0U; block < geom.total_blocks; ++block)
+    {
+        if (const auto st = device.read_blocks(block, 1U, m_sectorScratch); !st.is_ok())
+        {
+            return st;
+        }
+        for (auto byte : m_sectorScratch)
+        {
+            if (byte != 0xFFU)
+            {
+                return StatusCode::CheckpointCorrupt;
+            }
+        }
+    }
+    return Format(device);
+}
+
 } // namespace gbx::kernel::virtual_file_system

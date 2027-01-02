@@ -30,6 +30,7 @@ InitRadio(SystemPsramWorkspace& workspace, std::span<std::uint8_t> dma, TDeckKer
     const std::span<std::uint8_t> ctrlSpan{ws, kWifiCtrlPoolBytes};
     if (pool->AttachBacking(dma, ctrlSpan).is_ok())
     {
+        g_wifiSchedCtx = {kernel, &osi, 0U};
         auto* ext = new (ws + kExtOff) ExtT(osi, nullptr, MakeWorkerHooks(*kernel), pool);
         auto* radio = new (ws + kBridgeOff) BridgeT();
         hardware::realizations::BindWifiBlobOsiRuntime(

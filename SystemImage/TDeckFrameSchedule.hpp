@@ -6,6 +6,9 @@
  * File: TDeckFrameSchedule.hpp
  */
 #pragma once
+#if defined(__XTENSA__)
+#include "TDeckOsServices.hpp"
+#endif
 #include "TDeckDisplayPump.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 
@@ -29,6 +32,10 @@ public:
         if (!display.Pending() && shell.NeedsRender(now) && PaintDue(now, input, shell))
         {
             shell.Render(pixels);
+#if defined(__XTENSA__)
+            if (auto* os = TDeckOsServices::Active())
+                os->CompositeOverlay(pixels, now);
+#endif
             display = DisplayPump(shell.LastRenderedRegions());
             lastFrame = now;
         }

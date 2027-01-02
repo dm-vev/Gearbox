@@ -6,8 +6,8 @@
  * File:   TestEsp32S3HalDrivers.cpp
  * Host-side contract tests for MCU HAL driver registers and error handling.
  */
+#include "TestAssert.hpp"
 #include <array>
-#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>

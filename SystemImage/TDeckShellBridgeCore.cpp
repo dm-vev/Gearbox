@@ -25,6 +25,52 @@
 
 namespace gbx::system_image
 {
+namespace detail
+{
+[[nodiscard]] foundation::Expected<std::size_t>
+ReadByteFile(TDeckStorageClock& sc, std::string_view path, std::span<std::uint8_t> out) noexcept
+{
+    std::size_t n = 0U;
+    const auto st = detail::ReadVfsFileHelper(sc, path, out, n);
+    return st.is_ok() ? foundation::Expected<std::size_t>{n} : foundation::unexpected(st);
+}
+
+foundation::Status ReadVfsFileHelper(TDeckStorageClock& sc, std::string_view path,
+                                     std::span<std::uint8_t> outBuf, std::size_t& outBytes) noexcept
+{
+    const auto caller = VfsStorageFileAdapter::SystemCaller();
+    const auto fd = sc.Vfs().Open(path, GBX_OPEN_READ, caller);
+    if (!fd.has_value())
+    {
+        return fd.error();
+    }
+    const auto n = sc.Vfs().Read(fd.value(), caller.processId, 0ULL, outBuf);
+    (void)sc.Vfs().Close(fd.value(), caller.processId);
+    if (!n.has_value())
+    {
+        return n.error();
+    }
+    outBytes = n.value();
+    return foundation::Status::ok();
+}
+
+foundation::Status WriteVfsFileHelper(TDeckStorageClock& sc, std::string_view path,
+                                      std::span<const std::uint8_t> data) noexcept
+{
+    const auto caller = VfsStorageFileAdapter::SystemCaller();
+    if (const std::size_t slash = path.rfind('/'); slash != std::string_view::npos && slash > 0U)
+    {
+        const std::string_view parent = path.substr(0U, slash);
+        if (parent.rfind('/') > 0U)
+        {
+            (void)sc.Vfs().Mkdir(parent, caller);
+        }
+    }
+    return sc.Vfs().WriteFileAtomic(path, data, caller);
+}
+
+} // namespace detail
+
 namespace
 {
 

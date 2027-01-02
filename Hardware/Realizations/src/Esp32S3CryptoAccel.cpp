@@ -220,7 +220,7 @@ Esp32S3CryptoAccel::Sha256Block(Sha256BlockState& state,
     for (std::size_t i = 0U; i < 16U; ++i)
     {
         MmioWrite(Esp32S3CryptoRegs::kShaMMemBase + static_cast<std::uint32_t>(i * 4U),
-                  read_big_endian_u32(block.data() + (i * 4U)));
+                  read_little_endian_u32(block.data() + (i * 4U)));
     }
     const std::uint32_t trigger =
         state.started ? Esp32S3CryptoRegs::kShaContinueReg : Esp32S3CryptoRegs::kShaStartReg;
@@ -231,8 +231,10 @@ Esp32S3CryptoAccel::Sha256Block(Sha256BlockState& state,
     }
     for (std::size_t i = 0U; i < 8U; ++i)
     {
-        state.words[i] =
+        const std::uint32_t raw =
             MmioRead(Esp32S3CryptoRegs::kShaHMemBase + static_cast<std::uint32_t>(i * 4U));
+        state.words[i] = ((raw & 0xFFU) << 24U) | ((raw & 0xFF00U) << 8U) |
+                         ((raw >> 8U) & 0xFF00U) | ((raw >> 24U) & 0xFFU);
     }
     state.started = true;
     return foundation::StatusCode::Ok;

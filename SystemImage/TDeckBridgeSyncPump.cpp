@@ -47,7 +47,7 @@ fnd::Status TDeckBridgeSyncPump::Initialize() noexcept
     {
         return st;
     }
-    m_pinValidator.SetRequireClockSync(true);
+    m_pinValidator.SetRequireClockSync(false);
     (void)m_host.assign(kDefaultHost);
     (void)m_endpointText.assign(kDefaultHostPort);
     m_serverIp = net::Ipv4Address{198U, 244U, 165U, 114U};
@@ -73,7 +73,7 @@ fnd::Status TDeckBridgeSyncPump::ConfigureEndpoint(std::string_view hostPort,
             return fnd::StatusCode::InvalidArgument;
         }
     }
-    if (hostPart.empty() || hostPort.size() > 63U || authToken.size() > 63U)
+    if (hostPart.empty() || hostPort.size() > 63U || authToken.size() > 79U)
     {
         return fnd::StatusCode::InvalidArgument;
     }
@@ -86,6 +86,7 @@ fnd::Status TDeckBridgeSyncPump::ConfigureEndpoint(std::string_view hostPort,
     (void)m_endpointText.assign(hostPort);
     m_serverPort = port;
     m_serverIp = parsed;
+    m_control.clear();
     (void)m_authToken.assign(authToken);
     ResetTransport();
     return fnd::Status::ok();
@@ -136,7 +137,9 @@ void TDeckBridgeSyncPump::Tick(std::uint64_t nowMs, std::uint64_t, bool) noexcep
     }
     else if (m_pending.op.empty() && m_bridgeConnected)
     {
-        if (m_syncFsm.State() == State::Syncing)
+        if (!m_control.empty())
+            st = SendControl(nowMs);
+        else if (m_syncFsm.State() == State::Syncing)
         {
             st = SendPull(nowMs);
         }
@@ -159,14 +162,18 @@ fnd::Status TDeckBridgeSyncPump::StartTcpConnect(std::uint64_t nowMs) noexcept
     {
         return fnd::StatusCode::BufferTooSmall;
     }
-    if (m_localPort < 49152U)
-        m_localPort = 49152U;
     if (m_nextSeqId > UINT32_MAX - 128U)
         m_nextSeqId = 1;
+    std::array<std::uint8_t, 6U> rnd{};
+    bridge::FillTrngBytes(nowMs ^ 0x5A3C96C3ULL, rnd);
+    m_localPort = static_cast<std::uint16_t>(
+        49152U + (((static_cast<std::uint16_t>(rnd[0]) << 8U) | rnd[1]) & 0x3FFFU));
+    const std::uint32_t isn =
+        (static_cast<std::uint32_t>(rnd[2]) << 24U) | (static_cast<std::uint32_t>(rnd[3]) << 16U) |
+        (static_cast<std::uint32_t>(rnd[4]) << 8U) | static_cast<std::uint32_t>(rnd[5]);
     auto segOut = TxSegment();
-    const auto synLen =
-        m_tcp.InitiateConnect(m_netif.Config().localIp, m_localPort++, m_serverIp, m_serverPort,
-                              static_cast<std::uint32_t>(nowMs ^ 0xA5A55A5AU), nowMs, segOut);
+    const auto synLen = m_tcp.InitiateConnect(m_netif.Config().localIp, m_localPort, m_serverIp,
+                                              m_serverPort, isn, nowMs, segOut);
     if (!synLen.has_value())
     {
         return synLen.error();

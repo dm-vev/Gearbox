@@ -24,6 +24,9 @@
 #include "TDeckStorageClock.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Foundation/Format.hpp"
+#if defined(__XTENSA__)
+#include "gbx/Bootloader/Esp32S3/HardwareBringup.hpp"
+#endif
 
 namespace gbx::system_image::detail
 {
@@ -139,6 +142,13 @@ inline void LoadPersistedSettingsIntoShell(TDeckStorageClock& sc,
             snap.wifiSsid = wp->ssid;
             snap.wifiPassword = wp->secret;
         }
+        else if (const auto pw = store.Get(Scope::System, "wifi.password");
+                 !wp && pw && (pw->empty() || pw->size() >= 8U) &&
+                 pw->size() <= snap.wifiPassword.capacity() && snap.wifiSsid.assign(*ssid))
+        {
+            // Keep the legacy pair together until the next save creates its Wi-Fi profile.
+            (void)snap.wifiPassword.assign(*pw);
+        }
     }
     if (const auto lr = store.Get(Scope::System, "radio.lora_region");
         lr.has_value() && lr.value().size() == 1U && lr.value()[0U] >= '0' && lr.value()[0U] <= '5')
@@ -159,6 +169,10 @@ inline void LoadPersistedSettingsIntoShell(TDeckStorageClock& sc,
     const auto oobe = store.Get(Scope::System, "sys.oobe_done");
     snap.oobeCompleted = oobe.has_value() && *oobe == "1" && snap.pins.configured &&
                          snap.loraRegion != 3U && snap.loraRegion <= 5U;
+#if defined(__XTENSA__)
+    bootloader::esp32s3::HardwareBringup::Instance().LogLine(
+        snap.oobeCompleted ? "[OS] Settings loaded oobe=1" : "[OS] Settings loaded oobe=0");
+#endif
     shell.ApplyPersistedSettings(snap);
     (void)liveCtx.bridgeStatus.endpoint.assign(resolved);
     if (!snap.oobeCompleted)
@@ -194,6 +208,8 @@ inline void WipeFlashSecrets(TDeckStorageClock& sc,
     liveCtx.bridgeStatus.endpoint.clear();
     liveCtx.bridgeStatus.wifiConnected = false;
     liveCtx.bridgeStatus.bridgeConnected = false;
+    (void)sc.Vfs().Unlink("/flash/sys/keymaster.ckpt", caller);
+    (void)sc.Vfs().Unlink("/flash/vault.gbxv", caller);
 }
 
 /// @brief Pushes live wall-clock date/time and GNSS fix from OS services into `DesktopShell`.
@@ -230,5 +246,20 @@ inline void PushLiveClockGnss(std::uint64_t nowMs, TDeckStorageClock& sc,
     }
     shell.SetLiveGnss(gnss);
 }
+
+#if defined(__XTENSA__)
+/// @brief Logs Frame0 render and SPI2 blit durations in microseconds.
+template <typename HwT>
+inline void LogFrame0Timing(HwT& hw, std::uint64_t t0, std::uint64_t t1, std::uint64_t t2) noexcept
+{
+    bootloader::TextBuffer<64> ft{"[OS] Frame0 render="};
+    ft.AppendUint(static_cast<bootloader::u32>(t1 - t0));
+    ft.Append("us blit=");
+    ft.AppendUint(static_cast<bootloader::u32>(t2 - t1));
+    ft.Append("us");
+    hw.LogLine(ft.View());
+}
+
+#endif
 
 } // namespace gbx::system_image::detail

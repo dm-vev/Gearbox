@@ -248,6 +248,52 @@ Expected<std::size_t> LittleFsVolume::Write(std::uint64_t backendHandle, std::ui
                          : Expected<std::size_t>{foundation::unexpected(comSt)};
 }
 
+std::size_t LittleFsVolume::UsedEntryCount() const noexcept
+{
+    std::size_t count = 0U;
+    for (const FileRecord& rec : m_state.entries)
+    {
+        count += rec.used ? 1U : 0U;
+    }
+    return count;
+}
+
+std::size_t LittleFsVolume::ReapStaleEntries() noexcept
+{
+    if (!m_mounted)
+    {
+        return 0U;
+    }
+    SuperblockImage next = m_state;
+    std::size_t removed = 0U;
+    std::size_t crashCount = 0U;
+    for (FileRecord& rec : next.entries)
+    {
+        if (!rec.used)
+        {
+            continue;
+        }
+        const std::string_view p = rec.PathView();
+        const bool isTemp = (p.find(".tmp_") != std::string_view::npos);
+        const bool isCrash = (rec.nodeType == GBX_NODE_REGULAR_FILE) && p.starts_with("crash/");
+        if (isTemp || (isCrash && crashCount >= 4U))
+        {
+            rec = FileRecord{};
+            ++removed;
+            continue;
+        }
+        if (isCrash)
+        {
+            ++crashCount;
+        }
+    }
+    if (removed > 0U && !CommitSuperblock(next).is_ok())
+    {
+        return 0U;
+    }
+    return removed;
+}
+
 LittleFsVolume::OpenHandle* LittleFsVolume::FindHandle(std::uint64_t handleId) noexcept
 {
     for (OpenHandle& h : m_handles)
@@ -283,31 +329,6 @@ Status LittleFsVolume::VerifyFileDataCrc(const FileRecord& rec) noexcept
     return (rem == 0U && Crc32::Finalize(crcState) == rec.dataCrc32)
                ? Status::ok()
                : Status{StatusCode::ChecksumMismatch};
-}
-
-Status LittleFsVolume::FormatIfErased(hardware::abstract::IBlockStorageDevice& device) noexcept
-{
-    const auto geom = device.geometry();
-    if (m_mounted || geom.block_size_bytes != kBlockSizeBytes || geom.total_blocks < kMinBlocks ||
-        geom.total_blocks > kMaxBlocks)
-    {
-        return StatusCode::InvalidState;
-    }
-    for (std::uint32_t block = 0U; block < geom.total_blocks; ++block)
-    {
-        if (const auto st = device.read_blocks(block, 1U, m_sectorScratch); !st.is_ok())
-        {
-            return st;
-        }
-        for (auto byte : m_sectorScratch)
-        {
-            if (byte != 0xFFU)
-            {
-                return StatusCode::CheckpointCorrupt;
-            }
-        }
-    }
-    return Format(device);
 }
 
 Status LittleFsVolume::LoadWriteBlock(const FileRecord& oldRec, std::uint8_t b) noexcept

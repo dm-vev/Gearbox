@@ -154,7 +154,7 @@ constexpr std::array<MenuSlot, 3U> kGamesFolder{{
      0},
 }};
 
-constexpr std::array<MenuSlot, 7U> kControlFolder{{
+constexpr std::array<MenuSlot, 9U> kControlFolder{{
     {E72IconId::Profiles, "Profiles", "Профили", ActiveAppId::Profiles, E72FolderId::Root, false, 0,
      0},
     {E72IconId::ControlPanel, "Themes", "Темы", ActiveAppId::None, E72FolderId::ControlPanel, false,
@@ -168,6 +168,26 @@ constexpr std::array<MenuSlot, 7U> kControlFolder{{
     {E72IconId::Terminal, "Shell", "Консоль", ActiveAppId::Shell, E72FolderId::Root, false, 0, 0},
     {E72IconId::WifiOff, "Wi-Fi", "Wi-Fi", ActiveAppId::None, E72FolderId::ControlPanel, false, 0,
      0},
+    {E72IconId::ControlPanel, "Settings", "Настройки", ActiveAppId::Profiles, E72FolderId::Root,
+     false, 1, 0},
+    {E72IconId::Terminal, "VT100", "VT100", ActiveAppId::Terminal, E72FolderId::Root, false, 0, 0},
 }};
+
+[[nodiscard]] inline std::span<const MenuSlot> SlotsForFolder(E72FolderId folder) noexcept
+{
+    switch (folder)
+    {
+    case E72FolderId::Office:
+        return kOfficeFolder;
+    case E72FolderId::Media:
+        return kMediaFolder;
+    case E72FolderId::Games:
+        return kGamesFolder;
+    case E72FolderId::ControlPanel:
+        return kControlFolder;
+    default:
+        return kRootMenu;
+    }
+}
 
 } // namespace gbx::apps::desktop_shell::menu_defs

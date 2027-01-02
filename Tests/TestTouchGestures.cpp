@@ -31,10 +31,12 @@ using gbx::api::input::TouchPointSample;
 using gbx::apps::desktop_shell::ActiveAppId;
 using gbx::apps::desktop_shell::DesktopShell;
 using gbx::apps::desktop_shell::MenuModalKind;
+using gbx::apps::desktop_shell::ShellKey;
 using gbx::apps::desktop_shell::ShellViewMode;
 using gbx::apps::desktop_shell::e72_ui::E72HomeMode;
 using gbx::apps::desktop_shell::e72_ui::E72MenuStyle;
 
+gbx::apps::desktop_shell::DesktopShellLiveContext g_live{};
 DesktopShell g_shell{};
 std::array<std::uint16_t, DesktopShell::kFramebufferPixels> g_fb{};
 
@@ -313,13 +315,61 @@ bool TestShellCalcMusicMaps() noexcept
     return Expect(crcMap2 != crcMap1, "Maps zoom + drag pan updates viewport");
 }
 
+bool TestBezelFooterTruthfulStatus() noexcept
+{
+    TouchGestureRecognizer rec{};
+    (void)rec.Update({true, 280, 228, 8000ULL});
+    (void)rec.Update({true, 280, 212, 8020ULL});
+    const auto g = rec.Update({false, 280, 210, 8040ULL});
+    if (!Expect(g.kind == TouchGestureKind::Tap && g.x == 280 && g.y == 228,
+                "Bezel roll classifies as footer Tap at origin"))
+    {
+        return false;
+    }
+    g_shell.ReturnHome();
+    g_shell.BindLiveContext(&g_live);
+    if (!Expect(g_shell.StatusBar().m_unreadCount == 0U && g_shell.StatusBar().m_outboxCount == 0U,
+                "Fresh live shell has zero unread/outbox counts"))
+    {
+        return false;
+    }
+    g_shell.OpenMainMenu(8050ULL);
+    g_shell.HandleInput({ShellKey::Backspace, '\0', true}, 8060ULL);
+    if (!Expect(g_shell.ViewMode() == ShellViewMode::HomeGrid, "Backspace exits MainMenu"))
+    {
+        return false;
+    }
+    g_shell.OpenApp(ActiveAppId::Profiles, 8070ULL);
+    g_shell.HandleInput({ShellKey::Backspace, '\0', true}, 8080ULL);
+    if (!Expect(g_shell.ViewMode() == ShellViewMode::HomeGrid, "Backspace exits Profiles"))
+    {
+        return false;
+    }
+    g_shell.OpenApp(ActiveAppId::OfflineMaps, 8090ULL);
+    (void)RenderFrameCrc();
+    SendTap(280, 226, 8100ULL);
+    if (!Expect(g_shell.ViewMode() == ShellViewMode::HomeGrid, "Right SoftKey exits OfflineMaps"))
+    {
+        return false;
+    }
+    g_shell.StartOobe(8110ULL);
+    (void)RenderFrameCrc();
+    SendTap(60, 226, 8120ULL); // Next -> step 1
+    if (!Expect(g_shell.Security().m_oobe.m_step == 1U, "OOBE left SoftKey advances"))
+    {
+        return false;
+    }
+    g_shell.HandleInput({ShellKey::Backspace, '\0', true}, 8130ULL);
+    return Expect(g_shell.Security().m_oobe.m_step == 0U, "OOBE Backspace steps back");
+}
+
 } // namespace
 
 int main()
 {
     if (!TestRecognizerTaps() || !TestRecognizerLongPress() || !TestRecognizerSwipes() ||
         !TestRecognizerDrag() || !TestShellHomeSoftkeys() || !TestShellMenuModal() ||
-        !TestShellCalcMusicMaps())
+        !TestShellCalcMusicMaps() || !TestBezelFooterTruthfulStatus())
     {
         return 1;
     }

@@ -128,6 +128,7 @@ public:
         return m_viewMode == ShellViewMode::OobeWizard;
     }
     [[nodiscard]] const ShellSecurityBundle& Security() const noexcept { return m_security; }
+    [[nodiscard]] OobeConfig& MutableSetup() noexcept { return m_security.m_oobe; }
     [[nodiscard]] static const api::user_interface::tree::UiTree& LastUiTree() noexcept;
     static void AttachExternalUiTree(api::user_interface::tree::UiTree* externalTree) noexcept;
 

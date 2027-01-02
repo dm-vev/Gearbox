@@ -101,7 +101,7 @@ fnd::Expected<std::size_t>
 BareMetalDhcpClient::WriteCommonHeader(std::uint8_t dhcpMsgType, bool includeRequestOpts,
                                        std::span<std::uint8_t> dst) const noexcept
 {
-    const std::size_t needed = includeRequestOpts ? 264U : 252U;
+    constexpr std::size_t needed = 300U;
     if (dst.size() < needed)
     {
         return fnd::unexpected(fnd::Status{fnd::StatusCode::BufferTooSmall});
@@ -111,7 +111,7 @@ BareMetalDhcpClient::WriteCommonHeader(std::uint8_t dhcpMsgType, bool includeReq
     dst[1U] = 1U; // Ethernet
     dst[2U] = 6U; // MAC len
     fnd::write_big_endian_u32(dst.data() + 4U, m_xid);
-    fnd::write_big_endian_u16(dst.data() + 10U, 0x8000U); // Broadcast flag
+    fnd::write_big_endian_u16(dst.data() + 10U, 0x0000U); // Unicast reply (lwIP/RFC2131 default)
     std::memcpy(dst.data() + 28U, m_mac.octets.data(), 6U);
     std::memcpy(dst.data() + 236U, kDhcpMagicCookie.data(), 4U);
 
@@ -140,7 +140,7 @@ BareMetalDhcpClient::WriteCommonHeader(std::uint8_t dhcpMsgType, bool includeReq
     dst[off++] = 3U; // Router
     dst[off++] = 6U; // DNS
     dst[off++] = 255U;
-    return off;
+    return needed;
 }
 
 fnd::Expected<std::size_t>

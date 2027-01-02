@@ -116,7 +116,9 @@ PumpShellInputs(bootloader::esp32s3::InputTDeck& input, bootloader::esp32s3::Tou
     if (keyboard.wakeOnly)
         return WakeSource::TouchPanel;
     bootloader::esp32s3::TouchRawSample sample{};
-    if (!touchSleeping && touch.Poll(input, static_cast<bootloader::u32>(nowMs), sample))
+    bool activity{};
+    if (!touchSleeping &&
+        touch.PollWithActivity(input, static_cast<bootloader::u32>(nowMs), sample, activity))
     {
         if (screenOff)
             keyboard.wakeOnly = sample.touched;
@@ -129,7 +131,7 @@ PumpShellInputs(bootloader::esp32s3::InputTDeck& input, bootloader::esp32s3::Tou
         if (!sample.cancelled)
             source = WakeSource::TouchPanel;
     }
-    return source;
+    return activity && source == WakeSource::Unknown ? WakeSource::TouchPanel : source;
 }
 
 inline void UpdateKeyboardLight(bootloader::esp32s3::InputTDeck& input, TDeckLiveServices& services,

@@ -193,6 +193,7 @@ add_library(GbxHardwareRealizations STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiBlobWait.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiBlobOsiV9Mem.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiBlobOsiV9Stubs.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiBlobOsiV9Log.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiBlobOsiV9Table.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiBlobGlue.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Hardware/Realizations/src/Esp32S3WifiPhyInit.cpp"
@@ -239,11 +240,14 @@ endif()
 add_library(GbxKernelArchitecture STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/HostCpu/src/HostRelocator.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/Xtensa/src/XtensaRelocator.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/Xtensa/src/XtensaIsaBackend.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/Xtensa/src/XtensaExceptionHandler.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Isa/Xtensa/src/XtensaInterruptRouter.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Realizations/EspressifEsp32S3/src/Esp32S3MmuPmsRegs.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Realizations/EspressifEsp32S3/src/HybridXipMmu.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Realizations/EspressifEsp32S3/src/Esp32S3InterruptTimerRuntime.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Realizations/EspressifEsp32S3/src/EspressifEsp32S3Realization.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Realizations/EspressifEsp32S3/src/EspressifEsp32S3Controllers.cpp"
 )
 target_include_directories(GbxKernelArchitecture PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/Architecture/Interfaces/include"
@@ -282,6 +286,7 @@ target_link_libraries(GbxDeviceHostSimulator PUBLIC
 )
 
 add_library(GbxDeviceLilygoTDeckPlus STATIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/Devices/LilygoTDeckPlus/src/LilygoTDeckPlusDevice.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Devices/LilygoTDeckPlus/src/TDeckPlusBoardProfile.cpp"
 )
 target_include_directories(GbxDeviceLilygoTDeckPlus PUBLIC
@@ -461,6 +466,8 @@ add_library(GbxApiGraphics STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/src/GlyphAtlas.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/src/E72Renderer.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/src/E72TextRenderer.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/src/QrCodeEncoder.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/src/QrCodeRenderer.cpp"
 )
 target_include_directories(GbxApiGraphics PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/Graphics/include"
@@ -817,7 +824,11 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellSystemViews.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTelegramView.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTelegramInput.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTelegramQr.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellLiveSync.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellUtilityViews.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellSettingsView.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellWifiView.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellVaultView.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellPolicy.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellVaultAuth.cpp"
@@ -893,8 +904,99 @@ if(GEARBOX_TARGET STREQUAL "host")
   )
   target_link_libraries(GbxHostSystemRuntime PUBLIC GbxApiSystem)
 
+  add_library(GbxSystemImageHost STATIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelRuntime.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelHooks.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckStorageClock.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckStorageAdapters.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckLiveServices.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckServiceHelpers.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckPowerSupervisor.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckRadioAudioPump.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckAudioCodecPump.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckBridgeSyncPump.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckBridgeSyncCodec.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckBridgeSyncTx.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWifiLinkPump.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeCore.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeLifecycle.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeSystem.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeComms.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeCommsSync.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeMapMedia.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutor.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutorApps.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutorIo.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelIpcBridge.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckSyscallDispatcher.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckNetToolClient.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckNetToolHttp.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckOsServices.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringup.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringupExtMem.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PowerControlEsp32S3.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/BatteryAdcEsp32S3.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/BatteryCalibrationEsp32S3.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/HardwareBringup.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckTaskPort.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelInterrupts.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckRadioService.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckAudioTags.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckVoiceCapture.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWifiLease.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckBridgeOutbox.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckBridgeTransport.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellNetwork.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellQueries.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellHttp.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckMapStorage.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1Files.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1Messages.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1Sync.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1Lifecycle.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PeripheralPowerEsp32S3.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789Control.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789Dma.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/InputTDeck.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/InputTDeckEdgeI2c.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/TouchGt911.cpp"
+  )
+  target_include_directories(GbxSystemImageHost PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/include"
+  )
+  target_link_libraries(GbxSystemImageHost PUBLIC
+    GbxKernelCore
+    GbxDeviceLilygoTDeckPlus
+    GbxApplications
+    GbxEnvironment
+    GbxHardwareRealizations
+    GbxBootloader
+    GbxHostSystemRuntime
+  )
+
   add_executable(gbx_sim
     "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/SimulatorMain.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/SimulatorParityCheck.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/SimulatorSdl2Frontend.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/SimulatorSdl2Input.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/SimulatorBootInput.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostOsRuntime.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostOsRuntimeTick.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostAudioBridge.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostPosixBridgeTransport.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostPosixBridgeIo.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostBootModeRunner.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostBootSdOta.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostBootAdapters.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostRadioGnssBridge.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostSdImporter.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostSshTerminalPort.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostStorageBackends.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostRtcBootMocks.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostNetworkCallbacks.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/HostDirectoryBlockBackend.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Simulator/src/PpmFrameExporter.cpp"
   )
@@ -904,12 +1006,11 @@ if(GEARBOX_TARGET STREQUAL "host")
   target_link_libraries(gbx_sim PRIVATE
     GbxMemoryManagement
     GbxDeviceHostSimulator
-    GbxApplications
+    GbxSystemImageHost
     GbxApiGraphics
     GbxApiInput
     GbxApiUserInterface
     GbxApiMeshRadio
-    GbxHostSystemRuntime
   )
 
   set(GBX_SDL2_FOUND FALSE)
@@ -1108,6 +1209,13 @@ if(GEARBOX_TARGET STREQUAL "host")
   add_executable(TestDesktopActions "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestDesktopActions.cpp")
   target_link_libraries(TestDesktopActions PRIVATE GbxApiInput GbxApplications GbxHostSystemRuntime)
   add_test(NAME TestDesktopActions COMMAND TestDesktopActions)
+  add_executable(TestQrCodeEncoder "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestQrCodeEncoder.cpp")
+  target_link_libraries(TestQrCodeEncoder PRIVATE GbxApiGraphics GbxFoundation)
+  add_test(NAME TestQrCodeEncoder COMMAND TestQrCodeEncoder)
+
+  add_executable(TestZeroFakeLiveMode "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestZeroFakeLiveMode.cpp")
+  target_link_libraries(TestZeroFakeLiveMode PRIVATE GbxApplications GbxHostSystemRuntime)
+  add_test(NAME TestZeroFakeLiveMode COMMAND TestZeroFakeLiveMode)
 
   add_executable(TestTouchGestures "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestTouchGestures.cpp")
   target_link_libraries(TestTouchGestures PRIVATE GbxApiInput GbxApplications GbxHostSystemRuntime)
@@ -1283,6 +1391,7 @@ if(GEARBOX_TARGET STREQUAL "host")
   add_test(NAME TestWifiBlobOsiV9 COMMAND TestWifiBlobOsiV9)
 
   add_test(NAME SimulatorHeadlessSmoke COMMAND gbx_sim --headless --smoke-test)
+  add_test(NAME SimulatorHostParityCheck COMMAND gbx_sim --parity-check --state-dir /tmp/gbx_host_parity_test)
 
   foreach(test_name IN ITEMS TestBookStreaming TestOfflineMapsStorage)
     add_executable(${test_name} "${CMAKE_CURRENT_SOURCE_DIR}/Tests/${test_name}.cpp")
@@ -1300,73 +1409,17 @@ if(GEARBOX_TARGET STREQUAL "host")
   target_link_libraries(TestStage4AppsLiveWiring PRIVATE GbxApplications GbxFoundation GbxHostSystemRuntime)
   add_test(NAME TestStage4AppsLiveWiring COMMAND TestStage4AppsLiveWiring)
 
+  add_executable(TestOsFullWiring
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestOsFullWiring.cpp"
+  )
+  target_link_libraries(TestOsFullWiring PRIVATE GbxSystemImageHost)
+  add_test(NAME TestOsFullWiring COMMAND TestOsFullWiring)
+
   add_executable(TestWave3IntegrationSoak
     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestWave3IntegrationSoak.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestWorld1Lifecycle.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelRuntime.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelHooks.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckTaskPort.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelInterrupts.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckStorageClock.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckStorageAdapters.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckLiveServices.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckServiceHelpers.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckPowerSupervisor.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckRadioAudioPump.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckRadioService.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckAudioCodecPump.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckAudioTags.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckVoiceCapture.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckBridgeSyncPump.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckBridgeSyncCodec.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWifiLease.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckBridgeOutbox.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckBridgeTransport.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWifiLinkPump.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeCore.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeLifecycle.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeSystem.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellNetwork.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellQueries.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellHttp.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeComms.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeMapMedia.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckMapStorage.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutor.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutorApps.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutorIo.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1Files.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1Messages.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1Sync.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1Lifecycle.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PeripheralPowerEsp32S3.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789Control.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/DisplaySt7789Dma.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/InputTDeck.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/InputTDeckEdgeI2c.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/TouchGt911.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringup.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/SocBringupExtMem.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/PowerControlEsp32S3.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/BatteryAdcEsp32S3.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/BatteryCalibrationEsp32S3.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/src/HardwareBringup.cpp"
   )
-  target_include_directories(TestWave3IntegrationSoak PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Bootloader/esp32s3/include"
-  )
-  target_link_libraries(TestWave3IntegrationSoak PRIVATE
-    GbxKernelCore
-    GbxDeviceLilygoTDeckPlus
-    GbxApplications
-    GbxEnvironment
-    GbxHardwareRealizations
-    GbxBootloader
-    GbxHostSystemRuntime
-  )
+  target_link_libraries(TestWave3IntegrationSoak PRIVATE GbxSystemImageHost)
   add_test(NAME TestWave3IntegrationSoak COMMAND TestWave3IntegrationSoak)
   set(GBX_WORLD1_PACKAGE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/build-esp32s3" CACHE PATH
       "Directory containing the standalone Xtensa app packages")
@@ -1501,6 +1554,7 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWifiLease.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckBridgeOutbox.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckBridgeTransport.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckBridgeSyncTx.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWifiLinkPump.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeCore.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeLifecycle.cpp"
@@ -1509,6 +1563,7 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellQueries.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellHttp.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeComms.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeCommsSync.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckShellBridgeMapMedia.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckMapStorage.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckDaemonExecutor.cpp"
@@ -1519,6 +1574,11 @@ elseif(GEARBOX_TARGET STREQUAL "esp32s3")
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1Messages.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1Sync.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckWorld1Lifecycle.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelIpcBridge.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckSyscallDispatcher.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckNetToolClient.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckNetToolHttp.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckOsServices.cpp"
   )
   target_include_directories(gbx_tdeck_os.elf PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage"

@@ -114,7 +114,7 @@ public:
     {
         m_daemonCallbacks = cb;
         m_hasDaemonCallbacks = (cb.startDaemon != nullptr);
-        m_supervisor.AttachIpcCallbacks(cb);
+        m_records.supervisor.AttachIpcCallbacks(cb);
     }
 
     /// @brief When true, Core 1 owns `MeshDaemon::Pump()` so `TickAll()` skips it.
@@ -122,6 +122,9 @@ public:
 
     /// @brief When true, an external pump (e.g. `TDeckWifiLinkPump`) owns RX ring draining.
     void SetExternalWifiPump(bool external) noexcept { m_externalWifiPump = external; }
+
+    /// @brief Skips UART1 GNSS register polling while the receiver is in backup mode.
+    void SetGpsInBackup(bool inBackup) noexcept { m_gpsInBackup = inBackup; }
 
     /// @brief Attaches an external or test-injected `Esp32S3WifiBlobBridge`.
     void SetWifiBlobBridge(hardware::realizations::Esp32S3WifiBlobBridge* bridge) noexcept
@@ -149,12 +152,12 @@ public:
 
     [[nodiscard]] environment::init_supervisor::LiveDaemonSupervisor& Supervisor() noexcept
     {
-        return m_supervisor;
+        return m_records.supervisor;
     }
     [[nodiscard]] environment::input_method_service::ImeRouter& Ime() noexcept { return m_ime; }
     [[nodiscard]] environment::input_method_service::SystemClipboard& Clipboard() noexcept
     {
-        return m_clipboard;
+        return m_records.clipboard;
     }
     [[nodiscard]] environment::input_method_service::KeyboardBacklightController&
     KeyboardBacklight() noexcept
@@ -176,7 +179,7 @@ public:
     }
     [[nodiscard]] environment::companion_sync_service::OfflineOutboxStore& Outbox() noexcept
     {
-        return m_outbox;
+        return m_records.outbox;
     }
     [[nodiscard]] environment::audio_mixer_service::AudioMixerEngine& AudioMixer() noexcept
     {
@@ -205,7 +208,7 @@ public:
     [[nodiscard]] environment::package_registry_service::PackageRegistryIndex&
     PackageRegistry() noexcept
     {
-        return m_pkgIndex;
+        return m_records.pkgIndex;
     }
 
 private:
@@ -227,8 +230,19 @@ private:
 
     void PumpGnssClock(std::uint64_t nowMs) noexcept;
 
+    // Shared only with the CPU. Device descriptors, USB and I2S DMA stay in DRAM.
+    struct ServiceRecords
+    {
+        environment::init_supervisor::LiveDaemonSupervisor supervisor{};
+        environment::package_registry_service::PackageRegistryIndex pkgIndex{};
+        environment::input_method_service::SystemClipboard clipboard{};
+        environment::companion_sync_service::OfflineOutboxStore outbox{};
+    };
+    [[nodiscard]] static ServiceRecords& InitRecords(SystemPsramWorkspace& workspace) noexcept;
+
     TDeckStorageClock& m_storageClock;
     SystemPsramWorkspace& m_psramWorkspace;
+    ServiceRecords& m_records;
 
     // Internal-DRAM DMA bounce arenas (never placed in PSRAM).
     alignas(16)
@@ -246,14 +260,11 @@ private:
     kernel::loader::GbxImageLoader m_imageLoader;
 
     // Layer 3 supervisor & package registry.
-    environment::init_supervisor::LiveDaemonSupervisor m_supervisor{};
-    environment::package_registry_service::PackageRegistryIndex m_pkgIndex{};
     environment::package_registry_service::LivePackageScanner m_pkgScanner;
     std::array<bool, kDaemonCount> m_daemonRunning{};
 
     // IME, clipboard & keyboard backlight.
     environment::input_method_service::ImeRouter m_ime{};
-    environment::input_method_service::SystemClipboard m_clipboard{};
     environment::input_method_service::KeyboardBacklightController m_kbdBacklight{};
 
     // Mesh, Wi-Fi burst & Companion outbox (`MeshDaemon` placed in PSRAM workspace).
@@ -263,7 +274,6 @@ private:
     environment::network_manager::WifiProfileVault m_wifiVault{};
     api::networking::BareMetalNetif m_netif{};
     environment::network_manager::WifiNetworkController m_wifiController;
-    environment::companion_sync_service::OfflineOutboxStore m_outbox{};
     environment::companion_sync_service::BurstSyncFsm m_syncFsm;
 
     // Audio, GNSS & USB.
@@ -279,6 +289,7 @@ private:
     bool m_hasDaemonCallbacks{false};
     bool m_externalMeshPump{false};
     bool m_externalWifiPump{false};
+    bool m_gpsInBackup{false};
     hardware::realizations::Esp32S3WifiBlobBridge* m_wifiBlobBridge{nullptr};
     environment::init_supervisor::DaemonIpcCallbacks m_daemonCallbacks{};
 };

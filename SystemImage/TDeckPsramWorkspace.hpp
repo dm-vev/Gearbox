@@ -61,6 +61,10 @@ struct alignas(32) SystemPsramWorkspace
     static constexpr std::size_t kShellStorageBytes = 88U * 1024U;
     static constexpr std::size_t kWifiNetScratchBytes = 128U * 1024U;
     static constexpr std::size_t kLoaderSnapshotBytes = 256U * 1024U;
+    // Loader workspace holds kernel arenas and board metadata, mesh and service records,
+    // then 128 KiB of package staging. Offsets are relative to loaderSnapshotScratch.
+    static constexpr std::size_t kMeshOffset = 64U * 1024U;
+    static constexpr std::size_t kLoaderTailOffset = 128U * 1024U;
     static constexpr std::size_t kMapTileCacheBytes = 64U * 1024U;
     static constexpr std::size_t kAudioStreamBytes = 64U * 1024U;
     static constexpr std::size_t kReservedMarginBytes = 112U * 1024U;

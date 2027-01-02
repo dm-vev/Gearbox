@@ -197,7 +197,7 @@ foundation::Status TDeckStorageClock::BeginSdExport() noexcept
         return foundation::StatusCode::DeviceBusy;
     }
     m_sdMounted = false;
-    const auto detached = m_mountTable.Unmount("/sd");
+    const auto detached = m_metadata.mounts.Unmount("/sd");
     m_fat32.DetachMedia();
     return synced.is_ok() ? detached : synced;
 }

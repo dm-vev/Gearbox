@@ -26,9 +26,7 @@ namespace
                               std::uint16_t rcvWin, const TcpSegment& seg) noexcept
 {
     if (state == TcpState::SynSent)
-    {
         return (seg.flags & TcpFlags::kAck) != 0U && seg.ackNum == sndNxt;
-    }
     return seg.seqNum == rcvNxt ||
            static_cast<std::uint32_t>(seg.seqNum - rcvNxt) < static_cast<std::uint32_t>(rcvWin);
 }
@@ -102,10 +100,8 @@ BareMetalTcpConnection::EncodeSegment(Ipv4Address srcIp, Ipv4Address dstIp, cons
 {
     const std::size_t total = TcpSegment::kMinHeaderBytes + seg.payload.size();
     if (total > 65535U || destination.size() < total)
-    {
         return fnd::unexpected(fnd::Status{total > 65535U ? fnd::StatusCode::MessageTooLarge
                                                           : fnd::StatusCode::BufferTooSmall});
-    }
     fnd::write_big_endian_u16(destination.data() + 0U, seg.srcPort);
     fnd::write_big_endian_u16(destination.data() + 2U, seg.dstPort);
     fnd::write_big_endian_u32(destination.data() + 4U, seg.seqNum);
@@ -115,10 +111,8 @@ BareMetalTcpConnection::EncodeSegment(Ipv4Address srcIp, Ipv4Address dstIp, cons
     fnd::write_big_endian_u16(destination.data() + 14U, seg.windowSize);
     std::memset(destination.data() + 16U, 0, 4U);
     if (!seg.payload.empty())
-    {
         std::memcpy(destination.data() + TcpSegment::kMinHeaderBytes, seg.payload.data(),
                     seg.payload.size());
-    }
     const std::uint32_t pseudo = BareMetalNetif::ComputeIpv4PseudoHeaderSum(
         srcIp, dstIp, IpProtocol::Tcp, static_cast<std::uint16_t>(total));
     const std::uint16_t csum =
@@ -216,22 +210,16 @@ BareMetalTcpConnection::HandleSegment(Ipv4Address srcIp, Ipv4Address dstIp,
 {
     const auto dec = DecodeSegment(srcIp, dstIp, rawSegment);
     if (!dec.has_value())
-    {
         return fnd::unexpected(dec.error());
-    }
     const TcpSegment& seg = *dec;
     if (m_state == TcpState::Closed || dstIp != m_localIp || seg.dstPort != m_localPort ||
         (m_state != TcpState::Listen && (srcIp != m_remoteIp || seg.srcPort != m_remotePort)))
-    {
         return std::size_t{0U};
-    }
     if ((seg.flags & TcpFlags::kRst) != 0U)
     {
         if (m_state != TcpState::Listen &&
             IsValidRst(m_state, m_sndNxt, m_rcvNxt, AdvertisedWindow(), seg))
-        {
             m_state = TcpState::Closed;
-        }
         return std::size_t{0U};
     }
     m_peerWindow = seg.windowSize;
@@ -263,9 +251,7 @@ BareMetalTcpConnection::HandleSegment(Ipv4Address srcIp, Ipv4Address dstIp,
     {
         ApplyIncomingAck(m_state, m_sndUna, m_sndNxt, seg.ackNum);
         if (m_state == TcpState::Closed)
-        {
             return std::size_t{0U};
-        }
     }
     const bool canRx = (m_state == TcpState::Established || m_state == TcpState::FinWait1 ||
                         m_state == TcpState::FinWait2);

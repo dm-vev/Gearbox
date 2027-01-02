@@ -60,15 +60,14 @@ template <std::size_t Capacity>
 
 Status PersistentSettingsRepository::SaveSettings(StoragePersistenceCoordinator& storage) noexcept
 {
-    std::array<std::uint8_t, SettingsStore::kMaxCheckpointBytes> env{};
-    std::array<std::uint8_t, SettingsStore::kMaxSerializedPayloadBytes> scratch{};
-    const auto settingsSz = m_store.SaveCheckpoint(env, scratch);
+    const auto settingsSz = m_store.SaveCheckpoint(m_envelope, m_scratch);
     if (!settingsSz.has_value())
     {
         return settingsSz.error();
     }
     if (const Status st = storage.WriteFlashAtomic(
-            kSettingsFlashRelPath, std::span<const std::uint8_t>{env.data(), settingsSz.value()});
+            kSettingsFlashRelPath,
+            std::span<const std::uint8_t>{m_envelope.data(), settingsSz.value()});
         !st.is_ok())
     {
         return st;
@@ -85,25 +84,22 @@ Status PersistentSettingsRepository::SaveFlashState(StoragePersistenceCoordinato
 
 Status PersistentSettingsRepository::SaveWifi(StoragePersistenceCoordinator& storage) noexcept
 {
-    std::array<std::uint8_t, SettingsStore::kMaxCheckpointBytes> env{};
-    std::array<std::uint8_t, SettingsStore::kMaxSerializedPayloadBytes> scratch{};
-    const auto wifiSz = EncodeWifiEnvelope(env, scratch);
+    const auto wifiSz = EncodeWifiEnvelope(m_envelope, m_scratch);
     if (!wifiSz.has_value())
     {
         return wifiSz.error();
     }
-    return storage.WriteFlashAtomic(kWifiFlashRelPath,
-                                    std::span<const std::uint8_t>{env.data(), wifiSz.value()});
+    return storage.WriteFlashAtomic(
+        kWifiFlashRelPath, std::span<const std::uint8_t>{m_envelope.data(), wifiSz.value()});
 }
 
 Status PersistentSettingsRepository::LoadFlashState(StoragePersistenceCoordinator& storage) noexcept
 {
-    std::array<std::uint8_t, SettingsStore::kMaxCheckpointBytes> env{};
-    const auto rdSet = storage.ReadFlash(kSettingsFlashRelPath, env);
+    const auto rdSet = storage.ReadFlash(kSettingsFlashRelPath, m_envelope);
     if (rdSet.has_value())
     {
-        if (const Status st =
-                m_store.RestoreCheckpoint(std::span<const std::uint8_t>{env.data(), rdSet.value()});
+        if (const Status st = m_store.RestoreCheckpoint(
+                std::span<const std::uint8_t>{m_envelope.data(), rdSet.value()});
             !st.is_ok())
         {
             return st;
@@ -114,10 +110,10 @@ Status PersistentSettingsRepository::LoadFlashState(StoragePersistenceCoordinato
         return rdSet.error();
     }
 
-    const auto rdWifi = storage.ReadFlash(kWifiFlashRelPath, env);
+    const auto rdWifi = storage.ReadFlash(kWifiFlashRelPath, m_envelope);
     if (rdWifi.has_value())
     {
-        return DecodeWifiEnvelope(std::span<const std::uint8_t>{env.data(), rdWifi.value()});
+        return DecodeWifiEnvelope(std::span<const std::uint8_t>{m_envelope.data(), rdWifi.value()});
     }
     return (rdWifi.error().code() == StatusCode::NotFound) ? Status::ok() : rdWifi.error();
 }

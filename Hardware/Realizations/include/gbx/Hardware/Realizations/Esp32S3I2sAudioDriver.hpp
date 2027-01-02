@@ -208,6 +208,17 @@ public:
     /// @brief Returns current ramp envelope scale (`0..1000`) used for pop suppression.
     [[nodiscard]] std::uint16_t RampEnvelopePermille() const noexcept { return m_rampPermille; }
 
+#if !defined(__XTENSA__)
+    using HostAudioTxSinkFn = void (*)(void* ctx, std::span<const std::int16_t> samples,
+                                       std::uint32_t sampleRateHz, std::uint8_t channels) noexcept;
+    /// @brief Registers an optional host PCM output sink (zero cost on ESP32-S3).
+    void AttachHostTxSink(HostAudioTxSinkFn fn, void* ctx) noexcept
+    {
+        m_hostTxSink = fn;
+        m_hostTxSinkCtx = ctx;
+    }
+#endif
+
 private:
     void BuildTxDescriptorRing() noexcept;
     [[nodiscard]] bool ConfigureI2s0Hardware() noexcept;
@@ -229,6 +240,10 @@ private:
     bool m_muted{true};
     bool m_initialized{false};
     abstract::AudioOutputStatistics m_stats{};
+#if !defined(__XTENSA__)
+    HostAudioTxSinkFn m_hostTxSink{nullptr};
+    void* m_hostTxSinkCtx{nullptr};
+#endif
 };
 
 /// @brief Compact I2S1/ES7210 GDMA RX microphone capture driver with caller-supplied DMA arena.

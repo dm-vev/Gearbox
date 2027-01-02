@@ -7,6 +7,11 @@
 
 namespace gbx::apps::desktop_shell
 {
+const ShellPowerTelemetry& DesktopShell::PowerTelemetry() const noexcept
+{
+    return m_powerTelemetry;
+}
+
 LiveSettingsSnapshot DesktopShell::BuildSettingsSnapshot() const noexcept
 {
     constexpr std::array<std::int16_t, 6U> kTzOffsets{180, 0, 60, -300, 540, 0};
@@ -27,6 +32,12 @@ LiveSettingsSnapshot DesktopShell::BuildSettingsSnapshot() const noexcept
     snap.oobeCompleted = ob.m_completed;
     return snap;
 }
+void DesktopShell::SaveRadioRegion(std::uint8_t region) noexcept
+{
+    m_security.m_oobe.m_loraRegion = static_cast<LoraRegionId>(region);
+    NotifySettingsChanged();
+}
+
 void DesktopShell::NotifySettingsChanged() noexcept
 {
     if (m_liveCtx != nullptr && m_liveCtx->persistSettings != nullptr)
