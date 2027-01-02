@@ -81,14 +81,16 @@ void HookBlobRxToNetif(void* ctx, std::span<const std::uint8_t> ethFrame) noexce
 
 } // namespace
 
-TDeckLiveServices::TDeckLiveServices(TDeckKernelRuntime& kernel, TDeckStorageClock& storageClock,
-                                     SystemPsramWorkspace& psramWorkspace) noexcept
+TDeckLiveServices::TDeckLiveServices(
+    TDeckKernelRuntime& kernel, TDeckStorageClock& storageClock,
+    SystemPsramWorkspace& psramWorkspace,
+    const kernel::architecture::IBinaryRelocator* relocator) noexcept
     : m_storageClock(storageClock)
     , m_psramWorkspace(psramWorkspace)
     , m_imageLoader(kernel::loader::XipMmuBridge{this, &TDeckLiveServices::HookMapXipSegment,
                                                  &TDeckLiveServices::HookEvictXipOwner,
                                                  &TDeckLiveServices::HookFlushXipCaches},
-                    m_relocator, kernel.PsramPool())
+                    relocator ? *relocator : m_relocator, kernel.PsramPool())
     , m_pkgScanner(m_pkgIndex)
     , m_wifiOsi(hardware::realizations::WifiOsiHooks{&TDeckLiveServices::HookOsiNowUs, &CurrentCpu,
                                                      &wifi_hooks::IrqSave, &wifi_hooks::IrqRestore,

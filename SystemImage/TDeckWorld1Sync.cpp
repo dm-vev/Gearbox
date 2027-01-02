@@ -181,6 +181,8 @@ Status WaitSet(World1Session& s, World1Object& obj, const World1Frame& f, std::u
     }
     else if (op == GBX_SYSCALL_WAITSET_ADD)
     {
+        if (f.arg1 > UINT32_MAX || f.arg4 > UINT32_MAX)
+            return StatusCode::InvalidArgument;
         if (f.flags > 1 || !f.arg4)
             return StatusCode::NotSupported;
         auto target = s.handles.lookup_any(f.arg1, GBX_RIGHT_WAIT);
@@ -256,6 +258,8 @@ Status TDeckWorld1::Synchronize(World1Session& s, const World1Frame& f, std::uin
     }
     if (op >= GBX_SYSCALL_FUTEX_WAIT && op <= GBX_SYSCALL_FUTEX_REQUEUE)
         return StatusCode::NotSupported;
+    if (f.arg0 > UINT32_MAX)
+        return StatusCode::InvalidHandle;
     const bool signal = op == GBX_SYSCALL_OBJECT_SIGNAL || op == GBX_SYSCALL_OBJECT_SIGNAL_PEER;
     const auto rights = signal ? (f.flags ? GBX_RIGHT_WAIT : GBX_RIGHT_SIGNAL)
                         : (op == GBX_SYSCALL_SEMAPHORE_WAIT || op == GBX_SYSCALL_WAITSET_WAIT ||

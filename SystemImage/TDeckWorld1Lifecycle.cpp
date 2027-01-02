@@ -5,6 +5,15 @@ namespace gbx::system_image
 {
 namespace
 {
+// Core 0 owns gate publication and retirement. A copied table must never select a new
+// process just because it reused the same executor slot. Tokens are opaque, never dereferenced.
+struct GateBinding
+{
+    void* token{};
+    void* slot{};
+};
+std::array<GateBinding, TDeckDaemonExecutor::kMaxAppSlots> bindings{};
+std::uintptr_t nextToken{1};
 constexpr std::array<std::string_view, TDeckDaemonExecutor::kDaemonCount> kUnits{
     "init_watchd", "storaged", "settingsd", "powerd", "notifyd", "pkgd",   "imed",
     "audiod",      "navd",     "meshd",     "netd",   "syncd",   "vaultd", "compositor"};
@@ -17,6 +26,31 @@ std::string_view Unit(DaemonId id) noexcept
     return kUnits[static_cast<std::size_t>(id)];
 }
 } // namespace
+void* TDeckDaemonExecutor::RegisterGate(GateSlotState& gate) noexcept
+{
+    for (auto& binding : bindings)
+    {
+        if (binding.slot || !nextToken)
+            continue;
+        binding = {reinterpret_cast<void*>(nextToken++), &gate};
+        return binding.token;
+    }
+    return nullptr;
+}
+void TDeckDaemonExecutor::RevokeGate(GateSlotState& gate) noexcept
+{
+    for (auto& binding : bindings)
+        if (binding.slot == &gate)
+            binding = {};
+    gate = {};
+}
+TDeckDaemonExecutor::GateSlotState* TDeckDaemonExecutor::ResolveGate(void* token) noexcept
+{
+    for (const auto& binding : bindings)
+        if (binding.token == token)
+            return static_cast<GateSlotState*>(binding.slot);
+    return nullptr;
+}
 void TDeckDaemonExecutor::BindProductionServices() noexcept
 {
     constexpr std::size_t bytes = kernel::memory::PsramPoolManager::kPageSizeBytes;
@@ -60,7 +94,22 @@ GbxStatus TDeckDaemonExecutor::DispatchWorld1(void* context, const GbxSystemCall
 }
 void TDeckDaemonExecutor::Retire(GbxProcessId pid) noexcept
 {
+    if (!pid)
+        return;
+    auto revoke = [pid](auto& slot)
+    {
+        if (slot.gate.caller.processId == pid)
+        {
+            RevokeGate(slot.gate);
+            slot.syscallTable = {};
+        }
+    };
+    for (auto& slot : m_apps)
+        revoke(slot);
+    for (auto& slot : m_daemons)
+        revoke(slot);
     m_world->Finish(pid);
+    (void)m_kernel.Ipc().CleanupProcess(pid);
     m_services.ImageLoader().TeardownProcess(pid);
 }
 void TDeckDaemonExecutor::Exit(GbxProcessId pid) noexcept
@@ -71,7 +120,9 @@ void TDeckDaemonExecutor::Exit(GbxProcessId pid) noexcept
             (void)StopDaemon(CanonicalDaemonName(d.snap.id));
             return;
         }
-    (void)KillApplication(pid);
+    // A fault during entry precedes publication of the app or daemon snapshot.
+    if (!KillApplication(pid) && m_services.ImageLoader().FindLoaded(pid))
+        Retire(pid);
 }
 TDeckDaemonExecutor::~TDeckDaemonExecutor() noexcept
 {

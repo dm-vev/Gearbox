@@ -89,7 +89,8 @@ public:
     static constexpr std::size_t kDaemonCount = 14U;
 
     TDeckLiveServices(TDeckKernelRuntime& kernel, TDeckStorageClock& storageClock,
-                      SystemPsramWorkspace& psramWorkspace) noexcept;
+                      SystemPsramWorkspace& psramWorkspace,
+                      const kernel::architecture::IBinaryRelocator* relocator = nullptr) noexcept;
     ~TDeckLiveServices() noexcept;
     TDeckLiveServices(const TDeckLiveServices&) = delete;
     TDeckLiveServices& operator=(const TDeckLiveServices&) = delete;
@@ -199,6 +200,7 @@ public:
     {
         return m_wifiBlobBridge;
     }
+    [[nodiscard]] auto MappingStats() const noexcept { return m_xipMmu.Stats(); }
     [[nodiscard]] kernel::loader::GbxImageLoader& ImageLoader() noexcept { return m_imageLoader; }
     [[nodiscard]] environment::package_registry_service::PackageRegistryIndex&
     PackageRegistry() noexcept

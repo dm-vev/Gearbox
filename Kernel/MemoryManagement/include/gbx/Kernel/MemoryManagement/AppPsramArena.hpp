@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 #include "gbx/Foundation/Status.hpp"
 #include "gbx/Foundation/Synchronization.hpp"
@@ -38,6 +39,8 @@ public:
                                                 std::size_t backingBytes,
                                                 std::size_t hardQuotaBytes) noexcept;
 
+    [[nodiscard]] foundation::Status Restore(std::span<const std::uint8_t> bytes,
+                                             std::uint32_t used) noexcept;
     /// Allocates aligned memory from the owner's TLSF pool, charging its quota tracker.
     [[nodiscard]] void*
     Allocate(std::size_t bytes,

@@ -157,6 +157,11 @@ void TestPsramPoolLru()
     p1[63] = 0xA5U;
     const auto p1Offset = static_cast<std::size_t>(p1 - pool.FindLease(11U)->basePointer);
 
+    auto* hole = (*a1)->Allocate(128);
+    auto* second = static_cast<std::uint8_t*>((*a1)->Allocate(77, 64));
+    assert(hole && second && (*a1)->Deallocate(hole));
+    second[76] = 0xC3;
+    const auto used = (*a1)->QueryStats().used_bytes;
     FakeSdSnapshot sd{};
     StateSnapshotCallbacks cb{
         &sd,
@@ -179,10 +184,24 @@ void TestPsramPoolLru()
     assert(reclaimed.has_value() && reclaimed.value() == 1U &&
            std::strcmp(sd.lastPath.data(), "/sd/sys/state/11.bin") == 0 &&
            pool.FindLease(11U)->suspended);
+    auto oversized = cb;
+    oversized.readSnapshot = [](void*, std::string_view,
+                                std::span<std::uint8_t> out) noexcept -> Expected<std::size_t>
+    { return out.size() + 1; };
+    assert(pool.ResumeProcessFromSd(11, 400, oversized, scratch).error().code() ==
+           StatusCode::BufferTooSmall);
+    assert(pool.AllocateProcessArena(14, 65536, 450, false));
+    assert(pool.ResumeProcessFromSd(11, 450, cb, scratch).error().code() ==
+           StatusCode::OutOfMemory);
+    assert(pool.ReleaseProcessArena(14));
     const auto resumed = pool.ResumeProcessFromSd(11U, 500ULL, cb, scratch);
     assert(resumed.has_value() && resumed.value()->VerifyIntegrity().is_ok());
     const std::uint8_t* restoredBase = pool.FindLease(11U)->basePointer;
     assert(restoredBase[p1Offset] == 0x5AU && restoredBase[p1Offset + 63U] == 0xA5U);
+    assert(second[76] == 0xC3 && (*resumed)->QueryStats().allocation_count == 2 &&
+           (*resumed)->QueryStats().used_bytes == used);
+    assert((*resumed)->Deallocate(p1) && (*resumed)->Deallocate(second));
+    assert((*resumed)->VerifyIntegrity() && !(*resumed)->QueryStats().used_bytes);
     assert(pool.SuspendProcessToSd(11U, cb, scratch).is_ok());
     sd.data[sd.size - 1U] ^= 0xFFU;
     assert(!pool.ResumeProcessFromSd(11U, 600ULL, cb, scratch).has_value());

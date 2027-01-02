@@ -45,8 +45,31 @@ void SetNotesScope(std::span<std::uint8_t> data) noexcept
     std::memcpy(data.data(), &pkg, sizeof(pkg));
 }
 
+void CheckRunningSlot(sys::TDeckDaemonExecutor* executor, sys::TDeckStorageClock& clock,
+                      gbx::kernel::loader::GbxImageLoader& loader) noexcept
+{
+    if (g_table)
+    {
+        auto& io =
+            *new (reinterpret_cast<void*>(loader.FindLoaded(g_appPid)->stackBase)) DispatchIo{};
+        CheckWorld1(*g_table, clock, io);
+        const auto slot = executor->QueryApplication(g_appPid);
+        Check(slot.has_value() && slot->effectiveCapabilities == GBX_CAP_VFS_READ, "Read ceiling");
+        auto& frame = io.frame;
+        frame = {};
+        frame.syscall_number = GBX_SYSCALL_CLOCK_READ;
+        auto& value = io.lo;
+        Check(g_table->invoke(g_table->gate_context, &frame, &value, nullptr) == 0,
+              "Persistent clock dispatch");
+        frame.syscall_number = GBX_SYSCALL_SYSTEM_REBOOT;
+        Check(g_table->invoke(g_table->gate_context, &frame, &value, nullptr) != 0,
+              "Deny privileged call");
+        Check(executor->KillApplication(g_appPid).is_ok(), "Slot teardown");
+    }
+}
 void VerifyLaunch(sys::TDeckRuntimeAssembly& a, ui_apps::DesktopShellLiveContext& live,
-                  sys::TDeckStorageClock& clock) noexcept
+                  sys::TDeckStorageClock& clock,
+                  gbx::kernel::loader::GbxImageLoader& loader) noexcept
 {
     auto* executor = a.DaemonExecutor();
     Check(executor->HasSyscallBackend(), "Live syscall backend registered");
@@ -80,26 +103,13 @@ void VerifyLaunch(sys::TDeckRuntimeAssembly& a, ui_apps::DesktopShellLiveContext
               g_table->abi_version.major == GBX_ABI_VERSION_MAJOR && g_table->invoke &&
               g_table->gate_context,
           "Shell launched verified slot with ABI table");
-    if (g_table)
-    {
-        CheckWorld1(*g_table, clock);
-        const auto slot = executor->QueryApplication(g_appPid);
-        Check(slot.has_value() && slot->effectiveCapabilities == GBX_CAP_VFS_READ, "Read ceiling");
-        GbxSystemCallFrame frame{};
-        frame.syscall_number = GBX_SYSCALL_CLOCK_READ;
-        std::uintptr_t value = 0U;
-        Check(g_table->invoke(g_table->gate_context, &frame, &value, nullptr) == 0,
-              "Persistent clock dispatch");
-        frame.syscall_number = GBX_SYSCALL_SYSTEM_REBOOT;
-        Check(g_table->invoke(g_table->gate_context, &frame, &value, nullptr) != 0,
-              "Deny privileged call");
-        Check(executor->KillApplication(g_appPid).is_ok(), "Slot teardown");
-    }
+    CheckRunningSlot(executor, clock, loader);
     g_table = nullptr;
     Check(live.launchGbxPackage(live.hostCtx, "notes") && g_table, "Relaunch after kill");
     if (g_table)
     {
-        GbxSystemCallFrame exitFrame{};
+        auto& exitFrame = *new (reinterpret_cast<void*>(loader.FindLoaded(g_appPid)->stackBase))
+                              GbxSystemCallFrame{};
         exitFrame.syscall_number = GBX_SYSCALL_PROCESS_EXIT;
         Check(g_table->invoke(g_table->gate_context, &exitFrame, nullptr, nullptr) == 0 &&
                   !executor->QueryApplication(g_appPid),

@@ -1,12 +1,4 @@
 /* Layer: Verification — Host ASan/UBSan Integration & Soak Suite (TestWave3IntegrationSoak.cpp) */
-
-#include <array>
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
-#include <memory>
-#include <span>
-
 #include "SetupEntropy.hpp"
 #include "SyntheticGbxPackage.hpp"
 #include "TDeckBridgeWire.hpp"
@@ -38,6 +30,12 @@
 #include "gbx/Hardware/Realizations/Esp32S3FlashBlockDevice.hpp"
 #include "gbx/Kernel/Abi/Core/SystemCallGate.h"
 #include "gbx/Kernel/VirtualFileSystem/Fat32FileSystem.hpp"
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <span>
 
 #if !defined(__XTENSA__)
 namespace gbx::bootloader::esp32s3
@@ -183,9 +181,8 @@ void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
               reloaded.slots[0].health_state == bl::BootSlotHealthState::ConfirmedHealthy,
           "OTA slot persisted as ConfirmedHealthy");
 }
-#include "Wave3PowerChecks.hpp"
-
 #include "TDeckBridgeChecks.hpp"
+#include "Wave3PowerChecks.hpp"
 
 #include "TDeckBridgeActions.hpp"
 #include "TDeckBridgeRecovery.hpp"
@@ -412,7 +409,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     CheckVerifier(clock, "2468");
     VerifySerial(*shell, svc, sd);
     CheckCartridge(env, clock, svc, *shell);
-    VerifyLaunch(assembly, liveCtx, clock);
+    VerifyLaunch(assembly, liveCtx, clock, svc.ImageLoader());
     VerifyMedia(assembly, liveCtx, clock, *shell);
     VerifyMesh(assembly, liveCtx, svc, *shell);
     svc.Outbox().Clear();
@@ -429,9 +426,12 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     env.kernel.RunCore1Step(nextHeartbeat + 100U);
 }
 } // namespace
-int main()
+int RunWorld1Lifecycle(int argc, char** argv);
+int main(int argc, char** argv)
 {
     gbx::tests::SetupEntropy entropy;
+    if (argc > 1)
+        return RunWorld1Lifecycle(argc, argv);
     auto env = std::make_unique<SoakEnv>();
     TestBootSequencePsram(*env);
     if (!env->kernel.QueryStatus().booted)

@@ -18,7 +18,8 @@ foundation::Status Check(const Slot& slot, GbxHandle h, GbxHandleRights rights) 
 }
 template <typename Slot> void Advance(Slot& slot) noexcept
 {
-    slot.generation = static_cast<std::uint16_t>((slot.generation % GBX_HANDLE_GEN_MASK) + 1U);
+    // Generation zero quarantines a spent slot until the process is retired.
+    slot.generation = static_cast<std::uint16_t>((slot.generation + 1U) & GBX_HANDLE_GEN_MASK);
 }
 } // namespace
 
@@ -34,7 +35,7 @@ HandleTable::insert(foundation::ReferencePointer<KernelObject> object, GbxHandle
         for (std::uint16_t i = 0; i < slots_.size(); ++i)
         {
             auto& slot = slots_[i];
-            if (slot.occupied)
+            if (slot.occupied || !slot.generation)
                 continue;
             slot = {std::move(object), rights, slot.generation, flags, true};
             ++active_count_;
@@ -53,7 +54,7 @@ HandleTable::insert_at_slot(std::uint16_t i, foundation::ReferencePointer<Kernel
     auto& slot = slots_[i];
     if (slot.occupied)
         return foundation::Status{StatusCode::AlreadyExists};
-    if (active_count_ >= configured_limit_)
+    if (!slot.generation || active_count_ >= configured_limit_)
         return foundation::Status{StatusCode::HandleTableExhausted};
     slot = {std::move(object), rights, slot.generation, flags, true};
     ++active_count_;
@@ -112,6 +113,20 @@ foundation::Expected<GbxHandle> HandleTable::replace(GbxHandle h, GbxHandleRight
         rights = slot.rights;
     if ((rights & ~slot.rights) != 0U)
         return foundation::Status{StatusCode::InsufficientRights};
+    if (slot.generation == GBX_HANDLE_GEN_MASK)
+    {
+        for (std::uint16_t index = 0; index < slots_.size(); ++index)
+        {
+            auto& next = slots_[index];
+            if (next.occupied || !next.generation)
+                continue;
+            next = {std::move(slot.object), rights, next.generation, slot.flags, true};
+            slot.occupied = false;
+            Advance(slot);
+            return gbx_handle_make(index, next.generation, next.flags);
+        }
+        return foundation::Status{StatusCode::HandleTableExhausted};
+    }
     slot.rights = rights;
     Advance(slot);
     return gbx_handle_make(i, slot.generation, slot.flags);
@@ -157,11 +172,14 @@ void HandleTable::close_all() noexcept
     foundation::ScopedLock guard(lock_);
     for (auto& slot : slots_)
     {
-        if (!slot.occupied)
-            continue;
-        retired[--active_count_] = std::move(slot.object);
-        slot.occupied = false;
-        Advance(slot);
+        if (slot.occupied)
+        {
+            retired[--active_count_] = std::move(slot.object);
+            slot.occupied = false;
+            Advance(slot);
+        }
+        if (!slot.generation)
+            slot.generation = 1;
     }
 }
 } // namespace gbx::kernel::process
