@@ -19,7 +19,9 @@
 
 #pragma once
 
+#include "gbx/Bootloader/Esp32S3/PeripheralPowerEsp32S3.hpp"
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -29,6 +31,7 @@
 #include "TDeckLiveServices.hpp"
 #include "TDeckPsramWorkspace.hpp"
 #include "TDeckStorageClock.hpp"
+#include "TDeckSx1262Bus.hpp"
 #include "gbx/Environment/AudioMixerService/FlacDecoder.hpp"
 #include "gbx/Environment/AudioMixerService/Mp3StreamDecoder.hpp"
 #include "gbx/Environment/AudioMixerService/WavCodec.hpp"
@@ -37,6 +40,7 @@
 #include "gbx/Foundation/StaticString.hpp"
 #include "gbx/Foundation/Status.hpp"
 #include "gbx/Foundation/Synchronization.hpp"
+#include "gbx/Hardware/Controllers/Audio/Es7210Capture.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3I2sAudioDriver.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3Sx1262Transceiver.hpp"
 
@@ -48,58 +52,6 @@ struct AudioProgress;
 
 namespace gbx::system_image
 {
-
-/// @brief LilyGO T-Deck Plus SX1262 GPIO wiring (outside reserved GPIO 26..37).
-struct TDeckLoraPins
-{
-    static constexpr std::uint8_t kCsGpio = 9U;
-    static constexpr std::uint8_t kBusyGpio = 13U;
-    static constexpr std::uint8_t kResetGpio = 17U;
-    static constexpr std::uint8_t kDio1Gpio = 45U;
-};
-
-/// @brief Optional host-test GPIO hooks for `TDeckSx1262Spi2Bus`.
-struct Sx1262GpioHooks
-{
-    void* context{nullptr};
-    bool (*readBusy)(void* ctx) noexcept {nullptr};
-    bool (*readDio1)(void* ctx) noexcept {nullptr};
-    void (*setReset)(void* ctx, bool asserted) noexcept {nullptr};
-    void (*delayUs)(void* ctx, std::uint32_t us) noexcept {nullptr};
-};
-
-/// @brief `ISx1262Bus` realization routing every SPI transfer through `Esp32S3Spi2BusArbiter`.
-class TDeckSx1262Spi2Bus final : public hardware::realizations::ISx1262Bus
-{
-public:
-    TDeckSx1262Spi2Bus(hardware::realizations::Esp32S3Spi2BusArbiter& arbiter,
-                       std::uint8_t radioSlot) noexcept;
-
-    void AttachGpioHooks(const Sx1262GpioHooks& hooks) noexcept { m_gpioHooks = hooks; }
-    void SetRadioSlot(std::uint8_t radioSlot) noexcept { m_radioSlot = radioSlot; }
-    /// @brief Configures ESP32-S3 IO_MUX & GPIO Matrix for BUSY=13, RST=17, and DIO1=45.
-    void ConfigurePins() noexcept;
-
-    [[nodiscard]] foundation::Status Transfer(std::span<const std::uint8_t> txData,
-                                              std::span<std::uint8_t> rxData) noexcept override;
-    [[nodiscard]] bool ReadBusy() const noexcept override;
-    [[nodiscard]] bool ReadDio1() const noexcept override;
-    void SetReset(bool asserted) noexcept override;
-    void DelayUs(std::uint32_t microseconds) noexcept override;
-
-    [[nodiscard]] std::uint64_t Transfers() const noexcept { return m_transfers; }
-    [[nodiscard]] std::uint32_t ArbiterErrors() const noexcept { return m_arbiterErrors; }
-
-private:
-    hardware::realizations::Esp32S3Spi2BusArbiter& m_arbiter;
-    std::uint8_t m_radioSlot{controllers_invalid_slot};
-    Sx1262GpioHooks m_gpioHooks{};
-    std::uint64_t m_transfers{0ULL};
-    std::uint32_t m_arbiterErrors{0U};
-
-    static constexpr std::uint8_t controllers_invalid_slot =
-        hardware::controllers::SpiArbiterQueue::kInvalidSlot;
-};
 
 /// @brief Diagnostic counters exported by `TDeckRadioAudioPump`.
 struct RadioAudioPumpStats
@@ -114,6 +66,7 @@ struct RadioAudioPumpStats
     std::uint64_t audioTxSamples{0ULL};
     std::uint64_t audioRxSamples{0ULL};
     std::uint16_t lastRmsLevel{0U};
+    std::uint32_t radioErrors{};
 };
 
 /// @brief Active file codec selected for `/sd/music/` playback.
@@ -149,6 +102,7 @@ public:
     TDeckRadioAudioPump& operator=(const TDeckRadioAudioPump&) = delete;
 
     /// @brief Attaches optional host-test GPIO hooks prior to `Initialize()`.
+    void AttachMicrophone(hardware::controllers::Es7210Capture mic) noexcept { m_mic = mic; }
     void AttachLoraGpioHooks(const Sx1262GpioHooks& hooks) noexcept
     {
         m_sx1262Bus.AttachGpioHooks(hooks);
@@ -174,7 +128,10 @@ public:
                               m_sx1262.ActiveProfile().txPowerDbm, nowMs);
     }
     /// @brief Pumps outbound `MeshDaemon` frames to SX1262 TX and SX1262 RX frames to `MeshDaemon`.
+    using RadioMode = bootloader::esp32s3::LoraHardwarePowerMode;
+    void RequestRadioMode(RadioMode mode) noexcept { m_targetMode.store(mode); }
     void PumpRadio(std::uint64_t nowMs) noexcept;
+    [[nodiscard]] std::uint32_t RadioErrors() const noexcept { return m_radioErrors; }
     [[nodiscard]] foundation::Status ConfigureRadio(api::mesh_radio::MeshProtocolKind protocol,
                                                     api::mesh_radio::RadioRegionCode region,
                                                     api::mesh_radio::ModemPresetKind preset,
@@ -187,6 +144,17 @@ public:
     {
         m_radioLock.lock();
         return foundation::make_scope_guard([this]() noexcept { m_radioLock.unlock(); });
+    }
+    template <typename Operation> bool TryWithRadio(Operation operation) const noexcept
+    {
+        if (!m_radioLock.try_lock())
+        {
+            return false;
+        }
+        const auto guard =
+            foundation::make_scope_guard([this]() noexcept { m_radioLock.unlock(); });
+        operation();
+        return true;
     }
     [[nodiscard]] bool RadioReady() const noexcept { return m_radioInitialized; }
 
@@ -228,7 +196,7 @@ public:
         const auto guard = LockRadio();
         return {m_radioInitialized, m_audioRxInitialized, m_playing,      m_recording,
                 m_loraTxFrames,     m_loraRxFrames,       m_loraRxErrors, m_audioTxSamples,
-                m_audioRxSamples,   m_lastRmsLevel};
+                m_audioRxSamples,   m_lastRmsLevel,       m_radioErrors};
     }
 
     [[nodiscard]] std::uint16_t LastRmsLevel() const noexcept { return m_lastRmsLevel; }
@@ -275,7 +243,25 @@ private:
     std::uint8_t m_rfBridgeEndpoint{0xFFU};
     mutable foundation::SpinLock m_radioLock{};
     bool m_radioInitialized{false};
-    bool m_radioTxInFlight{false};
+    enum class RadioPhase : std::uint8_t
+    {
+        Idle,
+        Cad,
+        Clear,
+        Tx,
+        Recover
+    };
+    RadioPhase m_phase{};
+    std::atomic<RadioMode> m_targetMode{RadioMode::BoostedRx};
+    RadioMode m_mode{RadioMode::BoostedRx};
+    std::uint64_t m_deadlineMs{}, m_nextCadMs{};
+    std::uint32_t m_radioErrors{};
+    std::uint8_t m_irqFailures{}, m_backoff{};
+    [[nodiscard]] foundation::Status ResumeRadio(RadioMode mode) noexcept;
+    [[nodiscard]] foundation::Status SubmitFrame(std::span<const std::uint8_t> wire,
+                                                 std::uint32_t airMs, std::uint64_t nowMs) noexcept;
+    void RecoverRadio(std::uint64_t nowMs) noexcept;
+    [[nodiscard]] bool ServiceIrq(std::uint64_t nowMs) noexcept;
 
     environment::audio_mixer_service::FlacDecoder m_flacDecoder{};
     environment::audio_mixer_service::Mp3StreamDecoder m_mp3Decoder{};
@@ -303,6 +289,8 @@ private:
     foundation::StaticString<127U> m_recPath{};
 
     std::array<std::int8_t, 5U> m_eqBandDb{};
+    hardware::controllers::Es7210Capture m_mic{};
+    [[nodiscard]] foundation::Status StopMicrophone() noexcept;
     bool m_audioRxInitialized{false};
     std::uint8_t m_silenceSlots{};
     bool m_playing{false};

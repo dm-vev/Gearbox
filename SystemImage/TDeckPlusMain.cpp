@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <new>
 
+#include "TDeckFrameSchedule.hpp"
 #include "TDeckInputPump.hpp"
 #include "TDeckKernelRuntime.hpp"
 #include "TDeckLiveServices.hpp"
@@ -85,8 +86,7 @@ private:
         kCfg.bootNowMs = m_hw.MonotonicMs();
         kCfg.minidumpHooks = m_storageClock.MakeMinidumpHooks({});
         m_hw.LogLine(m_kernel.Boot(kCfg).is_ok() ? "[OS] Kernel online" : "[OS] Kernel degraded");
-        m_display.SetBusYieldCallback(&TDeckStorageClock::ShouldDisplayYieldCallback,
-                                      &m_storageClock);
+
         m_display.Init();
         m_input.Init(true);
         (void)m_touch.Init(m_input);
@@ -114,11 +114,14 @@ private:
         detail::LoadPersistedSettingsIntoShell(m_storageClock, *shell, m_liveCtx,
                                                m_hw.MonotonicMs());
         shell->Render(m_psram->FramebufferPixels());
-        m_firstFrameOk = detail::ArbitratedDisplayBlit(
-            m_storageClock, m_display,
-            reinterpret_cast<const bl::u16*>(m_psram->framebuffer.data()));
-        m_periph.SetGpsBackupMode(!shell->NeedsGpsFix());
-        detail::ApplyRadioPower(m_storageClock, m_periph, esp::LoraHardwarePowerMode::RxDutyCycle);
+        detail::DisplayPump first(shell->LastRenderedRegions());
+        m_firstFrameOk =
+            first.Present(m_storageClock.Arbiter(), m_storageClock.Spi2Slots().displaySlot,
+                          m_display, m_psram->FramebufferPixels().data(), 10U);
+        if (!m_firstFrameOk)
+        {
+            shell->MarkDirty();
+        }
         return shell;
     }
     TDeckLiveServices* InitServices() noexcept
@@ -131,36 +134,32 @@ private:
         const auto aRep =
             m_assembly.Initialize(m_kernel, m_storageClock, *services, *m_psram, m_liveCtx);
         const auto lRep = services->StartAll(static_cast<std::uint64_t>(m_hw.MonotonicMs()));
+        if (auto* pump = m_assembly.RadioAudio())
+            pump->AttachMicrophone(detail::Microphone(m_input));
         const bool rOk = m_assembly.StartRadioCore1(m_kernel);
-        m_hw.LogLine(
-            (aRep.all18Bound && lRep.daemonsStarted == TDeckLiveServices::kDaemonCount && rOk)
-                ? "[OS] Live services + 18 bindings + Core1 online"
-                : "[OS] Live services partial");
+        m_hw.LogLine((aRep.all18Bound && lRep.daemonsStarted == TDeckLiveServices::kDaemonCount &&
+                      lRep.audioReady && lRep.gnssReady && lRep.meshReady && rOk)
+                         ? "[OS] Live services + 18 bindings + Core1 online"
+                         : "[OS] Live services partial");
         return services;
     }
     [[noreturn]] void RunMainLoop(DesktopShell& shell, TDeckLiveServices& services) noexcept
     {
+        detail::FrameSchedule frame;
         for (;;)
         {
-            const std::uint64_t nowMs = static_cast<std::uint64_t>(m_hw.MonotonicMs());
+            const std::uint64_t nowMs = m_hw.MonotonicMs();
             m_hw.FeedWatchdog();
             (void)m_kernel.FeedCore0Watchdog(nowMs);
             (void)m_kernel.CheckWatchdogs(nowMs);
-            const auto kStat = m_kernel.QueryStatus();
-            if (m_powerSup.TryConfirmActiveOtaSlot(
-                    {kStat.core1Running, m_storageClock.IsFlashMounted(), m_firstFrameOk,
-                     m_display.LastDmaDiagnostics().timeoutCount, nowMs}))
+            const bool input =
+                detail::PumpShellInputs(m_input, m_touch, m_keyboard, services, shell, nowMs);
+            if (input)
             {
-                m_hw.LogLine("[OS] OTA slot confirmed healthy");
+                m_lastInputMs = nowMs;
             }
-            UpdateBatteryInputs(shell, services, nowMs);
-            services.TickAll(nowMs);
-            m_assembly.TickCore0(nowMs);
-            m_powerSup.SetWakeLock(WakeLockFlag::WifiBurst, services.IsWifiBurstActive());
-            m_powerSup.SetWakeLock(WakeLockFlag::AudioStream, services.IsAudioStreamActive());
-            m_powerSup.SetWakeLock(WakeLockFlag::UsbMsc, services.IsUsbMscActive());
-            const esp::BatteryReading& br = m_battery.LastReading();
-            const pwr::PowerTargetState target = m_powerSup.Evaluate(pwr::PowerGovernorInputs{
+            const auto& br = m_battery.LastReading();
+            const auto target = m_powerSup.Evaluate(pwr::PowerGovernorInputs{
                 nowMs, m_lastInputMs, detail::MapProfile(shell.ActiveProfile()),
                 shell.IsAnimating(), shell.NeedsContinuousTick(), shell.NeedsGpsFix(), br.charging,
                 br.voltageMv, br.percent, br.criticalShutdown});
@@ -174,118 +173,112 @@ private:
             }
             detail::UpdateKeyboardLight(m_input, services, shell, target.targetKeyboardBacklight,
                                         nowMs);
-            ApplyPowerTarget(shell, target, br);
-            TickRender(shell, services, target, nowMs);
-            SleepOrIdle(shell, target, nowMs);
+            const bool ready = ApplyPowerTarget(shell, target, br, services);
+            if (ready && !target.displaySleep)
+            {
+                if (frame.Present(shell, m_hw.MonotonicMs(), input, m_storageClock.Arbiter(),
+                                  m_storageClock.Spi2Slots().displaySlot, m_display,
+                                  m_psram->FramebufferPixels()))
+                {
+                    m_firstFrameOk = true;
+                }
+            }
+            else if (target.displaySleep)
+            {
+                frame.display = detail::DisplayPump{};
+            }
+            const auto after = m_hw.MonotonicMs();
+            Background(shell, services, frame, after);
+            if (ready && !frame.display.Pending())
+            {
+                detail::SleepOrIdle(m_powerSup, m_kernel, m_input, m_keyboard, shell, target,
+                                    m_hw.MonotonicMs());
+            }
         }
     }
-
-    void BoostCpu240() noexcept
+    void Background(DesktopShell& shell, TDeckLiveServices& services, detail::FrameSchedule& frame,
+                    std::uint64_t nowMs) noexcept
     {
-        if (m_power.CurrentFrequency() != esp::CpuFreqProfileMhz::Pll240)
+        if (frame.MaintenanceDue(nowMs))
         {
-            (void)m_power.SetCpuFrequency(esp::CpuFreqProfileMhz::Pll240);
+            if (m_powerSup.TryConfirmActiveOtaSlot({m_kernel.QueryStatus().core1Running,
+                                                    m_storageClock.IsFlashMounted(), m_firstFrameOk,
+                                                    m_display.TransferErrorCount(), nowMs}))
+            {
+                m_hw.LogLine("[OS] OTA slot confirmed healthy");
+            }
+            detail::PushLiveClockGnss(nowMs, m_storageClock, services, shell);
         }
-    }
-    void UpdateBatteryInputs(DesktopShell& shell, TDeckLiveServices& services,
-                             std::uint64_t nowMs) noexcept
-    {
-        if ((nowMs - m_lastBatterySampleMs) >= 2000ULL || m_lastBatterySampleMs == 0ULL)
+        if (frame.BatteryDue(nowMs))
         {
-            m_lastBatterySampleMs = nowMs;
-            const esp::BatteryReading br = m_battery.Sample();
+            const auto br = m_battery.Sample();
             shell.SetBatteryState(br.percent, br.charging);
         }
-        if (detail::PumpShellInputs(m_input, m_touch, m_keyboard, services, shell, nowMs))
+        if (frame.ServicesDue(nowMs))
         {
-            m_lastInputMs = nowMs;
-            BoostCpu240();
+            services.TickAll(nowMs);
         }
+        else if (frame.LinkDue(nowMs))
+        {
+            const bool telemetry = shell.CurrentApp() == ActiveAppId::Profiles ||
+                                   shell.CurrentApp() == ActiveAppId::FileManager;
+            m_assembly.TickCore0(nowMs,
+                                 telemetry && !frame.display.Pending() && !shell.IsAnimating());
+        }
+        else if (services.IsAudioStreamActive())
+        {
+            m_assembly.PumpAudio(nowMs);
+        }
+        m_powerSup.SetWakeLock(WakeLockFlag::WifiBurst, services.IsWifiBurstActive());
+        m_powerSup.SetWakeLock(WakeLockFlag::AudioStream, services.IsAudioStreamActive());
+        m_powerSup.SetWakeLock(WakeLockFlag::UsbMsc, services.IsUsbMscActive());
     }
-    void TickRender(DesktopShell& shell, TDeckLiveServices& services,
-                    const pwr::PowerTargetState& target, std::uint64_t nowMs) noexcept
-    {
-        if ((nowMs - m_lastLivePushMs) >= 1000ULL || m_lastLivePushMs == 0ULL)
-        {
-            m_lastLivePushMs = nowMs;
-            detail::PushLiveClockGnss(m_storageClock, services, shell);
-        }
-        if (shell.IsAnimating() || shell.NeedsContinuousTick() || (nowMs - m_lastTickMs) >= 1000ULL)
-        {
-            m_lastTickMs = nowMs;
-            shell.Tick(nowMs);
-        }
-        if (!target.displaySleep && shell.NeedsRender(nowMs))
-        {
-            if (m_lastInputMs == nowMs || shell.IsAnimating() || shell.NeedsContinuousTick())
-            {
-                BoostCpu240();
-            }
-            shell.Render(m_psram->FramebufferPixels());
-            if (!detail::BlitShellDirtyRegion(
-                    m_storageClock, m_display,
-                    reinterpret_cast<const bl::u16*>(m_psram->framebuffer.data()),
-                    shell.LastRenderedDirtyRect()))
-            {
-                shell.MarkDirty();
-            }
-        }
-    }
-    void ApplyPowerTarget(DesktopShell& shell, const pwr::PowerTargetState& t,
-                          const esp::BatteryReading& br) noexcept
+    bool ApplyPowerTarget(DesktopShell& shell, const pwr::PowerTargetState& t,
+                          const esp::BatteryReading& br, TDeckLiveServices& services) noexcept
     {
         if (const auto cpu = detail::MapCpuFreq(t.targetCpuFreqMhz);
             m_power.CurrentFrequency() != cpu)
         {
             (void)m_power.SetCpuFrequency(cpu);
         }
-        detail::ApplyDisplaySleepState(m_storageClock, t.displaySleep, t.targetBacklightPercent,
-                                       m_display, m_periph, m_input, m_touch, m_keyboard, shell);
+        if (!detail::ApplyDisplaySleepState(m_storageClock, t.displaySleep,
+                                            t.targetBacklightPercent, m_display, m_periph, m_input,
+                                            m_touch, m_keyboard, shell))
+        {
+            return false;
+        }
         if (!t.displaySleep && m_display.BacklightPercent() != t.targetBacklightPercent)
         {
             m_lastBacklightPercent = t.targetBacklightPercent;
             m_display.SetBacklightPercent(t.targetBacklightPercent);
         }
-        if (const bool gpsBackup = !shell.NeedsGpsFix(); m_periph.IsGpsInBackup() != gpsBackup)
-        {
-            m_periph.SetGpsBackupMode(gpsBackup);
-        }
-        if (const auto lora = detail::MapLoraMode(t.loraMode); m_periph.LoraPowerMode() != lora)
-        {
-            detail::ApplyRadioPower(m_storageClock, m_periph, lora);
-        }
+        using Profile = hardware::abstract::GnssPowerSaveProfile;
+        services.ApplyGnssPower(!shell.NeedsGpsFix(), m_hw.MonotonicMs());
+        auto* pump = m_assembly.RadioAudio();
+        if (pump)
+            pump->RequestRadioMode(detail::MapLoraMode(t.loraMode));
         const auto remTenths = static_cast<std::uint16_t>(t.estimatedRemainingMinutes / 6U);
-        shell.SetPowerTelemetry({br.voltageMv, t.targetCpuFreqMhz, t.estimatedCurrentMa, remTenths,
-                                 static_cast<std::uint8_t>(t.tier), t.targetBacklightPercent,
-                                 static_cast<std::uint8_t>(t.loraMode), m_periph.IsGpsInBackup()});
-    }
-    void SleepOrIdle(const DesktopShell& shell, const pwr::PowerTargetState& target,
-                     std::uint64_t nowMs) noexcept
-    {
-        if (shell.IsAnimating() || shell.NeedsContinuousTick() || shell.NeedsRender(nowMs))
-        {
-            return;
-        }
-        if (target.enterLightSleep && target.lightSleepSliceMs > 0U &&
-            !m_powerSup.IsSleepInhibited())
-        {
-            const auto wake = m_powerSup.TryEnterLightSleep(target, &m_kernel);
-            m_keyboard.wakeOnly =
-                (wake & esp::regs::kRtcWakeGpio) && !m_hw.ReadGpio(esp::regs::kPinLoraDio1);
-            return;
-        }
-        detail::IdleUntilInput(m_input, m_hw, target.inputPollIntervalMs);
+        shell.SetPowerTelemetry(
+            {br.voltageMv, t.targetCpuFreqMhz, t.estimatedCurrentMa, remTenths,
+             static_cast<std::uint8_t>(t.tier), t.targetBacklightPercent,
+             static_cast<std::uint8_t>(t.loraMode),
+             services.Gnss().power_save_profile() == Profile::SoftwareBackupStandby});
+        return true;
     }
     void EnterImmediateSleep() noexcept
     {
-        detail::ApplyDisplaySleepState(m_storageClock, true, m_lastBacklightPercent, m_display,
-                                       m_periph, m_input, m_touch, m_keyboard, *m_shell);
+        if (!detail::ApplyDisplaySleepState(m_storageClock, true, m_lastBacklightPercent, m_display,
+                                            m_periph, m_input, m_touch, m_keyboard, *m_shell))
+        {
+            return;
+        }
         pwr::PowerTargetState st{pwr::PowerTier::ScreenOffLightSleep};
         st.displaySleep = st.enterLightSleep = true;
         st.lightSleepSliceMs = 60000U;
         (void)m_powerSup.TryEnterLightSleep(st, &m_kernel);
-        detail::ApplyDisplaySleepState(m_storageClock, false, m_lastBacklightPercent, m_display,
-                                       m_periph, m_input, m_touch, m_keyboard, *m_shell);
+        (void)detail::ApplyDisplaySleepState(m_storageClock, false, m_lastBacklightPercent,
+                                             m_display, m_periph, m_input, m_touch, m_keyboard,
+                                             *m_shell);
         m_lastInputMs = static_cast<std::uint64_t>(m_hw.MonotonicMs());
     }
     static void OnPersistSettings(void* ctx, const LiveSettingsSnapshot& snap) noexcept
@@ -326,8 +319,7 @@ private:
     DesktopShell* m_shell{nullptr};
     SystemPsramWorkspace* m_psram{nullptr};
     alignas(TDeckLiveServices) std::array<std::uint8_t, sizeof(TDeckLiveServices)> m_svcBuf{};
-    std::uint64_t m_lastInputMs{0ULL}, m_lastBatterySampleMs{0ULL}, m_lastTickMs{0ULL},
-        m_lastLivePushMs{0ULL};
+    std::uint64_t m_lastInputMs{};
     std::uint8_t m_lastBacklightPercent{65U};
     bool m_firstFrameOk{false};
 };

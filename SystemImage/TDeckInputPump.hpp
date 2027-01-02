@@ -1,25 +1,19 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  System Image — LilyGO T-Deck Plus Integration
- * Module: gbx_tdeck_os
- * File:   TDeckInputPump.hpp
- *
- * Routes hardware keyboard bytes through `ImeRouter` (RU/EN JCUKEN/Phonetic,
- * Sym+Space, Shift/Alt/Sym, SystemClipboard, KeyboardBacklightController),
- * pumps trackball/touch events, and arbitrates SPI2 TX-only ST7789 GDMA blits.
- */
+// Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
+// T-Deck Plus system image. Routes keyboard bytes through ImeRouter, handles
+// trackball and touch events, and arbitrates SPI2 access for ST7789 GDMA blits.
 
 #pragma once
 #include "gbx/Applications/SecurityVault/VaultStore.hpp"
+#include "gbx/Hardware/Controllers/Audio/Es7210Capture.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
 
+#include "TDeckDisplayPump.hpp"
 #include "TDeckKeyboardRouting.hpp"
 #include "TDeckLiveServices.hpp"
+#include "TDeckPowerSupervisor.hpp"
 #include "TDeckShellPersistence.hpp"
 #include "TDeckStorageClock.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
@@ -151,7 +145,9 @@ inline void UpdateKeyboardLight(bootloader::esp32s3::InputTDeck& input, TDeckLiv
 inline void IdleUntilInput(bootloader::esp32s3::InputTDeck& input,
                            bootloader::esp32s3::HardwareBringup& hw, bootloader::u32 raw) noexcept
 {
-    const auto budget = input.IsI2cSuspended() ? raw : std::min(raw, input.I2cPollIntervalMs());
+    const auto budget = input.IsI2cSuspended()
+                            ? raw
+                            : std::min<bootloader::u32>({raw, input.I2cPollIntervalMs(), 2U});
     for (bootloader::u32 i = 0U; i < budget && !input.HasAnyTrackballActivity() &&
                                  hw.ReadGpio(bootloader::esp32s3::regs::kPinTouchIrq);
          ++i)
@@ -160,35 +156,23 @@ inline void IdleUntilInput(bootloader::esp32s3::InputTDeck& input,
     }
 }
 
-inline void ApplyRadioPower(TDeckStorageClock& storage,
-                            bootloader::esp32s3::PeripheralPowerEsp32S3& periph,
-                            bootloader::esp32s3::LoraHardwarePowerMode mode) noexcept
+inline hardware::controllers::Es7210Capture
+Microphone(bootloader::esp32s3::InputTDeck& bus) noexcept
 {
-    auto& bus = storage.Arbiter();
-    if (const auto lease = bus.AcquireBus(storage.Spi2Slots().radioSlot); lease)
-    {
-        periph.ConfigureLoraPowerMode(mode);
-        if (!bus.ReleaseBus(lease->ticketId).is_ok())
-        {
-            bootloader::esp32s3::HardwareBringup::Instance().LogLine(
-                "[OS] SPI2 radio release failed");
-        }
-    }
+    using Bus = bootloader::esp32s3::InputTDeck;
+    using Adc = hardware::controllers::Es7210Capture;
+    constexpr auto address = Adc::Reg::kDefaultI2cAddress7Bit;
+    return {&bus, [](void* ctx, Adc::Byte reg, Adc::Byte& value) noexcept
+            { return static_cast<Bus*>(ctx)->I2cWriteRead(address, &reg, 1, &value, 1); },
+            [](void* ctx, Adc::Byte reg, Adc::Byte value) noexcept
+            {
+                const Adc::Byte pair[]{reg, value};
+                return static_cast<Bus*>(ctx)->I2cWriteBytes(address, pair, 2);
+            }};
 }
-template <typename Action>
-[[nodiscard]] inline bool WithDisplayLease(TDeckStorageClock& storage, Action action) noexcept
-{
-    auto& bus = storage.Arbiter();
-    const auto lease = bus.AcquireBus(storage.Spi2Slots().displaySlot);
-    if (!lease)
-    {
-        return false;
-    }
-    const bool ok = action();
-    return bus.ReleaseBus(lease->ticketId).is_ok() && ok;
-}
+
 /// @brief Coordinates display, GT911 touch, and I2C0 sleep/wake transitions.
-inline void ApplyDisplaySleepState(TDeckStorageClock& storage, bool sleep,
+inline bool ApplyDisplaySleepState(TDeckStorageClock& storage, bool sleep,
                                    std::uint8_t backlightPct,
                                    bootloader::esp32s3::DisplaySt7789& display,
                                    bootloader::esp32s3::PeripheralPowerEsp32S3& periph,
@@ -199,14 +183,14 @@ inline void ApplyDisplaySleepState(TDeckStorageClock& storage, bool sleep,
 {
     if (sleep && !display.IsSleeping())
     {
-        if (!WithDisplayLease(storage,
-                              [&]()
+        if (!WithDisplayLease(storage.Arbiter(), storage.Spi2Slots().displaySlot,
+                              [&]() noexcept
                               {
                                   display.EnterSleep();
                                   return true;
                               }))
         {
-            return;
+            return false;
         }
         if (input.KeyboardBacklightLevel() != 0U)
             input.SetKeyboardBacklight(0U);
@@ -218,14 +202,14 @@ inline void ApplyDisplaySleepState(TDeckStorageClock& storage, bool sleep,
     }
     else if (!sleep && display.IsSleeping())
     {
-        if (!WithDisplayLease(storage,
-                              [&]()
+        if (!WithDisplayLease(storage.Arbiter(), storage.Spi2Slots().displaySlot,
+                              [&]() noexcept
                               {
                                   display.ExitSleep(backlightPct);
                                   return true;
                               }))
         {
-            return;
+            return false;
         }
         input.SetI2cSuspended(false);
         periph.SetTouchSleep(false);
@@ -234,7 +218,9 @@ inline void ApplyDisplaySleepState(TDeckStorageClock& storage, bool sleep,
         keyboard = {};
         shell.MarkDirty();
     }
+    return true;
 }
+
 /// @brief Persists `mode` into the Boot Control Block and triggers a clean SoC reboot.
 inline void RebootWithBcbMode(bootloader::BootMetadataStore& store,
                               bootloader::esp32s3::HardwareBringup& hw,
@@ -249,6 +235,7 @@ inline void RebootWithBcbMode(bootloader::BootMetadataStore& store,
     }
     hw.Reboot();
 }
+
 /// @brief Handles `DesktopShell` system actions (sleep, panic wipe, power off, reboot modes).
 template <typename SleepFn>
 inline void
@@ -289,42 +276,25 @@ DispatchShellSystemAction(apps::desktop_shell::SystemAction action, TDeckStorage
                                                         : bootloader::BootRequestMode::Normal);
     RebootWithBcbMode(store, hw, mode);
 }
-[[nodiscard]] inline bool ArbitratedDisplayBlitRect(TDeckStorageClock& storage,
-                                                    bootloader::esp32s3::DisplaySt7789& display,
-                                                    const bootloader::u16* pixels,
-                                                    bootloader::esp32s3::DirtyRect rect) noexcept
+
+inline void SleepOrIdle(TDeckPowerSupervisor& power, TDeckKernelRuntime& kernel,
+                        bootloader::esp32s3::InputTDeck& input, TDeckKeyboardState& keyboard,
+                        const apps::desktop_shell::DesktopShell& shell,
+                        const environment::power_profile_service::PowerTargetState& target,
+                        std::uint64_t nowMs) noexcept
 {
-    if (!rect.valid)
+    if (shell.IsAnimating() || shell.NeedsContinuousTick() || shell.NeedsRender(nowMs))
     {
-        return false;
+        return;
     }
-    return WithDisplayLease(storage,
-                            [&]()
-                            {
-                                return display.BlitRectClipped(pixels, rect) &&
-                                       display.LastDmaDiagnostics().timeoutCount == 0U;
-                            });
-}
-/// @brief Clips `dirty` to panel bounds and performs an arbitrated ST7789 GDMA blit.
-[[nodiscard]] inline bool BlitShellDirtyRegion(TDeckStorageClock& storageClock,
-                                               bootloader::esp32s3::DisplaySt7789& display,
-                                               const bootloader::u16* pixels,
-                                               const api::graphics::Rectangle& dirty) noexcept
-{
-    const auto rect = bootloader::esp32s3::DirtyRect::Clip(
-        dirty.x, dirty.y, static_cast<bootloader::i32>(dirty.width),
-        static_cast<bootloader::i32>(dirty.height), bootloader::kRecoveryDisplayWidth,
-        bootloader::kRecoveryDisplayHeight);
-    return ArbitratedDisplayBlitRect(storageClock, display, pixels, rect);
-}
-/// @brief Arbitrates full-frame ST7789 TX-only GDMA blit across the shared SPI2 bus.
-[[nodiscard]] inline bool ArbitratedDisplayBlit(TDeckStorageClock& storageClock,
-                                                bootloader::esp32s3::DisplaySt7789& display,
-                                                const bootloader::u16* pixels) noexcept
-{
-    return ArbitratedDisplayBlitRect(
-        storageClock, display, pixels,
-        bootloader::esp32s3::DirtyRect{0U, 0U, bootloader::kRecoveryDisplayWidth - 1U,
-                                       bootloader::kRecoveryDisplayHeight - 1U, true});
+    auto& hw = bootloader::esp32s3::HardwareBringup::Instance();
+    if (target.enterLightSleep && target.lightSleepSliceMs > 0U && !power.IsSleepInhibited())
+    {
+        const auto wake = power.TryEnterLightSleep(target, &kernel);
+        keyboard.wakeOnly = (wake & bootloader::esp32s3::regs::kRtcWakeGpio) &&
+                            !hw.ReadGpio(bootloader::esp32s3::regs::kPinLoraDio1);
+        return;
+    }
+    IdleUntilInput(input, hw, target.inputPollIntervalMs);
 }
 } // namespace gbx::system_image::detail

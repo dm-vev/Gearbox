@@ -69,12 +69,20 @@ fnd::Status TDeckWifiLinkPump::Start(std::uint64_t nowMs) noexcept
     return fnd::Status::ok();
 }
 
+void TDeckWifiLinkPump::AttachTcpConnection(api::networking::BareMetalTcpConnection* tcp) noexcept
+{
+    m_attachedTcp = tcp;
+}
+fnd::Status TDeckWifiLinkPump::HandleOutboundTcp(std::span<const std::uint8_t> tcpBytes,
+                                                 std::uint64_t nowMs) noexcept
+{
+    return SendIp(m_bridgeSync.ServerIp(), api::networking::IpProtocol::Tcp, tcpBytes, nowMs);
+}
 void TDeckWifiLinkPump::NotifyDisconnect() noexcept
 {
     if (m_shell)
         m_shell->LinkLost();
 }
-
 void TDeckWifiLinkPump::Tick(std::uint64_t nowMs, std::uint64_t utcEpochSeconds,
                              bool clockSynced) noexcept
 {
@@ -114,21 +122,16 @@ void TDeckWifiLinkPump::Tick(std::uint64_t nowMs, std::uint64_t utcEpochSeconds,
     if ((m_phase == WifiLinkPhase::DhcpDiscover || m_phase == WifiLinkPhase::DhcpRequest) &&
         (m_lastRetryMs == 0ULL || (nowMs - m_lastRetryMs) >= kDhcpRetryMs))
     {
-        if (SendDhcpFrame(m_phase == WifiLinkPhase::DhcpRequest, nowMs).is_ok())
-        {
-            m_lastRetryMs = nowMs;
-        }
+        m_lastRetryMs = nowMs;
+        (void)SendDhcpFrame(m_phase == WifiLinkPhase::DhcpRequest, nowMs);
     }
     else if (m_phase == WifiLinkPhase::ResolvingGateway &&
              (m_lastRetryMs == 0ULL || (nowMs - m_lastRetryMs) >= kArpRetryMs))
     {
-        if (SendArpRequest(m_dhcp.Lease().routerIp, nowMs).is_ok())
-        {
-            m_lastRetryMs = nowMs;
-        }
+        m_lastRetryMs = nowMs;
+        (void)SendArpRequest(m_dhcp.Lease().routerIp, nowMs);
     }
 }
-
 fnd::Status TDeckWifiLinkPump::SendDhcpFrame(bool isRequest, std::uint64_t nowMs) noexcept
 {
     const auto dhcpLen =

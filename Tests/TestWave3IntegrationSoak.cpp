@@ -21,9 +21,12 @@
 #include "Wave3SoakMocks.hpp"
 #include "WifiScanFixture.hpp"
 #include "gbx/Api/Storage/OpenOptions.hpp"
+#include "gbx/Applications/BookReader/BookStreamSession.hpp"
 #include "gbx/Applications/Emulators/GameBoyVm.hpp"
 #include "gbx/Applications/MediaPlayer/MediaLiveAudioBinding.hpp"
 #include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
+#include "gbx/Applications/OfflineMaps/GpxTrackBrowser.hpp"
+#include "gbx/Applications/OfflineMaps/MapLiveOverlay.hpp"
 #include "gbx/Applications/Shell/ShellLiveBindings.hpp"
 #include "gbx/Applications/Terminal/TerminalLiveSession.hpp"
 #include "gbx/Bootloader/BootControlBlock.hpp"
@@ -165,6 +168,7 @@ void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
 
 #include "TDeckBridgeActions.hpp"
 
+#include "TDeckBookMapChecks.hpp"
 #include "TDeckMediaChecks.hpp"
 #include "TDeckMeshChecks.hpp"
 #include "TDeckPeripheralChecks.hpp"
@@ -219,6 +223,18 @@ void CheckRefresh(sys::TDeckRuntimeAssembly& assembly, sys::TDeckStorageClock& c
           "OTA status refreshed after confirmation");
 }
 
+void CheckHotFrames(SoakEnv& env, sys::TDeckRuntimeAssembly& assembly,
+                    const ui_apps::DesktopShellLiveContext& liveCtx) noexcept
+{
+    const auto reads = env.rtcPort.m_counterReads;
+    for (unsigned now = 502; now < 520; ++now)
+    {
+        assembly.TickCore0(now, false);
+    }
+    Check(env.rtcPort.m_counterReads == reads && liveCtx.telemetry.boot.pending,
+          "hot frames reuse RTC and boot telemetry");
+}
+
 void CheckCartridge(SoakEnv& env, sys::TDeckStorageClock& clock, sys::TDeckLiveServices& svc,
                     ui_apps::DesktopShell& shell) noexcept
 {
@@ -270,6 +286,29 @@ void CheckCartridge(SoakEnv& env, sys::TDeckStorageClock& clock, sys::TDeckLiveS
     shell.ReturnHome();
 }
 
+void CheckRadioStep(SoakEnv& env, sys::TDeckRuntimeAssembly& assembly) noexcept
+{
+    (void)assembly.StartRadioCore1(env.kernel);
+    const std::uint32_t before = assembly.Core1RadioTicks();
+    env.kernel.RunCore1Step(600ULL);
+    assembly.TickCore0(600ULL);
+    Check(assembly.Core1RadioTicks() == before + 1U, "Core 1 pumped SX1262");
+}
+
+void CheckBridgeSession(BridgeWire& wirePeer, ui_apps::DesktopShell& shell,
+                        ui_apps::DesktopShellLiveContext& liveCtx, sys::TDeckStorageClock& clock,
+                        sys::TDeckLiveServices& svc) noexcept
+{
+    CheckBridgeAuth(wirePeer);
+    CheckStreamBoundaries(wirePeer);
+    CheckBridgePulls(wirePeer, liveCtx);
+    CheckCommsActions(wirePeer, {shell}, liveCtx, clock);
+    CheckSubscriptions(wirePeer, {shell}, liveCtx);
+    CheckAiActions(wirePeer, {shell}, liveCtx);
+    CheckBridgeCaches(clock);
+    CheckBridgeFailures(wirePeer, liveCtx, svc);
+}
+
 void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
 {
     auto* ws = sys::detail::ResolveSystemPsramWorkspace();
@@ -292,13 +331,21 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     sys::TDeckRuntimeAssembly assembly{};
     auto ota = SeedTelemetry(env);
     const auto rep = assembly.Initialize(env.kernel, clock, svc, *ws, liveCtx, &env.bootStore);
+    if (!rep.shellBridgeOk || !liveCtx.persistSettings)
+    {
+        Check(false, "Shell bridge must be ready before invoking its callbacks");
+        return assembly.Destroy();
+    }
     CheckTelemetry(env, clock, liveCtx.telemetry);
+    if (!rep.all18Bound)
+        return Check(false, "Assembly must bind all 18 live services before SD checks");
+    CheckSdBooks(clock, liveCtx);
+    CheckSdMaps(clock, liveCtx);
     Check(ota.confirm_active_slot().is_ok() && env.bootStore.CommitOta(ota).is_ok(),
           "persist confirmation after assembly startup");
     Check(assembly.BridgeSync()->HasAuthToken() && rep.psramLayoutOk && rep.bridgeSyncOk &&
-              rep.daemonExecReady && rep.shellBridgeOk && rep.all18Bound &&
-              liveCtx.persistSettings && liveCtx.launchGbxPackage && liveCtx.setUsbMode &&
-              liveCtx.configureBridge &&
+              rep.daemonExecReady && rep.shellBridgeOk && liveCtx.persistSettings &&
+              liveCtx.launchGbxPackage && liveCtx.setUsbMode && liveCtx.configureBridge &&
               assembly.BridgeSync()->EndpointText() == "198.244.165.114:8443" &&
               svc.StartAll(500ULL).daemonsStarted == sys::TDeckLiveServices::kDaemonCount &&
               assembly.DaemonExecutor()->Stats().daemonsRunning == 14U,
@@ -307,6 +354,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     Check(!assembly.WifiLink(), "No STA before blob attachment");
     svc.SetWifiBlobBridge(radio.get());
     assembly.TickCore0(501U);
+    CheckHotFrames(env, assembly, liveCtx);
     Check(assembly.WifiLink() && radio->ConfiguredPassphrase() == snap.wifiPassword.view(),
           "Late STA loads persisted profile");
     shell->BindLiveContext(&liveCtx);
@@ -319,11 +367,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     auto* p = liveCtx.hostCtx;
     liveCtx.persistSettings(p, pSnap);
     CheckVerifier(clock, "7391");
-    (void)assembly.StartRadioCore1(env.kernel);
-    const std::uint32_t before = assembly.Core1RadioTicks();
-    env.kernel.RunCore1Step(600ULL);
-    assembly.TickCore0(600ULL);
-    Check(assembly.Core1RadioTicks() == before + 1U, "Core 1 pumped SX1262");
+    CheckRadioStep(env, assembly);
     CheckShellIntegration(assembly, *shell, *radio, clock);
     sys::detail::LoadPersistedSettingsIntoShell(clock, *shell, liveCtx, 730U);
     VerifySetup(*shell, liveCtx, svc, assembly);
@@ -335,15 +379,9 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     VerifyMedia(assembly, liveCtx, clock, *shell);
     VerifyMesh(assembly, liveCtx, svc, *shell);
     svc.Outbox().Clear();
+    // The refresh tick still uses the wire callback. Keep its owner alive through teardown.
     BridgeWire wirePeer{*assembly.BridgeSync()};
-    CheckBridgeAuth(wirePeer);
-    CheckStreamBoundaries(wirePeer);
-    CheckBridgePulls(wirePeer, liveCtx);
-    CheckCommsActions(wirePeer, {*shell}, liveCtx, clock);
-    CheckSubscriptions(wirePeer, {*shell}, liveCtx);
-    CheckAiActions(wirePeer, {*shell}, liveCtx);
-    CheckBridgeCaches(clock);
-    CheckBridgeFailures(wirePeer, liveCtx, svc);
+    CheckBridgeSession(wirePeer, *shell, liveCtx, clock, svc);
     VerifyVaultBridge(*shell, liveCtx, svc, clock);
     CheckRefresh(assembly, clock, liveCtx);
     shell->~DesktopShell();

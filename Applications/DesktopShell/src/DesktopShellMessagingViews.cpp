@@ -128,9 +128,11 @@ void ExecMeshOption(DesktopShell& shell, MeshLiveBox& box, std::uint64_t nowMs) 
     auto& ui = st.ui;
     const std::size_t p = ui.optionsCursor;
     ui.optionsOpen = false;
-    if (p == 0U || p == 1U || p == 4U)
+    if (p == 4U)
+        return ShowDelivery(shell, st);
+    if (p == 0U || p == 1U)
     {
-        if (st.live && p != 4U)
+        if (st.live)
         {
             const auto* th = mesh.ActiveThread();
             if (!th || th->parked || th->peerNode32 == kBroadcastNodeNumber32)
@@ -207,11 +209,7 @@ void HandleChatsInput(DesktopShell& shell, MeshLiveBox& box, const ShellInputEve
         std::array<char, mesh_communicator::MeshThreadRecord::kMaxDraftBytes + 1U> buf{};
         std::size_t len = th->draftUtf8.size();
         std::copy_n(th->draftUtf8.view().data(), len, buf.data());
-        const bool changed = ev.edit.apply
-                                 ? ev.edit.apply(ev.edit.context, buf.data(), buf.size(), len,
-                                                 th->draftUtf8.view().data(), nullptr)
-                                 : EditLineInput(buf.data(), buf.size(), len, ev);
-        if (changed)
+        if (EditLineInput(buf.data(), buf.size(), len, ev, th->draftUtf8.view().data()))
         {
             (void)mesh.SetThreadDraft(sel, {buf.data(), len});
         }
@@ -321,7 +319,10 @@ void HandleMeshInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     }
     else if (tab == kTabNodes)
     {
-        StepCursor(shell, k, std::max<std::size_t>(mesh.NodeCount(), 1U));
+        const auto count = mesh.SnapshotFilteredNodes(st->nodes);
+        if (k == ShellKey::Enter && count)
+            return mesh_detail::SelectPeer(shell, *st, count);
+        StepCursor(shell, k, count);
         live_comms::StepMeshNodeCursor(shell, k);
     }
     else if (tab == kTabRadio)

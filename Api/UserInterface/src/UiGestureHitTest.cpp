@@ -20,6 +20,10 @@ bool UiGestureRouter::IsInteractiveKind(UiNodeKind kind) noexcept
     case UiNodeKind::ListRow:
     case UiNodeKind::SettingRow:
     case UiNodeKind::MailItemRow:
+    case UiNodeKind::MailFilterBar:
+    case UiNodeKind::MailGroupHeader:
+    case UiNodeKind::ChatHeader:
+    case UiNodeKind::CalendarGrid:
     case UiNodeKind::ChatMessage:
     case UiNodeKind::SearchBar:
     case UiNodeKind::TextInput:
@@ -56,14 +60,17 @@ std::int8_t UiGestureRouter::ResolveSubIndex(const UiNode& node, std::int16_t lo
         const int pitch = pad == 6 || node.i0 <= 5 ? 23 : 21;
         const int rows = std::clamp((node.h - 10) / pitch, 1, std::min<int>(node.i0, 6));
         const int row = (localY - pad) / pitch;
-        return localY >= pad && row < rows
+        const auto width = node.w - ((pad == 6 || rows < node.i0) ? 19 : 8);
+        return localX >= 4 && localX < width + 4 && localY >= pad && row < rows
                    ? static_cast<std::int8_t>(std::max<int>(0, node.i1 - rows + 1) + row)
                    : -1;
     }
     if (node.kind == UiNodeKind::TaskCarousel && node.i0 > 0 && node.w > 12)
     {
         const std::int32_t slot = (localX - 6) / std::max<std::int32_t>((node.w - 12) / 4, 1);
-        return (slot >= 0 && slot < node.i0) ? static_cast<std::int8_t>(slot) : -1;
+        return (localY >= 29 && localY < 111 && localX >= 6 && slot >= 0 && slot < node.i0)
+                   ? static_cast<std::int8_t>(slot)
+                   : -1;
     }
     if (node.kind == UiNodeKind::KeypadGrid && localY >= 74)
     {

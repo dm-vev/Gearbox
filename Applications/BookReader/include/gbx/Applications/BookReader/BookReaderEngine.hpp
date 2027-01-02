@@ -26,6 +26,8 @@
 namespace gbx::apps::book_reader
 {
 
+class BookStreamSession;
+
 /// Byte range within m_source representing one rendered page.
 struct PageSlice
 {
@@ -38,14 +40,14 @@ struct ChapterEntry
 {
     foundation::StaticString<31U> title{}; ///< Trimmed heading label.
     std::uint32_t startByte{0U};           ///< Byte offset of the heading line.
-    std::uint16_t pageIndex{0U};           ///< Page containing this heading.
+    std::uint32_t pageIndex{0U};           ///< Page containing this heading.
 };
 
 /// User-defined page bookmark persisted in the reader checkpoint.
 struct BookmarkEntry
 {
     std::uint32_t id{0U};                  ///< Monotonic bookmark identifier (>= 1).
-    std::uint16_t pageIndex{0U};           ///< Target page index.
+    std::uint32_t pageIndex{0U};           ///< Target page index.
     foundation::StaticString<23U> label{}; ///< Short display label.
 };
 
@@ -73,30 +75,20 @@ public:
                  std::uint16_t linesPerPage = kDefaultLinesPerPage) noexcept;
 
     /// Advances to the next page; returns false when already on the last page.
-    [[nodiscard]] bool NextPage() noexcept
-    {
-        return (m_currentPage + 1U < m_pageCount) ? (++m_currentPage, true) : false;
-    }
+    [[nodiscard]] bool NextPage() noexcept { return GoToPage(m_currentPage + 1U).is_ok(); }
     /// Moves to the previous page; returns false when already on page 0.
     [[nodiscard]] bool PrevPage() noexcept
     {
-        return (m_currentPage > 0U) ? (--m_currentPage, true) : false;
+        return m_currentPage && GoToPage(m_currentPage - 1U).is_ok();
     }
     /// Jumps directly to @p pageIndex if within [0, GetPageCount()).
-    [[nodiscard]] foundation::Status GoToPage(std::size_t pageIndex) noexcept
-    {
-        if (pageIndex >= m_pageCount)
-        {
-            return foundation::Status{foundation::StatusCode::OutOfRange};
-        }
-        m_currentPage = pageIndex;
-        return foundation::Status::ok();
-    }
+    [[nodiscard]] foundation::Status GoToPage(std::size_t pageIndex) noexcept;
     /// Jumps to the page recorded for chapter @p idx.
     [[nodiscard]] foundation::Status GoToChapter(std::size_t idx) noexcept
     {
-        return (idx < m_chapterCount) ? GoToPage(m_chapters[idx].pageIndex)
-                                      : foundation::Status{foundation::StatusCode::OutOfRange};
+        const auto ch = GetChapterAt(idx);
+        return ch ? GoToPage(ch->pageIndex)
+                  : foundation::Status{foundation::StatusCode::OutOfRange};
     }
 
     /// Returns the loaded document title.
@@ -110,31 +102,16 @@ public:
     {
         return (m_pageCount <= 1U)
                    ? 100U
-                   : static_cast<std::uint8_t>(((m_currentPage + 1U) * 100U) / m_pageCount);
+                   : static_cast<std::uint8_t>(((m_currentPage + 1ULL) * 100U) / m_pageCount);
     }
     /// Returns the CRC-32 checksum of the loaded source bytes.
     [[nodiscard]] std::uint32_t GetDocumentCrc32() const noexcept { return m_documentCrc32; }
     /// Returns the UTF-8 slice for @p pageIndex, or an empty view if out of range.
-    [[nodiscard]] std::string_view GetPageText(std::size_t pageIndex) const noexcept
-    {
-        if (pageIndex >= m_pageCount)
-        {
-            return {};
-        }
-        const PageSlice s = m_pages[pageIndex];
-        return std::string_view{m_source.data() + s.startByte, s.endByte - s.startByte};
-    }
-
+    [[nodiscard]] std::string_view GetPageText(std::size_t pageIndex) const noexcept;
     /// Returns the number of extracted Markdown headings.
     [[nodiscard]] std::size_t GetChapterCount() const noexcept { return m_chapterCount; }
     /// Retrieves chapter metadata at @p i.
-    [[nodiscard]] foundation::Expected<ChapterEntry> GetChapterAt(std::size_t i) const noexcept
-    {
-        return i < m_chapterCount
-                   ? foundation::Expected<ChapterEntry>{m_chapters[i]}
-                   : foundation::unexpected(foundation::Status{foundation::StatusCode::OutOfRange});
-    }
-
+    [[nodiscard]] foundation::Expected<ChapterEntry> GetChapterAt(std::size_t i) const noexcept;
     /// Adds a bookmark at @p pageIndex and returns its assigned identifier.
     [[nodiscard]] foundation::Expected<std::uint32_t> AddBookmark(std::size_t pageIndex,
                                                                   std::string_view label) noexcept;
@@ -158,6 +135,10 @@ public:
     RestoreCheckpoint(std::span<const std::uint8_t> envelope) noexcept;
 
 private:
+    friend class BookStreamSession;
+    void BindStream(BookStreamSession& stream, std::string_view title, std::size_t pages,
+                    std::uint32_t crc) noexcept;
+    BookStreamSession* m_stream{};
     void Paginate() noexcept;
     void RecordChapterIfHeading(std::size_t lineStart, std::size_t lineEnd,
                                 std::size_t pageIndex) noexcept;

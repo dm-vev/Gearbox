@@ -47,6 +47,11 @@ struct Run
     }
     void Open(App app) noexcept { sh.OpenApp(app, now); }
     void Press(Key key, char ch = 0) noexcept { sh.HandleInput({key, ch, true}, ++now); }
+    void Tap(std::int16_t x, std::int16_t y) noexcept
+    {
+        sh.HandleTouchGesture({gbx::api::input::TouchGestureKind::Tap, x, y, x, y, 0, 0}, ++now);
+        sh.Render(frame);
+    }
     void Command(char ch) noexcept { Press(Key::Char, ch); }
     void Step(std::uint32_t ms = 20) noexcept
     {
@@ -241,6 +246,20 @@ void TestStories() noexcept
     }
 }
 
+void TestBrowserTouch() noexcept
+{
+    Run r;
+    r.Open(App::Emulators);
+    r.sh.SetActiveCursor(9);
+    r.sh.Render(frame);
+    // Rows 4..9 are visible. The first row is ROM 2, not the built-in Arcade entry.
+    r.Tap(80, 60);
+    EXPECT(r.sh.CurrentApp() == App::Emulators && r.lib.Session().active &&
+           r.sh.ActiveEmulatorCore() == 2 && r.sh.ActiveStateAs<NesVm>());
+    r.Tap(26, 227);
+    EXPECT(!r.lib.Session().active && r.sh.ActiveSubTab() == 1);
+}
+
 void TestGames() noexcept
 {
     using namespace native_games;
@@ -259,6 +278,11 @@ void TestGames() noexcept
             r.Step(120);
         }
         EXPECT(g->Ticks() == 10 && g->Score() == 15);
+        r.sh.Render(frame);
+        r.Tap(24, 228);
+        EXPECT(g->State() == PlayState::Paused);
+        r.Tap(24, 228);
+        EXPECT(g->State() == PlayState::Running);
         r.Command('p');
         r.Step(500);
         EXPECT(g->Ticks() == 10);
@@ -295,6 +319,9 @@ void TestGames() noexcept
     EXPECT(d->Turns() == 1 && x == d->PlayerX() && y == d->PlayerY());
     const auto best = DungeonSavePersistence::LoadBestRun(storage);
     EXPECT(best && best->maxDepth == 1);
+    r.sh.Render(frame);
+    r.Tap(24, 228);
+    EXPECT(d->Turns() == 0);
 }
 } // namespace
 
@@ -305,6 +332,7 @@ int main()
     TestGameBoy();
     TestNes();
     TestStories();
+    TestBrowserTouch();
     TestGames();
     std::puts("TestLiveGames: PASS");
 }

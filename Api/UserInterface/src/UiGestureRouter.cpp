@@ -1,15 +1,4 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  Layer 2 — Platform API (World1)
- * Module: GbxApiUserInterface
- * File:   UiGestureRouter.cpp
- *
- * Implementation of UiTree hit-testing, gesture classification, and integer
- * friction-decay inertial scroll coasting.
- */
-
+// Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
 #include "gbx/Api/UserInterface/UiGestureRouter.hpp"
 
 #include <algorithm>

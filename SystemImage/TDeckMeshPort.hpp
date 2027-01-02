@@ -113,25 +113,36 @@ public:
     {
         m_nowMs = nowMs;
         auto& ctrl = ctx.mesh->Controller();
+        if (!m_ra.TryWithRadio(
+                [&]() noexcept
+                {
+                    ctx.meshReceiving = m_ra.RadioReady();
+                    if (m_errors != m_ra.RadioErrors())
+                    {
+                        m_errors = m_ra.RadioErrors();
+                        (void)ctx.meshStatus.assign("Radio timeout or I/O error");
+                        ctx.meshChanged = true;
+                    }
+                    const auto stats = m_daemon.Telemetry(nowMs);
+                    ctx.airtimeMs = stats.rollingTxAirtimeMs;
+                    ctx.budgetMs = stats.remainingTxBudgetMs;
+                    ctx.radio.preset = m_daemon.ActivePreset();
+                    if (stats.directoryNodeCount != m_nodeCount ||
+                        stats.rxFramesAccepted != m_accepted)
+                    {
+                        ImportNodes(ctx, ctrl);
+                        m_nodeCount = stats.directoryNodeCount;
+                        m_accepted = stats.rxFramesAccepted;
+                    }
+                    Ingest(ctx, ctrl);
+                    mr::DeliveryReceipt receipt{};
+                    for (unsigned i = 0U; i < 8U && m_daemon.PopReceipt(receipt); ++i)
+                    {
+                        Complete(ctx, ctrl, receipt);
+                    }
+                }))
         {
-            const auto lock = m_ra.LockRadio();
-            ctx.meshReceiving = m_ra.RadioReady();
-            const auto stats = m_daemon.Telemetry(nowMs);
-            ctx.airtimeMs = stats.rollingTxAirtimeMs;
-            ctx.budgetMs = stats.remainingTxBudgetMs;
-            ctx.radio.preset = m_daemon.ActivePreset();
-            if (stats.directoryNodeCount != m_nodeCount || stats.rxFramesAccepted != m_accepted)
-            {
-                ImportNodes(ctx, ctrl);
-                m_nodeCount = stats.directoryNodeCount;
-                m_accepted = stats.rxFramesAccepted;
-            }
-            Ingest(ctx, ctrl);
-            mr::DeliveryReceipt receipt{};
-            for (unsigned i = 0U; i < 8U && m_daemon.PopReceipt(receipt); ++i)
-            {
-                Complete(ctx, ctrl, receipt);
-            }
+            return;
         }
         mr::DeliveryReceipt expired{};
         for (unsigned i = 0U;
@@ -166,7 +177,7 @@ private:
             return fnd::StatusCode::DeviceOffline;
         }
         Pending* slot = nullptr;
-        if (wantAck)
+        if (wantAck && target != mr::kBroadcastNodeNumber32)
         {
             for (auto& entry : m_pending)
             {
@@ -247,7 +258,8 @@ private:
             }
             std::array<std::uint8_t, 256U> wire{};
             const auto text = msg.utf8Text.view();
-            const auto local = m_daemon.LocalNodeNumber();
+            const auto local =
+                msg.broadcast ? mr::kBroadcastNodeNumber32 : m_daemon.LocalNodeNumber();
             const auto n =
                 msg.protocol == mr::MeshProtocolKind::MeshCore
                     ? mr::MeshCoreCodec::EncodeDirectWire(msg.senderNode32, local, msg.packetId,
@@ -258,7 +270,8 @@ private:
                           {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, true,
                           wire);
             if (!n.has_value() ||
-                !ctrl.UpsertThread(msg.senderNode32, msg.protocol, title.view()).is_ok() ||
+                (!msg.broadcast &&
+                 !ctrl.UpsertThread(msg.senderNode32, msg.protocol, title.view()).is_ok()) ||
                 !ctrl.IngestWireMessage(msg.protocol, {wire.data(), *n}, m_nowMs).has_value())
             {
                 (void)ctx.meshStatus.assign("RX failed or thread list full");
@@ -320,6 +333,7 @@ private:
     alignas(mr::NodeRecord) std::array<std::uint8_t, 2U * kCheckpointBytes> m_cache{};
     std::uint64_t m_accepted{};
     std::uint16_t m_nodeCount{};
+    std::uint32_t m_errors{};
     bool m_loaded{};
     std::uint64_t m_nowMs{}, m_retryMs{};
     bool m_dirty{};

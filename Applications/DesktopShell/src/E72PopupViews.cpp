@@ -12,7 +12,9 @@
  *   - Freestanding C++20 (-fno-exceptions -fno-rtti); deterministic bounded memory.
  */
 
+#include "DesktopShellSerialMonitor.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
+#include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
 #include "gbx/Foundation/Utf8.hpp"
 #include <algorithm>
@@ -58,9 +60,14 @@ void DesktopShell::HandleModalInput(const ShellInputEvent& ev, std::uint64_t now
     {
     case 0U:
         (m_viewMode == ShellViewMode::MainMenu) ? ActivateMenuSlot(m_homeCursor, nowMs)
-                                                : OpenMainMenu(nowMs);
+                                                : ActivateStandby(m_homeMode, nowMs);
         break;
     case 1U:
+        if (m_activeFolder == e72_ui::E72FolderId::ControlPanel)
+        {
+            m_activeFolder = e72_ui::E72FolderId::Root;
+            m_homeCursor = 9U;
+        }
         ToggleMenuStyle();
         m_viewMode = ShellViewMode::MainMenu;
         break;
@@ -72,12 +79,14 @@ void DesktopShell::HandleModalInput(const ShellInputEvent& ev, std::uint64_t now
         break;
     case 3U:
         CycleE72Theme();
+        NotifySettingsChanged();
         break;
     case 4U:
         SetThemeEffectsEnabled(!ThemeEffectsEnabled());
         break;
     default:
         ToggleLocale();
+        NotifySettingsChanged();
         break;
     }
 }
@@ -117,6 +126,39 @@ void DesktopShell::BuildModalNodes(UiBuilder& b, NodeId screen) const noexcept
     }
 }
 
+void DesktopShell::OpenCatalogApp(std::string_view appId, std::uint64_t nowMs) noexcept
+{
+    if (!appId.empty() && m_liveCtx != nullptr && m_liveCtx->launchGbxPackage != nullptr)
+    {
+        if (m_liveCtx->launchGbxPackage(m_liveCtx->hostCtx, appId))
+            return;
+    }
+    if (appId == "gbx.telegram" || appId == "gbx.mesh")
+        return OpenApp(appId == "gbx.mesh" ? ActiveAppId::MeshCommunicator
+                                           : ActiveAppId::TelegramCommunicator,
+                       nowMs);
+    if (appId == "gbx.ssh")
+    {
+        OpenApp(ActiveAppId::Terminal, nowMs);
+        if (auto* view = ActiveStateAs<views::TerminalView>())
+            view->Screen().SetActiveTab(terminal::TerminalTab::SshSession);
+        return;
+    }
+    if (appId == "gbx.books")
+        appId = "gbx.reader";
+    if (appId == "gbx.totp")
+        appId = "gbx.vault";
+    for (const auto& entry : views::kApps)
+    {
+        if (!entry.id.empty() && entry.id == appId)
+        {
+            OpenApp(entry.app, nowMs);
+            if (entry.app != ActiveAppId::Emulators)
+                m_activeSubTab = entry.subTab;
+            return;
+        }
+    }
+}
 void DesktopShell::HandleSearchInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
     std::array<launcher::SearchResult, launcher::LauncherModel::kCatalogSize> hits{};
@@ -156,7 +198,7 @@ void DesktopShell::HandleSearchInput(const ShellInputEvent& ev, std::uint64_t no
         static_cast<void>(m_searchQuery.append_char(ev.ascii));
         m_searchCursor = 0U;
     }
-    else if (ev.key == ShellKey::Enter && n > 0U)
+    else if ((ev.key == ShellKey::Enter || ev.key == ShellKey::Menu) && n > 0U)
     {
         const auto* e = m_launcher.EntryAt(hits[std::min(m_searchCursor, n - 1U)].catalogIndex);
         OpenCatalogApp(e != nullptr ? e->id : std::string_view{}, nowMs);
@@ -172,7 +214,8 @@ void DesktopShell::BuildSearchNodes(UiBuilder& b, NodeId body) const noexcept
     pn.gap = 2;
     std::array<launcher::SearchResult, launcher::LauncherModel::kCatalogSize> hits{};
     const std::size_t n = m_launcher.Search(m_searchQuery.view(), hits);
-    for (std::size_t i = 0U; i < std::min<std::size_t>(n, 6U); ++i)
+    const auto first = m_searchCursor > 5U ? m_searchCursor - 5U : 0U;
+    for (std::size_t i = first; i < std::min(n, first + 6U); ++i)
     {
         const NodeId r = b.AddNode(paper, UiNodeKind::ListRow, 24, UiSizeMode::Fixed);
         auto& rn = b.Tree().Node(r);

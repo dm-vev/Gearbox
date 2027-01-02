@@ -132,7 +132,7 @@ public:
         liveCtx.telemetry = {};
         liveCtx.telemetry.abiMajor = GBX_ABI_VERSION_MAJOR;
         liveCtx.telemetry.abiMinor = GBX_ABI_VERSION_MINOR;
-        m_nextTelemetryMs = 0;
+        m_nextTelemetryMs = m_nextRtcMs = m_cachedEpoch = 0;
         RefreshTelemetry(0);
         return rep;
     }
@@ -153,34 +153,12 @@ public:
         kernel.SetCore1WorkCallback(&TDeckRuntimeAssembly::Core1WorkCallback, this);
         return ok;
     }
-    void TickCore0(std::uint64_t nowMs) noexcept
+    void TickCore0(std::uint64_t nowMs, bool telemetryDue = true) noexcept;
+    void PumpAudio(std::uint64_t nowMs) noexcept
     {
-        if (m_radioAudio != nullptr)
+        if (m_radioAudio)
         {
             m_radioAudio->PumpAudio(nowMs);
-        }
-        if (m_daemonExec != nullptr)
-        {
-            m_daemonExec->TickHeartbeats(nowMs);
-        }
-        if (m_bridgeSync != nullptr && m_storageClock != nullptr)
-        {
-            const auto utc = m_storageClock->NowUtc();
-            const std::uint64_t epochSec =
-                static_cast<std::uint64_t>(utc.unix_seconds > 0LL ? utc.unix_seconds : 0LL);
-            const bool synced =
-                (m_storageClock->Clock().SyncSource() != api::system::TimeSyncSource::Unsynced);
-            EnsureWifiLinkAttached(nowMs);
-            if (m_wifiLink != nullptr)
-            {
-                m_wifiLink->Tick(nowMs, epochSec, synced);
-            }
-            m_bridgeSync->Tick(nowMs, epochSec, synced);
-        }
-        RefreshTelemetry(nowMs);
-        if (m_shellBridge && m_liveCtx)
-        {
-            m_shellBridge->RefreshLiveStatus(*m_liveCtx, nowMs);
         }
     }
     [[nodiscard]] static bool
@@ -246,7 +224,7 @@ private:
     void RefreshTelemetry(std::uint64_t nowMs) noexcept;
     void ReadStorageTelemetry(apps::desktop_shell::LiveTelemetry& sample) noexcept;
     bootloader::BootMetadataStore* m_bootStore{};
-    std::uint64_t m_nextTelemetryMs{};
+    std::uint64_t m_nextTelemetryMs{}, m_nextRtcMs{}, m_cachedEpoch{};
 
     template <typename T> static void DestroyPtr(T*& ptr) noexcept
     {
@@ -289,19 +267,18 @@ private:
         auto arenaExp =
             m_psramPool->AllocateProcessArena(Wave5PsramLayout::kShellBridgeOwnerPid,
                                               Wave5PsramLayout::kShellBridgeArenaBytes, 0ULL, true);
-        if (!arenaExp.has_value() || arenaExp.value() == nullptr)
-        {
-            return false;
-        }
         constexpr auto scratch = TDeckBridgeSyncPump::kMinPsramScratchBytes;
-        if (shellBytes > Wave5PsramLayout::kShellBridgeArenaBytes - scratch)
-        {
+        if (!arenaExp || !*arenaExp ||
+            shellBytes > Wave5PsramLayout::kShellBridgeArenaBytes - scratch)
             return false;
-        }
-        // Separate TLSF requests avoid rounding the combined size past the last free bucket.
-        auto* raw = static_cast<std::uint8_t*>(arenaExp.value()->Allocate(shellBytes, 16U));
-        auto* buffer = static_cast<std::uint8_t*>(arenaExp.value()->Allocate(scratch, 16U));
-        if (!raw || !buffer || !m_bridgeSync->BindPsramScratch({buffer, scratch}).is_ok())
+
+        // A combined TLSF request can round up to the full arena size class,
+        // which excludes the free block once allocator metadata is reserved.
+        auto* raw = static_cast<std::uint8_t*>((*arenaExp)->Allocate(shellBytes, 16U));
+        if (!raw)
+            return false;
+        auto* buffer = static_cast<std::uint8_t*>((*arenaExp)->Allocate(scratch, 16U));
+        if (!buffer || !m_bridgeSync->BindPsramScratch({buffer, scratch}).is_ok())
             return false;
         m_shellBridge = TDeckShellBridge::PlacementCreateInPsram(
             std::span<std::uint8_t>(raw, shellBytes), storageClock, services, *m_radioAudio,

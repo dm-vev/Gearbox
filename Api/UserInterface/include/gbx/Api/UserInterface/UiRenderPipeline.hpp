@@ -60,6 +60,7 @@ struct MapOverlayData
 {
     std::array<MapPinItem, 8U> pins{};
     std::uint8_t pinCount{0U};
+    std::uint8_t routeBreaks{0U}; // Bit i starts a new segment at route[i].
     std::array<MapRoutePoint, 8U> route{};
     std::uint8_t routeCount{0U};
     bool gpsLocked{false};
@@ -73,7 +74,7 @@ struct MapOverlayData
     std::string_view sdBadge{"SD:/maps/osm z14"};
     std::string_view cacheSize{"148 MB"};
     std::array<std::string_view, 6U> telemetry{};
-    // Optional SD card .gbt tile row reader (returns false to fall back to baked OSM mosaic).
+    // A missing reader selects the demo mosaic. A failed live read paints a blank row.
     bool (*readTileRow)(const void* ctx, std::uint8_t zoom, std::int32_t worldX,
                         std::int32_t worldY, std::uint16_t* dst, std::int32_t w) noexcept {nullptr};
     const void* tileCtx{nullptr};

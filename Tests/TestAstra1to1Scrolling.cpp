@@ -113,9 +113,9 @@ bool TestMenuFrame0Mail() noexcept
     }
     Key(ShellKey::Back, '\0', 2060ULL);
     Key(ShellKey::Back, '\0', 2070ULL);
-    return Expect(mail1 != mail0 && reader1 != reader0 &&
+    return Expect(mail1 != mail0 && reader1 == reader0 &&
                       g_shell.ViewMode() == ShellViewMode::HomeGrid,
-                  "Mail inbox/reader scroll and clean Back exit");
+                  "Mail inbox scrolls, a short reader stays at the top, and Back exits");
 }
 
 bool TestTelegramMeshScrolling() noexcept
@@ -390,6 +390,8 @@ bool TestRealAppsBooksMapsEmuShell() noexcept
     vh.writeFile = [](void* c, std::string_view p, std::span<const std::uint8_t> d) noexcept
     { return static_cast<MemFs*>(c)->Put(p, d); };
     gbx::apps::desktop_shell::DesktopShellLiveContext live{};
+    gbx::test::pim::Port pim{};
+    live.pimPort = &pim;
     live.books = &bookSess, live.maps = &maps, live.files = &fm, live.vaultHooks = &vh;
     g_shell.BindLiveContext(&live);
 
@@ -417,8 +419,6 @@ bool TestRealAppsBooksMapsEmuShell() noexcept
     (void)RenderCrc();
     const bool fmOk = Expect(TreeHasText("RealFileLine1") && !TreeHasText("Bridge Share"),
                              "FileManager previews real VFS file without Bridge Share");
-    gbx::test::pim::Port pim{};
-    live.pimPort = &pim;
     g_shell.OpenApp(ActiveAppId::PocketPim, 8300ULL);
     TypeText("nA", 8301);
     Key(ShellKey::Enter, '\0', 8305ULL);
@@ -428,7 +428,7 @@ bool TestRealAppsBooksMapsEmuShell() noexcept
     g_shell.ReturnHome();
     g_shell.OpenApp(ActiveAppId::PocketPim, 8350ULL);
     (void)RenderCrc();
-    const bool pimOk = Expect(TreeHasText("Z"), "PIM Contact Edit persists Name change");
+    const bool pimOk = Expect(pim.cards.writes == 2 && TreeHasText("AZ"), "Contact edit reloads");
     g_shell.BindLiveContext(nullptr), g_shell.ReturnHome();
     return emptyBk && liveBk && mapsOk && fmOk && pimOk;
 }

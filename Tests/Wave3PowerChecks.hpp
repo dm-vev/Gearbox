@@ -223,7 +223,7 @@ void TestWave5UsbPowerImePersistence(SoakEnv& env) noexcept
     snap.oobeCompleted = true;
     sys::detail::SavePersistedSettingsSnapshot(env.storageClock, liveCtx, snap);
     sys::detail::LoadPersistedSettingsIntoShell(env.storageClock, *shell, liveCtx, 100ULL);
-    sys::detail::PushLiveClockGnss(env.storageClock, svc, *shell);
+    sys::detail::PushLiveClockGnss(100ULL, env.storageClock, svc, *shell);
     sys::detail::RouteKeyboardByteThroughIme('q', svc, *shell, 200ULL);
     Check(shell->CurrentLocale() == ui_apps::DesktopShell::Locale::Russian &&
               !shell->IsOobeActive() &&

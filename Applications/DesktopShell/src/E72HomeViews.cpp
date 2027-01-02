@@ -101,6 +101,26 @@ void DesktopShell::SetHomeMode(E72HomeMode mode, std::uint64_t nowMs) noexcept
     m_homeMode = mode;
 }
 
+void DesktopShell::ActivateStandby(E72HomeMode mode, std::uint64_t nowMs) noexcept
+{
+    const bool business = mode == E72HomeMode::Business;
+    if (mode == E72HomeMode::Basic)
+        return OpenMainMenu(nowMs);
+    if (m_standbyFocus == 10U)
+    {
+        StartWifiPicker(nowMs);
+        return static_cast<void>(m_activeFolder = e72_ui::E72FolderId::Root);
+    }
+    const auto target = ResolveStandbyApp(mode, m_standbyFocus);
+    if (target == ActiveAppId::None)
+        return SetHomeMode(business ? E72HomeMode::Personal : E72HomeMode::Business, nowMs);
+    if (m_standbyFocus == 9U && standby::TelegramRow(m_indicators, business))
+        return OpenApp(ActiveAppId::TelegramCommunicator, nowMs);
+    OpenApp(target, nowMs);
+    if (target == ActiveAppId::PocketPim)
+        m_activeSubTab = m_standbyFocus == 8U ? 3U : 1U;
+}
+
 void DesktopShell::HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
     const auto prev = StandbyFocusRect(m_standbyFocus);
@@ -114,7 +134,7 @@ void DesktopShell::HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowM
         }
         return;
     }
-    if (ev.key == ShellKey::Up || ev.key == ShellKey::Down)
+    if (m_homeMode != E72HomeMode::Basic && (ev.key == ShellKey::Up || ev.key == ShellKey::Down))
     {
         m_standbyFocus =
             (ev.key == ShellKey::Up)
@@ -147,23 +167,7 @@ void DesktopShell::HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowM
     }
     if (ev.key == ShellKey::Enter)
     {
-        const ActiveAppId target = ResolveStandbyApp(m_homeMode, m_standbyFocus);
-        if (m_homeMode == E72HomeMode::Basic)
-        {
-            OpenMainMenu(nowMs);
-        }
-        else if (target == ActiveAppId::None)
-        {
-            SetHomeMode((m_homeMode == E72HomeMode::Business) ? E72HomeMode::Personal
-                                                              : E72HomeMode::Business,
-                        nowMs);
-        }
-        else
-        {
-            OpenApp(target, nowMs);
-            if (target == ActiveAppId::PocketPim)
-                m_activeSubTab = 3U;
-        }
+        ActivateStandby(m_homeMode, nowMs);
         return;
     }
     if (ev.key == ShellKey::Char && ev.ascii == ' ')
@@ -175,7 +179,6 @@ void DesktopShell::HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowM
     else if (ev.key == ShellKey::Char && ev.ascii >= 33 && ev.ascii <= 126)
     {
         m_searchQuery.clear();
-
         m_searchCursor = 0U;
         m_viewMode = ShellViewMode::UniversalSearch;
         HandleSearchInput(ev, nowMs);
@@ -322,7 +325,8 @@ void DesktopShell::HandleTaskInput(const ShellInputEvent& ev, std::uint64_t nowM
     switch (ev.key)
     {
     case ShellKey::Back:
-        m_viewMode = ShellViewMode::HomeGrid;
+        m_viewMode =
+            m_activeApp == ActiveAppId::None ? ShellViewMode::HomeGrid : ShellViewMode::ActiveApp;
         return;
     case ShellKey::Left:
     case ShellKey::Right:
@@ -333,7 +337,11 @@ void DesktopShell::HandleTaskInput(const ShellInputEvent& ev, std::uint64_t nowM
                  m_recentApps[m_taskCursor] == ActiveAppId::None);
         return;
     case ShellKey::Enter:
-        OpenApp(m_recentApps[m_taskCursor], nowMs);
+        if (m_recentApps[m_taskCursor] == m_activeApp)
+            m_viewMode = m_activeApp == ActiveAppId::None ? ShellViewMode::HomeGrid
+                                                          : ShellViewMode::ActiveApp;
+        else
+            OpenApp(m_recentApps[m_taskCursor], nowMs);
         return;
     default:
         return;

@@ -55,6 +55,11 @@ public:
                          std::uint64_t nowMs) noexcept;
 
     [[nodiscard]] bool IsAnimating() const noexcept;
+    [[nodiscard]] AnimRect FocusRect() const noexcept { return CurrentFocusRect(m_focusTo); }
+    [[nodiscard]] bool FocusOnly() const noexcept
+    {
+        return m_focusActive && !m_menuActive && !m_popupActive && !m_modeActive && !m_folderActive;
+    }
     [[nodiscard]] std::uint16_t MenuProgressQ8() const noexcept;
     [[nodiscard]] bool MenuIsOpenAnim() const noexcept { return m_menuActive; }
     [[nodiscard]] AnimRect CurrentFocusRect(const AnimRect& fallback) const noexcept;

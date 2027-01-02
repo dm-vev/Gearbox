@@ -206,10 +206,7 @@ public:
     }
 
     /// @brief Attaches `TDeckBridgeSyncPump`'s TCP FSM so SYN-ACK advances to Established.
-    void AttachTcpConnection(api::networking::BareMetalTcpConnection* tcp) noexcept
-    {
-        m_attachedTcp = tcp;
-    }
+    void AttachTcpConnection(api::networking::BareMetalTcpConnection* tcp) noexcept;
 
     /// @brief Advances STA state, DHCPv4 lease negotiation, ARP resolution, and L2 RX/TX pump.
     void Tick(std::uint64_t nowMs, std::uint64_t utcEpochSeconds, bool clockSynced) noexcept;
@@ -277,10 +274,7 @@ private:
                    api::networking::IpProtocol proto, std::span<const std::uint8_t> l4Bytes,
                    const api::networking::MacAddress& dstMac, std::uint64_t nowMs) noexcept;
     [[nodiscard]] foundation::Status HandleOutboundTcp(std::span<const std::uint8_t> tcpBytes,
-                                                       std::uint64_t nowMs) noexcept
-    {
-        return SendIp(m_bridgeSync.ServerIp(), api::networking::IpProtocol::Tcp, tcpBytes, nowMs);
-    }
+                                                       std::uint64_t nowMs) noexcept;
 
     void DrainInboundFrames(std::uint64_t nowMs, std::uint64_t utcEpochSeconds,
                             bool clockSynced) noexcept;

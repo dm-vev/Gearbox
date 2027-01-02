@@ -180,9 +180,9 @@ void HandleVoiceInput(MediaViewState& st, const ShellInputEvent& ev) noexcept
 static bool TapLibrary(DesktopShell& sh, const MediaViewState& st, int y,
                        std::uint64_t nowMs) noexcept
 {
-    if (y < 26 || y >= 206)
+    if (y < 28 || y >= 208)
         return true;
-    const auto row = st.FirstRow(sh.ActiveCursor()) + static_cast<std::size_t>((y - 26) / 30);
+    const auto row = st.FirstRow(sh.ActiveCursor()) + static_cast<std::size_t>((y - 28) / 30);
     if (row < (st.liveMode ? st.rowCount : 6U))
     {
         sh.SetActiveCursor(row);
@@ -205,12 +205,6 @@ bool MediaTouch(DesktopShell& sh, const api::input::TouchGestureEvent& g,
     auto key = [&](K k, char c = '\0') noexcept { sh.HandleInput({k, c, true}, nowMs); };
     if (st->tab == kTabLibrary)
         return tap && TapLibrary(sh, *st, y, nowMs);
-    if (tap && y >= 22 && y <= 45 && !(st->liveMode && st->tab == kTabEq))
-    {
-        st->tab = u8(std::clamp<int>(x / 80, 0, 3));
-        sh.SetActiveCursor(0U);
-        return true;
-    }
     if (st->tab == kTabPlaying)
     {
         if (y >= 132 && y <= 163 && x >= 44 && x <= 276)
@@ -230,6 +224,8 @@ bool MediaTouch(DesktopShell& sh, const api::input::TouchGestureEvent& g,
     {
         if (!st->editEq && tap)
         {
+            if (y < 28 || y >= 208 || (y - 28) % 30 >= 28 || x >= 310)
+                return true;
             const auto row = u8(std::clamp<int>((y - 28) / 30, 0, 5));
             const bool again = st->eqPreset == row;
             st->focusBand = row;

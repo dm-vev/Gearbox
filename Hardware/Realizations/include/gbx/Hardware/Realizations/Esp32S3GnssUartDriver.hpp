@@ -50,7 +50,7 @@ struct Esp32S3GnssUartConfig
     {
         const bool rxOk = rxGpio <= 48U && (rxGpio < 26U || rxGpio > 37U);
         const bool txOk = txGpio <= 48U && (txGpio < 26U || txGpio > 37U);
-        return rxOk && txOk && (baudRate == 9600U || baudRate == 38400U);
+        return rxOk && txOk && rxGpio != txGpio && (baudRate == 9600U || baudRate == 38400U);
     }
 };
 
@@ -88,6 +88,15 @@ public:
 
     /// @brief Resets transient parser state without clearing accumulated stats.
     void ResetState() noexcept;
+
+    void BeginBatch() noexcept { m_positionUpdated = m_timeUpdated = false; }
+    void LostBytes() noexcept
+    {
+        ++m_stats.ringOverflows;
+        ResetState();
+    }
+    [[nodiscard]] bool PositionUpdated() const noexcept { return m_positionUpdated; }
+    [[nodiscard]] bool TimeUpdated() const noexcept { return m_timeUpdated; }
 
     /// @brief Returns parsed GSV satellite list snapshot.
     [[nodiscard]] std::span<const GnssSatelliteEntry> Satellites() const noexcept
@@ -132,6 +141,7 @@ private:
     bool ParseGsv(std::string_view body, abstract::GnssRawFix& outFix) noexcept;
     bool DispatchUbxNavPvt(abstract::GnssRawFix& outFix) noexcept;
 
+    bool m_positionUpdated{}, m_timeUpdated{};
     ParseState m_state{ParseState::Idle};
     std::array<char, kMaxNmeaLength> m_nmeaBuf{};
     std::size_t m_nmeaLen{0U};
@@ -208,12 +218,16 @@ public:
     /// @brief Read-only access to NMEA/UBX parser diagnostic counters.
     [[nodiscard]] const GnssParserStats& ParserStats() const noexcept { return m_parser.Stats(); }
 
+    [[nodiscard]] bool PositionUpdated() const noexcept { return m_parser.PositionUpdated(); }
+    [[nodiscard]] bool TimeUpdated() const noexcept { return m_parser.TimeUpdated(); }
+
     /// @brief Returns configured UART1 RX/TX pins and baud rate.
     [[nodiscard]] const Esp32S3GnssUartConfig& UartConfig() const noexcept { return m_uartConfig; }
 
 private:
-    void ConfigureUart1Hardware() noexcept;
-    void WriteUart1Tx(std::span<const std::uint8_t> frame) noexcept;
+    void ResetStream() noexcept;
+    [[nodiscard]] foundation::Status ConfigureUart1Hardware() noexcept;
+    [[nodiscard]] foundation::Status WriteUart1Tx(std::span<const std::uint8_t> frame) noexcept;
     void DrainHardwareRxFifo() noexcept;
 
     Esp32S3GnssUartConfig m_uartConfig{};
@@ -224,9 +238,9 @@ private:
     abstract::GnssRawFix m_latestFix{};
     GnssProtocolParser m_parser{};
     std::array<std::uint8_t, kRxRingBytes> m_rxRing{};
-    std::size_t m_rxHead{0U};
-    std::size_t m_rxTail{0U};
-    std::size_t m_rxCount{0U};
+    std::uint16_t m_rxHead{0U};
+    std::uint16_t m_rxTail{0U};
+    std::uint16_t m_rxCount{0U};
     bool m_initialized{false};
 };
 
