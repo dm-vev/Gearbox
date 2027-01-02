@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <string_view>
 
+#include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Applications/MeshCommunicator/MeshChatController.hpp"
 #include "gbx/Foundation/StaticString.hpp"
 
@@ -35,7 +36,7 @@ inline constexpr std::size_t kMaxNodes = 4U;
 inline constexpr std::size_t kRadioCount = 4U;
 
 inline constexpr std::array<SV, 7U> kMeshOpts{
-    "Ping peer",  "Route probe (receipt)", "Switch channel", "Node details", "Delivery status",
+    "Ping peer",  "Route probe (receipt)", "Switch channel", "Choose peer", "Delivery status",
     "Duty stats", "Radio settings",
 };
 inline constexpr std::array<SV, 6U> kRegions{"EU868",       "US915",  "AS923",
@@ -73,6 +74,25 @@ struct MeshViewState
     }
 };
 
+inline void SelectPeer(DesktopShell& sh, MeshViewState& st, std::size_t count) noexcept
+{
+    const auto& node = st.nodes[std::min(sh.ActiveCursor(), count - 1)];
+    const auto peer = node.identity.node_number_32().raw();
+    auto& mesh = st.Controller();
+    if (!mesh.UpsertThread(peer, node.protocol, node.short_name.view()).is_ok())
+        return;
+    for (std::size_t i = 0; i < mesh.ThreadCount(); ++i)
+    {
+        const auto* thread = mesh.ThreadAt(i);
+        if (thread && thread->peerNode32 == peer && thread->protocol == node.protocol)
+        {
+            (void)mesh.SelectThread(i);
+            st.ui.channelTab = 2;
+            sh.SetActiveCursor(i);
+            return sh.SetActiveSubTab(kTabChats);
+        }
+    }
+}
 inline void PushFeed(MeshUiOverlayState& ui, SV hdr, SV tm, SV msg) noexcept
 {
     if (ui.feedCount >= ui.feed.size())

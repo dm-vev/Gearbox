@@ -134,24 +134,6 @@ void DesktopShell::OpenApp(ActiveAppId appId, std::uint64_t nowMs) noexcept
     MarkDirty();
     SyncStatusBar(nowMs);
 }
-void DesktopShell::OpenCatalogApp(std::string_view appId, std::uint64_t nowMs) noexcept
-{
-    if (!appId.empty() && m_liveCtx != nullptr && m_liveCtx->launchGbxPackage != nullptr)
-    {
-        if (m_liveCtx->launchGbxPackage(m_liveCtx->hostCtx, appId))
-            return;
-    }
-    for (const auto& entry : views::kApps)
-    {
-        if (!entry.id.empty() && entry.id == appId)
-        {
-            OpenApp(entry.app, nowMs);
-            if (entry.app != ActiveAppId::Emulators)
-                m_activeSubTab = entry.subTab;
-            return;
-        }
-    }
-}
 void DesktopShell::ReturnHome() noexcept
 {
     views::FlushGameSession(*this);

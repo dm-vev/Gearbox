@@ -189,11 +189,11 @@ void DrawE72CalcScreen(const void* raw, api::graphics::Rgb565Canvas& c, i32, i32
         R::DrawTextVertCentered(c, 248, kY[r], 22, vl, blk, F::Row17, 210, TA::End);
         !eq ? R::FillRect(c, 13, r ? 104 : 58, 238, 1, R::C565(0x7126U)) : void();
     }
-    static constexpr sv kSym[10]{"+", "=", "-", "v", "x", "%", "/", "^", "+-", "v"};
-    for (sz i = 0U, foc = st->foc == 17U ? 3U : st->foc % 10U; i < 10U; ++i)
+    static constexpr sv kSym[10]{"+", "=", "-", "v", "x", "%", "/", "x2", "+-", "C"};
+    for (sz i = 0U, foc = st->foc % 10U; i < 10U; ++i)
     {
         const i32 bx = (i & 1U) ? 291 : 264, by = 37 + i32(i >> 1U) * 24;
-        const bool dim = i == 5U || i == 9U;
+        const bool dim = false;
         i == foc ? (R::FillRoundRect(c, bx - 4, by - 4, 26, 22, 2, R::C565(0xEF7DU)),
                     R::StrokeRoundRect(c, bx - 4, by - 4, 26, 22, 2, w))
                  : void();

@@ -65,7 +65,7 @@ void HandleAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t no
                    : ((ev.key == ShellKey::Enter) ? ExecAiOption(sh, *st) : static_cast<void>(0)));
         return;
     }
-    if (isOpt && (ev.key == ShellKey::Menu || st->tabIdx != 0U || st->inputLen == 0U))
+    if (isOpt && (ev.key == ShellKey::Menu || st->tabIdx != 0U))
     {
         st->optionsOpen = true;
         st->optCursor = 1U;
@@ -91,6 +91,8 @@ void HandleAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t no
              ev.key == ShellKey::Enter && st->inputLen > 0U)
     {
         SubmitAiPrompt(&sh, *st, {st->input.data(), st->inputLen}, nowMs);
+        if (st->notice == "Dispatch failed")
+            return;
         st->chatScroll = 0U, st->input[0U] = '\0', st->inputLen = 0U;
     }
     else if (st->tabIdx == 1U)
@@ -113,7 +115,7 @@ void HandleAiInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t no
                       &sh, *st,
                       kAiPrompts[std::min(sh.ActiveCursor(), kAiPrompts.size() - 1U)].second,
                       nowMs),
-                  st->tabIdx = 0U, sh.SetActiveCursor(0U))
+                  st->chatScroll = 0U, st->tabIdx = 0U, sh.SetActiveCursor(0U))
             : StepCursor(sh, ev.key, kAiPrompts.size());
     }
 }
@@ -231,7 +233,8 @@ void BuildAiNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
     if (st->optionsOpen)
     {
         auto opts = kAiOpts;
-        opts[2U] = st->Model().IsOnline() ? "Go offline" : "Go online";
+        opts[2U] = st->live ? "Bridge status" : st->Model().IsOnline() ? "Go offline" : "Go online";
+        opts[5U] = "Prompts";
         AddPopupOverlay(b, body, opts, st->optCursor, 4, 170);
     }
 }
