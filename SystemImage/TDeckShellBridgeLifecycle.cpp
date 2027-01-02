@@ -14,6 +14,7 @@
 #include "TDeckDaemonExecutor.hpp"
 #include "TDeckShellBridge.hpp"
 #include "TDeckShellPersistence.hpp"
+#include "TDeckVaultHooks.hpp"
 #include "TDeckWifiDiscovery.hpp"
 #include "gbx/Api/System/DescriptorHandle.hpp"
 #include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
@@ -118,7 +119,7 @@ bool ApplyShellUsbMode(ShellBridgeDeps& deps, std::uint8_t usbMode) noexcept
             ? hardware::abstract::UsbDeviceMode::CdcAcmSerial
             : ((usbMode == 3U) ? hardware::abstract::UsbDeviceMode::CompositeConsoleMassStorage
                                : hardware::abstract::UsbDeviceMode::ChargingOnly);
-    return deps.services.Usb().configure_mode(mode).is_ok();
+    return deps.services.SetUsbMode(mode).is_ok();
 }
 
 bool ConfigureShellBridgeEndpoint(ShellBridgeDeps& deps, std::string_view hostPort,
@@ -134,14 +135,9 @@ apps::security_vault::VaultFileHooks MakeVfsVaultHooks(ShellBridgeDeps& deps) no
     h.writeFile = [](void* ctx, std::string_view p,
                      std::span<const std::uint8_t> d) noexcept -> fnd::Status
     { return WriteVfsFileHelper(*static_cast<TDeckStorageClock*>(ctx), p, d); };
-    h.readFile = [](void* ctx, std::string_view p,
-                    std::span<std::uint8_t> d) noexcept -> fnd::Expected<std::size_t>
-    { return ReadByteFile(*static_cast<TDeckStorageClock*>(ctx), p, d); };
-    h.scrubFile = [](void* ctx, std::string_view p) noexcept -> fnd::Status
-    {
-        return static_cast<TDeckStorageClock*>(ctx)->Vfs().Unlink(
-            p, VfsStorageFileAdapter::SystemCaller());
-    };
+    h.readFile = ReadVaultFile;
+    h.scrubFile = ScrubVaultFile;
+    h.clipboard = ClipboardHooks(deps.services);
     return h;
 }
 

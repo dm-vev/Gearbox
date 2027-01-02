@@ -53,6 +53,7 @@ foundation::Status UsbMassStorageBot::AttachLun(abstract::IBlockStorageDevice* d
         return foundation::StatusCode::InvalidArgument;
     }
     m_device = device;
+    m_generation = device->media_generation();
     m_readOnly = readOnly || device->is_write_protected();
     m_bounce = bounceBuffer.first(kSectorSize);
     m_hostEjected = false;
@@ -147,7 +148,7 @@ foundation::Status UsbMassStorageBot::HandleRequestSense(std::uint8_t allocLen) 
 
 foundation::Status UsbMassStorageBot::HandleReadCapacity10() noexcept
 {
-    if (m_device == nullptr || !m_device->is_media_present() || m_hostEjected)
+    if (!MediaReady())
     {
         SetSense(kSenseNotReady, kAscMediaNotPresent, 0U);
         FinishCommand(UsbBotConstants::kCswStatusFailed, m_expectedLen);
@@ -205,11 +206,7 @@ foundation::Status UsbMassStorageBot::HandleStartStopUnit(const UsbBotCbw& cbw) 
     const bool start = (cbw.cb[4] & 0x01U) != 0U;
     if (loej && !start)
     {
-        if (m_device != nullptr)
-        {
-            (void)m_device->flush();
-        }
-        m_hostEjected = true;
+        return SyncMedia(true);
     }
     else if (loej && start)
     {
@@ -255,7 +252,7 @@ foundation::Status UsbMassStorageBot::ProcessCbw(std::span<const std::uint8_t> c
             SetSense(kSenseUnitAttention, kAscMediaChanged, 0U);
             FinishCommand(UsbBotConstants::kCswStatusFailed, 0U);
         }
-        else if (m_device == nullptr || !m_device->is_media_present() || m_hostEjected)
+        else if (!MediaReady())
         {
             SetSense(kSenseNotReady, kAscMediaNotPresent, 0U);
             FinishCommand(UsbBotConstants::kCswStatusFailed, 0U);
@@ -286,12 +283,7 @@ foundation::Status UsbMassStorageBot::ProcessCbw(std::span<const std::uint8_t> c
         FinishCommand(UsbBotConstants::kCswStatusPassed, 0U);
         return foundation::Status::ok();
     case kScsiSyncCache10:
-        if (m_device != nullptr)
-        {
-            (void)m_device->flush();
-        }
-        FinishCommand(UsbBotConstants::kCswStatusPassed, 0U);
-        return foundation::Status::ok();
+        return SyncMedia(false);
     default:
         SetSense(kSenseIllegalRequest, kAscInvalidCmdOpcode, 0U);
         FinishCommand(UsbBotConstants::kCswStatusFailed, m_expectedLen);

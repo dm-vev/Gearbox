@@ -6,21 +6,15 @@
  * Module: TestStage1StorageClock
  * File:   Stage1StorageHarness.hpp
  *
- * Deterministic host hardware test doubles for Stage 1 verification:
- *   - MockSpi2Port (tracks CS exclusivity, clock/mode switches, dummy bytes)
- *   - VirtualSdhcCard (full SDHC SPI protocol responder:
- * CMD0/8/9/10/12/13/17/18/24/25/55/58/ACMD41)
- *   - MockRtcHardwarePort (simulates RTC counter + warm/cold RTC slow memory + wake timer)
- *   - VfsFileAdapter (bridges Kernel VfsRouter to Layer 3 IStorageFileAdapter)
+ * Virtual SDHC card and SPI2 port for Stage 1 storage tests.
  */
-
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
 #include <span>
-#include <string_view>
 
 #include "gbx/Foundation/ByteOrder.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3Spi2BusArbiter.hpp"
@@ -28,7 +22,6 @@
 namespace gbx::stage1_test
 {
 
-// Full wire-level SDHC SPI protocol state machine backed by a caller-provided sector buffer.
 class VirtualSdhcSpiPort final : public hardware::realizations::ISpi2HardwarePort
 {
 public:
@@ -66,19 +59,15 @@ public:
             return foundation::StatusCode::InvalidArgument;
         }
         m_csAsserted[csGpio] = asserted;
-        std::uint32_t activeCount = 0U;
-        for (const bool flag : m_csAsserted)
-        {
-            activeCount += flag ? 1U : 0U;
-        }
-        if (activeCount > 1U)
+        if (std::count(m_csAsserted.begin(), m_csAsserted.end(), true) > 1)
         {
             m_csOverlapDetected = true;
         }
         m_sdSelected = m_csAsserted[hardware::realizations::Esp32S3Spi2Pins::kMicroSdCsGpio];
         if (!m_sdSelected)
         {
-            m_cmdIndex = 0U;
+            m_cmdIndex = m_txRespLen = m_txRespPos = 0U;
+            m_rxStage = RxStage::Idle;
             m_inMultiRead = false;
             m_inMultiWrite = false;
         }
@@ -90,7 +79,6 @@ public:
     {
         m_lastClockHz = clockHz;
         m_lastSpiMode = spiMode;
-        ++m_configChangeCount;
         return foundation::Status::ok();
     }
 
@@ -99,22 +87,15 @@ public:
                                                    std::uint8_t txFillByte,
                                                    std::uint32_t) noexcept override
     {
-        const std::size_t n = (txBytes.size() > rxBytes.size()) ? txBytes.size() : rxBytes.size();
+        const std::size_t n = std::max(txBytes.size(), rxBytes.size());
         for (std::size_t i = 0U; i < n; ++i)
         {
             const std::uint8_t tx = (i < txBytes.size()) ? txBytes[i] : txFillByte;
-            std::uint8_t rx = 0xFFU;
-            if (!m_sdSelected)
+            if (!m_sdSelected && tx == 0xFFU)
             {
-                if (tx == 0xFFU)
-                {
-                    ++m_unselectedDummyBytes;
-                }
+                ++m_unselectedDummyBytes;
             }
-            else if (m_cardInserted)
-            {
-                rx = ProcessSdByte(tx);
-            }
+            const std::uint8_t rx = m_sdSelected && m_cardInserted ? ProcessSdByte(tx) : 0xFFU;
             if (i < rxBytes.size())
             {
                 rxBytes[i] = rx;
@@ -130,10 +111,10 @@ public:
     bool m_csOverlapDetected{false};
     std::uint32_t m_lastClockHz{0U};
     std::uint8_t m_lastSpiMode{0U};
-    std::uint32_t m_configChangeCount{0U};
     std::uint32_t m_unselectedDummyBytes{0U};
     std::uint64_t m_timeUs{10000ULL};
-    std::uint32_t m_cmdCount{0U};
+    std::uint32_t m_stopCount{0U};
+    std::uint8_t m_stopR1{0U};
 
 private:
     enum class RxStage : std::uint8_t
@@ -203,9 +184,7 @@ private:
     {
         const std::uint8_t cmd = m_cmdBuf[0] & 0x3FU;
         const std::uint32_t arg = foundation::read_big_endian_u32(m_cmdBuf.data() + 1U);
-        ++m_cmdCount;
-        m_txRespPos = 0U;
-        m_txRespLen = 0U;
+        m_txRespPos = m_txRespLen = 0U;
 
         if (m_expectAppCmd)
         {
@@ -217,76 +196,82 @@ private:
                 return;
             }
         }
-        if (cmd == 0U)
+        switch (cmd)
         {
+        case 0U:
             m_inIdle = true;
             QueueByte(0x01U);
-        }
-        else if (cmd == 8U)
-        {
+            break;
+        case 8U:
             QueueByte(0x01U);
             QueueByte(0x00U);
             QueueByte(0x00U);
             QueueByte(0x01U);
             QueueByte(static_cast<std::uint8_t>(arg & 0xFFU));
-        }
-        else if (cmd == 55U)
-        {
+            break;
+        case 55U:
             m_expectAppCmd = true;
             QueueByte(m_inIdle ? 0x01U : 0x00U);
-        }
-        else if (cmd == 58U)
-        {
+            break;
+        case 58U:
             QueueByte(0x00U);
             QueueByte(0xC0U);
             QueueByte(0xFFU);
             QueueByte(0x80U);
             QueueByte(0x00U);
-        }
-        else if (cmd == 9U || cmd == 10U)
-        {
+            break;
+        case 9U:
+        case 10U:
             QueueCardRegister(cmd == 10U);
-        }
-        else if (cmd == 12U)
-        {
+            break;
+        case 12U:
+            ++m_stopCount;
             m_inMultiRead = false;
+            QueueByte(0xFFU); // CMD12 stuff byte precedes R1.
+            QueueByte(m_stopR1);
+            break;
+        case 13U:
             QueueByte(0x00U);
-        }
-        else if (cmd == 13U)
-        {
             QueueByte(0x00U);
-            QueueByte(0x00U);
-        }
-        else if (cmd == 17U || cmd == 18U)
-        {
+            break;
+        case 17U:
+        case 18U:
             m_inMultiRead = (cmd == 18U);
             m_curLba = arg;
             QueueByte(0x00U);
             QueueSector(m_curLba++);
-        }
-        else if (cmd == 24U || cmd == 25U)
-        {
+            break;
+        case 24U:
+        case 25U:
             m_inMultiWrite = (cmd == 25U);
             m_curLba = arg;
             m_rxStage = RxStage::WaitWriteToken;
             QueueByte(0x00U);
-        }
-        else
-        {
+            break;
+        default:
             QueueByte((cmd == 32U || cmd == 33U || cmd == 38U) ? 0x00U : 0x04U);
         }
     }
 
     std::uint8_t ProcessSdByte(std::uint8_t tx) noexcept
     {
-        if (m_txRespPos < m_txRespLen && m_rxStage != RxStage::ReceiveWriteData &&
-            m_rxStage != RxStage::ReceiveWriteCrc)
+        // CMD12 arrives on MOSI while the card still streams sectors on MISO.
+        if (m_rxStage == RxStage::Idle && (m_cmdIndex > 0U || (tx & 0xC0U) == 0x40U))
+        {
+            m_cmdBuf[m_cmdIndex++] = tx;
+            if (m_cmdIndex == m_cmdBuf.size())
+            {
+                m_cmdIndex = 0U;
+                DispatchCommand();
+            }
+            return 0xFFU;
+        }
+        if (m_txRespPos < m_txRespLen)
         {
             const std::uint8_t b = m_txResp[m_txRespPos++];
             if (m_txRespPos >= m_txRespLen && m_inMultiRead)
             {
-                m_txRespPos = 0U;
-                m_txRespLen = 0U;
+                m_txRespPos = m_txRespLen = 0U;
                 QueueSector(m_curLba++);
             }
             return b;
@@ -326,22 +311,10 @@ private:
         {
             if (--m_crcBytesLeft == 0U)
             {
-                m_txRespPos = 0U;
-                m_txRespLen = 0U;
+                m_txRespPos = m_txRespLen = 0U;
                 QueueByte(0x05U);
                 m_rxStage = m_inMultiWrite ? RxStage::WaitWriteToken : RxStage::Idle;
             }
-            return 0xFFU;
-        }
-        if (m_cmdIndex > 0U || ((tx & 0xC0U) == 0x40U))
-        {
-            m_cmdBuf[m_cmdIndex++] = tx;
-            if (m_cmdIndex == 6U)
-            {
-                m_cmdIndex = 0U;
-                DispatchCommand();
-            }
-            return 0xFFU;
         }
         return 0xFFU;
     }

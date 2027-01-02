@@ -1,9 +1,5 @@
-/*
- * Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
- * System image | TDeckWifiLinkPump.hpp
- * Connects the ESP32-S3 station to BridgeSync via DHCPv4, ARP and TCP.
- * Frame buffers live inline. Credentials come from runtime settings.
- */
+// Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
+// System image. Wi-Fi station discovery, link management and packet routing.
 #pragma once
 
 #include <array>

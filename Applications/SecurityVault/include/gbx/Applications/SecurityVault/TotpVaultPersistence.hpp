@@ -8,7 +8,7 @@
  *
  * RFC 6238 TOTP generator supporting HMAC-SHA-1 (standard default),
  * HMAC-SHA-256, and HMAC-SHA-512 backed by the real Wall Clock Unix epoch,
- * plus encrypted `/sd/sys/vault.enc` persistence and secure scrub helpers.
+ * plus encrypted `/sd/vault/vault.enc` persistence and secure scrub helpers.
  *
  * Invariants:
  *   - Zero hardcoded passphrases or demo salts anywhere in this module.
@@ -39,7 +39,15 @@ enum class TotpHashAlgorithm : std::uint8_t
     Sha512 = 2U, ///< HMAC-SHA-512.
 };
 
-/// @brief Minimal storage hooks allowing host tests to substitute `/sd/sys/vault.enc` I/O.
+/// @brief Minimal storage hooks allowing host tests to substitute `/sd/vault/vault.enc` I/O.
+struct VaultClipboardHooks
+{
+    void* context{};
+    bool (*copy)(void*, std::string_view, std::uint64_t, std::uint64_t) noexcept {};
+    void (*expire)(void*, std::uint64_t) noexcept {};
+    void (*lock)(void*) noexcept {};
+};
+
 struct VaultFileHooks
 {
     void* userContext{nullptr};
@@ -48,6 +56,7 @@ struct VaultFileHooks
     foundation::Expected<std::size_t> (*readFile)(void* ctx, std::string_view path,
                                                   std::span<std::uint8_t> dst) noexcept {nullptr};
     foundation::Status (*scrubFile)(void* ctx, std::string_view path) noexcept {nullptr};
+    VaultClipboardHooks clipboard{};
 };
 
 /// @brief Compact freestanding FIPS 180-4 SHA-512 / RFC 2104 HMAC-SHA-512 helper.
@@ -58,11 +67,11 @@ ComputeHmacSha512(std::span<const std::uint8_t> key,
                   std::span<const std::uint8_t> message) noexcept;
 } // namespace detail
 
-/// @brief RFC 6238 multi-algorithm TOTP generator and encrypted `/sd/sys/vault.enc` persistence.
+/// @brief RFC 6238 multi-algorithm TOTP generator and encrypted `/sd/vault/vault.enc` persistence.
 class TotpVaultPersistence
 {
 public:
-    static constexpr std::string_view kDefaultVaultPath = "/sd/sys/vault.enc";
+    static constexpr std::string_view kDefaultVaultPath = "/sd/vault/vault.enc";
     static constexpr std::int64_t kMinPlausibleUnixSeconds =
         1'704'067'200LL; // 2024-01-01T00:00:00Z
     static constexpr std::uint32_t kDefaultPeriodSeconds = 30U;
@@ -85,17 +94,17 @@ public:
     ComputeEntryTotpNow(TotpVaultModel& vault, std::size_t slotIndex, std::uint64_t nowMs,
                         TotpHashAlgorithm algorithm = TotpHashAlgorithm::Sha1) noexcept;
 
-    /// @brief Encrypts and writes `vault` checkpoint to `/sd/sys/vault.enc`.
+    /// @brief Encrypts and writes `vault` checkpoint to `/sd/vault/vault.enc`.
     [[nodiscard]] static foundation::Status
     SaveToFile(const TotpVaultModel& vault, std::string_view path = kDefaultVaultPath,
                const VaultFileHooks* hooks = nullptr) noexcept;
 
-    /// @brief Loads and verifies an encrypted vault checkpoint from `/sd/sys/vault.enc`.
+    /// @brief Loads and verifies an encrypted vault checkpoint from `/sd/vault/vault.enc`.
     [[nodiscard]] static foundation::Status
     LoadFromFile(TotpVaultModel& vault, std::string_view path = kDefaultVaultPath,
                  const VaultFileHooks* hooks = nullptr) noexcept;
 
-    /// @brief Overwrites `/sd/sys/vault.enc` with zeros and removes it from storage.
+    /// @brief Overwrites `/sd/vault/vault.enc` with zeros and removes it from storage.
     [[nodiscard]] static foundation::Status
     ScrubFile(std::string_view path = kDefaultVaultPath,
               const VaultFileHooks* hooks = nullptr) noexcept;

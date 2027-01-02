@@ -294,13 +294,15 @@ private:
             return false;
         }
         constexpr auto scratch = TDeckBridgeSyncPump::kMinPsramScratchBytes;
-        // Separate allocations avoid rounding a near-arena-sized request into a larger TLSF bin.
-        auto* raw = static_cast<std::uint8_t*>(arenaExp.value()->Allocate(shellBytes, 16U));
-        auto* sync = static_cast<std::uint8_t*>(arenaExp.value()->Allocate(scratch, 16U));
-        if (!raw || !sync || !m_bridgeSync->BindPsramScratch({sync, scratch}).is_ok())
+        if (shellBytes > Wave5PsramLayout::kShellBridgeArenaBytes - scratch)
         {
             return false;
         }
+        // Separate TLSF requests avoid rounding the combined size past the last free bucket.
+        auto* raw = static_cast<std::uint8_t*>(arenaExp.value()->Allocate(shellBytes, 16U));
+        auto* buffer = static_cast<std::uint8_t*>(arenaExp.value()->Allocate(scratch, 16U));
+        if (!raw || !buffer || !m_bridgeSync->BindPsramScratch({buffer, scratch}).is_ok())
+            return false;
         m_shellBridge = TDeckShellBridge::PlacementCreateInPsram(
             std::span<std::uint8_t>(raw, shellBytes), storageClock, services, *m_radioAudio,
             *m_bridgeSync, psram);

@@ -7,7 +7,7 @@
  * File:   TotpVaultPersistence.cpp
  *
  * Implementation of RFC 6238 SHA-1/SHA-256/SHA-512 TOTP backed by real Wall
- * Clock Unix epoch and encrypted `/sd/sys/vault.enc` persistence.
+ * Clock Unix epoch and encrypted `/sd/vault/vault.enc` persistence.
  */
 
 #include "gbx/Applications/SecurityVault/TotpVaultPersistence.hpp"
@@ -15,6 +15,7 @@
 #include "gbx/Api/Security/HmacEngine.hpp"
 #include "gbx/Api/Security/SecureBuffer.hpp"
 #include "gbx/Api/Security/Sha1Engine.hpp"
+#include "gbx/Api/Storage/AtomicFileCommitter.hpp"
 #include "gbx/Api/Storage/Directory.hpp"
 #include "gbx/Api/Storage/File.hpp"
 #include "gbx/Api/Storage/OpenOptions.hpp"
@@ -54,19 +55,7 @@ namespace
     {
         return parsed.error();
     }
-    auto file = api::storage::File::open(parsed.value(),
-                                         api::storage::OpenOptions::write_create_truncate());
-    if (!file.has_value())
-    {
-        return file.error();
-    }
-    Status st = file.value().write_all_at(0ULL, data);
-    if (st.is_ok())
-    {
-        st = file.value().sync_all();
-    }
-    const Status closeSt = file.value().close();
-    return st.is_ok() ? closeSt : st;
+    return api::storage::AtomicFileCommitter::replace_all_bytes(*parsed, data);
 }
 
 [[nodiscard]] Expected<std::size_t> DefaultReadFile(std::string_view path,
@@ -252,6 +241,8 @@ Status TotpVaultPersistence::LoadFromFile(TotpVaultModel& vault, std::string_vie
     {
         return readRes.error();
     }
+    if (*readRes > env.size())
+        return StatusCode::CheckpointCorrupt;
     return vault.RestoreCheckpoint({env.data(), readRes.value()});
 }
 
