@@ -47,7 +47,7 @@ struct AiViewState
     std::size_t optCursor{1U}, inputLen{0U};
     bool optionsOpen{false};
     std::uint32_t contextBaseTokens{0U};
-    std::array<char, 65U> input{};
+    std::array<char, 160U> input{};
     SV notice{};
 };
 
@@ -59,6 +59,8 @@ inline void SubmitAiPrompt(DesktopShell* sh, AiViewState& st, SV prompt,
         st.notice = live_comms::SubmitAiLivePrompt(*sh, st.ckpt, prompt, nowMs);
         return;
     }
+    if (sh && sh->LiveContext())
+        return;
     const bool localOff = !kAiPresets[st.presetIdx].online && !st.Model().IsOnline();
     st.Model().SetOnline(localOff ? true : st.Model().IsOnline());
     const auto res = st.Model().SubmitUserPrompt(prompt, nowMs);
@@ -86,23 +88,40 @@ inline void ExecAiOption(DesktopShell& sh, AiViewState& st) noexcept
     st.notice = {};
     if (st.optCursor == 0U || st.optCursor == 3U)
     {
-        if (st.live && (st.Model().IsStreaming() || st.Model().QueuedPromptCount()))
+        if (st.live && (st.Model().IsStreaming() || st.Model().QueuedPromptCount() ||
+                        st.live->AwaitingReply()))
         {
             st.notice = "Reply pending";
             return;
         }
         st.Model().ClearSession();
-        st.Persist(sh);
         st.contextBaseTokens = 0U;
         st.tabIdx = 0U;
         st.notice = (st.optCursor == 0U) ? "New chat" : "Context cleared";
+        st.Persist(sh);
+        return;
+    }
+    if (st.live && st.optCursor == 5)
+    {
+        const auto count = st.Model().TurnCount();
+        const auto* turn = count ? st.Model().GetTurnAt(count - 1) : nullptr;
+        if (!turn || turn->role != AiRole::Assistant || turn->state != AiTurnState::Complete)
+            st.notice = "No completed reply";
+        else if (turn->text.size() >= st.input.size())
+            st.notice = "Reply too long";
+        else
+            st.inputLen = foundation::BufferWriter{st.input}.write(turn->text.view()).size();
+        st.tabIdx = 0;
         return;
     }
     (st.optCursor == 1U || st.optCursor == 6U)
         ? static_cast<void>(st.tabIdx = 1U, sh.SetActiveCursor(st.presetIdx))
         : ((st.optCursor == 2U)
-               ? (st.live ? static_cast<void>(st.notice = "Managed by bridge")
-                          : st.Model().SetOnline(!st.Model().IsOnline()))
+               ? (st.live
+                      ? static_cast<void>(st.notice = sh.LiveContext()->bridgeStatus.bridgeConnected
+                                                          ? "Connected"
+                                                          : "Disconnected")
+                      : st.Model().SetOnline(!st.Model().IsOnline()))
                : static_cast<void>(st.notice = (st.optCursor == 4U) ? st.notes.Save(sh, st.Model())
                                                                     : "Copy unavailable"));
 }
@@ -118,6 +137,8 @@ inline void InitAiView(DesktopShell& sh, std::uint64_t nowMs) noexcept
         st->live->SetOnline(ctx->bridgeStatus.bridgeConnected);
         return;
     }
+    if (sh.LiveContext())
+        return;
     st->Model().SetOnline(true);
     SubmitAiPrompt(nullptr, *st, "Can you summarize Alex's email?", nowMs);
     const std::uint32_t used = st->Model().UsedTokens();

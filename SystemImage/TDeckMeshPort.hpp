@@ -1,15 +1,7 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  System Image — LilyGO T-Deck Plus Integration
- * Module: gbx_tdeck_os
- * File:   TDeckMeshPort.hpp
- *
- * Translate wire envelopes at the daemon boundary and correlate delivery receipts.
- */
 #pragma once
 
+#include "TDeckBridgeIndex.hpp"
+#include "TDeckMeshQueue.hpp"
 #include "TDeckShellBridge.hpp"
 #include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
 #include "gbx/Foundation/Format.hpp"
@@ -37,6 +29,8 @@ public:
         : m_sc(deps.storageClock)
         , m_daemon(deps.services.Mesh())
         , m_ra(deps.radioAudio)
+        , m_scratch(std::span{deps.psramWorkspace.audioStreamScratch}.subspan(
+              bridge::BridgeCache::kOffset, kCheckpointBytes))
     {
     }
 
@@ -71,6 +65,8 @@ public:
     fnd::Status NotifyProtocolSwitch(mr::MeshProtocolKind next) noexcept override
     {
         const auto st = m_ra.SwitchMeshProtocol(next, m_nowMs);
+        if (st.is_ok())
+            m_replay.m_checkQueue = true;
         m_dirty |= st.is_ok();
         return st;
     }
@@ -87,10 +83,14 @@ public:
         return ReadByteFile(m_sc, path, out);
     }
 
-    fnd::Status QueueOutbox(mr::MeshProtocolKind,
+    void Changed() noexcept override { m_dirty = true; }
+    fnd::Status QueueOutbox(mr::MeshProtocolKind protocol,
                             std::span<const std::uint8_t> wire) noexcept override
     {
-        return WriteVfsFileHelper(m_sc, "/sd/outbox/mesh_pending.bin", wire);
+        MeshQueue queue{m_sc, m_cache, protocol};
+        const auto st = queue.Load();
+        m_replay.m_checkQueue = true;
+        return st.is_ok() ? queue.Push(wire) : st;
     }
 
     void Start(apps::mesh_communicator::MeshLiveBinding& binding) noexcept
@@ -112,6 +112,9 @@ public:
     void Refresh(ds::DesktopShellLiveContext& ctx, std::uint64_t nowMs) noexcept
     {
         m_nowMs = nowMs;
+        m_replay.Replay([this](auto p, auto frame) noexcept { return TransmitWire(p, frame); },
+                        nowMs, m_sc, m_cache, ctx, ctx.mesh->Controller().ActiveProtocol());
+
         auto& ctrl = ctx.mesh->Controller();
         {
             const auto lock = m_ra.LockRadio();
@@ -149,10 +152,10 @@ public:
         if (m_dirty && nowMs >= m_retryMs)
         {
             const auto cache = std::span{m_cache};
-            m_dirty =
-                !ctx.mesh->SaveState(cache.first(kCheckpointBytes), cache.last(kCheckpointBytes))
-                     .is_ok();
+            m_dirty = !ctx.mesh->SaveState(cache.first(kCheckpointBytes), m_scratch).is_ok();
             m_retryMs = m_dirty ? nowMs + 5000U : 0U;
+            if (m_dirty)
+                (void)ctx.meshStatus.assign("Radio cache write failed");
         }
     }
 
@@ -199,15 +202,13 @@ private:
                      apps::mesh_communicator::MeshChatController& ctrl) noexcept
     {
         // Snapshot and checkpoint never overlap. Both run on Core 0.
-        using Nodes = std::array<mr::NodeRecord, mr::MeshNodeDirectory::kCapacity>;
-        static_assert(sizeof(Nodes) <= sizeof(m_cache));
-        auto* nodes = std::construct_at(reinterpret_cast<Nodes*>(m_cache.data()));
-        const auto count = m_daemon.NodeDirectory().Snapshot(*nodes);
+        const auto nodes = m_daemon.NodeDirectory().Records();
+        const auto count = nodes.size();
         ctx.meshHeardMs = 0;
         ctx.meshRssiDbm = 0;
         for (std::size_t i = 0; i < count; ++i)
         {
-            const auto& node = (*nodes)[i];
+            const auto& node = nodes[i];
             // MeshDaemon timestamps received frames with monotonic seconds.
             const auto heard = node.last_heard_utc.unix_seconds;
             if (node.protocol == m_daemon.ActiveProtocol() && heard >= 0 &&
@@ -223,7 +224,7 @@ private:
                 (void)ctx.meshStatus.assign("Node import failed");
             }
         }
-        std::destroy_at(nodes);
+
         ctx.meshChanged = true;
         m_dirty = true;
     }
@@ -247,7 +248,8 @@ private:
             }
             std::array<std::uint8_t, 256U> wire{};
             const auto text = msg.utf8Text.view();
-            const auto local = m_daemon.LocalNodeNumber();
+            const auto local =
+                msg.broadcast ? mr::kBroadcastNodeNumber32 : m_daemon.LocalNodeNumber();
             const auto n =
                 msg.protocol == mr::MeshProtocolKind::MeshCore
                     ? mr::MeshCoreCodec::EncodeDirectWire(msg.senderNode32, local, msg.packetId,
@@ -258,7 +260,8 @@ private:
                           {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, true,
                           wire);
             if (!n.has_value() ||
-                !ctrl.UpsertThread(msg.senderNode32, msg.protocol, title.view()).is_ok() ||
+                (!msg.broadcast &&
+                 !ctrl.UpsertThread(msg.senderNode32, msg.protocol, title.view()).is_ok()) ||
                 !ctrl.IngestWireMessage(msg.protocol, {wire.data(), *n}, m_nowMs).has_value())
             {
                 (void)ctx.meshStatus.assign("RX failed or thread list full");
@@ -317,11 +320,14 @@ private:
     TDeckRadioAudioPump& m_ra;
     std::array<Pending, mr::AckTracker::kCapacity> m_pending{};
     static constexpr std::size_t kCheckpointBytes = 11264U;
-    alignas(mr::NodeRecord) std::array<std::uint8_t, 2U * kCheckpointBytes> m_cache{};
+    std::array<std::uint8_t, kCheckpointBytes> m_cache{};
+    // Core 0 serializes app and radio checkpoints. Their encoding workspaces never overlap in time.
+    std::span<std::uint8_t> m_scratch;
     std::uint64_t m_accepted{};
     std::uint16_t m_nodeCount{};
     bool m_loaded{};
     std::uint64_t m_nowMs{}, m_retryMs{};
     bool m_dirty{};
+    MeshReplay m_replay{};
 };
 } // namespace gbx::system_image::detail

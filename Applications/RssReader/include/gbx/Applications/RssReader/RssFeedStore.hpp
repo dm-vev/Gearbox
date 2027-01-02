@@ -45,12 +45,13 @@ struct RssFeed
 /// Cached RSS/Atom article entry stored in the bounded ring buffer.
 struct RssArticle
 {
-    std::uint32_t articleId{0U};                   ///< Monotonic non-zero article identifier.
-    std::uint32_t feedId{0U};                      ///< Owning `RssFeed::feedId`.
-    std::uint8_t flags{0U};                        ///< Bitmask of `ArticleFlag` values.
-    std::uint64_t publishedMs{0ULL};               ///< Publication timestamp in milliseconds.
-    gbx::foundation::StaticString<63U> title{};    ///< Plain-text article title.
-    gbx::foundation::StaticString<127U> snippet{}; ///< HTML-stripped summary snippet.
+    std::uint32_t articleId{0U};                ///< Monotonic non-zero article identifier.
+    std::uint32_t feedId{0U};                   ///< Owning `RssFeed::feedId`.
+    std::uint8_t flags{0U};                     ///< Bitmask of `ArticleFlag` values.
+    std::uint64_t publishedMs{0ULL};            ///< Publication timestamp in milliseconds.
+    gbx::foundation::StaticString<63U> title{}; ///< Plain-text article title.
+    gbx::foundation::StaticString<255U> snippet{};
+    gbx::foundation::StaticString<191U> url{}; ///< HTML-stripped summary snippet.
 
     [[nodiscard]] bool IsRead() const noexcept
     {
@@ -76,7 +77,7 @@ class RssFeedStore
 public:
     static constexpr std::size_t kMaxFeeds = 8U;
     static constexpr std::size_t kMaxArticles = 16U;
-    static constexpr std::size_t kMaxPayloadBytes = 6144U;
+    static constexpr std::size_t kMaxPayloadBytes = 11264U;
     static constexpr std::uint32_t kCheckpointMagic = 0x47525331U; // "GRS1"
     static constexpr std::uint32_t kCheckpointSchemaVersion = 1U;
 
@@ -123,7 +124,20 @@ public:
     /// Appends an article (evicting the oldest ring entry when full) and returns its ID.
     [[nodiscard]] gbx::foundation::Expected<std::uint32_t>
     PushArticle(std::uint32_t feedId, std::string_view title, std::string_view htmlBody,
-                std::uint64_t publishedMs) noexcept;
+                std::uint64_t publishedMs, std::string_view url = {}) noexcept;
+    bool RemoveArticle(std::uint32_t id) noexcept
+    {
+        for (std::size_t i = 0; i < m_articleCount; ++i)
+        {
+            if (m_articles[RingSlot(i)].articleId != id)
+                continue;
+            for (; i + 1 < m_articleCount; ++i)
+                m_articles[RingSlot(i)] = m_articles[RingSlot(i + 1)];
+            m_articles[RingSlot(--m_articleCount)] = {};
+            return true;
+        }
+        return false;
+    }
     [[nodiscard]] gbx::foundation::Status SetRead(std::uint32_t articleId, bool read) noexcept
     {
         return SetFlag(articleId, ArticleFlag::Read, read);

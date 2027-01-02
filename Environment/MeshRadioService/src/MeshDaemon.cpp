@@ -204,6 +204,8 @@ MeshDaemon::QueueDirectTextForProtocol(mr::MeshProtocolKind protocol, std::uint3
                                    : fnd::Status{fnd::StatusCode::InvalidArgument});
     }
     const auto air = mr::calculate_packet_airtime_milliseconds(m_modulation, utf8Text.size() + 20U);
+    if (recipientNode32 == mr::kBroadcastNodeNumber32)
+        wantAck = false;
     MeshQueuedTx item{
         protocol, m_nextPacketId++, recipientNode32, hopLimit, wantAck, false, 0U, air, nowMs, {}};
     if (!item.utf8Text.assign(utf8Text))
@@ -217,7 +219,7 @@ MeshDaemon::QueueDirectTextForProtocol(mr::MeshProtocolKind protocol, std::uint3
     {
         return fnd::unexpected(fnd::Status{fnd::StatusCode::QueueFull});
     }
-    (active ? m_txQueue[count++] : m_parkedQueue[count++]) = item;
+
     if (wantAck)
     {
         if (const auto st =
@@ -228,6 +230,7 @@ MeshDaemon::QueueDirectTextForProtocol(mr::MeshProtocolKind protocol, std::uint3
             return fnd::unexpected(st);
         }
     }
+    (active ? m_txQueue[count++] : m_parkedQueue[count++]) = item;
     return mr::PacketId{item.packetId};
 }
 

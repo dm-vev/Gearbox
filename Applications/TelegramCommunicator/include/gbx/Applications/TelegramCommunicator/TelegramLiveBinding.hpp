@@ -43,6 +43,15 @@ public:
     EnqueueOutboxMessage(std::int64_t dialogId, std::int64_t messageId,
                          std::string_view textUtf8) noexcept = 0;
 
+    [[nodiscard]] virtual foundation::Status EnqueueReply(std::int64_t dialog, std::int64_t id,
+                                                          std::string_view text,
+                                                          std::int64_t reply) noexcept
+    {
+        if (reply)
+            return foundation::StatusCode::InvalidArgument;
+        return EnqueueOutboxMessage(dialog, id, text);
+    }
+
     [[nodiscard]] virtual foundation::Status
     WriteCache(std::string_view path, std::span<const std::uint8_t> data) noexcept = 0;
 
@@ -69,17 +78,23 @@ public:
     SendMessage(std::int64_t dialogId, std::string_view textUtf8,
                 std::int64_t replyTo = 0LL) noexcept
     {
+        if (!m_ctrl.FindDialog(dialogId) || textUtf8.empty() || textUtf8.size() > 159)
+            return foundation::unexpected(
+                foundation::Status{foundation::StatusCode::InvalidArgument});
+        if (!m_ctrl.ReserveMessage())
+            return foundation::unexpected(foundation::Status{foundation::StatusCode::QueueFull});
         auto msgId = m_ctrl.QueueOutgoing(dialogId, textUtf8, replyTo);
         if (!msgId.has_value())
         {
             return msgId;
         }
-        if (const auto st = m_port.EnqueueOutboxMessage(dialogId, msgId.value(), textUtf8);
+        if (const auto st = m_port.EnqueueReply(dialogId, msgId.value(), textUtf8, replyTo);
             !st.is_ok())
         {
             (void)m_ctrl.UpdateReceipt(*msgId, DeliveryReceipt::Failed);
             return foundation::unexpected(st);
         }
+        (void)m_ctrl.ClearDraft(dialogId);
         return msgId;
     }
 
@@ -118,10 +133,6 @@ public:
         m_dialogCursor = static_cast<std::size_t>(
             std::clamp<std::int64_t>(static_cast<std::int64_t>(m_dialogCursor) + delta, 0,
                                      static_cast<std::int64_t>(n - 1U)));
-        if (const auto* dlg = m_ctrl.DialogAt(m_dialogCursor); dlg != nullptr)
-        {
-            (void)m_ctrl.SelectDialog(dlg->dialogId);
-        }
     }
 
     void ScrollMessages(std::int32_t delta) noexcept

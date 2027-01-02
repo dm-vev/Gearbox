@@ -21,7 +21,7 @@ namespace fnd = foundation;
 
 void MeshDaemon::AcceptIncomingText(mr::MeshProtocolKind proto, std::uint32_t sender,
                                     std::uint32_t pktId, std::string_view text, bool wantAck,
-                                    const PipeRxFrame& frame, std::uint8_t hops,
+                                    bool broadcast, const PipeRxFrame& frame, std::uint8_t hops,
                                     std::uint64_t nowMs) noexcept
 {
     auto& dedup = (proto == mr::MeshProtocolKind::MeshCore) ? m_meshCoreDedup : m_meshtasticDedup;
@@ -38,7 +38,7 @@ void MeshDaemon::AcceptIncomingText(mr::MeshProtocolKind proto, std::uint32_t se
     rec.last_rssi_dbm = frame.rssiDbm;
     rec.last_snr_quarter_db = frame.snrQuarterDb;
     MeshReceivedText msg{proto, pktId,   sender, frame.rssiDbm, frame.snrQuarterDb,
-                         hops,  wantAck, {}};
+                         hops,  wantAck, {},     broadcast};
     if (!msg.utf8Text.assign(text))
     {
         return;
@@ -63,14 +63,16 @@ void MeshDaemon::HandleMeshCoreRx(const PipeRxFrame& frame, std::uint64_t nowMs)
         ++m_rxCrcErrors;
         return;
     }
-    if (env->recipientNode32 != m_localNodeNum)
+    const bool broadcast = env->recipientNode32 == mr::kBroadcastNodeNumber32;
+    if (env->recipientNode32 != m_localNodeNum && (!broadcast || env->IsAck()))
     {
         return;
     }
     if (!env->IsAck())
     {
         AcceptIncomingText(mr::MeshProtocolKind::MeshCore, env->senderNode32, env->packetId,
-                           env->TextView(), env->WantAck(), frame, hops, nowMs);
+                           env->TextView(), env->WantAck() && !broadcast, broadcast, frame, hops,
+                           nowMs);
         return;
     }
     if (const auto rcpt = m_ackTracker.Acknowledge(
@@ -111,7 +113,8 @@ void MeshDaemon::HandleMeshtasticRx(const PipeRxFrame& frame, std::uint64_t nowM
     {
         AcceptIncomingText(mr::MeshProtocolKind::Meshtastic, pkt.fromNode, pkt.packetId,
                            {reinterpret_cast<const char*>(body->data()), body->size()},
-                           pkt.flags.wantAck && pkt.toNode == m_localNodeNum, frame, hops, nowMs);
+                           pkt.flags.wantAck && pkt.toNode == m_localNodeNum,
+                           pkt.toNode == mr::kBroadcastNodeNumber32, frame, hops, nowMs);
     }
 }
 

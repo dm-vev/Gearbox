@@ -1,4 +1,5 @@
 // Gearbox6 OS - touch dispatch for shell, setup and applications.
+#include "DesktopShellCommsTouch.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 
 #include "gbx/Api/UserInterface/UiGestureRouter.hpp"
@@ -172,6 +173,8 @@ bool HandleActiveAppTreeTap(DesktopShell& sh, const api::input::TouchGestureEven
         SwitchTabStripTarget(sh, tree.Node(hit.m_nodeId), hit.m_subIndex, nowMs);
         return true;
     }
+    if (views::CommsTap(sh, tree, g.x, g.y, nowMs))
+        return true;
     if (IsSelectableRow(hit.m_kind))
     {
         StepActivateRowHit(sh, tree, hit.m_nodeId, nowMs);

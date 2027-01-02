@@ -114,6 +114,7 @@ void TDeckBridgeSyncPump::ResetTransport() noexcept
     if (m_inbox && m_pending.entry)
     {
         m_inbox->Failed(m_pending);
+        (void)m_inbox->SaveQueue();
     }
     m_pending = {};
     m_recordBytes = m_assemblyBytes = 0;
@@ -328,16 +329,6 @@ fnd::Status TDeckBridgeSyncPump::FlushPendingOutbox(std::uint64_t nowMs) noexcep
                  : item->kind == Kind::MailDraft ? "mail_send"
                                                  : "tg_send",
                  ai ? bridge::Type::AiChunk : bridge::Type::OutboxAck, m_nextSeqId++, item->id};
-    if (item->kind == Kind::MailDraft)
-    {
-        for (auto link : m_mailQueue)
-        {
-            if (link.entry == item->id)
-            {
-                m_pending.target = link.queueId;
-            }
-        }
-    }
     if (!bridge::ReadTarget(*item, m_pending))
     {
         return fnd::StatusCode::MalformedPayload;

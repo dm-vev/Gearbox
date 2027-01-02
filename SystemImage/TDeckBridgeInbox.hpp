@@ -20,8 +20,12 @@ public:
     ~LiveInbox() override { m_pump.AttachInbox(nullptr); }
     void Start(Context& ctx) noexcept
     {
+        if (m_ctx)
+            return;
         m_ctx = &ctx;
         m_cache.Restore(ctx);
+        ctx.ai->Model().SetAwaitingReply(m_cache.HasPrompt());
+        ctx.telegram->Controller().CloseDialog();
         m_pump.AttachInbox(this);
     }
     void Refresh(std::uint64_t now) noexcept
@@ -31,6 +35,27 @@ public:
         m_cache.Retry(now);
     }
     std::uint64_t Cursor(Type type) const noexcept override { return m_cache.Cursor(type); }
+    [[nodiscard]] Status SaveQueue() noexcept override
+    {
+        if (m_ctx && m_ctx->ai->Model().AwaitingReply() && !m_cache.HasPrompt())
+        {
+            auto& model = m_ctx->ai->Model();
+            model.SetAwaitingReply(false);
+            if (model.PendingPrompt())
+                (void)model.DrainNextQueuedPrompt(nullptr);
+            m_cache.Notify("AI request failed");
+            m_cache.Changed(Type::AiChunk);
+        }
+        return m_cache.SaveQueue();
+    }
+    std::uint64_t ReplyTarget(std::int64_t dialog, std::int64_t local) const noexcept
+    {
+        for (const auto& row : m_cache.index.messages.rows)
+            if (row.owner == static_cast<std::uint64_t>(dialog) &&
+                row.local == static_cast<std::uint64_t>(local))
+                return row.remote;
+        return 0;
+    }
     void RetryCache(Type type) noexcept { m_cache.Changed(type); }
     std::uint64_t RemoteFeed(std::uint32_t local) const noexcept override
     {
@@ -93,13 +118,30 @@ public:
         }
         return st;
     }
-    [[nodiscard]] Status Complete(const Request& q, const Ack& ack,
-                                  std::uint64_t now) noexcept override
+    void MailAccepted(const Request& q) noexcept
+    {
+        auto& model = m_ctx->mail->Model();
+        const auto id = static_cast<std::uint32_t>(q.target);
+        for (std::size_t i = 0; i < model.OutboxCount(); ++i)
+        {
+            const auto& item = *model.QueuedAt(i);
+            if (item.queueId != id)
+                continue;
+            const auto timestamp = item.queuedAtMs;
+            if (!model.ReserveInboxSlot() || !model.MarkQueuedSent(id, timestamp).is_ok())
+            {
+                (void)model.RemoveQueued(id);
+                m_cache.Notify("Sent, local history full");
+            }
+            break;
+        }
+    }
+    [[nodiscard]] Status Complete(const Request& q, const Ack& ack, std::uint64_t) noexcept override
     {
         auto& index = m_cache.index;
         if (q.data == Type::TelegramDigest)
         {
-            index.telegramCursor = q.cursor;
+            index.telegramCursor = ack.cursor ? ack.cursor : q.cursor;
             if (q.count)
             {
                 m_cache.Changed(q.data);
@@ -146,11 +188,7 @@ public:
         }
         else if (q.op == "mail_send")
         {
-            auto& model = m_ctx->mail->Model();
-            if (q.target && model.ReserveInboxSlot())
-            {
-                (void)model.MarkQueuedSent(static_cast<std::uint32_t>(q.target), now);
-            }
+            MailAccepted(q);
             m_cache.Changed(Type::MailDigest);
         }
         else if (q.data == Type::AiChunk)
@@ -159,6 +197,7 @@ public:
             {
                 return st;
             }
+            m_ctx->ai->Model().SetAwaitingReply(false);
             m_cache.Notify({});
             m_cache.Changed(Type::AiChunk);
         }
@@ -174,8 +213,9 @@ public:
         }
         if (q.op == "tg_send")
         {
-            (void)m_ctx->telegram->Controller().UpdateReceipt(q.target,
-                                                              tg::DeliveryReceipt::Failed);
+            (void)m_ctx->telegram->Controller().UpdateReceipt(
+                q.target, m_cache.Pending(q.entry) ? tg::DeliveryReceipt::QueuedOffline
+                                                   : tg::DeliveryReceipt::Failed);
             m_cache.Changed(Type::TelegramDigest);
         }
         m_cache.Notify(q.data == Type::AiChunk ? "AI reply failed" : "Bridge request failed");
@@ -216,7 +256,30 @@ private:
         ++q.count;
         q.finalChunk = chunk->isFinal;
         const auto text = chunk->tokenText.view();
-        return model.AppendStreamChunk(text, ai::AiSessionModel::EstimateTokens(text));
+        return AppendChunk(model, text, now);
+    }
+    [[nodiscard]] static Status AppendChunk(ai::AiSessionModel& model, Text text,
+                                            std::uint64_t now) noexcept
+    {
+        while (!text.empty())
+        {
+            const auto* last = model.GetTurnAt(model.TurnCount() - 1);
+            const auto n = foundation::utf8::safe_prefix_length(text, 191 - last->text.size());
+            if (!n)
+            {
+                (void)model.FinishAssistantStream();
+                auto id = model.BeginAssistantStream(now);
+                if (!id)
+                    return id.error();
+                continue;
+            }
+            const auto part = text.substr(0, n);
+            if (auto st = model.AppendStreamChunk(part, ai::AiSessionModel::EstimateTokens(part));
+                !st.is_ok())
+                return st;
+            text.remove_prefix(n);
+        }
+        return Status::ok();
     }
     Context* m_ctx{};
     TDeckBridgeSyncPump& m_pump;

@@ -1,21 +1,5 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  System Image — LilyGO T-Deck Plus Integration
- * Module: gbx_tdeck_os
- * File:   TDeckWifiLinkPump.hpp
- *
- * Connects the bare-metal ESP32-S3 Wi-Fi STA radio bridge
- * (`Esp32S3WifiBlobBridge`) to `TDeckBridgeSyncPump` (`198.244.165.114:8443`)
- * via real Ethernet II framing, RFC 2131 DHCPv4 lease acquisition, ARP gateway
- * resolution, and bidirectional IPv4/TCP forwarding.
- *
- * Invariants:
- *   - Zero dynamic allocation; all Ethernet/IP/UDP/TCP scratch buffers live inline.
- *   - Reads SSID/password from runtime `ConfigureWifi()` or the selected persistent Wi-Fi profile.
- */
-
+// Copyright (c) 2026 Gearbox6 Project
+// Gearbox6 OS — ESP32-S3 Wi-Fi STA link for bridge sync. All frame scratch is inline.
 #pragma once
 
 #include <array>
@@ -186,8 +170,7 @@ public:
     void StartIfDue(std::uint64_t nowMs) noexcept
     {
         if (m_enabled && !m_radio.Scan().Active() && m_phase == WifiLinkPhase::Idle &&
-            !m_ssid.empty() &&
-            nowMs >= m_nextStartMs)
+            !m_ssid.empty() && nowMs >= m_nextStartMs)
         {
             m_nextStartMs = nowMs + kDhcpRetryMs;
             (void)Start(nowMs);

@@ -19,7 +19,7 @@ struct AiNotes
         {
             return "Note storage unavailable";
         }
-        for (std::size_t i = session.TurnCount(); i > 0; --i)
+        if (const auto i = session.TurnCount(); i > 0)
         {
             const auto* turn = session.GetTurnAt(i - 1);
             if (turn && turn->role == ai_assistant::AiRole::Assistant &&

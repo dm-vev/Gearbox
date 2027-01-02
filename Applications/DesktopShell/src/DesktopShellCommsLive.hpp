@@ -74,9 +74,9 @@ inline bool DispatchTelegramOutgoing(DesktopShell& sh, telegram_detail::Telegram
     auto* ctx = sh.LiveContext();
     if (!ctx || !ctx->telegram)
     {
-        return st.Controller().QueueOutgoing(tid, text).has_value();
+        return !ctx && st.Controller().QueueOutgoing(tid, text).has_value();
     }
-    const auto sent = ctx->telegram->SendMessage(tid, text);
+    const auto sent = ctx->telegram->SendMessage(tid, text, st.reply);
     auto* box = sh.ActiveStateAs<TelegramLiveBox>();
     if (!sent)
     {
@@ -124,6 +124,8 @@ inline void ToggleMeshProtocol(DesktopShell& sh, mesh_detail::MeshChatController
             }
         }
         sh.NotifySettingsChanged();
+        if (!ctx->settingsSaved || !ctx->persistSettings)
+            (void)ctx->meshStatus.assign("Settings not saved");
         return;
     }
     (void)mesh.HotSwitchProtocol();
@@ -146,7 +148,10 @@ inline void DispatchMeshTx(DesktopShell& sh, MeshLiveBox& box, SV text,
         const auto sent = ctx->mesh->ComposeTransmit(text, wire, nowMs);
         if (sent.has_value())
         {
-            (void)ctx->meshStatus.assign("Pending #");
+            (void)ctx->meshStatus.assign(mesh.ActiveThread()->peerNode32 ==
+                                                 api::mesh_radio::kBroadcastNodeNumber32
+                                             ? "Broadcast queued #"
+                                             : "Pending #");
             (void)ctx->meshStatus.append_unsigned(sent->packetId);
             (void)ctx->meshStatus.append(" to ");
             (void)ctx->meshStatus.append_unsigned(mesh.ActiveThread()->peerNode32);
@@ -158,6 +163,8 @@ inline void DispatchMeshTx(DesktopShell& sh, MeshLiveBox& box, SV text,
         }
         return;
     }
+    if (ctx)
+        return;
     if (mesh.ComposeWireMessage(text, wire, nowMs).has_value())
     {
         mesh.MarkActiveRead();
@@ -221,3 +228,5 @@ inline void ExecMailAction(DesktopShell& sh, mail_client::MailInboxModel& model,
 }
 
 } // namespace gbx::apps::desktop_shell::views::live_comms
+
+#include "DesktopShellCommsClock.hpp"

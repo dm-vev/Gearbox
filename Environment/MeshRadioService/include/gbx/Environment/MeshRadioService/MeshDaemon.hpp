@@ -62,6 +62,7 @@ struct MeshReceivedText
     std::uint8_t hops{0U};
     bool wantAck{false};
     foundation::StaticString<api::mesh_radio::kMaxPacketPayloadBytes> utf8Text{};
+    bool broadcast{};
 };
 
 /// Outbound text or ACK frame waiting for CAD clearance and airtime budget.
@@ -288,7 +289,7 @@ private:
     void ProcessRxQueue(std::uint64_t nowMs) noexcept;
     void AcceptIncomingText(api::mesh_radio::MeshProtocolKind proto, std::uint32_t sender,
                             std::uint32_t pktId, std::string_view text, bool wantAck,
-                            const PipeRxFrame& frame, std::uint8_t hops,
+                            bool broadcast, const PipeRxFrame& frame, std::uint8_t hops,
                             std::uint64_t nowMs) noexcept;
     void HandleMeshCoreRx(const PipeRxFrame& frame, std::uint64_t nowMs) noexcept;
     void HandleMeshtasticRx(const PipeRxFrame& frame, std::uint64_t nowMs) noexcept;

@@ -1,24 +1,3 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  System Image — LilyGO T-Deck Plus Integration
- * Module: gbx_tdeck_os
- * File:   TDeckBridgeSyncPump.hpp
- *
- * Live public CompanionBridge TLS 1.3 sync pump targeting
- * `198.244.165.114:8443` with strict SPKI SHA-256 certificate pinning
- * (`bumA5xc88ldT1YzRsq77G6ILU42HMmck4cZs6/KBfKo=`).
- *
- * Wires `BareMetalNetif`, `BareMetalTcpConnection`, `TlsPinValidator`,
- * `Tls13Handshake`, `BurstSyncFsm`, and `OfflineOutboxStore` for Telegram,
- * Mail, RSS, and AI sync backends without hardcoding any user auth tokens.
- *
- * Invariants:
- *   - Zero dynamic allocation; TCP RX ring & TLS framing live in PSRAM scratch.
- *   - User bearer tokens are configured strictly at runtime via `ConfigureEndpoint()`.
- */
-
 #pragma once
 
 #include <array>
@@ -95,10 +74,9 @@ public:
                                                               std::uint64_t epoch = 0,
                                                               bool synced = false) noexcept;
 
-    [[nodiscard]] foundation::Status QueueTelegramReply(std::int64_t dialogId,
-                                                        std::int64_t messageId,
-                                                        std::string_view textUtf8,
-                                                        std::uint64_t nowMs) noexcept
+    [[nodiscard]] foundation::Status
+    QueueTelegramReply(std::int64_t dialogId, std::int64_t messageId, std::string_view textUtf8,
+                       std::uint64_t nowMs, std::uint64_t reply = 0) noexcept
     {
         foundation::StaticString<24> id{};
         if (!dialogId || messageId <= 0 || textUtf8.empty() ||
@@ -107,8 +85,9 @@ public:
             return foundation::StatusCode::InvalidArgument;
         }
         const auto q = bridge::svc::TelegramSyncBackend::QueueOfflineSend(
-            m_services.Outbox(), static_cast<std::uint64_t>(dialogId), textUtf8, id.view(), nowMs);
-        return q ? foundation::Status::ok() : q.error();
+            m_services.Outbox(), static_cast<std::uint64_t>(dialogId), textUtf8, id.view(), nowMs,
+            reply);
+        return CommitEntry(q);
     }
 
     [[nodiscard]] foundation::Status QueueMailDraft(std::uint32_t queueId,
@@ -116,21 +95,58 @@ public:
                                                     std::string_view subject, std::string_view body,
                                                     std::uint64_t nowMs) noexcept
     {
-        const auto q = bridge::svc::MailSyncBackend::QueueOfflineDraft(
-            m_services.Outbox(), 1U, recipient, subject, body, nowMs);
-        if (!q)
+        foundation::StaticString<16> id{};
+        (void)id.append_unsigned(queueId);
+        return CommitEntry(bridge::svc::MailSyncBackend::QueueOfflineDraft(
+            m_services.Outbox(), 1U, recipient, subject, body, nowMs, id.view()));
+    }
+
+    [[nodiscard]] foundation::Status
+    CommitEntry(foundation::Expected<std::uint64_t> queued) noexcept
+    {
+        if (!queued)
+            return queued.error();
+        if (m_inbox)
         {
-            return q.error();
+            const auto saved = m_inbox->SaveQueue();
+            if (!saved.is_ok())
+                (void)m_services.Outbox().Acknowledge(*queued);
+            return saved;
         }
-        for (auto& mapping : m_mailQueue)
+        (void)m_services.Outbox().Acknowledge(*queued);
+        return foundation::StatusCode::DeviceOffline;
+    }
+
+    [[nodiscard]] bool CancelMail(std::uint32_t id) noexcept
+    {
+        auto& store = m_services.Outbox();
+        for (std::size_t i = 0; i < store.Count(); ++i)
         {
-            if (!mapping.entry || !m_services.Outbox().FindById(mapping.entry))
-            {
-                mapping = {*q, queueId};
-                break;
-            }
+            const auto& item = *store.At(i);
+            bridge::Request request{"mail_send"};
+            if (item.kind != bridge::svc::OutboxEntryKind::MailDraft ||
+                !bridge::ReadTarget(item, request) || request.target != id)
+                continue;
+            if (item.id == m_pending.entry || !m_inbox)
+                return false;
+            const auto copy = item;
+            (void)store.Acknowledge(copy.id);
+            if (m_inbox->SaveQueue().is_ok())
+                return true;
+            (void)store.Enqueue(copy.kind, copy.PayloadSpan(), m_nowMs);
+            return false;
         }
-        return foundation::Status::ok();
+        return false;
+    }
+
+    void RequestSync() noexcept
+    {
+        m_retryAt = 0;
+        if (m_syncFsm.State() == bridge::svc::BurstSyncState::Cooldown && !m_tcpConnecting)
+            m_syncFsm.Reset(m_nowMs);
+        if (m_bridgeConnected && m_syncFsm.State() == bridge::svc::BurstSyncState::Syncing &&
+            m_pull > 1)
+            m_pull = 1;
     }
 
     [[nodiscard]] foundation::Status QueueAiPrompt(std::uint32_t promptId, std::uint8_t modelPreset,
@@ -157,7 +173,7 @@ public:
         }
         auto q =
             m_syncFsm.QueueOffline(bridge::svc::OutboxEntryKind::AiPrompt, decoded->payload, nowMs);
-        return q ? foundation::Status::ok() : q.error();
+        return CommitEntry(q);
     }
 
     [[nodiscard]] foundation::Status RequestRssRefresh(std::uint32_t feedId) noexcept
@@ -282,12 +298,6 @@ private:
     std::size_t m_recordBytes{}, m_assemblyBytes{};
     bridge::Request m_pending{};
     bridge::Inbox* m_inbox{};
-    struct MailQueueLink
-    {
-        std::uint64_t entry{};
-        std::uint32_t queueId{};
-    };
-    std::array<MailQueueLink, bridge::svc::OfflineOutboxStore::kCapacity> m_mailQueue{};
     std::uint64_t m_nowMs{};
     std::uint64_t m_retryAt{};
     unsigned m_pull{};

@@ -99,7 +99,7 @@ void PaintChatBubble(const UiTree& tree, const UiNode& node, Rgb565Canvas& canva
                             bw - (out ? 66 : 48));
     R::DrawTextVertCentered(canvas, bx + bw - (out ? 25 : 8), by + bh - 17, 14,
                             tree.TextOf(node.text1), R::C565(0x4AACU), F::Small13, 36, A::End);
-    if (out)
+    if (out && !node.i0)
     {
         const ColorRgb565 chk = R::C565(0x1375U);
         const std::int32_t cx = bx + bw - 21, cy = by + bh - 11;
@@ -122,7 +122,8 @@ void PaintChatRow(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
             const std::int32_t my = node.y + node.h / 2;
             R::DrawLine(canvas, node.x + 11, my - 5, node.x + 6, my, R::C565(0xEF7EU), 2);
             R::DrawLine(canvas, node.x + 6, my, node.x + 11, my + 5, R::C565(0xEF7EU), 2);
-            DrawSmallAvatar(canvas, node.x + 27, my, node.i0);
+            if (node.i0 >= 0)
+                DrawSmallAvatar(canvas, node.x + 27, my, node.i0);
             R::DrawTextVertCentered(canvas, node.x + 44, node.y, node.h, tree.TextOf(node.text0),
                                     R::C565(0xFFFFU), F::Title16, node.w - 108);
             return;

@@ -103,6 +103,17 @@ public:
     Enqueue(OutboxEntryKind kind, std::span<const std::uint8_t> payload, std::uint64_t nowMs,
             std::uint16_t maxRetries = 5U) noexcept;
 
+    [[nodiscard]] const OutboxEntry* At(std::size_t i) const noexcept
+    {
+        return i < m_count ? &m_entries[(m_head + i) % kCapacity] : nullptr;
+    }
+    // Retry deadlines refer to the previous boot's monotonic clock.
+    void Resume() noexcept
+    {
+        for (auto& entry : m_entries)
+            entry.nextRetryAtMs = 0;
+    }
+
     [[nodiscard]] const OutboxEntry* PeekReady(std::uint64_t nowMs) const noexcept;
     [[nodiscard]] const OutboxEntry* FindById(std::uint64_t entryId) const noexcept;
     [[nodiscard]] foundation::Status Acknowledge(std::uint64_t entryId) noexcept;

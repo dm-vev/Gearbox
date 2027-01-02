@@ -265,15 +265,19 @@ fnd::Status TDeckBridgeSyncPump::FinishRequest(const bridge::Ack& ack, std::uint
             return st;
         }
     }
-    else
+    else if (!q.entry)
     {
         m_inbox->Failed(q);
     }
     m_pending = {};
     if (q.entry)
     {
-        return ack.ok ? m_syncFsm.OnItemAcked(q.entry, nowMs)
-                      : m_syncFsm.OnItemFailed(q.entry, nowMs);
+        const auto st =
+            ack.ok ? m_syncFsm.OnItemAcked(q.entry, nowMs) : m_syncFsm.OnItemFailed(q.entry, nowMs);
+        if (!ack.ok)
+            m_inbox->Failed(q);
+        (void)m_inbox->SaveQueue();
+        return st;
     }
     if (q.data == bridge::Type::OutboxAck)
     {

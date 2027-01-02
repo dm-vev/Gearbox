@@ -248,7 +248,7 @@ class RssFetcherService:
         self,
         state_path: str | Path | None = None,
         *,
-        seed_default_data: bool = True,
+        seed_default_data: bool = False,
         allow_private_hosts: bool = False,
         timeout_sec: float = 10.0,
     ) -> None:
@@ -298,8 +298,8 @@ class RssFetcherService:
             self._next_feed_id = int(raw.get("next_feed_id", 1))
             self._feeds = {int(f["feed_id"]): RssFeedInfo(**f) for f in raw.get("feeds", [])}
             self._items = [RssItem(**item) for item in raw.get("items", [])]
-        except (OSError, ValueError, TypeError, KeyError):
-            self._seed_defaults()
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            raise RssFetcherError("Unreadable feed cache") from exc
 
     def _save_state(self) -> None:
         if self._state_path is None:
@@ -408,7 +408,7 @@ class RssFetcherService:
             if (feed_id is None or i.feed_id == feed_id) and i.article_id > since_article_id
         ]
         items.sort(key=lambda i: (i.published_utc_sec, i.article_id))
-        return items[:capped]
+        return items[-capped:] if capped else []
 
     def import_opml(self, opml_xml: str) -> int:
         try:

@@ -17,7 +17,9 @@ _BRIDGE_DIR = str(Path(__file__).resolve().parent)
 if _BRIDGE_DIR not in sys.path:
     sys.path.insert(0, _BRIDGE_DIR)
 
-from ai_proxy import AiProxyService
+from ai_proxy import AiProxyService, MockAiProvider, UnavailableAiProvider, AiProxyError
+from telegram_gateway import UnavailableTelegram, LoopbackTelegramGateway
+from mail_relay import UnavailableMail
 from backup_store import BackupIntegrityError, BackupStore, encrypt_envelope, load_backup_key_from_env
 from bridge_framing import (
     BRIDGE_HELLO_BANNER,
@@ -127,6 +129,15 @@ def _make_solid_bmp24(width: int, height: int, rgb: tuple[int, int, int]) -> byt
 
 
 class CompanionBridgeE2ETest(unittest.TestCase):
+    def test_unavailable_providers(self) -> None:
+        self.assertEqual(RssFetcherService().list_feeds(), [])
+        with self.assertRaises(RuntimeError):
+            UnavailableTelegram().send_message(42, "test")
+        with self.assertRaises(RuntimeError):
+            UnavailableMail().send_mail(1, "a@example.invalid", "test", "test")
+        with self.assertRaises(AiProxyError):
+            AiProxyService(provider=UnavailableAiProvider()).stream_completion("test", 1, "test")
+
     def test_selftest_wire_compat(self) -> None:
         self.assertEqual(run_selftest(), 0)
 
@@ -454,7 +465,7 @@ class CompanionBridgeE2ETest(unittest.TestCase):
 
             backup_key = load_backup_key_from_env()
             store = BackupStore(tmp_path / "backups", master_key=backup_key, chunk_size=256)
-            ai_proxy = AiProxyService(max_tokens_per_session=12)
+            ai_proxy = AiProxyService(provider=MockAiProvider(), max_tokens_per_session=12)
             cfg = BridgeServerConfig(
                 host="127.0.0.1",
                 port=0,
@@ -466,7 +477,7 @@ class CompanionBridgeE2ETest(unittest.TestCase):
                 health_host="127.0.0.1",
                 health_port=0,
             )
-            server = CompanionBridgeServer(cfg, ai_proxy=ai_proxy, backup_store=store)
+            server = CompanionBridgeServer(cfg, ai_proxy=ai_proxy, backup_store=store, telegram=LoopbackTelegramGateway(), mail_relay=LoopbackMailRelay(), rss_fetcher=RssFetcherService(seed_default_data=True))
             await server.start()
             client_ctx = _client_ssl_ctx(cert_path)
             try:

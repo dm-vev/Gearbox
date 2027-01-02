@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Telegram gateway interface for gearbox-bridge.
 
-Provides a deterministic in-memory loopback backend by default, plus an optional
+Provides an explicit test-only loopback backend and an optional
 live Bot API HTTPS adapter activated when GBX_TG_BOT_TOKEN is set.
 """
 
@@ -85,7 +85,7 @@ class TelegramGateway(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def send_message(self, dialog_id: int, text: str, client_msg_id: str = "") -> SendReceipt:
+    def send_message(self, dialog_id: int, text: str, client_msg_id: str = "", reply_to: int = 0) -> SendReceipt:
         raise NotImplementedError
 
     @abstractmethod
@@ -206,7 +206,7 @@ class LoopbackTelegramGateway(TelegramGateway):
         items = [d for d in self._digests if d.message_id > since_message_id]
         return items[:capped]
 
-    def send_message(self, dialog_id: int, text: str, client_msg_id: str = "") -> SendReceipt:
+    def send_message(self, dialog_id: int, text: str, client_msg_id: str = "", reply_to: int = 0) -> SendReceipt:
         if client_msg_id and client_msg_id in self._sent_receipts:
             return self._sent_receipts[client_msg_id]
         if not text:
@@ -259,6 +259,7 @@ class BotApiTelegramGateway(TelegramGateway):
         self._digests: list[TelegramDigest] = []
         self._media_file_ids: dict[tuple[int, int], str] = {}
         self._sent_receipts: dict[str, SendReceipt] = {}
+        self._updates: list[int] = []
         self._last_update_id = 0
         self._load_receipts()
 
@@ -297,6 +298,12 @@ class BotApiTelegramGateway(TelegramGateway):
             raise RuntimeError(f"Telegram Bot API error: {payload.get('description', 'unknown')}")
         return payload.get("result")
 
+    def pull_page(self, cursor: int, limit: int) -> tuple[list[TelegramDigest], int]:
+        self._poll_updates()
+        # Bot message IDs are scoped to a chat. Only update IDs order the combined stream.
+        indices = [i for i, update in enumerate(self._updates) if update > cursor][:max(0, min(limit, 64))]
+        return [self._digests[i] for i in indices], self._updates[indices[-1]] if indices else cursor
+
     def _poll_updates(self) -> None:
         updates = self._api_call("getUpdates", {"offset": self._last_update_id + 1, "timeout": 0, "limit": 32})
         for upd in updates or []:
@@ -311,7 +318,13 @@ class BotApiTelegramGateway(TelegramGateway):
             sender_obj = msg.get("from") or chat
             sender = str(sender_obj.get("first_name") or sender_obj.get("title") or "telegram")[:63]
             text = str(msg.get("text") or msg.get("caption") or "[media]")[:255]
-            self._digests.append(TelegramDigest(dialog_id, msg_id, ts, 0, sender, text))
+            flags = {"channel": 4, "group": 8, "supergroup": 8}.get(chat.get("type"), 0)
+            if flags:
+                sender = str(chat.get("title") or sender)
+            sender = sender.encode()[:63].decode(errors="ignore")
+            text = text.encode()[:255].decode(errors="ignore")
+            self._digests.append(TelegramDigest(dialog_id, msg_id, ts, flags, sender, text))
+            self._updates.append(self._last_update_id)
             title = str(chat.get("title") or sender)
             self._dialogs[dialog_id] = TelegramDialogInfo(dialog_id, title, 0, 1, msg_id)
             photos = msg.get("photo")
@@ -332,12 +345,15 @@ class BotApiTelegramGateway(TelegramGateway):
         items = [d for d in self._digests if d.message_id > since_message_id]
         return items[: max(0, min(limit, 64))]
 
-    def send_message(self, dialog_id: int, text: str, client_msg_id: str = "") -> SendReceipt:
+    def send_message(self, dialog_id: int, text: str, client_msg_id: str = "", reply_to: int = 0) -> SendReceipt:
         if client_msg_id and client_msg_id in self._sent_receipts:
             return self._sent_receipts[client_msg_id]
         if not text:
             raise ValueError("message text must not be empty")
-        res = self._api_call("sendMessage", {"chat_id": dialog_id, "text": text})
+        params = {"chat_id": dialog_id, "text": text}
+        if reply_to:
+            params["reply_parameters"] = {"message_id": reply_to}
+        res = self._api_call("sendMessage", params)
         msg_id = int(res.get("message_id", 0))
         ts = int(res.get("date", int(time.time())))
         receipt = SendReceipt(True, dialog_id, msg_id, client_msg_id or f"tg-{msg_id}", ts)
@@ -380,6 +396,19 @@ def _sniff_media_format(data: bytes) -> str:
     return "unknown"
 
 
+class UnavailableTelegram(LoopbackTelegramGateway):
+    """No bot has been configured. Never acknowledge an undelivered send."""
+
+    def __init__(self) -> None:
+        super().__init__(seed_default_data=False)
+
+    def status(self) -> dict[str, Any]:
+        return {"mode": "unavailable"}
+
+    def send_message(self, dialog_id: int, text: str, client_msg_id: str = "", reply_to: int = 0) -> SendReceipt:
+        raise RuntimeError("Telegram unavailable")
+
+
 def create_telegram_gateway(data_dir: str | Path | None = None) -> TelegramGateway:
     """Create live Bot API gateway when GBX_TG_BOT_TOKEN is set, else loopback."""
     state_path = (Path(data_dir) / "telegram_state.json") if data_dir is not None else None
@@ -387,4 +416,4 @@ def create_telegram_gateway(data_dir: str | Path | None = None) -> TelegramGatew
     if token:
         base_url = os.environ.get("GBX_TG_API_BASE", "https://api.telegram.org").strip()
         return BotApiTelegramGateway(token, base_url=base_url, state_path=state_path)
-    return LoopbackTelegramGateway(state_path=state_path)
+    return UnavailableTelegram()

@@ -124,6 +124,9 @@ public:
     /// Returns true while an assistant streaming turn is open.
     [[nodiscard]] bool IsStreaming() const noexcept { return m_streaming; }
 
+    // Validate without consuming a turn, so a rejected transport cannot create a phantom prompt.
+    [[nodiscard]] gbx::foundation::Expected<PromptSubmitResult>
+    PreviewPrompt(std::string_view prompt) const noexcept;
     /// Submits a trimmed user prompt directly (online) or queues it (offline).
     [[nodiscard]] gbx::foundation::Expected<PromptSubmitResult>
     SubmitUserPrompt(std::string_view prompt, std::uint64_t timestampMs) noexcept;
@@ -154,6 +157,8 @@ public:
         return (idx < m_turnCount) ? &m_turns[RingSlot(idx)] : nullptr;
     }
     /// Clears conversation turns, offline queue, and token usage while preserving config.
+    bool AwaitingReply() const noexcept { return m_awaiting; }
+    void SetAwaitingReply(bool value) noexcept { m_awaiting = value; }
     void ClearSession() noexcept;
 
     /// Serializes session configuration, turn ring, and offline queue into a CRC-sealed envelope.
@@ -177,6 +182,7 @@ private:
     gbx::foundation::StaticString<63U> m_systemPromptTag{};
     std::uint32_t m_tokenBudget{kDefaultTokenBudget};
     std::uint32_t m_usedTokens{0U};
+    bool m_awaiting{};
     bool m_online{false};
     bool m_streaming{false};
     std::size_t m_activeStreamSlot{0U};

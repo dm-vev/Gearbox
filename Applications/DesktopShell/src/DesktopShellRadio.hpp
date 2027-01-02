@@ -21,15 +21,19 @@ inline void BuildLiveMesh(const DesktopShell& sh, const MeshChatController& mesh
                           NodeId body) noexcept
 {
     const auto& ctx = *sh.LiveContext();
-    AddInfoRow(
-        b, body, mesh.ActiveProtocol() == MeshProtocolKind::MeshCore ? "MeshCore" : "Meshtastic",
-        ctx.meshStatus.empty() ? "Up/down selects peer" : ctx.meshStatus.view(), false, true);
+    AddInfoRow(b, body,
+               mesh.ActiveProtocol() == MeshProtocolKind::MeshCore ? "MeshCore" : "Meshtastic",
+               ctx.meshStatus.empty() ? (!ctx.meshReceiving   ? "Radio offline"
+                                         : mesh.ThreadCount() ? "Up/down selects peer"
+                                                              : "No chat selected")
+                                      : ctx.meshStatus.view(),
+               false, true);
     const auto selected = mesh.SelectedThreadIndex();
     const auto first = selected > 1U ? selected - 1U : 0U;
     for (auto i = first; i < mesh.ThreadCount() && i < first + 3U; ++i)
     {
         const auto& th = *mesh.ThreadAt(i);
-        const auto c = b.AddNode(body, UiNodeKind::ChatMessage, 42, UiSizeMode::Fixed);
+        const auto c = b.AddNode(body, UiNodeKind::ChatMessage, 35, UiSizeMode::Fixed);
         b.Tree().Node(c).flags |= i == selected ? kFlagSelected : kFlagNone;
         b.SetTexts(c, th.title.view(),
                    th.parked        ? "Parked"
@@ -39,6 +43,60 @@ inline void BuildLiveMesh(const DesktopShell& sh, const MeshChatController& mesh
     }
     const auto* thread = mesh.ActiveThread();
     AddSymbianInput(b, body, thread ? thread->draftUtf8.view() : "", "LoRa message...", true);
+}
+
+inline void SelectRadioThread(DesktopShell& sh, MeshChatController& mesh, bool previous) noexcept
+{
+    const auto n = mesh.ThreadCount();
+    for (std::size_t i = 1; i <= n; ++i)
+    {
+        const auto index = (mesh.SelectedThreadIndex() + (previous ? n - i : i)) % n;
+        if (mesh.ThreadAt(index)->parked)
+            continue;
+        (void)mesh.SelectThread(index);
+        mesh.MarkActiveRead();
+        sh.LiveContext()->mesh->Changed();
+        return;
+    }
+}
+
+inline void NodeInput(DesktopShell& sh, MeshViewState& st, ShellKey key) noexcept
+{
+    auto& mesh = st.Controller();
+    const auto n = mesh.SnapshotFilteredNodes(st.nodes);
+    if (!n)
+        return;
+    if (key != ShellKey::Enter || !st.live)
+        return StepCursor(sh, key, n);
+    const auto& node = st.nodes[std::min(sh.ActiveCursor(), n - 1)];
+    auto& ctx = *sh.LiveContext();
+    if (node.protocol != mesh.ActiveProtocol())
+    {
+        (void)ctx.meshStatus.assign("Switch radio protocol");
+        return;
+    }
+    const auto peer = node.identity.node_number_32().raw();
+    std::array<char, 32> name{};
+    const auto title = node.short_name.empty()
+                           ? foundation::BufferWriter{name}.write("Node ").write_u64(peer).view()
+                           : node.short_name.view();
+    if (!mesh.UpsertThread(peer, node.protocol, title).is_ok())
+    {
+        (void)ctx.meshStatus.assign("Cannot open direct chat");
+        return;
+    }
+    for (std::size_t i = 0; i < mesh.ThreadCount(); ++i)
+    {
+        const auto* row = mesh.ThreadAt(i);
+        if (row->peerNode32 != peer || row->protocol != node.protocol)
+            continue;
+        (void)mesh.SelectThread(i);
+        mesh.MarkActiveRead();
+        ctx.mesh->Changed();
+        ctx.meshStatus.clear();
+        sh.SetActiveSubTab(kTabChats);
+        return;
+    }
 }
 
 inline bool StepRadio(DesktopShell& shell, std::size_t index) noexcept
@@ -84,7 +142,7 @@ inline bool StepRadio(DesktopShell& shell, std::size_t index) noexcept
         return false;
     }
     shell.SaveRadioRegion(next.region);
-    return ctx->settingsSaved;
+    return ctx->persistSettings && ctx->settingsSaved;
 }
 
 inline void BuildRadioTab(const DesktopShell& shell, const MeshViewState& st, UiBuilder& b,
@@ -111,7 +169,7 @@ inline void BuildRadioTab(const DesktopShell& shell, const MeshViewState& st, Ui
     for (std::size_t i = 0U; i < rows.size(); ++i)
     {
         const NodeId r = b.AddAbsolute(body, UiNodeKind::SettingRow, 0,
-                                       static_cast<std::int16_t>(24 + i * 38U), 310, 38);
+                                       static_cast<std::int16_t>(46 + i * 33U), 310, 33);
         b.Tree().Node(r).flags |= i == shell.ActiveCursor() ? kFlagSelected : kFlagNone;
         b.SetTexts(r, rows[i].first, rows[i].second);
     }

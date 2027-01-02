@@ -157,6 +157,13 @@ public:
     {
         return (m_outboxCount > 0U) ? &m_outbox[0U] : nullptr;
     }
+    [[nodiscard]] const QueuedMail* QueuedAt(std::size_t i) const noexcept
+    {
+        return i < m_outboxCount ? &m_outbox[i] : nullptr;
+    }
+    bool RemoveQueued(std::uint32_t id) noexcept;
+    bool DeleteMessage(std::uint32_t id) noexcept;
+    void RestoreDraft(const MailDraft& draft) noexcept { m_draft = draft; }
     /// Records a queued message as Sent (with a UTF-8 safe snippet) and removes it from outbox.
     [[nodiscard]] gbx::foundation::Status MarkQueuedSent(std::uint32_t queueId,
                                                          std::uint64_t sentTimestampMs) noexcept;
@@ -170,7 +177,7 @@ public:
         }
         for (std::size_t i = 0; i < m_messageCount; ++i)
         {
-            if (m_messages[i].folder != MailFolder::Inbox || m_messages[i].IsStarred())
+            if (m_messages[i].folder == MailFolder::Drafts || m_messages[i].IsStarred())
             {
                 continue;
             }

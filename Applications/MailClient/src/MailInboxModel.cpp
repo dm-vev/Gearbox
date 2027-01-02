@@ -189,6 +189,34 @@ Expected<std::uint32_t> MailInboxModel::QueueDraftForSend(std::uint64_t timestam
     return item.queueId;
 }
 
+bool MailInboxModel::DeleteMessage(std::uint32_t id) noexcept
+{
+    for (std::size_t i = 0; i < m_messageCount; ++i)
+    {
+        if (m_messages[i].id != id)
+            continue;
+        for (; i + 1 < m_messageCount; ++i)
+            m_messages[i] = m_messages[i + 1];
+        m_messages[--m_messageCount] = {};
+        return true;
+    }
+    return false;
+}
+
+bool MailInboxModel::RemoveQueued(std::uint32_t id) noexcept
+{
+    for (std::size_t i = 0; i < m_outboxCount; ++i)
+    {
+        if (m_outbox[i].queueId != id)
+            continue;
+        for (; i + 1 < m_outboxCount; ++i)
+            m_outbox[i] = m_outbox[i + 1];
+        m_outbox[--m_outboxCount] = {};
+        return true;
+    }
+    return false;
+}
+
 Status MailInboxModel::MarkQueuedSent(std::uint32_t queueId, std::uint64_t sentTimestampMs) noexcept
 {
     std::size_t idx = 0U;
@@ -211,7 +239,7 @@ Status MailInboxModel::MarkQueuedSent(std::uint32_t queueId, std::uint64_t sentT
     const auto& q = m_outbox[idx];
     // Truncate on a UTF-8 codepoint boundary so the Sent folder snippet stays valid UTF-8.
     const std::size_t snipLen = gbx::foundation::utf8::safe_prefix_length(q.body.view(), 127U);
-    const bool ok = sent.sender.assign("me@local") && sent.recipient.assign(q.recipient.view()) &&
+    const bool ok = sent.sender.assign("Me") && sent.recipient.assign(q.recipient.view()) &&
                     sent.subject.assign(q.subject.view()) &&
                     sent.snippet.assign(q.body.view().substr(0U, snipLen));
     if (!ok)
@@ -222,12 +250,7 @@ Status MailInboxModel::MarkQueuedSent(std::uint32_t queueId, std::uint64_t sentT
     {
         return st;
     }
-    for (std::size_t i = idx + 1U; i < m_outboxCount; ++i)
-    {
-        m_outbox[i - 1U] = m_outbox[i];
-    }
-    --m_outboxCount;
-    m_outbox[m_outboxCount] = QueuedMail{};
+    (void)RemoveQueued(queueId);
     return Status::ok();
 }
 

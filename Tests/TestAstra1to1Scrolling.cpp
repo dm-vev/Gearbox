@@ -195,8 +195,14 @@ bool TestAiRssMapsMediaBooks() noexcept
     g_shell.HandleTouchGesture({TouchGestureKind::Tap, 120, 34, 120, 34, 0, 0}, 5310ULL);
     const std::uint32_t afterTap0 = RenderCrc();
     Key(ShellKey::Back, '\0', 5320ULL);
-    if (!Expect(afterTap0 != lib0 && g_shell.ViewMode() == ShellViewMode::HomeGrid,
-                "Music Library row 0 tap opens track and Back exits"))
+    if (!Expect(afterTap0 != lib0 && g_shell.ViewMode() == ShellViewMode::ActiveApp &&
+                    RenderCrc() == lib0,
+                "Music Library row 0 tap opens playback and Back restores the library"))
+    {
+        return false;
+    }
+    Key(ShellKey::Back, '\0', 5330ULL);
+    if (!Expect(g_shell.ViewMode() == ShellViewMode::HomeGrid, "Back exits the Music Library"))
     {
         return false;
     }

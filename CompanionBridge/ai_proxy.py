@@ -84,6 +84,11 @@ class AiProvider(ABC):
         raise NotImplementedError
 
 
+class UnavailableAiProvider(AiProvider):
+    def stream_tokens(self, prompt: str, model: str = "") -> Iterator[str]:
+        raise AiProxyError("AI provider unavailable")
+
+
 class MockAiProvider(AiProvider):
     """Deterministic offline streaming provider for tests and air-gapped use."""
 
@@ -115,7 +120,7 @@ class OpenAiSseProvider(AiProvider):
     def stream_tokens(self, prompt: str, model: str = "") -> Iterator[str]:
         body = json.dumps(
             {
-                "model": model or self._default_model,
+                "model": self._default_model if model in ("local-fast", "cloud-balanced", "cloud-reasoning") else model or self._default_model,
                 "stream": True,
                 "messages": [{"role": "user", "content": prompt}],
             }
@@ -171,10 +176,12 @@ class AiProxyService:
     def list_models(self) -> list[dict[str, object]]:
         if isinstance(self._provider, OpenAiSseProvider):
             return [{"id": self._provider._default_model, "provider": "openai_sse", "streaming": True}]
+        if isinstance(self._provider, UnavailableAiProvider):
+            return []
         return [{"id": "gbx-offline-mock", "provider": "mock", "streaming": True}]
 
     def status(self) -> dict[str, object]:
-        mode = "openai_sse" if isinstance(self._provider, OpenAiSseProvider) else "mock"
+        mode = "openai_sse" if isinstance(self._provider, OpenAiSseProvider) else ("mock" if isinstance(self._provider, MockAiProvider) else "unavailable")
         return {
             "mode": mode,
             "max_tokens_per_session": self._budgets.limit,
@@ -201,7 +208,7 @@ class AiProxyService:
             emitted.append(token)
 
         if not emitted:
-            return [AiChunk(request_id, 0, True, "")]
+            raise AiProxyError("Empty response")
 
         last_idx = len(emitted) - 1
         return [
@@ -217,4 +224,4 @@ def create_default_provider() -> AiProvider:
         api_key = os.environ.get("GBX_AI_API_KEY", "").strip()
         model = os.environ.get("GBX_AI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
         return OpenAiSseProvider(url, api_key, default_model=model)
-    return MockAiProvider()
+    return UnavailableAiProvider()

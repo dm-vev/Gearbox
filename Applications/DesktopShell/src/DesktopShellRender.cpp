@@ -1,13 +1,8 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications | Module: GbxApplications (DesktopShell)
- * File:   DesktopShellRender.cpp — UiTree construction & dirty-rect RGB565 rendering.
- */
-
+#include "DesktopShellAvailability.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 
 #include "DesktopShellChrome.hpp"
+#include "gbx/Applications/Shell/ShellLiveBindings.hpp"
 #include <array>
 
 #include "gbx/Api/Graphics/Rgb565Canvas.hpp"
@@ -147,6 +142,13 @@ void BuildSceneBody(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
         sh.BuildSearchNodes(b, body);
         return;
     default:
+        if (views::BindingMissing(sh) ||
+            (views::IsCommunication(sh.CurrentApp()) && !sh.ActiveStateAs<char>()))
+        {
+            const auto label = b.AddNode(body, UiNodeKind::Label, 44, UiSizeMode::Fixed);
+            b.SetTexts(label, sh.Tr("Service unavailable", "Сервис недоступен"));
+            return;
+        }
         views::IsCoreApp(sh.CurrentApp()) ? views::BuildCoreViewNodes(sh, b, body)
                                           : views::BuildPocketViewNodes(sh, b, body);
         return;

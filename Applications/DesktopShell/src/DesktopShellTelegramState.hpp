@@ -42,12 +42,15 @@ struct TelegramViewState
     std::uint8_t searchTab{0U};
     bool inThread{false};
     bool searchMode{false};
+    std::int64_t reply{}, scope{};
+    bool forwarding{};
+    foundation::StaticString<159> forwarded{};
     bool optionsOpen{false};
     std::size_t optionsCursor{0U};
     std::size_t inputLen{0U};
     std::size_t searchLen{0U};
     std::size_t threadScroll{0U};
-    std::array<char, 96U> input{};
+    std::array<char, 160U> input{};
     std::array<char, 40U> searchQuery{};
 };
 
@@ -85,4 +88,18 @@ CollectThreadMessages(const tg::TelegramChatController& c, std::int64_t dialogId
     return count;
 }
 
+inline std::size_t Search(const TelegramViewState& st, std::span<tg::SearchMatch> hits) noexcept
+{
+    const std::string_view query{st.searchQuery.data(), st.searchLen};
+    std::array<tg::SearchMatch,
+               tg::TelegramChatController::kMaxMessages + tg::TelegramChatController::kMaxDialogs>
+        all{};
+    const auto total =
+        st.Controller().SearchLocal(query.empty() && !st.live ? "relay" : query, all);
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < total && n < hits.size(); ++i)
+        if (!st.searchTab || (all[i].dialogId == st.scope && !all[i].isDialogTitle))
+            hits[n++] = all[i];
+    return n;
+}
 } // namespace gbx::apps::desktop_shell::views::telegram_detail

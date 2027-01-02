@@ -46,12 +46,14 @@ struct Ack
     std::uint64_t count{UINT64_MAX};
     std::uint64_t remote{};
     bool ok{};
+    std::uint64_t cursor{};
 };
 
 class Inbox
 {
 public:
     virtual ~Inbox() noexcept = default;
+    [[nodiscard]] virtual Status SaveQueue() noexcept = 0;
     virtual std::uint64_t Cursor(Type type) const noexcept = 0;
     virtual Subscription NextChange() const noexcept = 0;
     virtual std::uint64_t RemoteFeed(std::uint32_t local) const noexcept = 0;
@@ -136,6 +138,13 @@ inline bool DecodeAck(Bytes payload, Ack& ack) noexcept
                 return false;
             }
             ack.op = *op;
+        }
+        else if (*key == "cursor")
+        {
+            const auto cursor = r.ReadUInt();
+            if (!cursor)
+                return false;
+            ack.cursor = *cursor;
         }
         else if (*key == "count")
         {

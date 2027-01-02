@@ -450,12 +450,12 @@ class ImapSmtpMailRelay(MailRelay):
             if typ != "OK" or not data or not data[0]:
                 return []
             uids = [int(tok) for tok in data[0].split() if tok.isdigit() and int(tok) > since_uid]
-            uids = uids[-capped:]
+            uids = uids[:capped]
             digests: list[MailDigest] = []
             for uid in uids:
                 ftyp, msg_data = conn.uid("fetch", str(uid), "(FLAGS BODY.PEEK[])")
                 if ftyp != "OK" or not msg_data:
-                    continue
+                    break
                 raw_bytes = b""
                 flags = 0
                 for item in msg_data:
@@ -517,8 +517,27 @@ class ImapSmtpMailRelay(MailRelay):
         }
 
 
+class UnavailableMail(LoopbackMailRelay):
+    """Explicitly offline when no account is configured."""
+
+    def __init__(self) -> None:
+        super().__init__(seed_default_data=False)
+
+    def status(self) -> dict[str, Any]:
+        return {"mode": "unavailable"}
+
+    def list_accounts(self) -> list[MailAccountInfo]:
+        return []
+
+    def list_folders(self, account_id: int = 1) -> list[MailFolderInfo]:
+        return []
+
+    def send_mail(self, account_id: int, to: str, subject: str, body: str, client_msg_id: str = "") -> MailSendReceipt:
+        raise RuntimeError("Mail unavailable")
+
+
 def create_mail_relay(data_dir: str | Path | None = None) -> MailRelay:
-    """Create live IMAP/SMTP relay when GBX_MAIL_IMAP_HOST is set, else persistent loopback."""
+    """Create live IMAP/SMTP relay when GBX_MAIL_IMAP_HOST is set, else report unavailable."""
     state_path = (Path(data_dir) / "mail_state.json") if data_dir is not None else None
     imap_host = os.environ.get("GBX_MAIL_IMAP_HOST", "").strip()
     user = os.environ.get("GBX_MAIL_USER", "").strip()
@@ -531,4 +550,4 @@ def create_mail_relay(data_dir: str | Path | None = None) -> MailRelay:
         return ImapSmtpMailRelay(
             imap_host, imap_port, smtp_host, smtp_port, user, password, from_address=from_addr, state_path=state_path
         )
-    return LoopbackMailRelay(state_path=state_path)
+    return UnavailableMail()
