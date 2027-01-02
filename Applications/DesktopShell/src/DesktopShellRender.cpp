@@ -6,6 +6,7 @@
  */
 
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
+#include "gbx/Applications/Shell/ShellLiveBindings.hpp"
 
 #include "DesktopShellChrome.hpp"
 #include <array>

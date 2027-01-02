@@ -222,12 +222,7 @@ Status MailInboxModel::MarkQueuedSent(std::uint32_t queueId, std::uint64_t sentT
     {
         return st;
     }
-    for (std::size_t i = idx + 1U; i < m_outboxCount; ++i)
-    {
-        m_outbox[i - 1U] = m_outbox[i];
-    }
-    --m_outboxCount;
-    m_outbox[m_outboxCount] = QueuedMail{};
+    RemoveQueued(queueId);
     return Status::ok();
 }
 

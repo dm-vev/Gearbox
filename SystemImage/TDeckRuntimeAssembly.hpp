@@ -2,8 +2,7 @@
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
  * Copyright (c) 2026 Gearbox6 Project
  *
- * Layer:  System Image — LilyGO T-Deck Plus Integration
- * Module: gbx_tdeck_os
+ * Layer:  System Image — LilyGO T-Deck Plus Integration | Module: gbx_tdeck_os
  * File:   TDeckRuntimeAssembly.hpp
  *
  * Disjoint PSRAM placement (zero DRAM overlap): reservedMargin (Brokers + BridgeSync),
@@ -11,7 +10,6 @@
  * Core 0 (32 KiB) runs audio decode; Core 1 (8 KiB) runs SX1262 LoRa + WDT.
  */
 #pragma once
-
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -298,9 +296,10 @@ private:
         {
             return false;
         }
-        auto* raw =
-            static_cast<std::uint8_t*>(arenaExp.value()->Allocate(shellBytes + scratch, 16U));
-        if (raw == nullptr || !m_bridgeSync->BindPsramScratch({raw + shellBytes, scratch}).is_ok())
+        // Separate TLSF allocations avoid rounding the combined request up to the entire arena.
+        auto* raw = static_cast<std::uint8_t*>(arenaExp.value()->Allocate(shellBytes, 16U));
+        auto* transport = static_cast<std::uint8_t*>(arenaExp.value()->Allocate(scratch, 16U));
+        if (!raw || !transport || !m_bridgeSync->BindPsramScratch({transport, scratch}).is_ok())
         {
             return false;
         }

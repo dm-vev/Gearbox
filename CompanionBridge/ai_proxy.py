@@ -194,11 +194,11 @@ class AiProxyService:
 
         emitted: list[str] = []
         for raw_token in self._provider.stream_tokens(prompt, model=model):
-            token = _truncate_utf8(raw_token)
-            if not token:
-                continue
-            self._budgets.consume(session_id, estimate_tokens(token))
-            emitted.append(token)
+            self._budgets.consume(session_id, estimate_tokens(raw_token))
+            while raw_token:
+                token = _truncate_utf8(raw_token)
+                emitted.append(token)
+                raw_token = raw_token[len(token):]
 
         if not emitted:
             return [AiChunk(request_id, 0, True, "")]

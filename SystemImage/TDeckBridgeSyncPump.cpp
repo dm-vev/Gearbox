@@ -91,73 +91,10 @@ fnd::Status TDeckBridgeSyncPump::ConfigureEndpoint(std::string_view hostPort,
     return fnd::Status::ok();
 }
 
-void TDeckBridgeSyncPump::UpdateWifiLink(bool connected, std::int8_t rssiDbm,
-                                         net::Ipv4Address localIp,
-                                         net::Ipv4Address gateway) noexcept
-{
-    m_wifiConnected = connected;
-    m_wifiRssiDbm = rssiDbm;
-    if (!connected)
-    {
-        ResetTransport();
-        m_netif = net::BareMetalNetif{};
-        return;
-    }
-    net::NetifConfig cfg = m_netif.Config();
-    cfg.localIp = localIp;
-    cfg.gateway = gateway;
-    m_netif.Configure(cfg);
-}
-
-void TDeckBridgeSyncPump::ResetTransport() noexcept
-{
-    if (m_inbox && m_pending.entry)
-    {
-        m_inbox->Failed(m_pending);
-    }
-    m_pending = {};
-    m_recordBytes = m_assemblyBytes = 0;
-    m_pull = m_changes = 0;
-    m_skipChanges = false;
-    m_retryAt = 0;
-    m_tcp = {};
-    if (m_psramScratch.size() >= kTcpRxRingBytes)
-    {
-        m_tcp.AttachRxBuffer(m_psramScratch.first(kTcpRxRingBytes));
-    }
-    if (m_syncFsm.State() != sync_svc::BurstSyncState::Cooldown)
-    {
-        m_syncFsm.Reset(0);
-    }
-    m_bridgeConnected = m_tcpConnecting = false;
-    m_tlsRecord.Wipe();
-    m_tlsHandshake.Wipe();
-}
-
-void TDeckBridgeSyncPump::Abort(std::uint64_t nowMs) noexcept
-{
-    if (m_pending.entry)
-    {
-        if (!m_syncFsm.OnItemFailed(m_pending.entry, nowMs).is_ok())
-        {
-            (void)m_services.Outbox().RecordFailure(m_pending.entry, nowMs);
-        }
-    }
-    if (m_linkTx && m_tcp.State() == net::TcpState::Established)
-    {
-        const auto fin = m_tcp.InitiateClose(nowMs, TxSegment());
-        if (fin)
-        {
-            (void)m_linkTx(m_linkTxCtx, TxSegment().first(*fin));
-        }
-    }
-    ResetTransport();
-    m_retryAt = nowMs + m_syncFsm.Config().cooldownMs;
-}
-
 void TDeckBridgeSyncPump::Tick(std::uint64_t nowMs, std::uint64_t, bool) noexcept
 {
     m_nowMs = nowMs;
+    ServiceDisk(nowMs);
     using State = sync_svc::BurstSyncState;
     if (!m_syncFsm.Tick(nowMs).is_ok() ||
         (m_tcpConnecting &&
@@ -168,6 +105,11 @@ void TDeckBridgeSyncPump::Tick(std::uint64_t nowMs, std::uint64_t, bool) noexcep
     }
     if (!m_initialized || !m_wifiConnected || !m_linkTx || !HasAuthToken() || nowMs < m_retryAt)
     {
+        return;
+    }
+    if (m_tcpConnecting && !RetrySegment(nowMs))
+    {
+        Abort(nowMs);
         return;
     }
     if (m_syncFsm.State() == State::Cooldown)
@@ -201,6 +143,8 @@ void TDeckBridgeSyncPump::Tick(std::uint64_t nowMs, std::uint64_t, bool) noexcep
         }
         else if (m_syncFsm.State() == State::Flushing)
         {
+            if (m_dirty || !m_loaded)
+                return;
             st = FlushPendingOutbox(nowMs);
         }
     }
@@ -216,6 +160,10 @@ fnd::Status TDeckBridgeSyncPump::StartTcpConnect(std::uint64_t nowMs) noexcept
     {
         return fnd::StatusCode::BufferTooSmall;
     }
+    if (m_localPort < 49152U)
+        m_localPort = 49152U;
+    if (m_nextSeqId > UINT32_MAX - 128U)
+        m_nextSeqId = 1;
     auto segOut = TxSegment();
     const auto synLen =
         m_tcp.InitiateConnect(m_netif.Config().localIp, m_localPort++, m_serverIp, m_serverPort,
@@ -225,8 +173,7 @@ fnd::Status TDeckBridgeSyncPump::StartTcpConnect(std::uint64_t nowMs) noexcept
         return synLen.error();
     }
     m_tcpConnecting = true;
-    return (m_linkTx != nullptr) ? m_linkTx(m_linkTxCtx, segOut.subspan(0U, synLen.value()))
-                                 : fnd::Status::ok();
+    return Transmit(segOut.first(*synLen), nowMs);
 }
 
 fnd::Status TDeckBridgeSyncPump::StartTlsClientHello(std::uint64_t nowMs) noexcept
@@ -247,7 +194,7 @@ fnd::Status TDeckBridgeSyncPump::SendSegment(bridge::Bytes data, std::uint64_t n
     {
         return len.error();
     }
-    return m_linkTx(m_linkTxCtx, TxSegment().first(*len));
+    return Transmit(TxSegment().first(*len), nowMs);
 }
 
 fnd::Status TDeckBridgeSyncPump::Send(bridge::Length length, std::uint64_t nowMs) noexcept
@@ -278,9 +225,10 @@ fnd::Status TDeckBridgeSyncPump::SendPull(std::uint64_t nowMs) noexcept
     if (m_pull == 0)
     {
         q = {"tg_pull_digests", Type::TelegramDigest, m_nextSeqId++};
+        q.after = m_inbox->Position(q.data);
         q.cursor = m_inbox->Cursor(q.data);
         return Send(sync_svc::TelegramSyncBackend::BuildPullDigestsFrame(q.sequence, q.cursor, 10,
-                                                                         TxFrame()),
+                                                                         TxFrame(), q.after),
                     nowMs);
     }
     if (m_pull == 1)
@@ -310,40 +258,14 @@ fnd::Status TDeckBridgeSyncPump::SendPull(std::uint64_t nowMs) noexcept
     q.refresh = m_rssRefreshCount > 0;
     q.localFeed = q.refresh ? m_refresh[0] : 0;
     q.target = m_inbox->RemoteFeed(q.localFeed);
+    if (q.localFeed && !q.target)
+    {
+        m_inbox->Report("Unknown RSS feed");
+        return FinishRequest({}, nowMs);
+    }
+    q.after = q.target ? UINT64_MAX : m_inbox->Position(q.data);
     return Send(sync_svc::RssSyncBackend::BuildSyncItemsFrame(q.sequence, q.target != 0, q.target,
-                                                              q.refresh, 0, 16, TxFrame()),
-                nowMs);
-}
-
-fnd::Status TDeckBridgeSyncPump::FlushPendingOutbox(std::uint64_t nowMs) noexcept
-{
-    using Kind = sync_svc::OutboxEntryKind;
-    const auto* item = m_syncFsm.NextPendingToFlush(nowMs);
-    if (!item)
-    {
-        return m_syncFsm.CompleteFlushIfEmpty(nowMs);
-    }
-    const bool ai = item->kind == Kind::AiPrompt;
-    m_pending = {ai                              ? "ai_complete"
-                 : item->kind == Kind::MailDraft ? "mail_send"
-                                                 : "tg_send",
-                 ai ? bridge::Type::AiChunk : bridge::Type::OutboxAck, m_nextSeqId++, item->id};
-    if (item->kind == Kind::MailDraft)
-    {
-        for (auto link : m_mailQueue)
-        {
-            if (link.entry == item->id)
-            {
-                m_pending.target = link.queueId;
-            }
-        }
-    }
-    if (!bridge::ReadTarget(*item, m_pending))
-    {
-        return fnd::StatusCode::MalformedPayload;
-    }
-    return Send(cmp::BridgeFrameCodec::Encode(bridge::Type::OutboxPush, m_pending.sequence,
-                                              item->PayloadSpan(), TxFrame()),
+                                                              q.refresh, 0, 16, TxFrame(), q.after),
                 nowMs);
 }
 

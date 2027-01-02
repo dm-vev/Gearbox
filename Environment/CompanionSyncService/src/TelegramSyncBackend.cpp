@@ -85,14 +85,16 @@ TelegramSyncBackend::BuildMediaPreviewFrame(std::uint32_t seqId, std::uint64_t d
 
 fnd::Expected<std::size_t>
 TelegramSyncBackend::BuildPullDigestsFrame(std::uint32_t seqId, std::uint64_t sinceMessageId,
-                                           std::uint16_t limit,
-                                           std::span<std::uint8_t> outFrame) noexcept
+                                           std::uint16_t limit, std::span<std::uint8_t> outFrame,
+                                           std::uint64_t after) noexcept
 {
     std::array<std::uint8_t, 96U> cbor{};
     CborWriter w{cbor};
-    const bool ok = w.WriteMapHeader(2U).is_ok() && w.WriteText("since_message_id").is_ok() &&
-                    w.WriteUInt(sinceMessageId).is_ok() && w.WriteText("limit").is_ok() &&
-                    w.WriteUInt(limit).is_ok();
+    const bool ok =
+        w.WriteMapHeader(after == UINT64_MAX ? 2U : 3U).is_ok() &&
+        w.WriteText("since_message_id").is_ok() && w.WriteUInt(sinceMessageId).is_ok() &&
+        w.WriteText("limit").is_ok() && w.WriteUInt(limit).is_ok() &&
+        (after == UINT64_MAX || (w.WriteText("after").is_ok() && w.WriteUInt(after).is_ok()));
     if (!ok)
     {
         return fnd::unexpected(w.GetStatus());

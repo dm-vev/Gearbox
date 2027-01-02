@@ -19,6 +19,7 @@ import urllib.parse
 import urllib.request
 
 from bridge_framing import TelegramDigest
+from mail_relay import truncate_utf8
 
 FLAG_OUTGOING = 1 << 0
 FLAG_EDITED = 1 << 1
@@ -83,6 +84,13 @@ class TelegramGateway(ABC):
     @abstractmethod
     def pull_digests(self, since_message_id: int = 0, limit: int = 16) -> list[TelegramDigest]:
         raise NotImplementedError
+
+    def pull_page(self, after: int, limit: int) -> tuple[list[TelegramDigest], int]:
+        # A dialog's message ID is not a cursor across multiple dialogs.
+        if not 0 <= after <= len(self._digests):
+            raise ValueError("invalid Telegram cursor")
+        page = self._digests[after:after + max(0, min(limit, 64))]
+        return page, after + len(page)
 
     @abstractmethod
     def send_message(self, dialog_id: int, text: str, client_msg_id: str = "") -> SendReceipt:
@@ -268,6 +276,7 @@ class BotApiTelegramGateway(TelegramGateway):
         try:
             raw = json.loads(self._state_path.read_text(encoding="utf-8"))
             self._sent_receipts = {k: SendReceipt(**v) for k, v in raw.get("sent_receipts", {}).items()}
+            self._digests = [TelegramDigest(**m) for m in raw.get("digests", [])]
             self._last_update_id = int(raw.get("last_update_id", 0))
         except (OSError, ValueError, TypeError, KeyError):
             self._sent_receipts = {}
@@ -279,6 +288,7 @@ class BotApiTelegramGateway(TelegramGateway):
             self._state_path,
             {
                 "last_update_id": self._last_update_id,
+                "digests": [asdict(m) for m in self._digests],
                 "sent_receipts": {k: asdict(v) for k, v in self._sent_receipts.items()},
             },
         )
@@ -309,14 +319,16 @@ class BotApiTelegramGateway(TelegramGateway):
             msg_id = int(msg.get("message_id", 0))
             ts = int(msg.get("date", int(time.time())))
             sender_obj = msg.get("from") or chat
-            sender = str(sender_obj.get("first_name") or sender_obj.get("title") or "telegram")[:63]
-            text = str(msg.get("text") or msg.get("caption") or "[media]")[:255]
+            sender = truncate_utf8(str(sender_obj.get("first_name") or sender_obj.get("title") or "telegram"), 63)
+            text = truncate_utf8(str(msg.get("text") or msg.get("caption") or "[media]"), 255)
             self._digests.append(TelegramDigest(dialog_id, msg_id, ts, 0, sender, text))
             title = str(chat.get("title") or sender)
             self._dialogs[dialog_id] = TelegramDialogInfo(dialog_id, title, 0, 1, msg_id)
             photos = msg.get("photo")
             if isinstance(photos, list) and photos:
                 self._media_file_ids[(dialog_id, msg_id)] = str(photos[-1].get("file_id", ""))
+        if updates:
+            self._save_receipts()
 
     def list_folders(self) -> list[TelegramFolderInfo]:
         return [TelegramFolderInfo(0, "All", sorted(self._dialogs.keys()))]
@@ -331,6 +343,10 @@ class BotApiTelegramGateway(TelegramGateway):
         self._poll_updates()
         items = [d for d in self._digests if d.message_id > since_message_id]
         return items[: max(0, min(limit, 64))]
+
+    def pull_page(self, after: int, limit: int) -> tuple[list[TelegramDigest], int]:
+        self._poll_updates()
+        return super().pull_page(after, limit)
 
     def send_message(self, dialog_id: int, text: str, client_msg_id: str = "") -> SendReceipt:
         if client_msg_id and client_msg_id in self._sent_receipts:

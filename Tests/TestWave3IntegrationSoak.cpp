@@ -268,6 +268,26 @@ void CheckCartridge(SoakEnv& env, sys::TDeckStorageClock& clock, sys::TDeckLiveS
     shell.ReturnHome();
 }
 
+#include "TDeckBridgeRecovery.hpp"
+void CheckLiveBridge(sys::TDeckRuntimeAssembly& assembly, cache::Context& liveCtx,
+                     sys::TDeckLiveServices& svc, sys::TDeckStorageClock& clock,
+                     ui_apps::DesktopShell& shell) noexcept
+{
+    svc.Outbox().Clear();
+    BridgeWire wirePeer{*assembly.BridgeSync()};
+    CheckBridgeAuth(wirePeer);
+    CheckStreamBoundaries(wirePeer);
+    CheckBridgePulls(wirePeer, liveCtx);
+    CheckCommsActions(wirePeer, {shell}, liveCtx, clock);
+    CheckSubscriptions(wirePeer, {shell}, liveCtx);
+    CheckAiActions(wirePeer, {shell}, liveCtx);
+    CheckBridgeCaches(clock);
+    CheckBridgeFailures(wirePeer, liveCtx, svc);
+    VerifyBridgeRecovery(wirePeer, svc, liveCtx);
+    VerifyLeaseRecovery();
+    wirePeer.pump.AttachLinkTxCallback(nullptr, nullptr);
+}
+
 void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
 {
     auto* ws = sys::detail::ResolveSystemPsramWorkspace();
@@ -334,16 +354,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     VerifyLaunch(assembly, liveCtx, clock);
     VerifyMedia(assembly, liveCtx, clock, *shell);
     VerifyMesh(assembly, liveCtx, svc, *shell);
-    svc.Outbox().Clear();
-    BridgeWire wirePeer{*assembly.BridgeSync()};
-    CheckBridgeAuth(wirePeer);
-    CheckStreamBoundaries(wirePeer);
-    CheckBridgePulls(wirePeer, liveCtx);
-    CheckCommsActions(wirePeer, {*shell}, liveCtx, clock);
-    CheckSubscriptions(wirePeer, {*shell}, liveCtx);
-    CheckAiActions(wirePeer, {*shell}, liveCtx);
-    CheckBridgeCaches(clock);
-    CheckBridgeFailures(wirePeer, liveCtx, svc);
+    CheckLiveBridge(assembly, liveCtx, svc, clock, *shell);
     CheckRefresh(assembly, clock, liveCtx);
     shell->~DesktopShell();
     assembly.Destroy();

@@ -57,7 +57,8 @@ public:
     [[nodiscard]] static foundation::Expected<std::size_t>
     BuildSyncItemsFrame(std::uint32_t seqId, bool filterFeed, std::uint64_t feedId, bool refresh,
                         std::uint64_t sinceArticleId, std::uint16_t limit,
-                        std::span<std::uint8_t> outFrame) noexcept;
+                        std::span<std::uint8_t> outFrame,
+                        std::uint64_t after = UINT64_MAX) noexcept;
 
     [[nodiscard]] static foundation::Expected<std::size_t>
     ParseFeedXml(std::string_view xml, std::span<ParsedRssArticle> outArticles) noexcept;
