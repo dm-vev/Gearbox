@@ -19,6 +19,7 @@
 #include "TDeckStorageClock.hpp"
 #include "Wave3SoakMocks.hpp"
 #include "WifiScanFixture.hpp"
+#include "gbx/Api/Storage/OpenOptions.hpp"
 #include "gbx/Applications/Emulators/GameBoyVm.hpp"
 #include "gbx/Applications/MediaPlayer/MediaLiveAudioBinding.hpp"
 #include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
