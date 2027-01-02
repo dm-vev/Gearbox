@@ -33,7 +33,6 @@
 
 namespace gbx::system_image
 {
-
 [[nodiscard]] constexpr std::size_t AlignPsram32(std::size_t v) noexcept
 {
     return (v + 31U) & ~static_cast<std::size_t>(31U);
@@ -124,6 +123,7 @@ public:
         if (rep.shellBridgeOk)
         {
             m_shellBridge->BindRuntime(m_daemonExec, m_wifiLink);
+            m_shellBridge->BindPool(kernel.PsramPool());
             m_shellBridge->PopulateContext(liveCtx);
             rep.all18Bound = AreAll18BindingsNonNull(liveCtx);
         }

@@ -1,7 +1,15 @@
-// Gearbox6 OS - desktop touch gestures and menu hit testing.
+/*
+ * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
+ * Copyright (c) 2026 Gearbox6 Project
+ * Layer:  Layer 4 — World1 Applications
+ * Module: GbxApplications (DesktopShell)
+ * File:   DesktopShellTouch.cpp
+ */
 #include "DesktopShellAppSeeds.hpp"
+#include "DesktopShellEmulatorSession.hpp"
+#include "DesktopShellMapsState.hpp"
+#include "DesktopShellMediaState.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -60,6 +68,8 @@ void SendKey(DesktopShell& sh, SK key, char ch, u64 nowMs) noexcept
 }
 void ActivateRow(DesktopShell& sh, sz row, u64 nowMs) noexcept
 {
+    if (sh.CurrentApp() == ActiveAppId::Emulators && sh.LiveContext() && sh.ActiveSubTab() == 1U)
+        row += views::BrowserStart(sh.ActiveCursor());
     sh.SetActiveCursor(row);
     SendKey(sh, SK::Enter, '\0', nowMs);
 }

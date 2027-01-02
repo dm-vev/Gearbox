@@ -112,6 +112,8 @@ void DesktopShell::ActivateMenuSlot(std::size_t index, std::uint64_t nowMs) noex
     if (slot.app != ActiveAppId::None)
     {
         OpenApp(slot.app, nowMs);
+        if (slot.app == ActiveAppId::Emulators)
+            return;
         const bool officeSub =
             (m_activeFolder == E72FolderId::Office && (index == 1U || index == 5U));
         m_activeSubTab =

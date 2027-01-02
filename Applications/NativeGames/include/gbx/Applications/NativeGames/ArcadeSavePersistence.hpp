@@ -37,7 +37,7 @@
 namespace gbx::apps::native_games
 {
 
-/// @brief Portable SD save-storage port for `/sd/saves/arcade_*`.
+/// @brief Portable SD save-storage port for `/sd/saves/games/arcade_*`.
 class IArcadeSavePort
 {
 public:
@@ -63,8 +63,8 @@ class ArcadeSavePersistence
 public:
     static constexpr std::uint32_t kScoresMagic = 0x41524353U;
     static constexpr std::uint32_t kScoresVersion = 1U;
-    static constexpr std::string_view kScoresPath = "/sd/saves/arcade_scores.bin";
-    static constexpr std::string_view kStatePath = "/sd/saves/arcade.state";
+    static constexpr std::string_view kScoresPath = "/sd/saves/games/arcade_scores.bin";
+    static constexpr std::string_view kStatePath = "/sd/saves/games/arcade.state";
 
     [[nodiscard]] static foundation::Status SaveScores(const ArcadeHighScores& scores,
                                                        IArcadeSavePort& port) noexcept
