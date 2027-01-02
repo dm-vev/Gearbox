@@ -13,6 +13,7 @@
 #include <array>
 #include <span>
 
+#include "DesktopShellGameSession.hpp"
 #include "DesktopShellSerialMonitor.hpp"
 #include "gbx/Api/UserInterface/UiRenderPipeline.hpp"
 #include "gbx/Applications/NativeGames/ArcadeGameEngine.hpp"
@@ -65,7 +66,8 @@ LiveWallClockSnapshot g_clockSnap{};
 
 void BuildGamesNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
-    const auto* g = shell.ActiveStateAs<ArcadeGameEngine>();
+    const auto* session = shell.ActiveStateAs<ArcadeSession>();
+    const auto* g = session ? &session->engine : nullptr;
     const bool brk = g && g->Mode() == ArcadeMode::Breakout;
     AddTabStrip(b, body, {"Snake", "Breakout"}, brk ? 1U : 0U);
     const NodeId hdr = b.AddNode(body, UiNodeKind::ChatHeader, 24, UiSizeMode::Fixed);
@@ -80,14 +82,16 @@ void BuildGamesNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexc
             .write(" ")
             .write(app_seeds::kPlayStates[std::min<sz>(sz(g->State()), 4U)]);
     }
-    b.SetTexts(hdr, g ? (brk ? "Breakout" : "Snake") : "Arcade", g ? w.view() : "READY");
+    b.SetTexts(hdr, g ? (brk ? "Breakout" : "Snake") : "Arcade",
+               session && session->failed ? "SD error" : (g ? w.view() : "READY"));
     auto& vn = b.Tree().Node(b.AddNode(body, UiNodeKind::PixelViewport, 0, UiSizeMode::Fill));
     g ? (g_arcadeCb.ctx = g, vn.flags |= kFlagAccent, vn.userData = &g_arcadeCb, void()) : void();
 }
 
 void BuildRoguelikeNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
-    const auto* d = shell.ActiveStateAs<DungeonEngine>();
+    const auto* session = shell.ActiveStateAs<DungeonSession>();
+    const auto* d = session ? &session->engine : nullptr;
     auto& sc = SharedScratch();
     const NodeId hdr = b.AddNode(body, UiNodeKind::ChatHeader, 24, UiSizeMode::Fixed);
     b.Tree().Node(hdr).icon = E72IconId::Games;
@@ -100,13 +104,16 @@ void BuildRoguelikeNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) n
     lw.write("LVL:").write_u64(d->PlayerLevel()).write(" D:").write_u64(d->Depth());
     rw.write("XP:").write_u64(d->PlayerXp()).write(" G:").write_u64(d->Gold());
     rw.write(" E:").write_u64(d->LivingEnemyCount());
-    b.SetTexts(hdr, lw.view(), rw.view());
+    rw.write(" Best:").write_u64(session->best.maxDepth);
+    b.SetTexts(hdr, lw.view(), session->failed ? "SD error" : rw.view());
     auto& hn = b.Tree().Node(b.AddNode(body, UiNodeKind::ProgressBar, 6, UiSizeMode::Fixed));
     hn.i0 = std::max<i32>(d->PlayerHp(), 0), hn.i1 = std::max<i32>(d->PlayerMaxHp(), 1);
     const NodeId pane = b.AddNode(body, UiNodeKind::TerminalPane, 0, UiSizeMode::Fill);
     constexpr sz kW = DungeonEngine::kMapWidth, kH = DungeonEngine::kMapHeight, kR = 9U;
     std::array<char, kW * kH> ascii{};
     const bool ok = d->RenderAscii(ascii, std::uint16_t(kW)).is_ok();
+    if (ok && session->blink && !d->IsGameOver())
+        ascii[sz(d->PlayerY()) * kW + d->PlayerX()] = '&';
     const sz sy = std::min<sz>(d->PlayerY() > kR / 2U ? d->PlayerY() - kR / 2U : 0U, kH - kR);
     for (sz i = 0U; i < kR; ++i)
     {
@@ -119,96 +126,11 @@ void BuildRoguelikeNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) n
     pn.userData = sc.lineViews.data(), pn.i0 = i32(kR + 1U), pn.i1 = 1;
 }
 
-void HandleGameInput(DesktopShell& shell, const ShellInputEvent& ev) noexcept
-{
-    auto* g = shell.ActiveStateAs<ArcadeGameEngine>();
-    const K k = ev.key;
-    if (!g || (k == K::Char && (ev.ascii == 'p' || ev.ascii == 'P')))
-    {
-        return g ? g->TogglePause() : void();
-    }
-    if (k == K::Tab || k == K::Enter)
-    {
-        const auto alt = g->Mode() == ArcadeMode::Snake ? ArcadeMode::Breakout : ArcadeMode::Snake;
-        return g->Reset(k == K::Tab ? alt : g->Mode(), 0x13579BDFU, true), g->Start();
-    }
-    const bool sn = g->Mode() == ArcadeMode::Snake;
-    const bool lr = (k == K::Left || k == K::Right);
-    lr ? (sn ? g->SetDirection(k == K::Left ? Direction::Left : Direction::Right)
-             : g->MovePaddle(k == K::Left ? -2 : 2))
-       : ((sn && (k == K::Up || k == K::Down))
-              ? g->SetDirection(k == K::Up ? Direction::Up : Direction::Down)
-              : void());
-}
-void HandleRoguelikeInput(DesktopShell& shell, const ShellInputEvent& ev) noexcept
-{
-    auto* d = shell.ActiveStateAs<DungeonEngine>();
-    constexpr MoveAction kMv[4]{MoveAction::North, MoveAction::South, MoveAction::West,
-                                MoveAction::East};
-    if (!d)
-    {
-        return;
-    }
-    const K k = ev.key;
-    if (k == K::Enter)
-    {
-        (!d->IsGameOver() && d->PlayerX() == d->StairsX() && d->PlayerY() == d->StairsY())
-            ? (void)d->DescendStairs()
-            : d->NewGame(0x2468ACE1U + d->Turns());
-    }
-    else if (k >= K::Up && k <= K::Right)
-    {
-        (void)d->StepTurn(kMv[sz(k) - sz(K::Up)]);
-    }
-}
 void HandleTerminalInput(DesktopShell& shell, const ShellInputEvent& ev) noexcept
 {
-    auto* t = shell.ActiveStateAs<terminal::Vt100TerminalCore>();
-    auto* tl = (shell.LiveContext() != nullptr) ? shell.LiveContext()->terminal : nullptr;
-    const K k = ev.key;
-    if (!t)
-    {
-        return;
-    }
-    if (k == K::Tab)
-    {
-        if (tl != nullptr)
-        {
-            tl->CycleTab(1);
-        }
-        t->SetActiveTab(terminal::TerminalTab((std::uint8_t(t->GetActiveTab()) + 1U) % 3U));
-    }
-    else if (k == K::Up || k == K::Down)
-    {
-        if (tl != nullptr)
-        {
-            if (k == K::Up)
-            {
-                tl->ScrollPageUp(1);
-            }
-            else
-            {
-                tl->ScrollPageDown(1);
-            }
-        }
-        t->ScrollBy(k == K::Up ? 1 : -1);
-    }
-    else if (k == K::Char && ev.ascii >= 32 && ev.ascii <= 126)
-    {
-        if (!(tl != nullptr && tl->SendInput({&ev.ascii, 1U}).has_value()))
-        {
-            t->WriteUtf8({&ev.ascii, 1U});
-        }
-    }
-    else if (k == K::Enter)
-    {
-        if (!(tl != nullptr && tl->SendInput("\r\n").has_value()))
-        {
-            t->WriteUtf8("\n$ ");
-        }
-    }
+    if (auto* view = shell.ActiveStateAs<TerminalView>())
+        view->Input(shell, ev);
 }
-
 } // namespace
 
 void BuildCalcTapeNodes(UiBuilder& b, NodeId body, std::span<const sv> exprs,
@@ -259,17 +181,20 @@ void BuildClockMainNodes(UiBuilder& b, NodeId body, i32 hour, i32 min, sv timeSt
 }
 void InitPocketView(DesktopShell& sh, A app, std::uint64_t nowMs) noexcept
 {
+    auto* ctx = sh.LiveContext();
     if (app == A::NativeGames)
     {
-        auto* g = sh.EmplaceActiveState<ArcadeGameEngine>();
-        return g->Reset(ArcadeMode::Snake, 0x13579BDFU, true), g->Start();
+        return sh.EmplaceActiveState<ArcadeSession>()->Open(
+            ctx ? ctx->arcadePort : nullptr, ctx ? static_cast<std::uint32_t>(nowMs) : 0x13579BDFU);
     }
     if (app == A::Terminal)
     {
         return sh.EmplaceActiveState<TerminalView>()->Activate(sh.LiveContext());
     }
     app == A::Roguelike
-        ? sh.EmplaceActiveState<DungeonEngine>()->NewGame(0x2468ACE1U)
+        ? sh.EmplaceActiveState<DungeonSession>()->Open(ctx ? ctx->dungeonPort : nullptr,
+                                                        ctx ? static_cast<std::uint32_t>(nowMs)
+                                                            : 0x2468ACE1U)
         : (app == A::Emulators
                ? InitEmulatorView(sh, nowMs)
                : (app == A::TelegramCommunicator
@@ -281,7 +206,7 @@ void InitPocketView(DesktopShell& sh, A app, std::uint64_t nowMs) noexcept
 void HandlePocketInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
     const A app = sh.CurrentApp();
-    if (ev.key == K::Back && (app == A::NativeGames || app == A::Roguelike || app == A::Terminal))
+    if (ev.key == K::Back && (app == A::NativeGames || app == A::Roguelike))
     {
         return sh.ReturnHome();
     }
@@ -310,21 +235,16 @@ void TickPocketView(DesktopShell& sh, std::uint64_t nowMs) noexcept
         ctx->meshChanged = false;
         sh.MarkDirty();
     }
-    if (sh.CurrentApp() == A::Terminal && ctx && ctx->terminal)
+    if (sh.CurrentApp() == A::Terminal)
     {
-        std::array<char, 64U> rx{};
-        const auto n = ctx->terminal->PollReceive(rx);
-        if (auto* t = sh.ActiveStateAs<terminal::Vt100TerminalCore>(); t && n.has_value() && *n)
-        {
-            t->WriteUtf8({rx.data(), *n});
-            sh.MarkDirty();
-        }
+        if (auto* view = sh.ActiveStateAs<TerminalView>())
+            view->Tick(sh);
         return;
     }
-    auto* g = sh.CurrentApp() == A::NativeGames ? sh.ActiveStateAs<ArcadeGameEngine>() : nullptr;
-    g ? (void)g->AdvanceMs(dt)
-      : (sh.CurrentApp() == A::Emulators ? TickEmulatorView(sh, nowMs)
-                                         : TickUtilityView(sh, nowMs));
+    (sh.CurrentApp() == A::NativeGames || sh.CurrentApp() == A::Roguelike)
+        ? TickGameSession(sh, dt, nowMs)
+        : (sh.CurrentApp() == A::Emulators ? TickEmulatorView(sh, nowMs)
+                                           : TickUtilityView(sh, nowMs));
 }
 
 void BuildPocketViewNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept

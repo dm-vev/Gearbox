@@ -13,6 +13,7 @@
 
 #include "gbx/Kernel/Architecture/Isa/Xtensa/XtensaRelocator.hpp"
 
+#include "gbx/Kernel/Architecture/ElfRelocation.hpp"
 #include <limits>
 
 #include "gbx/Foundation/ByteOrder.hpp"
@@ -187,3 +188,26 @@ foundation::Status XtensaRelocator::apply_relocation_batch(
 }
 
 } // namespace gbx::kernel::architecture::isa::xtensa
+
+namespace gbx::kernel::architecture
+{
+ElfOperand ClassifyElfOperand(std::uint16_t machine, std::uint32_t type) noexcept
+{
+    if (machine != GBX_ELF_MACHINE_XTENSA)
+        return ElfOperand::Unsupported;
+    switch (type)
+    {
+    case GBX_XTENSA_RELOC_NONE:
+        return ElfOperand::None;
+    case GBX_XTENSA_RELOC_RELATIVE:
+        return ElfOperand::LinkedPointer;
+    case GBX_XTENSA_RELOC_32:
+    case GBX_XTENSA_RELOC_GLOB_DAT:
+    case GBX_XTENSA_RELOC_JMP_SLOT:
+    case GBX_XTENSA_RELOC_32_PCREL:
+        return ElfOperand::Symbol;
+    default:
+        return ElfOperand::Unsupported;
+    }
+}
+} // namespace gbx::kernel::architecture

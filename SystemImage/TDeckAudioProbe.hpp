@@ -11,6 +11,7 @@
 #pragma once
 
 #include "TDeckRadioAudioPump.hpp"
+#include "gbx/Applications/MediaPlayer/MediaLiveAudioBinding.hpp"
 #include "gbx/Foundation/ByteOrder.hpp"
 #include <algorithm>
 #include <cstring>
@@ -72,12 +73,17 @@ public:
         return static_cast<std::uint32_t>(
             std::clamp<std::uint64_t>(frames * 1000U / rate, 1U, UINT32_MAX));
     }
+    using File = apps::media_player::MediaLibraryFile;
+    void ReadTags(ActiveAudioCodec codec, File& file) noexcept;
     api::media::WavStreamInfo wav{};
     std::uint32_t rate{};
     std::size_t channels{};
     std::uint64_t offset{}, end{}, frames{}, discard{};
 
 private:
+    void ReadId3(File& file) noexcept;
+    void ReadInfo(File& file) noexcept;
+    void ReadComments(File& file, std::uint64_t start, std::uint64_t limit) noexcept;
     [[nodiscard]] std::uint64_t Target(std::uint32_t ms) const noexcept
     {
         return static_cast<std::uint64_t>(ms) * rate / 1000U;
@@ -112,15 +118,19 @@ private:
         {
             return false;
         }
-        const auto complete = At(cursor, first->frameSizeBytes);
-        if (complete.empty())
-        {
-            return false;
-        }
         rate = first->sampleRateHz;
         channels = first->channels;
         end = m_size;
-        const auto tag = Mp3::ParseXingHeader(*first, complete.first(first->frameSizeBytes));
+        if (m_size >= 128U)
+        {
+            const auto tail = At(m_size - 128U, 3U);
+            if (!tail.empty() && std::memcmp(tail.data(), "TAG", 3U) == 0)
+                end -= 128U;
+        }
+        const auto frame = At(cursor, first->frameSizeBytes);
+        if (frame.empty() || cursor + first->frameSizeBytes > end)
+            return false;
+        const auto tag = Mp3::ParseXingHeader(*first, frame.first(first->frameSizeBytes));
         if (tag.totalFrames)
         {
             frames = static_cast<std::uint64_t>(tag.totalFrames) * first->samplesPerFrame;
@@ -134,17 +144,12 @@ private:
         // Keep earlier validated frame boundaries to prime the Layer III bit reservoir.
         std::array<std::uint64_t, 12U> history{};
         std::uint64_t index = 0U;
-        while (cursor < m_size)
+        while (cursor < end)
         {
             const auto data = At(cursor, 4U);
-            if (m_size - cursor == 128U && data.size() >= 3U &&
-                std::memcmp(data.data(), "TAG", 3U) == 0)
-            {
-                break;
-            }
             const auto h = Mp3::ParseFrameHeader(data);
             if (!h.has_value() || h->sampleRateHz != rate || h->channels != channels ||
-                h->frameSizeBytes > m_size - cursor || h->samplesPerFrame != first->samplesPerFrame)
+                h->frameSizeBytes > end - cursor || h->samplesPerFrame != first->samplesPerFrame)
             {
                 return false;
             }

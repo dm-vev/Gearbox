@@ -34,6 +34,10 @@ struct Contact
     foundation::StaticString<31U> name{};   ///< Full display name.
     foundation::StaticString<31U> handle{}; ///< Optional messaging/mesh handle.
     foundation::StaticString<23U> phone{};  ///< Optional phone number.
+    foundation::StaticString<63U> email{};
+    foundation::StaticString<95U> notes{};
+    foundation::StaticString<31U> mesh{};
+    foundation::StaticString<31U> group{};
 };
 
 /// Plain-text/Markdown note record.
@@ -50,9 +54,10 @@ struct TaskItem
 {
     std::uint32_t id{0U};                  ///< Monotonic non-zero record ID.
     foundation::StaticString<47U> title{}; ///< Task summary.
-    std::uint8_t priority{2U};             ///< Priority rank (lower = higher urgency).
-    std::uint32_t dueDayKey{0U};           ///< Due date key (`YYYYMMDD`).
-    bool completed{false};                 ///< True once checked off.
+    foundation::StaticString<191U> body{};
+    std::uint8_t priority{2U};   ///< Priority rank (lower = higher urgency).
+    std::uint32_t dueDayKey{0U}; ///< Due date key (`YYYYMMDD`).
+    bool completed{false};       ///< True once checked off.
 };
 
 /// Scheduled calendar appointment indexed by `YYYYMMDD` day key.
@@ -63,6 +68,8 @@ struct CalendarEvent
     std::uint16_t startMinute{0U};         ///< Start time as minutes since midnight.
     std::uint16_t durationMinutes{30U};    ///< Duration in minutes.
     foundation::StaticString<39U> title{}; ///< Event title.
+    foundation::StaticString<23U> category{};
+    foundation::StaticString<95U> notes{};
 };
 
 /// Discriminator for cross-collection `SearchHit` results.
@@ -87,7 +94,7 @@ class PimNotebookModel
 {
 public:
     static constexpr std::uint32_t kCheckpointMagic = 0x50494D31U; // "PIM1"
-    static constexpr std::uint32_t kSchemaVersion = 1U;
+    static constexpr std::uint32_t kSchemaVersion = 2U;
     static constexpr std::size_t kMaxContacts = 24U;
     static constexpr std::size_t kMaxNotes = 16U;
     static constexpr std::size_t kMaxTasks = 24U;
@@ -95,8 +102,18 @@ public:
 
     PimNotebookModel() noexcept = default;
 
+    [[nodiscard]] static bool ValidDay(std::uint32_t key) noexcept;
+    void Clear() noexcept
+    {
+        m_contactCount = m_noteCount = m_taskCount = m_eventCount = 0U;
+        m_nextId = 1U;
+    }
+
     [[nodiscard]] foundation::Expected<std::uint32_t>
-    AddContact(std::string_view name, std::string_view handle, std::string_view phone) noexcept;
+    AddContact(std::string_view name, std::string_view handle, std::string_view phone,
+               std::string_view email = {}, std::string_view notes = {}, std::string_view mesh = {},
+               std::string_view group = {}) noexcept;
+    [[nodiscard]] foundation::Status UpdateContact(const Contact& contact) noexcept;
     [[nodiscard]] foundation::Status DeleteContact(std::uint32_t id) noexcept
     {
         return EraseById(m_contacts, m_contactCount, id);
@@ -113,24 +130,7 @@ public:
     AddNote(std::string_view title, std::string_view body, std::uint32_t dayKey) noexcept;
     [[nodiscard]] foundation::Status UpdateNote(std::uint32_t id, std::string_view title,
                                                 std::string_view body,
-                                                std::uint32_t dayKey) noexcept
-    {
-        if (title.empty())
-        {
-            return foundation::Status{foundation::StatusCode::InvalidArgument};
-        }
-        for (std::size_t i = 0U; i < m_noteCount; ++i)
-        {
-            if (m_notes[i].id == id)
-            {
-                (void)m_notes[i].title.assign(title);
-                (void)m_notes[i].body.assign(body);
-                m_notes[i].updatedDayKey = dayKey;
-                return foundation::Status::ok();
-            }
-        }
-        return foundation::Status{foundation::StatusCode::NotFound};
-    }
+                                                std::uint32_t dayKey) noexcept;
     [[nodiscard]] foundation::Status DeleteNote(std::uint32_t id) noexcept
     {
         return EraseById(m_notes, m_noteCount, id);
@@ -143,8 +143,11 @@ public:
                    : foundation::unexpected(foundation::Status{foundation::StatusCode::OutOfRange});
     }
 
-    [[nodiscard]] foundation::Expected<std::uint32_t>
-    AddTask(std::string_view title, std::uint8_t priority, std::uint32_t dueDayKey) noexcept;
+    [[nodiscard]] foundation::Expected<std::uint32_t> AddTask(std::string_view title,
+                                                              std::uint8_t priority,
+                                                              std::uint32_t dueDayKey,
+                                                              std::string_view body = {}) noexcept;
+    [[nodiscard]] foundation::Status UpdateTask(const TaskItem& task) noexcept;
     [[nodiscard]] foundation::Status SetTaskCompleted(std::uint32_t id, bool completed) noexcept
     {
         for (std::size_t i = 0U; i < m_taskCount; ++i)
@@ -185,10 +188,11 @@ public:
                    : foundation::unexpected(foundation::Status{foundation::StatusCode::OutOfRange});
     }
 
-    [[nodiscard]] foundation::Expected<std::uint32_t> AddEvent(std::uint32_t dayKey,
-                                                               std::uint16_t startMin,
-                                                               std::uint16_t durationMinutes,
-                                                               std::string_view title) noexcept;
+    [[nodiscard]] foundation::Expected<std::uint32_t>
+    AddEvent(std::uint32_t dayKey, std::uint16_t startMin, std::uint16_t durationMinutes,
+             std::string_view title, std::string_view category = {},
+             std::string_view notes = {}) noexcept;
+    [[nodiscard]] foundation::Status UpdateEvent(const CalendarEvent& event) noexcept;
     [[nodiscard]] foundation::Status DeleteEvent(std::uint32_t id) noexcept
     {
         return EraseById(m_events, m_eventCount, id);

@@ -18,6 +18,7 @@
 #include <span>
 #include <string_view>
 
+#include "Esp32S3WifiRadioSymbols.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3WifiBlobOsiV9.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3Wpa2PskSupplicant.hpp"
 
@@ -86,14 +87,14 @@ int WpaInstallStaKey(void*, std::uint8_t alg, const std::uint8_t* addr, int keyI
 }
 int WpaAuthDone(void*) noexcept {
     const int rc = esp_wifi_auth_done_internal();
-    if (g_activeBridge != nullptr) { g_activeBridge->MarkStaConnected(true, -55); }
+    if (g_activeBridge != nullptr) { g_activeBridge->MarkStaConnected(rc == 0); }
     return rc;
 }
 bool WpaStaInit() noexcept { g_wpaSupplicant.SetCallbacks({nullptr, &WpaInstallStaKey, &WpaAuthDone}); return true; }
 bool WpaStaDeinit() noexcept { g_wpaSupplicant.Reset(); return true; }
 int WpaNoopInt() noexcept { return 0; }
 void WpaStaConnCb(std::uint8_t*) noexcept {
-    if (g_activeBridge != nullptr && g_activeBridge->ConfiguredPassphrase().empty()) { g_activeBridge->MarkStaConnected(true, -55); }
+    if (g_activeBridge != nullptr && g_activeBridge->ConfiguredPassphrase().empty()) { g_activeBridge->MarkStaConnected(true); }
 }
 void WpaStaDiscCb(std::uint8_t) noexcept { g_wpaSupplicant.Reset(); if (g_activeBridge != nullptr) { g_activeBridge->MarkStaConnected(false, 0); } }
 // clang-format on
@@ -182,38 +183,6 @@ constexpr EspWpaFuncsTable kWpaFuncs{
 
 } // namespace
 
-#if defined(GEARBOX_TARGET_ESP32S3)
-// Minimal non-ROM symbols referenced by Espressif radio archives when Mesh/FTM are disabled.
-// clang-format off
-extern "C"
-{
-    const char* WIFI_EVENT = "WIFI_EVENT";
-    extern const std::uint8_t g_espnow_user_oui[3] = {0x18U, 0xFEU, 0x34U};
-    std::uint8_t g_mt[16]{};
-    extern const std::uint8_t regdomain_table[16]{};
-    extern const std::uint8_t regulatory_data[16]{};
-    int mt_get_peer_info(void*, void*) { return -1; }
-    int mesh_get_rssi_threshold() { return -127; }
-    void mesh_clear_parent_candidate() {}
-    void* mesh_get_parent_candidate() { return nullptr; }
-    void* mesh_get_parent_monitor_config() { return nullptr; }
-    int ieee80211_init_mesh_assoc_ie(void*, void*) { return 0; }
-    int ieee80211_vnd_mesh_quick_get(void*, void*) { return 0; }
-    int ieee80211_vnd_mesh_quick_set(void*, void*) { return 0; }
-    int ieee80211_vnd_mesh_roots_get(void*, void*) { return 0; }
-    int ieee80211_vnd_mesh_roots_set(void*, void*) { return 0; }
-    int mesh_set_ie_crypto_config(void*) { return 0; }
-    int mesh_set_parent_candidate(void*) { return 0; }
-    int mesh_set_parent_monitor_config(void*) { return 0; }
-    int mesh_set_rssi_threshold(int) { return 0; }
-#define GBX_FTM(s) std::int32_t est_PHY_INIT_FTM_COMP_##s=0, est_PHY_INIT_FTM_COMP_##s##_DIS=0, est_PHY_RESP_FTM_COMP_##s=0, est_PHY_RESP_FTM_COMP_##s##_DIS=0
-    GBX_FTM(20_20D_MHZ); GBX_FTM(20_20U_MHZ); GBX_FTM(20_40D_MHZ);
-    GBX_FTM(20_40U_MHZ); GBX_FTM(40_40D_MHZ); GBX_FTM(40_40U_MHZ);
-#undef GBX_FTM
-}
-// clang-format on
-#endif
-
 foundation::Status Esp32S3WifiBlobBridge::Initialize(const EspWifiInitConfig& config) noexcept
 {
     if (config.osiFuncs == nullptr || config.osiFuncs->version != kEspWifiOsAdapterVersion ||
@@ -226,6 +195,7 @@ foundation::Status Esp32S3WifiBlobBridge::Initialize(const EspWifiInitConfig& co
     m_rxFrames = 0U;
     m_txFrames = 0U;
     m_staState = WifiStaState::Idle;
+    m_rssiDbm = 0;
     g_activeBridge = this;
 
     const auto phySt = InitEsp32S3RadioPhy();
@@ -250,6 +220,10 @@ foundation::Status Esp32S3WifiBlobBridge::Initialize(const EspWifiInitConfig& co
 foundation::Status Esp32S3WifiBlobBridge::StartSta(std::string_view ssid,
                                                    std::string_view passphrase) noexcept
 {
+    if (m_scan.Active())
+    {
+        return foundation::StatusCode::Busy;
+    }
     if (!m_initialized || !StoreStaCredentials(ssid, passphrase))
     {
         return m_initialized ? foundation::StatusCode::InvalidArgument
@@ -258,6 +232,8 @@ foundation::Status Esp32S3WifiBlobBridge::StartSta(std::string_view ssid,
     m_rxRing.Clear();
     m_txRing.Clear();
 #if defined(GEARBOX_TARGET_ESP32S3) && defined(__XTENSA__)
+    m_rssiDbm = 0;
+    m_staState = WifiStaState::Connecting;
     WifiConfigStaWire cfg{};
     std::memcpy(cfg.ssid.data(), ssid.data(), ssid.size());
     if (!passphrase.empty())
@@ -273,10 +249,9 @@ foundation::Status Esp32S3WifiBlobBridge::StartSta(std::string_view ssid,
         m_staState = WifiStaState::Error;
         return foundation::StatusCode::HardwareFault;
     }
-    m_staState = WifiStaState::Connecting;
 #else
     m_staState = WifiStaState::Associated;
-    m_rssiDbm = -52;
+    m_rssiDbm = 0;
 #endif
     return foundation::Status::ok();
 }
@@ -288,6 +263,7 @@ foundation::Status Esp32S3WifiBlobBridge::DisconnectSta() noexcept
         return foundation::StatusCode::InvalidState;
     }
 #if defined(GEARBOX_TARGET_ESP32S3) && defined(__XTENSA__)
+    m_scan.Finish();
     static_cast<void>(esp_wifi_disconnect_internal());
     static_cast<void>(esp_wifi_stop());
     g_wpaSupplicant.Reset();
@@ -345,4 +321,13 @@ int Esp32S3WifiBlobBridge::OnDriverStaRx(void* buffer, std::uint16_t len, void* 
     return 0;
 }
 
+void Esp32S3WifiBlobBridge::ReportScanDone(bool success) noexcept
+{
+    if (g_activeBridge)
+    {
+        g_activeBridge->Scan().Complete(success);
+    }
+}
 } // namespace gbx::hardware::realizations
+
+#include "Esp32S3WifiScanImpl.hpp"

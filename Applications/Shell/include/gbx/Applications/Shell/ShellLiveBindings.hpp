@@ -31,6 +31,7 @@
 #include <string_view>
 
 #include "gbx/Applications/Shell/ShellCommandRunner.hpp"
+#include "gbx/Applications/Shell/ShellPorts.hpp"
 #include "gbx/Foundation/AsciiText.hpp"
 #include "gbx/Foundation/Expected.hpp"
 #include "gbx/Foundation/PathView.hpp"
@@ -40,49 +41,6 @@
 namespace gbx::apps::shell
 {
 
-/// @brief Portable VFS port backing live shell file commands (`/sd`, `/flash`, `/dev`, ...).
-class IShellVfsPort
-{
-public:
-    virtual ~IShellVfsPort() noexcept = default;
-
-    [[nodiscard]] virtual foundation::Expected<std::size_t>
-    ListDirFormatted(std::string_view absPath, std::span<char> outText) noexcept = 0;
-
-    [[nodiscard]] virtual foundation::Expected<std::size_t>
-    ReadFile(std::string_view absPath, std::span<char> outText) noexcept = 0;
-
-    [[nodiscard]] virtual foundation::Status WriteFile(std::string_view absPath,
-                                                       std::string_view text) noexcept = 0;
-
-    [[nodiscard]] virtual foundation::Status MakeDir(std::string_view absPath) noexcept = 0;
-    [[nodiscard]] virtual foundation::Status Remove(std::string_view absPath) noexcept = 0;
-    [[nodiscard]] virtual foundation::Status Move(std::string_view srcAbs,
-                                                  std::string_view dstAbs) noexcept = 0;
-    [[nodiscard]] virtual bool IsDirectory(std::string_view absPath) const noexcept = 0;
-};
-
-/// @brief Portable network utility port backing shell `ping`, `wifi`, `dns`, and `http`.
-class IShellNetPort
-{
-public:
-    virtual ~IShellNetPort() noexcept = default;
-
-    [[nodiscard]] virtual foundation::Expected<std::size_t>
-    Ping(std::string_view host, std::span<char> outText) noexcept = 0;
-
-    [[nodiscard]] virtual foundation::Expected<std::size_t>
-    WifiCommand(std::string_view subCmd, std::string_view arg,
-                std::span<char> outText) noexcept = 0;
-
-    [[nodiscard]] virtual foundation::Expected<std::size_t>
-    ResolveDns(std::string_view host, std::span<char> outText) noexcept = 0;
-
-    [[nodiscard]] virtual foundation::Expected<std::size_t>
-    HttpGet(std::string_view url, std::span<char> outText) noexcept = 0;
-};
-
-/// @brief Wraps `ShellCommandRunner` with live VFS and network utility dispatch.
 class ShellLiveSession
 {
 public:
@@ -92,10 +50,41 @@ public:
         , m_vfs(vfs)
         , m_net(net)
     {
+        m_runner.SetActiveProfile("unavailable");
+        m_runner.SetActiveRadio("unavailable");
     }
 
+    [[nodiscard]] foundation::Status SaveLog(std::string_view text) noexcept
+    {
+        if (!m_vfs)
+            return foundation::StatusCode::NotSupported;
+        if (!m_vfs->IsDirectory("/sd/logs"))
+        {
+            auto st = m_vfs->MakeDir("/sd/logs");
+            if (!st.is_ok())
+                return st;
+        }
+        return m_vfs->WriteFile("/sd/logs/shell.log", text);
+    }
     void SetVfsPort(IShellVfsPort* vfs) noexcept { m_vfs = vfs; }
-    void SetNetPort(IShellNetPort* net) noexcept { m_net = net; }
+    void SetNetPort(IShellNetPort* net) noexcept
+    {
+        Cancel();
+        m_net = net;
+    }
+    ShellCommandRunner& Runner() noexcept { return m_runner; }
+    bool Pending() const noexcept { return m_net && m_net->Pending(); }
+    void Cancel() noexcept
+    {
+        if (m_net)
+            m_net->Cancel();
+    }
+    [[nodiscard]] foundation::Expected<std::size_t> Poll(std::span<char> out) noexcept
+    {
+        if (!m_net)
+            return foundation::unexpected(foundation::Status{foundation::StatusCode::NotSupported});
+        return m_net->Poll(out);
+    }
 
     /// @brief Executes a shell line against live VFS/Net ports first, then core built-ins.
     [[nodiscard]] foundation::Expected<std::size_t> ExecuteLive(std::string_view line,
@@ -117,12 +106,28 @@ public:
         const std::span<const foundation::StaticString<ShellCommandRunner::kMaxArgBytes>> argv{
             args.data(), argc.value()};
         const std::string_view cmd = argv[0].view();
+        if (trimmed.size() > ShellCommandRunner::kMaxCommandBytes)
+            return foundation::unexpected(foundation::Status{foundation::StatusCode::OutOfRange});
+        if (cmd == "help")
+        {
+            m_runner.PushHistory(trimmed);
+            return CopyOut(
+                outBuffer,
+                "ls cd pwd cat cp mv mkdir rm touch\nps free uptime profile radio clear echo\n"
+                "ifconfig status ping dns http <http://host/path>\nwifi "
+                "status|scan|profiles|on|off\n");
+        }
+        if (IsNetCmd(cmd) || IsVfsCmd(cmd))
+            m_runner.PushHistory(trimmed);
         if (IsNetCmd(cmd))
         {
             return DispatchNet(argv, outBuffer);
         }
-        if (m_vfs != nullptr && IsVfsCmd(cmd))
+        if (IsVfsCmd(cmd))
         {
+            if (!m_vfs)
+                return foundation::unexpected(
+                    foundation::Status{foundation::StatusCode::NotSupported});
             return DispatchVfs(argv, outBuffer);
         }
         return m_runner.Execute(trimmed, outBuffer);
@@ -133,7 +138,8 @@ public:
 private:
     [[nodiscard]] static bool IsNetCmd(std::string_view cmd) noexcept
     {
-        return cmd == "ping" || cmd == "wifi" || cmd == "dns" || cmd == "http";
+        return cmd == "ping" || cmd == "wifi" || cmd == "dns" || cmd == "http" ||
+               cmd == "ifconfig" || cmd == "status" || cmd == "ps" || cmd == "free";
     }
 
     [[nodiscard]] static bool IsVfsCmd(std::string_view cmd) noexcept
@@ -192,11 +198,21 @@ private:
         const std::string_view cmd = argv[0].view();
         if (cmd == "wifi")
         {
+            if (argv.size() > 3U)
+                return foundation::unexpected(
+                    foundation::Status{foundation::StatusCode::InvalidArgument});
             const std::string_view sub = (argv.size() > 1U) ? argv[1].view() : "status";
             const std::string_view arg = (argv.size() > 2U) ? argv[2].view() : "";
             return m_net->WifiCommand(sub, arg, outBuf);
         }
-        if (argv.size() < 2U)
+        if (cmd == "ifconfig" || cmd == "status" || cmd == "ps" || cmd == "free")
+        {
+            if (argv.size() != 1U)
+                return foundation::unexpected(
+                    foundation::Status{foundation::StatusCode::InvalidArgument});
+            return m_net->Query(cmd, outBuf);
+        }
+        if (argv.size() != 2U || argv[1].view().empty())
         {
             return foundation::unexpected(
                 foundation::Status{foundation::StatusCode::InvalidArgument});
@@ -226,13 +242,16 @@ private:
             const auto st = m_vfs->Move(srcAbs, p2.view());
             return st.is_ok() ? CopyOut(outBuf, "") : foundation::unexpected(st);
         }
-        std::array<char, 512U> scratch{};
+        std::array<char, 513U> scratch{};
         const auto readLen = m_vfs->ReadFile(srcAbs, scratch);
         if (!readLen.has_value())
         {
             return foundation::unexpected(readLen.error());
         }
-        const std::size_t count = std::min(readLen.value(), scratch.size());
+        if (*readLen >= scratch.size())
+            return foundation::unexpected(
+                foundation::Status{foundation::StatusCode::BufferTooSmall});
+        const std::size_t count = *readLen;
         const auto st = m_vfs->WriteFile(p2.view(), {scratch.data(), count});
         return st.is_ok() ? CopyOut(outBuf, "") : foundation::unexpected(st);
     }
@@ -291,7 +310,7 @@ private:
         }
         if (cmd == "touch")
         {
-            const auto st = m_vfs->WriteFile(p1.view(), "");
+            const auto st = m_vfs->Touch(p1.view());
             return st.is_ok() ? CopyOut(outBuf, "") : foundation::unexpected(st);
         }
         if ((cmd == "mv" || cmd == "cp") && argv.size() >= 3U)

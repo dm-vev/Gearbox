@@ -67,6 +67,9 @@ TDeckDaemonExecutor::LaunchGbxApplication(std::string_view appId, std::uint64_t 
     {
         return unexpected(Status{StatusCode::NotFound});
     }
+    // A missing execution port must never evict another process.
+    if (!m_appTrampoline)
+        return unexpected(Status{StatusCode::NotSupported});
     if (m_kernel.PsramPool().Stats().freePages < kMinFreePsramPagesBeforeEvict)
     {
         (void)EvictLruApp(nowMs, false);
@@ -114,6 +117,15 @@ TDeckDaemonExecutor::CommitAppLaunch(World1AppSlot& slot, std::string_view appId
     }
 
     const auto& info = loaded.value();
+    if (!info.active)
+    {
+        AppSlotSnapshot finished{};
+        finished.appId = readCtx.appId;
+        finished.processId = pid;
+        finished.lastExitCode = exitCode;
+        ++m_appLaunchCount;
+        return finished;
+    }
     slot.gate.caller.capabilities = info.effectiveCapabilities;
     slot.snap = {pid,
                  AppSlotState::Running,
@@ -146,6 +158,7 @@ Status TDeckDaemonExecutor::SuspendApplication(GbxProcessId processId, std::uint
         m_kernel.PsramPool().SuspendProcessToSd(processId, SnapshotHooks(), m_loaderScratch);
     if (st.is_ok())
     {
+        m_apps[idx].gate.suspended = true;
         m_apps[idx].snap.state = AppSlotState::Suspended;
         m_apps[idx].snap.lastActiveMs = nowMs;
     }
@@ -181,6 +194,7 @@ TDeckDaemonExecutor::ResumeApplication(GbxProcessId processId, std::uint64_t now
     {
         return unexpected(arena.error());
     }
+    m_apps[idx].gate.suspended = false;
     m_apps[idx].snap.state = AppSlotState::Running;
     m_apps[idx].snap.lastActiveMs = nowMs;
     return m_apps[idx].snap;
@@ -193,7 +207,7 @@ Status TDeckDaemonExecutor::KillApplication(GbxProcessId processId) noexcept
     {
         return StatusCode::NotFound;
     }
-    m_services.ImageLoader().TeardownProcess(processId);
+    Retire(processId);
     m_apps[idx] = World1AppSlot{};
     return Status::ok();
 }

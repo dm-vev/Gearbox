@@ -22,6 +22,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -64,6 +65,8 @@ public:
     Read(std::span<char> outBytes) noexcept = 0;
     virtual void Close() noexcept = 0;
     [[nodiscard]] virtual bool IsOpen() const noexcept = 0;
+    [[nodiscard]] virtual bool Ready() const noexcept { return IsOpen(); }
+    [[nodiscard]] virtual std::uint32_t BaudRate() const noexcept { return 0; }
 };
 
 /// @brief Connects `Vt100TerminalCore` to live SSH (via Vault key ID) and UART/USB-CDC monitor.
@@ -74,6 +77,7 @@ public:
                                  ITerminalSerialPort* serial = nullptr) noexcept
         : m_core(core)
         , m_ssh(ssh)
+        , m_usb(serial)
         , m_serial(serial)
     {
     }
@@ -113,7 +117,37 @@ public:
         }
     }
 
-    /// @brief Opens live UART/USB-CDC serial monitor and switches to the UART tab.
+    Vt100TerminalCore& Screen() noexcept { return m_core; }
+    bool SerialReady() const noexcept { return m_serial && m_serial->Ready(); }
+    bool UsingUart() const noexcept { return m_serial && m_serial == m_uart; }
+    void BindUart(ITerminalSerialPort* uart) noexcept
+    {
+        if (UsingUart())
+        {
+            CloseSerialMonitor();
+            m_serial = m_usb;
+        }
+        m_uart = uart;
+    }
+    [[nodiscard]] foundation::Status SelectSerial(bool uart) noexcept
+    {
+        auto* next = uart ? m_uart : m_usb;
+        if (!next)
+            return foundation::StatusCode::NotSupported;
+        if (next == m_serial && next->IsOpen())
+        {
+            m_core.SetActiveTab(TerminalTab::UartMonitor);
+            return foundation::Status::ok();
+        }
+        const auto st = next->Open(m_baudRate);
+        if (!st.is_ok())
+            return st;
+        if (next != m_serial)
+            CloseSerialMonitor();
+        m_serial = next;
+        m_core.SetActiveTab(TerminalTab::UartMonitor);
+        return foundation::Status::ok();
+    }
     [[nodiscard]] foundation::Status OpenSerialMonitor(std::uint32_t baudRate = 115200U) noexcept
     {
         if (m_serial == nullptr)
@@ -126,12 +160,13 @@ public:
         }
         m_baudRate = baudRate;
         m_core.SetActiveTab(TerminalTab::UartMonitor);
-        m_core.WriteUtf8("\x1b[36mSerial online\x1b[0m\n");
+
         return foundation::Status::ok();
     }
 
     void CloseSerialMonitor() noexcept
     {
+        m_queued = 0;
         if (m_serial != nullptr && m_serial->IsOpen())
         {
             m_serial->Close();
@@ -151,10 +186,18 @@ public:
         }
         if (m_core.GetActiveTab() == TerminalTab::UartMonitor)
         {
-            return (m_serial != nullptr && m_serial->IsOpen())
-                       ? m_serial->Write(bytes)
-                       : foundation::unexpected(
-                             foundation::Status{foundation::StatusCode::InvalidState});
+            if (!SerialReady())
+                return foundation::unexpected(
+                    foundation::Status{foundation::StatusCode::DeviceOffline});
+            if (bytes.size() > m_tx.size() - m_queued)
+                return foundation::unexpected(
+                    foundation::Status{foundation::StatusCode::QueueFull});
+            std::copy(bytes.begin(), bytes.end(), m_tx.begin() + m_queued);
+            m_queued += bytes.size();
+            const auto st = FlushSerial();
+            if (!st.is_ok())
+                return foundation::unexpected(st);
+            return bytes.size();
         }
         return foundation::unexpected(foundation::Status{foundation::StatusCode::NotSupported});
     }
@@ -162,15 +205,23 @@ public:
     /// @brief Polls incoming bytes from SSH/UART into `Vt100TerminalCore` using `rxScratch`.
     [[nodiscard]] foundation::Expected<std::size_t> PollReceive(std::span<char> rxScratch) noexcept
     {
+        if (m_queued)
+        {
+            const auto st = FlushSerial();
+            if (!st.is_ok())
+                return foundation::unexpected(st);
+        }
         foundation::Expected<std::size_t> rx = 0U;
         if (m_core.GetActiveTab() == TerminalTab::SshSession && m_ssh != nullptr &&
             m_ssh->IsConnected())
         {
             rx = m_ssh->PollReceive(rxScratch);
         }
-        else if (m_core.GetActiveTab() == TerminalTab::UartMonitor && m_serial != nullptr &&
-                 m_serial->IsOpen())
+        else if (m_core.GetActiveTab() == TerminalTab::UartMonitor)
         {
+            if (!m_serial || !m_serial->IsOpen())
+                return foundation::unexpected(
+                    foundation::Status{foundation::StatusCode::DeviceOffline});
             rx = m_serial->Read(rxScratch);
         }
         else
@@ -201,11 +252,41 @@ public:
         m_core.ScrollBy(-static_cast<std::int32_t>(Vt100TerminalCore::kRows));
     }
 
-    [[nodiscard]] std::uint32_t BaudRate() const noexcept { return m_baudRate; }
+    [[nodiscard]] std::uint32_t BaudRate() const noexcept
+    {
+        return (m_serial && m_serial->BaudRate()) ? m_serial->BaudRate() : m_baudRate;
+    }
 
 private:
+    [[nodiscard]] foundation::Status FlushSerial() noexcept
+    {
+        using Code = foundation::StatusCode;
+        if (!SerialReady())
+        {
+            m_queued = 0;
+            return Code::DeviceOffline;
+        }
+        const auto n = m_serial->Write({m_tx.data(), m_queued});
+        if (!n && n.error().code() == Code::WouldBlock)
+            return Code::Ok;
+        if (!n || *n > m_queued)
+        {
+            m_queued = 0;
+            return n ? foundation::Status{Code::ProtocolError} : n.error();
+        }
+        if (*n)
+        {
+            std::move(m_tx.begin() + *n, m_tx.begin() + m_queued, m_tx.begin());
+            m_queued -= *n;
+        }
+        return Code::Ok;
+    }
+    std::array<char, 64> m_tx{};
+    std::size_t m_queued{};
+    ITerminalSerialPort* m_uart{};
     Vt100TerminalCore& m_core;
     ITerminalSshPort* m_ssh{nullptr};
+    ITerminalSerialPort* m_usb{};
     ITerminalSerialPort* m_serial{nullptr};
     std::uint32_t m_baudRate{115200U};
 };

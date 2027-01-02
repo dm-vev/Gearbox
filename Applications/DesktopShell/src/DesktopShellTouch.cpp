@@ -4,17 +4,19 @@
  * Layer:  Layer 4 — World1 Applications
  * Module: GbxApplications (DesktopShell)
  * File:   DesktopShellTouch.cpp
- * Gesture-driven touch dispatch across Home, Menu, Calc, Media, Maps, and apps.
  */
 #include "DesktopShellAppSeeds.hpp"
+#include "DesktopShellEmulatorSession.hpp"
+#include "DesktopShellMapsState.hpp"
+#include "DesktopShellMediaState.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cstdlib>
 
 #include "DesktopShellMapsState.hpp"
 #include "DesktopShellMediaState.hpp"
+#include "DesktopShellMenuDefs.hpp"
 
 namespace gbx::apps::desktop_shell
 {
@@ -46,11 +48,13 @@ using u64 = std::uint64_t;
     return g.startX <= api::input::TouchGestureRecognizer::kEdgeRightStartMaxX ||
            g.startY >= api::input::TouchGestureRecognizer::kEdgeUpStartMinY;
 }
-[[nodiscard]] constexpr sz FolderSlotCount(E72FolderId f) noexcept
+constexpr sz FolderSlotCount(E72FolderId f) noexcept
 {
-    return (f == E72FolderId::Office || f == E72FolderId::ControlPanel)
-               ? 6U
-               : (f == E72FolderId::Media ? 4U : (f == E72FolderId::Games ? 3U : 12U));
+    return f == E72FolderId::ControlPanel ? menu_defs::kControlFolder.size()
+           : f == E72FolderId::Office     ? 6U
+           : f == E72FolderId::Media      ? 4U
+           : f == E72FolderId::Games      ? 3U
+                                          : 12U;
 }
 [[nodiscard]] constexpr u8 SubTabCount(ActiveAppId a) noexcept
 {
@@ -64,6 +68,8 @@ void SendKey(DesktopShell& sh, SK key, char ch, u64 nowMs) noexcept
 }
 void ActivateRow(DesktopShell& sh, sz row, u64 nowMs) noexcept
 {
+    if (sh.CurrentApp() == ActiveAppId::Emulators && sh.LiveContext() && sh.ActiveSubTab() == 1U)
+        row += views::BrowserStart(sh.ActiveCursor());
     sh.SetActiveCursor(row);
     SendKey(sh, SK::Enter, '\0', nowMs);
 }
@@ -206,50 +212,7 @@ struct TouchDispatch
 
     static bool Media(DesktopShell& sh, const Ev& g, u64 nowMs) noexcept
     {
-        namespace md = views::media_detail;
-        auto* st = sh.ActiveStateAs<md::MediaViewState>();
-        const bool tap = IsTap(g.kind);
-        if (st == nullptr || !(tap || g.kind == K::DragStep))
-        {
-            return false;
-        }
-        if (tap && st->tab != md::kTabLibrary && InRect(g.x, g.y, 0, 22, 319, 45))
-        {
-            return (st->tab = static_cast<u8>(ClampSz(g.x / 80, 3)), sh.SetActiveCursor(0U), true);
-        }
-        if (st->tab == md::kTabLibrary && tap && InRect(g.x, g.y, 0, 26, 319, 213))
-        {
-            return ActivateRow(sh, ClampSz((g.y - 26) / 30, 5), nowMs), true;
-        }
-        if (st->tab == md::kTabPlaying && InRect(g.x, g.y, 44, 135, 276, 165))
-        {
-            const u64 pct = static_cast<u64>(std::clamp<i32>(((g.x - 56) * 100) / 208, 0, 100));
-            const sz i = std::min(st->deck.CurrentTrackIndex(), md::kSeedTracks.size() - 1U);
-            return static_cast<void>(st->deck.SeekMs(
-                       static_cast<std::uint32_t>((md::kSeedTracks[i].durationMs * pct) / 100ULL))),
-                   true;
-        }
-        if (st->tab == md::kTabPlaying && tap && InRect(g.x, g.y, 84, 168, 236, 215))
-        {
-            return SendKey(sh, (g.x < 135) ? SK::Left : ((g.x <= 185) ? SK::Enter : SK::Right),
-                           '\0', nowMs),
-                   true;
-        }
-        if (st->tab == md::kTabEq && InRect(g.x, g.y, 0, 48, 310, 214))
-        {
-            const auto b = static_cast<u8>(ClampSz((g.x - 36) / 55, 4));
-            const auto db =
-                static_cast<std::int8_t>(std::clamp<i32>(12 - ((g.y - 102) * 24) / 84, -12, 12));
-            (tap && g.y <= 82)
-                ? SendKey(sh, SK::Enter, '\0', nowMs)
-                : ((g.x >= 34 && g.y >= 84) ? (st->focusBand = b, st->dbValues[b] = db, void())
-                                            : void());
-            return true;
-        }
-        return (st->tab == md::kTabVoice && tap && InRect(g.x, g.y, 0, 78, 319, 144))
-                   ? (st->recBtnFocus = (g.x < 112) ? 0U : ((g.x < 208) ? 1U : 2U),
-                      SendKey(sh, SK::Enter, '\0', nowMs), true)
-                   : false;
+        return views::media_detail::MediaTouch(sh, g, nowMs);
     }
 
     static bool Maps(DesktopShell& sh, const Ev& g, u64 nowMs) noexcept

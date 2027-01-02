@@ -4,14 +4,13 @@
 #include "DesktopShellAppSeeds.hpp"
 #include "DesktopShellDemoRoms.hpp"
 #include "DesktopShellEmulatorGfx.hpp"
+#include "DesktopShellEmulatorSession.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include "gbx/Applications/Emulators/Chip8Vm.hpp"
 #include "gbx/Applications/Emulators/EmulatorLiveRuntime.hpp"
 #include "gbx/Applications/Emulators/GameBoyVm.hpp"
 #include "gbx/Applications/Emulators/NesVm.hpp"
 #include "gbx/Applications/Emulators/ZMachineVm.hpp"
-#include "gbx/Applications/NativeGames/ArcadeSavePersistence.hpp"
-#include "gbx/Applications/Roguelike/DungeonSavePersistence.hpp"
 #include "gbx/Foundation/Format.hpp"
 #include <algorithm>
 #include <array>
@@ -19,9 +18,6 @@ namespace gbx::apps::desktop_shell::views
 {
 void BuildEmulatorHubRows(const DesktopShell&, UiBuilder&, NodeId,
                           std::span<const std::string_view>, bool) noexcept;
-void SyncEmulatorBests(const DesktopShell&, bool, std::uint32_t, std::uint32_t, std::uint16_t,
-                       std::uint16_t, native_games::ArcadeHighScores&,
-                       roguelike::DungeonBestRun&) noexcept;
 namespace
 {
 using Cv = api::graphics::Rgb565Canvas;
@@ -42,13 +38,6 @@ struct EmuUi
         hp{18}, fl{3}, gold{140}, dgLv{2};
     bool paused{false};
 } g_ui{};
-native_games::ArcadeHighScores g_arcBest{};
-roguelike::DungeonBestRun g_dgBest{};
-void SyncGameBests(const DesktopShell& sh, bool isArcade) noexcept
-{
-    SyncEmulatorBests(sh, isArcade, u32(std::max(0, g_ui.score)), u32(std::max(0, g_ui.gold)),
-                      u16(std::max(0, g_ui.fl)), u16(std::max(0, g_ui.dgLv)), g_arcBest, g_dgBest);
-}
 void DrawBreakout(const void*, Cv& c, i32 x, i32 y, i32 w, i32 h) noexcept
 {
     const int px = x + 10, py = y + 7, pw = w - 20, ph = h - 15, bx = px + g_ui.bx,
@@ -109,28 +98,48 @@ void DrawDungeon(const void*, Cv& c, i32 x, i32 y, i32 w, i32 h) noexcept
         t != '.' ? Txt(c, tx + 6, ty - 1, 12, {&t, 1U}, k, 12, 1) : void();
     }
 }
-void DrawEmuRuntime(const void* ctx, Cv& c, i32 x, i32 y, i32 w, i32 h) noexcept
+void DrawStory(const DesktopShell* sh, Cv& c, i32 x, i32 y, i32 w, i32 h,
+               std::string_view romTxt) noexcept
 {
-    const auto* sh = static_cast<const DesktopShell*>(ctx);
+    DrawBezel(c, x + 16, y + 10, w - 32, h - 32), Box(c, x + 16, y + 10, w - 32, h - 32, 0x10A3U);
+    std::array<char, 256U> buf{};
+    const auto* zm = sh ? sh->ActiveStateAs<ZMachineVm>() : nullptr;
+    std::string_view rem{buf.data(), zm ? zm->CopyTranscript(buf) : 0U};
+    for (int r = 0; !rem.empty() && r < 8; ++r)
+    {
+        const std::size_t nl = rem.find('\n');
+        Txt(c, x + 24, y + 16 + r * 17, 16, rem.substr(0U, nl), 0xD772U, w - 48, 2);
+        rem = nl == std::string_view::npos ? std::string_view{} : rem.substr(nl + 1U);
+    }
+    if (sh && sh->LiveContext())
+    {
+        Txt(c, x + 42, y + h - 16, 15, "S Save", 0xFFFFU, 64);
+        Txt(c, x + w - 42, y + h - 16, 15, "L Load", 0xFFFFU, 64);
+    }
+    return Txt(c, x + w / 2, y + h - 16, 15, romTxt, 0xFFFFU, 160);
+}
+void DrawEmuRuntime(const void* context, Cv& c, i32 x, i32 y, i32 w, i32 h) noexcept
+{
+    const auto* sh = static_cast<const DesktopShell*>(context);
     const u8 core = sh ? (sh->ActiveEmulatorCore() % 4U) : 0U;
     const int sx = x + (w - 160) / 2, sy = y + 20;
-    const std::string_view romTxt =
-        g_ui.romLabel.empty() ? std::string_view{kRom[core]} : g_ui.romLabel.view();
+    const auto* ctx = sh ? sh->LiveContext() : nullptr;
+    auto* lib = ctx ? ctx->emulators : nullptr;
+    if (ctx && (!lib || !lib->Session().active))
+        return;
+    const auto* state = lib ? &lib->Session() : nullptr;
+    const auto* entry = state ? lib->RomAt(state->index) : nullptr;
+    const auto romTxt =
+        state ? (state->message.empty() && entry ? entry->filename.view() : state->message)
+              : g_ui.romLabel.view();
+    const bool paused = state ? state->paused : g_ui.paused;
+    const std::string_view sound = !lib ? ""
+                                        : (!lib->Audio()   ? "No audio"
+                                           : state->muted  ? "M On"
+                                           : state->output ? "M Mute"
+                                                           : "Off");
     if (!sh || core == 3U)
-    {
-        DrawBezel(c, x + 16, y + 10, w - 32, h - 32),
-            Box(c, x + 16, y + 10, w - 32, h - 32, 0x10A3U);
-        std::array<char, 256U> buf{};
-        const auto* zm = sh ? sh->ActiveStateAs<ZMachineVm>() : nullptr;
-        std::string_view rem{buf.data(), zm ? zm->CopyTranscript(buf) : 0U};
-        for (int r = 0; !rem.empty() && r < 8; ++r)
-        {
-            const std::size_t nl = rem.find('\n');
-            Txt(c, x + 24, y + 16 + r * 17, 16, rem.substr(0U, nl), 0xD772U, w - 48, 2);
-            rem = nl == std::string_view::npos ? std::string_view{} : rem.substr(nl + 1U);
-        }
-        return Txt(c, x + w / 2, y + h - 16, 15, romTxt, 0xFFFFU, 180);
-    }
+        return DrawStory(sh, c, x, y, w, h, romTxt);
     if (core == 2U)
     {
         const auto* nes = sh->ActiveStateAs<NesVm>();
@@ -140,11 +149,11 @@ void DrawEmuRuntime(const void* ctx, Cv& c, i32 x, i32 y, i32 w, i32 h) noexcept
         Box(c, x, y, sx - x, h, 0x39E7U), Box(c, sx + 160, y, w - sx + x - 160, h, 0x39E7U),
             Box(c, sx, y, 160, sy - y, 0x39E7U),
             Box(c, sx, sy + 144, 160, y + h - sy - 144, 0x39E7U);
-        DrawChrome(c, x, y, w, h, romTxt, g_ui.paused);
+        DrawChrome(c, x, y, w, h, romTxt, paused, sound);
         return E72Renderer::StrokeRoundRect(c, sx - 5, sy - 5, 170, 154, 4,
                                             E72Renderer::C565(0xF7DFU));
     }
-    DrawChrome(c, x, y, w, h, romTxt, g_ui.paused), DrawBezel(c, sx, sy, 160, 144);
+    DrawChrome(c, x, y, w, h, romTxt, paused, sound), DrawBezel(c, sx, sy, 160, 144);
     if (const auto* gb = sh->ActiveStateAs<GameBoyVm>();
         core == 1U && gb && sx >= 0 && sy >= 0 && sx + 160 <= c.Width() && sy + 144 <= c.Height())
     {
@@ -187,34 +196,16 @@ void LoadCore(DesktopShell& sh, u8 core) noexcept
 } // namespace
 void InitEmulatorView(DesktopShell& sh, std::uint64_t) noexcept
 {
-    g_ui = {}, g_arcBest = {}, g_dgBest = {}, std::copy_n(kDgTpl.data(), 325U, g_ui.map.data());
-    auto* c = sh.LiveContext();
-    constexpr EmulatorSystemKind kSys[4]{EmulatorSystemKind::GameBoy, EmulatorSystemKind::Nes,
-                                         EmulatorSystemKind::Chip8,
-                                         EmulatorSystemKind::InteractiveFiction};
-    for (std::size_t i = 0U; c && c->emulators && i < 4U && !c->emulators->RomCount(); ++i)
-    {
-        (void)c->emulators->ScanSystemRoms(kSys[i]);
-    }
-    if (c && c->arcadePort)
-    {
-        const auto s = native_games::ArcadeSavePersistence::LoadScores(*c->arcadePort);
-        g_arcBest = s ? *s : g_arcBest;
-    }
-    if (c && c->dungeonPort)
-    {
-        const auto d = roguelike::DungeonSavePersistence::LoadBestRun(*c->dungeonPort);
-        g_dgBest = d ? *d : g_dgBest;
-    }
-    if (!(c && c->emulators && c->emulators->RomCount() &&
-          LoadLiveRomTemplated<Chip8Vm, GameBoyVm, NesVm, ZMachineVm>(sh, *c->emulators, 0U,
-                                                                      g_ui.romLabel)))
-    {
-        LoadCore(sh, 0U);
-    }
+    if (sh.LiveContext())
+        return InitLiveBrowser(sh);
+    g_ui = {};
+    std::copy_n(kDgTpl.data(), 325U, g_ui.map.data());
+    LoadCore(sh, 0U);
 }
-void HandleEmulatorInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t) noexcept
+void HandleEmulatorInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
+    if (sh.LiveContext())
+        return HandleLiveInput(sh, ev, nowMs);
     auto& u = g_ui;
     const auto k = ev.key;
     const u8 scr = sh.ActiveSubTab() % 4U, c = sh.ActiveEmulatorCore() % 4U;
@@ -232,9 +223,7 @@ void HandleEmulatorInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint6
     }
     if (scr == 1U)
     {
-        auto* lib = sh.LiveContext() ? sh.LiveContext()->emulators : nullptr;
-        const std::size_t n = lib ? std::min<std::size_t>(lib->RomCount(), 4U) : 0U,
-                          rc = n ? 2U + n : 6U, cur = std::min(sh.ActiveCursor(), rc - 1U);
+        const std::size_t rc = 6U, cur = std::min(sh.ActiveCursor(), rc - 1U);
         if (!en && k != ShellKey::Menu)
         {
             return tb ? sh.SetActiveSubTab(0U) : StepCursor(sh, k, rc);
@@ -245,12 +234,7 @@ void HandleEmulatorInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint6
             return (cur == 0U ? (g_ui = {}, rst(3)) : rst(3)),
                    sh.SetActiveSubTab(static_cast<u8>(cur + 2U));
         }
-        if (!(n && lib &&
-              LoadLiveRomTemplated<Chip8Vm, GameBoyVm, NesVm, ZMachineVm>(sh, *lib, cur - 2U,
-                                                                          g_ui.romLabel)))
-        {
-            LoadCore(sh, kHubCores[(cur - 2U) % 4U]);
-        }
+        LoadCore(sh, kHubCores[(cur - 2U) % 4U]);
         return sh.SetActiveSubTab(0U);
     }
     if (scr == 2U)
@@ -269,7 +253,7 @@ void HandleEmulatorInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint6
             u.gold += t == '$' ? 25 : (g ? 15 : 0), u.hp = g ? (u.hp > 2 ? u.hp - 2 : 20) : u.hp;
             u.dgLv += g ? 1 : 0, u.map.data()[u.py * 25 + u.px] = '.';
             t == '>' ? rst(u.fl + 1) : (u.map.data()[dst] = '@', u.px = nx, u.py = ny, void());
-            return SyncGameBests(sh, false);
+            return;
         }
         return !arr ? (en ? rst(3) : (tb ? sh.SetActiveSubTab(1U) : void())) : void();
     }
@@ -287,8 +271,10 @@ void HandleEmulatorInput(DesktopShell& sh, const ShellInputEvent& ev, std::uint6
                       v2->WritePalette(1U, static_cast<u8>((v2->StepCount() + 17U) & 63U)))
                    : void()));
 }
-void TickEmulatorView(DesktopShell& sh, std::uint64_t) noexcept
+void TickEmulatorView(DesktopShell& sh, std::uint64_t nowMs) noexcept
 {
+    if (sh.LiveContext())
+        return TickLiveEmulator(sh, nowMs);
     auto& u = g_ui;
     const u8 scr = sh.ActiveSubTab() % 4U, c = sh.ActiveEmulatorCore() % 4U;
     if (u.paused || (scr & 1U))
@@ -306,9 +292,11 @@ void TickEmulatorView(DesktopShell& sh, std::uint64_t) noexcept
         const int r = (u.by - 7) / 12, col = (u.bx - 8) / 26;
         const u16 bit = (col >= 0 && col < 11) ? static_cast<u16>(1U << col) : 0U;
         const bool h = r >= 0 && r < 6 && (u.brk[static_cast<std::size_t>(r)] & bit) != 0U;
-        h ? (u.brk[static_cast<std::size_t>(r)] &= u16(~bit), u.score += 50,
-             SyncGameBests(sh, true))
-          : void();
+        if (h)
+        {
+            u.brk[static_cast<std::size_t>(r)] &= u16(~bit);
+            u.score += 50;
+        }
         return static_cast<void>(u.vy = h ? -u.vy : u.vy);
     }
     auto* v0 = c == 0U ? sh.ActiveStateAs<Chip8Vm>() : nullptr;
@@ -323,16 +311,13 @@ void TickEmulatorView(DesktopShell& sh, std::uint64_t) noexcept
 void BuildEmulatorViewNodes(const DesktopShell& sh, UiBuilder& b, NodeId body) noexcept
 {
     const u8 scr = sh.ActiveSubTab() % 4U;
-    if (scr == 1U)
+    if (scr == 1U || (sh.LiveContext() && scr != 0U))
     {
-        auto* lib = sh.LiveContext() ? sh.LiveContext()->emulators : nullptr;
-        const std::size_t n = lib ? std::min<std::size_t>(lib->RomCount(), 4U) : 0U;
-        std::array<std::string_view, 6U> lbls{kHub[0], kHub[1], kHub[2], kHub[3], kHub[4], kHub[5]};
-        for (std::size_t i = 0U; i < n; ++i)
-        {
-            lbls[2U + i] = lib->RomAt(i) ? lib->RomAt(i)->filename.view() : lbls[2U + i];
-        }
-        return BuildEmulatorHubRows(sh, b, body, {lbls.data(), n ? 2U + n : 6U}, n > 0U);
+        if (sh.LiveContext())
+            return BuildLiveBrowser(sh, b, body);
+        const std::array<std::string_view, 6U> labels{kHub[0], kHub[1], kHub[2],
+                                                      kHub[3], kHub[4], kHub[5]};
+        return BuildEmulatorHubRows(sh, b, body, labels, false);
     }
     (scr == 2U || scr == 3U)
         ? BuildEmuHudRow(b, body, scr == 2U, g_ui.score, g_ui.hp, g_ui.bkLv, g_ui.fl, g_ui.gold,

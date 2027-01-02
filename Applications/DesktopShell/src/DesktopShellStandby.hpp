@@ -16,7 +16,7 @@ namespace gbx::apps::desktop_shell::standby
 struct CalendarScratch
 {
     pocket_pim::PimNotebookModel model{};
-    std::array<char, 4096U> bytes{};
+    std::array<char, pocket_pim::PimStorageSync::kCalendarBufferBytes> bytes{};
 };
 
 inline void NextEvent(LiveAgenda& agenda, const LiveWallClockSnapshot& clock,
@@ -64,24 +64,12 @@ inline void NextEvent(LiveAgenda& agenda, const LiveWallClockSnapshot& clock,
 inline void LoadAgenda(LiveAgenda& agenda, const LiveWallClockSnapshot& clock,
                        pocket_pim::IPimStoragePort& port, CalendarScratch& scratch) noexcept
 {
-    const auto n = port.ReadFile(pocket_pim::PimStorageSync::kCalendarPath, scratch.bytes);
-    if (!n)
-    {
-        agenda.available = n.error().code() == foundation::StatusCode::NotFound;
-        return;
-    }
-    if (*n > scratch.bytes.size())
-    {
-        return;
-    }
-    const std::string_view text{scratch.bytes.data(), *n};
-    if (!text.empty() && text.find("END:VCALENDAR") == std::string_view::npos)
-    {
-        return;
-    }
-    pocket_pim::PimFormatCodec::ParseICal(text, scratch.model);
-    agenda.available = true;
-    NextEvent(agenda, clock, scratch.model);
+    using Sync = pocket_pim::PimStorageSync;
+    scratch.model.Clear();
+    agenda.available =
+        Sync::LoadFile(Sync::kCalendarPath, scratch.model, port, scratch.bytes).is_ok();
+    if (agenda.available)
+        NextEvent(agenda, clock, scratch.model);
 }
 
 inline std::string_view Network(const DesktopShell& sh, foundation::BufferWriter& out) noexcept

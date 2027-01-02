@@ -11,6 +11,8 @@
  */
 #include "gbx/Kernel/ImageLoader/GbxImageLoader.hpp"
 
+#include "ElfRelocations.hpp"
+#include "gbx/Foundation/CheckedMath.hpp"
 #include <cstring>
 
 #include "gbx/Kernel/ImageLoader/PackageVerifier.hpp"
@@ -31,39 +33,6 @@ GbxImageLoader::GbxImageLoader(const XipMmuBridge& mmuBridge,
 
 namespace
 {
-
-[[nodiscard]] std::size_t PagesForSegment(std::size_t sizeBytes, std::size_t pageBytes) noexcept
-{
-    return (sizeBytes == 0U) ? 0U : ((sizeBytes + (pageBytes - 1U)) / pageBytes);
-}
-
-[[nodiscard]] foundation::Status
-CopyRelocateSegment(std::uint8_t* dst, std::span<const std::uint8_t> elfPayload,
-                    const ValidatedSegmentInfo& seg,
-                    const architecture::IBinaryRelocator& relocator, std::uintptr_t loadBias,
-                    std::span<const architecture::RelocationEntry> relocations) noexcept
-{
-    std::memcpy(dst, elfPayload.data() + seg.fileOffset, seg.fileSize);
-    if (seg.memorySize > seg.fileSize)
-    {
-        std::memset(dst + seg.fileSize, 0, seg.memorySize - seg.fileSize);
-    }
-    for (const architecture::RelocationEntry& entry : relocations)
-    {
-        if (entry.target_offset >= seg.memorySize)
-        {
-            continue;
-        }
-        const std::span<const architecture::RelocationEntry> one{&entry, 1U};
-        if (const auto st =
-                relocator.apply_relocation_batch(dst, seg.memorySize, loadBias, one, {});
-            !st.is_ok())
-        {
-            return st;
-        }
-    }
-    return foundation::Status::ok();
-}
 
 [[nodiscard]] foundation::Status
 MapSegmentPages(const XipMmuBridge& bridge, GbxProcessId processId, std::uint64_t contentHash64,
@@ -98,81 +67,81 @@ foundation::Status GbxImageLoader::MapSegments(
     std::span<const architecture::RelocationEntry> relocations, std::uint64_t nowTick,
     LoadedGbxInstance& outInstance) noexcept
 {
-    const auto arenaRes =
-        m_psramPool.AllocateProcessArena(processId, manifest.psramQuotaBytes, nowTick, false);
-    if (!arenaRes.has_value())
+    constexpr auto page = kDefaultMmuPageBytes;
+    std::array<ImageSegment, kMaxSegments> layout{};
+    const auto mapped = std::span{layout}.first(segments.size());
+    std::size_t imageBytes = 0;
+    std::uintptr_t code = m_codeWindowBase;
+    for (std::size_t i = 0; i < segments.size(); ++i)
     {
-        return arenaRes.error();
+        auto& seg = mapped[i];
+        seg.info = segments[i];
+        seg.pages = 1U + (seg.info.memorySize - 1U) / page;
+        if (seg.pages > memory::PsramPoolManager::kMaxPages || seg.info.alignment > page)
+            return foundation::StatusCode::OutOfRange;
+        imageBytes += seg.pages * page;
+        if (seg.info.protection & GBX_MEM_PROT_EXECUTE)
+        {
+            if (seg.pages > 8 || code - m_codeWindowBase > (8U - seg.pages) * page ||
+                code > UINTPTR_MAX - seg.pages * page)
+                return foundation::StatusCode::AddressSpaceExhausted;
+            seg.address = code;
+            code += seg.pages * page;
+        }
     }
-    const memory::PsramAllocationLease* lease = m_psramPool.FindLease(processId);
-    if (lease == nullptr || lease->basePointer == nullptr)
+    if (!m_mmuBridge.mapSegment || !m_mmuBridge.evictOwner)
+        return foundation::StatusCode::NotSupported;
+    const auto arena = m_psramPool.AllocateProcessArena(processId, manifest.psramQuotaBytes,
+                                                        nowTick, false, imageBytes);
+    if (!arena)
+        return arena.error();
+    const auto* lease = m_psramPool.FindLease(processId);
+    if (!lease)
     {
-        (void)m_psramPool.ReleaseProcessArena(processId, true);
+        TeardownProcess(processId);
         return foundation::StatusCode::InternalError;
     }
-
-    const std::uintptr_t rawEntry = outInstance.entryVirtualAddress;
-    std::uint8_t* segmentCursor = lease->basePointer;
-    std::size_t remaining = lease->byteSize;
-    std::uint16_t pageCursor = 0U;
-
-    for (const ValidatedSegmentInfo& seg : segments)
+    auto* cursor = lease->basePointer;
+    const auto entry = outInstance.entryVirtualAddress;
+    for (auto& seg : mapped)
     {
-        const std::size_t segPages = PagesForSegment(seg.memorySize, kDefaultMmuPageBytes);
-        const std::size_t alignedSpan = segPages * kDefaultMmuPageBytes;
-        if (alignedSpan == 0U || alignedSpan > remaining)
+        const auto& info = seg.info;
+        seg.bytes = cursor;
+        std::memset(cursor, 0, seg.pages * page);
+        std::memcpy(cursor, elfPayload.data() + info.fileOffset, info.fileSize);
+        if (info.protection & GBX_MEM_PROT_EXECUTE)
         {
-            TeardownProcess(processId);
-            return foundation::StatusCode::OutOfMemory;
-        }
-        const bool isExec = (seg.protection & GBX_MEM_PROT_EXECUTE) != 0U;
-        const std::uintptr_t segVaddr =
-            isExec ? (m_codeWindowBase +
-                      static_cast<std::uintptr_t>(pageCursor) * kDefaultMmuPageBytes)
-                   : reinterpret_cast<std::uintptr_t>(segmentCursor);
-        const std::uintptr_t loadBias = static_cast<std::uintptr_t>(seg.virtualAddress);
-        if (const foundation::Status st = CopyRelocateSegment(segmentCursor, elfPayload, seg,
-                                                              m_relocator, loadBias, relocations);
-            !st.is_ok())
-        {
-            TeardownProcess(processId);
-            return st;
-        }
-        const GbxXipPlacement place = isExec ? manifest.preferredXip : GBX_XIP_RAM;
-        if (const foundation::Status mapSt = MapSegmentPages(
-                m_mmuBridge, processId, contentHash64, pageCursor, lease->firstPage, segVaddr,
-                segPages, kDefaultMmuPageBytes, place, seg.protection, outInstance.mmuSlotsMapped);
-            !mapSt.is_ok())
-        {
-            TeardownProcess(processId);
-            return mapSt;
-        }
-        if (isExec)
-        {
-            outInstance.codeVirtualBase = segVaddr;
-            outInstance.codeBytes += seg.memorySize;
-            const std::uintptr_t segEnd =
-                static_cast<std::uintptr_t>(seg.virtualAddress) + seg.memorySize;
-            if (rawEntry >= seg.virtualAddress && rawEntry < segEnd)
-            {
-                outInstance.entryVirtualAddress =
-                    segVaddr + (rawEntry - static_cast<std::uintptr_t>(seg.virtualAddress));
-            }
+            if (!outInstance.codeBytes)
+                outInstance.codeVirtualBase = seg.address;
+            outInstance.codeBytes += info.memorySize;
+            if (entry >= info.virtualAddress && entry - info.virtualAddress < info.fileSize)
+                outInstance.entryVirtualAddress = seg.address + (entry - info.virtualAddress);
         }
         else
         {
-            outInstance.dataVirtualBase = segVaddr;
-            outInstance.dataBytes += seg.memorySize;
+            seg.address = reinterpret_cast<std::uintptr_t>(cursor);
+            if (!outInstance.dataBytes)
+                outInstance.dataVirtualBase = seg.address;
+            outInstance.dataBytes += info.memorySize;
         }
-        pageCursor = static_cast<std::uint16_t>(pageCursor + segPages);
-        segmentCursor += alignedSpan;
-        remaining -= alignedSpan;
+        cursor += seg.pages * page;
     }
-    if (m_mmuBridge.flushCaches != nullptr)
+    auto status = RelocateImage(elfPayload, mapped, m_relocator, relocations);
+    std::uint16_t offset = 0;
+    for (const auto& seg : mapped)
     {
-        m_mmuBridge.flushCaches(m_mmuBridge.context, true, true);
+        if (!status)
+            break;
+        status = MapSegmentPages(m_mmuBridge, processId, contentHash64, offset, lease->firstPage,
+                                 seg.address, seg.pages, page, GBX_XIP_RAM, seg.info.protection,
+                                 outInstance.mmuSlotsMapped);
+        offset = static_cast<std::uint16_t>(offset + seg.pages);
     }
-    return foundation::Status::ok();
+    if (!status)
+        TeardownProcess(processId);
+    else if (m_mmuBridge.flushCaches)
+        m_mmuBridge.flushCaches(m_mmuBridge.context, true, true);
+    return status;
 }
 
 foundation::Expected<LoadedGbxInstance> GbxImageLoader::LoadPackageBytes(
@@ -181,11 +150,13 @@ foundation::Expected<LoadedGbxInstance> GbxImageLoader::LoadPackageBytes(
     GbxCapabilityMask allowedCeiling, std::span<const architecture::RelocationEntry> relocations,
     std::uint64_t nowTick) noexcept
 {
-    if (processId == 0U || appId.empty())
+    if (!processId || appId.empty() || appId != manifest.appId.view() || appId.size() > 31U)
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::InvalidArgument});
     }
-    if (syscallTable.struct_size != sizeof(GbxSystemCallTableV1) || syscallTable.invoke == nullptr)
+    if (syscallTable.struct_size != sizeof(GbxSystemCallTableV1) ||
+        syscallTable.invoke == nullptr || syscallTable.abi_version.major != GBX_ABI_VERSION_MAJOR ||
+        syscallTable.abi_version.minor > GBX_ABI_VERSION_MINOR)
     {
         return foundation::unexpected(
             foundation::Status{foundation::StatusCode::AbiVersionMismatch});
@@ -196,6 +167,15 @@ foundation::Expected<LoadedGbxInstance> GbxImageLoader::LoadPackageBytes(
     {
         return foundation::unexpected(pkgRes.error());
     }
+    const auto& header = pkgRes->header;
+    if (header.target_elf_machine != m_relocator.supported_elf_machine() ||
+        appId != header.manifest.image_identifier ||
+        header.manifest.main_stack_bytes != manifest.stackBytes ||
+        header.manifest.user_heap_quota_bytes > manifest.psramQuotaBytes ||
+        manifest.stackBytes > manifest.psramQuotaBytes)
+        return foundation::Status{foundation::StatusCode::MalformedPayload};
+    if (header.import_count || header.dependency_count)
+        return foundation::Status{foundation::StatusCode::NotSupported};
     const auto elfHdr = ElfSegmentValidator::ValidateHeader(pkgRes.value().elfPayload,
                                                             m_relocator.supported_elf_machine());
     if (!elfHdr.has_value())
@@ -250,6 +230,7 @@ foundation::Expected<LoadedGbxInstance> GbxImageLoader::LoadFromSd(
     GbxCapabilityMask allowedCeiling, std::span<const architecture::RelocationEntry> relocations,
     AppLaunchFn entryTrampoline, std::int32_t& outExitCode, std::uint64_t nowTick) noexcept
 {
+    outExitCode = 0;
     if (storage.readFile == nullptr)
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::InvalidArgument});
@@ -266,6 +247,8 @@ foundation::Expected<LoadedGbxInstance> GbxImageLoader::LoadFromSd(
     {
         return foundation::unexpected(mLen.error());
     }
+    if (*mLen > manifestScratch.size())
+        return foundation::Status{foundation::StatusCode::BufferTooSmall};
     const auto manifest = ParseManifestJson(std::string_view{manifestScratch.data(), mLen.value()});
     if (!manifest.has_value())
     {
@@ -280,17 +263,20 @@ foundation::Expected<LoadedGbxInstance> GbxImageLoader::LoadFromSd(
     {
         return foundation::unexpected(gbxLen.error());
     }
+    if (*gbxLen > imageScratch.size())
+        return foundation::Status{foundation::StatusCode::BufferTooSmall};
     const auto loaded =
         LoadPackageBytes(appId, processId, imageScratch.subspan(0U, gbxLen.value()),
                          manifest.value(), syscallTable, allowedCeiling, relocations, nowTick);
     if (loaded.has_value() && entryTrampoline != nullptr)
     {
         outExitCode =
-            entryTrampoline(loaded.value().entryVirtualAddress, &loaded.value().boundSyscallTable,
-                            processId, bootstrapChannel);
+            entryTrampoline(loaded.value().entryVirtualAddress,
+                            &FindLoaded(processId)->boundSyscallTable, processId, bootstrapChannel);
         if (outExitCode != 0)
         {
             TeardownProcess(processId);
+            return foundation::Status{foundation::StatusCode::ProcessFaulted};
         }
     }
     return loaded;

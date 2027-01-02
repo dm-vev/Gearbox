@@ -102,6 +102,8 @@ public:
 
     // Flash persistence operations (always available without SD card).
     [[nodiscard]] foundation::Status
+    SaveSettings(storage_mount_service::StoragePersistenceCoordinator& storage) noexcept;
+    [[nodiscard]] foundation::Status
     SaveFlashState(storage_mount_service::StoragePersistenceCoordinator& storage) noexcept;
     [[nodiscard]] foundation::Status
     LoadFlashState(storage_mount_service::StoragePersistenceCoordinator& storage) noexcept;
@@ -134,6 +136,8 @@ public:
                  std::string_view fileName, std::span<std::uint8_t> outBuffer) noexcept;
 
 private:
+    [[nodiscard]] foundation::Status
+    SaveWifi(storage_mount_service::StoragePersistenceCoordinator& storage) noexcept;
     [[nodiscard]] foundation::Expected<std::size_t>
     EncodeWifiEnvelope(std::span<std::uint8_t> dst, std::span<std::uint8_t> scratch) const noexcept;
     [[nodiscard]] foundation::Status

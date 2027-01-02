@@ -1,17 +1,13 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications | Module: GbxApplications (DesktopShell)
- * File:   DesktopShell.cpp — Lifecycle, app navigation, Power Menu, and tick orchestration.
- */
-
+// Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
+// Layer: Applications. Desktop shell lifecycle and tick scheduling.
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
-
+#include "DesktopShellEmulatorSession.hpp"
+#include "DesktopShellGameSession.hpp"
 #include "DesktopShellStatus.hpp"
+#include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
+#include "gbx/Applications/Shell/ShellLiveBindings.hpp"
 #include <algorithm>
 #include <array>
-
-#include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
 namespace gbx::apps::desktop_shell
 {
@@ -23,10 +19,13 @@ DesktopShell::DesktopShell() noexcept
 }
 void DesktopShell::BindLiveContext(DesktopShellLiveContext* ctx) noexcept
 {
-    if (ctx != m_liveCtx && m_activeApp == ActiveAppId::SecurityVault)
-        ReturnHome();
-    if (ctx != m_liveCtx)
+    const bool changed = ctx != m_liveCtx;
+    if (changed)
     {
+        if (m_activeApp == ActiveAppId::Terminal || m_activeApp == ActiveAppId::Shell ||
+            m_activeApp == ActiveAppId::Emulators || m_activeApp == ActiveAppId::NativeGames ||
+            m_activeApp == ActiveAppId::Roguelike || m_activeApp == ActiveAppId::SecurityVault)
+            ReturnHome();
         ScrubClipboard();
         m_security = {};
     }
@@ -36,6 +35,10 @@ void DesktopShell::BindLiveContext(DesktopShellLiveContext* ctx) noexcept
         (void)m_security.m_lock.m_unlockPin.assign("1234");
         (void)m_security.m_lock.m_panicPin.assign("9119");
         (void)m_security.m_oobe.m_pin.assign("1234");
+    }
+    if (changed && m_activeApp == ActiveAppId::PocketPim)
+    {
+        views::InitPimView(*this, m_lastNowMs);
     }
     m_agenda = {};
     m_indicators = {};
@@ -47,6 +50,8 @@ DesktopShell::~DesktopShell() noexcept
 {
     if (m_security.localExpiryMs)
         ScrubClipboard();
+    views::FlushGameSession(*this);
+    views::CloseLiveEmulator(*this);
     DestroyActiveState();
 }
 
@@ -112,6 +117,8 @@ void DesktopShell::OpenApp(ActiveAppId appId, std::uint64_t nowMs) noexcept
     {
         indicators::RecordRecentApp(m_recentApps, appId);
     }
+    views::FlushGameSession(*this);
+    views::CloseLiveEmulator(*this);
     DestroyActiveState();
     m_security.lastActivityMs = nowMs;
     m_activeApp = appId;
@@ -131,20 +138,24 @@ void DesktopShell::OpenCatalogApp(std::string_view appId, std::uint64_t nowMs) n
 {
     if (!appId.empty() && m_liveCtx != nullptr && m_liveCtx->launchGbxPackage != nullptr)
     {
-        static_cast<void>(m_liveCtx->launchGbxPackage(m_liveCtx->hostCtx, appId));
+        if (m_liveCtx->launchGbxPackage(m_liveCtx->hostCtx, appId))
+            return;
     }
     for (const auto& entry : views::kApps)
     {
         if (!entry.id.empty() && entry.id == appId)
         {
             OpenApp(entry.app, nowMs);
-            m_activeSubTab = entry.subTab;
+            if (entry.app != ActiveAppId::Emulators)
+                m_activeSubTab = entry.subTab;
             return;
         }
     }
 }
 void DesktopShell::ReturnHome() noexcept
 {
+    views::FlushGameSession(*this);
+    views::CloseLiveEmulator(*this);
     DestroyActiveState();
     m_activeApp = ActiveAppId::None;
     m_agenda = {};
@@ -154,25 +165,6 @@ void DesktopShell::ReturnHome() noexcept
     m_activeDetailOpen = false;
     MarkDirty();
     SyncStatusBar(m_lastNowMs);
-}
-bool DesktopShell::NeedsContinuousTick() const noexcept
-{
-    return (m_viewMode == ShellViewMode::ActiveApp &&
-            (m_activeApp == ActiveAppId::Emulators || m_activeApp == ActiveAppId::MediaPlayer ||
-             m_activeApp == ActiveAppId::Clock || m_activeApp == ActiveAppId::SecurityVault)) ||
-           (m_viewMode == ShellViewMode::LockScreen &&
-            m_security.m_lock.m_lockoutUntilMs > m_lastNowMs) ||
-           m_security.m_powerHeld;
-}
-bool DesktopShell::NeedsRender(std::uint64_t nowMs) const noexcept
-{
-    if ((m_liveCtx && m_liveCtx->commsDirty) || m_dirty || m_animator.IsAnimating() ||
-        (nowMs / 60000ULL) != m_lastRenderedMinute)
-    {
-        return true;
-    }
-    const std::uint64_t intervalMs = (m_activeApp == ActiveAppId::SecurityVault) ? 1000ULL : 16ULL;
-    return NeedsContinuousTick() && (nowMs - m_lastRealtimeRenderMs) >= intervalMs;
 }
 bool DesktopShell::NeedsGpsFix() const noexcept
 {
@@ -204,8 +196,10 @@ void DesktopShell::SetLiveWallClock(const LiveWallClockSnapshot& c) noexcept
 void DesktopShell::SetBatteryState(std::uint8_t percent, bool charging) noexcept
 {
     const std::uint8_t clamped = (percent <= 100U) ? percent : 100U;
-    if (m_batteryKnown && clamped == m_batteryPercent && charging == m_charging)
+    // The demo already shows its initial level. A live view starts with an unknown level.
+    if ((m_batteryKnown || !m_liveCtx) && clamped == m_batteryPercent && charging == m_charging)
     {
+        m_batteryKnown = true;
         return;
     }
     m_batteryKnown = true;
@@ -288,11 +282,6 @@ void DesktopShell::HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) n
     }
     else if (m_viewMode == ShellViewMode::LockScreen || m_viewMode == ShellViewMode::OobeWizard)
     {
-        if (m_liveCtx && IsOobeActive() &&
-            m_security.m_oobe.m_step == static_cast<std::uint8_t>(OobeStep::Pin) &&
-            (ev.key == ShellKey::Enter || ev.key == ShellKey::Right || ev.key == ShellKey::Tab) &&
-            m_security.m_oobe.m_pin.size() < 4U && !m_security.pins.configured)
-            return;
         (m_viewMode == ShellViewMode::LockScreen) ? HandleLockScreenInput(ev, nowMs)
                                                   : HandleOobeInput(ev, nowMs);
     }

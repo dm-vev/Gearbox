@@ -161,6 +161,8 @@ void DesktopShell::HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowM
         else
         {
             OpenApp(target, nowMs);
+            if (target == ActiveAppId::PocketPim)
+                m_activeSubTab = 3U;
         }
         return;
     }

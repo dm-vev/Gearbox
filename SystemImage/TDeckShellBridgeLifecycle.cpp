@@ -15,7 +15,7 @@
 #include "TDeckShellBridge.hpp"
 #include "TDeckShellPersistence.hpp"
 #include "TDeckVaultHooks.hpp"
-#include "TDeckWifiLinkPump.hpp"
+#include "TDeckWifiDiscovery.hpp"
 #include "gbx/Api/System/DescriptorHandle.hpp"
 #include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
 
@@ -84,6 +84,13 @@ void PersistShellSettings(ShellBridgeDeps& deps, const ds::LiveSettingsSnapshot&
 {
     ds::DesktopShellLiveContext scratchCtx{};
     auto& live = deps.context ? *deps.context : scratchCtx;
+    const std::string_view host =
+        snap.bridgeHost.view().empty() ? ds::kDefaultBridgeHost : snap.bridgeHost.view();
+    if (!deps.bridgeSync.ConfigureEndpoint(host, snap.bridgeToken.view()).is_ok())
+    {
+        live.settingsSaved = false;
+        return;
+    }
     live.settingsSaved = SavePersistedSettingsSnapshot(deps.storageClock, live, snap);
     if (!live.settingsSaved)
     {
@@ -93,9 +100,6 @@ void PersistShellSettings(ShellBridgeDeps& deps, const ds::LiveSettingsSnapshot&
     {
         (void)deps.wifi->LoadFromSettings(deps.storageClock.Settings());
     }
-    const std::string_view host =
-        snap.bridgeHost.view().empty() ? ds::kDefaultBridgeHost : snap.bridgeHost.view();
-    (void)deps.bridgeSync.ConfigureEndpoint(host, snap.bridgeToken.view());
 }
 
 bool LaunchShellGbxPackage(ShellBridgeDeps& deps, std::string_view appId,
@@ -243,6 +247,13 @@ void TDeckShellBridge::PopulateContext(ds::DesktopShellLiveContext& ctx) noexcep
         }
         return st.is_ok();
     };
+    ctx.applyTimeZone = [](void* raw, std::int16_t offset) noexcept
+    {
+        auto& sc = static_cast<TDeckShellBridge*>(raw)->m_deps.storageClock;
+        return sc.Clock()
+            .SetTimeZoneOffset(api::system::TimeZoneOffset::from_seconds(offset * 60), nullptr)
+            .is_ok();
+    };
     ctx.persistSettings = &TDeckShellBridge::HookPersistSettings;
     ctx.launchGbxPackage = &TDeckShellBridge::HookLaunchGbxPackage;
     ctx.setUsbMode = &TDeckShellBridge::HookSetUsbMode;
@@ -267,9 +278,11 @@ void TDeckShellBridge::RefreshLiveStatus(ds::DesktopShellLiveContext& ctx,
     {
         detail::RefreshMapMediaBridgeState(*m_mapMedia, nowMs);
     }
-    ctx.wifiScan = m_deps.services.WifiVault().ScanResults();
+    detail::RefreshWifiDiscovery(m_deps, ctx, nowMs);
     const auto status = m_deps.bridgeSync.StatusSnapshot();
-    ctx.commsDirty |= ctx.bridgeStatus.bridgeConnected != status.bridgeConnected ||
+    ctx.commsDirty |= ctx.bridgeStatus.wifiConnected != status.wifiConnected ||
+                      ctx.bridgeStatus.wifiRssiDbm != status.wifiRssiDbm ||
+                      ctx.bridgeStatus.bridgeConnected != status.bridgeConnected ||
                       ctx.bridgeStatus.pendingOutbox != status.pendingOutbox;
     ctx.bridgeStatus = status;
 }

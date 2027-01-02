@@ -162,9 +162,20 @@ struct LiveSettingsSnapshot
     std::uint8_t loraRegion{0U};
     std::int16_t tzOffsetMinutes{180};
     bool oobeCompleted{false};
+    bool finishingSetup{}; // Force the ordered commit even when intentionally repeating setup.
     SecurityPolicy policy{};
     DevicePins pins{};
 };
+
+[[nodiscard]] inline bool ValidSetupPins(std::string_view unlock, std::string_view panic) noexcept
+{
+    const auto valid = [](std::string_view value) noexcept
+    {
+        return value.size() >= 4U && value.size() <= 8U &&
+               value.find_first_not_of("0123456789") == std::string_view::npos;
+    };
+    return valid(unlock) && valid(panic) && unlock != panic;
+}
 
 using PersistSettingsFn = void (*)(void* ctx, const LiveSettingsSnapshot& snapshot) noexcept;
 using LaunchGbxPackageFn = bool (*)(void* ctx, std::string_view appId) noexcept;
@@ -243,6 +254,11 @@ struct DesktopShellLiveContext
 
     LiveBridgeStatus bridgeStatus{};
     std::span<const api::networking::WifiScanEntry> wifiScan{};
+    bool wifiScanRequested{};
+    bool wifiScanning{};
+    bool wifiScanFailed{};
+    bool wifiScanCancel{};
+    bool (*applyTimeZone)(void*, std::int16_t) noexcept {nullptr};
     bool settingsSaved{true};
     LiveRadioSettings radio{};
     bool (*configureRadio)(void*, LiveRadioSettings) noexcept {nullptr};

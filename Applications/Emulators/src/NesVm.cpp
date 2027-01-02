@@ -39,8 +39,10 @@ struct NesCkptHdr
 {
     u32 prgSize{0U}, steps{0U};
     u16 pc{0U}, ppuAddr{0U};
-    u8 a{0U}, x{0U}, y{0U}, sp{0U}, p{0U}, ppuCtrl{0U}, ppuBuf{0U}, j1{0U}, j1s{0U}, fl{0U}, p0{0U},
-        p1{0U};
+    u8 a{0U}, x{0U}, y{0U}, sp{0U}, p{0U}, ppuCtrl{0U}, ppuBuf{0U}, j1{0U}, j1s{0U}, fl{0U},
+        apuStatus{0U}, p1{0U};
+    std::array<u32, 2> phase{};
+    std::array<u8, 8> pulse{};
 };
 } // namespace
 
@@ -274,8 +276,9 @@ Expected<std::size_t> NesVm::SaveCheckpoint(std::span<u8> dst) const noexcept
     using foundation::Crc32;
     const auto fl = static_cast<u8>((m_joy1Strobe ? 1U : 0U) | (m_ppuAddrHi ? 2U : 0U) |
                                     (m_halted ? 4U : 0U) | (m_romLoaded ? 8U : 0U));
-    const NesCkptHdr h{m_prgSize, m_steps,   m_pc,         m_ppuAddr,   m_a,         m_x, m_y, m_sp,
-                       m_p,       m_ppuCtrl, m_ppuReadBuf, m_joy1State, m_joy1Shift, fl,  0U,  0U};
+    const NesCkptHdr h{m_prgSize,   m_steps, m_pc,        m_ppuAddr, m_a,          m_x,
+                       m_y,         m_sp,    m_p,         m_ppuCtrl, m_ppuReadBuf, m_joy1State,
+                       m_joy1Shift, fl,      m_apuStatus, 0U,        m_apuPhase,   m_apuPulse};
     BinaryWriter w{dst.subspan(CheckpointHeader::kEncodedBytes)};
     const bool ok = w.WriteBytes({reinterpret_cast<const u8*>(&h), sizeof(h)}).is_ok() &&
                     w.WriteBytes(m_ram).is_ok() && w.WriteBytes(m_prgRom).is_ok() &&
@@ -308,43 +311,14 @@ Status NesVm::RestoreCheckpoint(std::span<const u8> envelope) noexcept
     {
         return StatusCode::CheckpointCorrupt;
     }
+    m_apuStatus = h.apuStatus;
+    m_apuPhase = h.phase;
+    m_apuPulse = h.pulse;
     m_prgSize = h.prgSize, m_steps = h.steps, m_pc = h.pc, m_ppuAddr = h.ppuAddr, m_a = h.a,
     m_x = h.x, m_y = h.y, m_sp = h.sp, m_p = h.p, m_ppuCtrl = h.ppuCtrl, m_ppuReadBuf = h.ppuBuf,
     m_joy1State = h.j1, m_joy1Shift = h.j1s, m_joy1Strobe = (h.fl & 1U) != 0U,
     m_ppuAddrHi = (h.fl & 2U) != 0U, m_halted = (h.fl & 4U) != 0U, m_romLoaded = (h.fl & 8U) != 0U;
     return Status::ok();
-}
-
-Status NesVm::SynthesizeAudioFrame(u32 sampleRateHz) noexcept
-{
-    if (m_audioSink == nullptr || sampleRateHz == 0U || (m_apuStatus & 0x03U) == 0U)
-    {
-        return Status::ok();
-    }
-    static constexpr std::array<u8, 4U> kDuty{{1U, 2U, 4U, 6U}};
-    std::array<std::int16_t, 256U> pcm{};
-    bool active = false;
-    for (std::size_t ch = 0U; ch < 2U; ++ch)
-    {
-        const u8 vol = static_cast<u8>(m_apuPulse[ch * 4U] & 0x0FU);
-        if ((m_apuStatus & (1U << ch)) == 0U || vol == 0U)
-        {
-            continue;
-        }
-        active = true;
-        const u32 timer =
-            m_apuPulse[ch * 4U + 2U] | (static_cast<u32>(m_apuPulse[ch * 4U + 3U] & 0x07U) << 8U);
-        const u32 freq = 1789773U / (16U * (timer + 1U));
-        const u32 rawP = sampleRateHz / (freq > 0U ? freq : 1U), period = (rawP >= 2U) ? rawP : 2U;
-        const u32 duty = kDuty[(m_apuPulse[ch * 4U] >> 6U) & 3U];
-        const auto amp = static_cast<std::int16_t>(vol * 256);
-        for (auto& s : pcm)
-        {
-            const bool hi = ((m_apuPhase[ch]++ % period) * 8U) < (duty * period);
-            s = static_cast<std::int16_t>(s + (hi ? amp : static_cast<std::int16_t>(-amp)));
-        }
-    }
-    return active ? m_audioSink->SubmitPcmSamples(pcm, sampleRateHz) : Status::ok();
 }
 
 } // namespace gbx::apps::emulators

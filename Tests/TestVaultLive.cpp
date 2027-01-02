@@ -1,5 +1,6 @@
 // Layer: Tests | Security Vault live UI, storage and policy regression checks
 #include "../Applications/DesktopShell/src/DesktopShellVault.hpp"
+#include "SetupEntropy.hpp"
 #include "gbx/Api/UserInterface/ClipboardBuffer.hpp"
 #include <cstdio>
 #include <cstdlib>
@@ -12,7 +13,6 @@ using namespace gbx::apps::desktop_shell::views::vault_ui;
 using namespace gbx::apps::security_vault;
 using namespace gbx::foundation;
 using Clip = gbx::api::user_interface::ClipboardBuffer;
-namespace sec = gbx::api::security;
 
 void Require(bool pass, int line)
 {
@@ -418,20 +418,11 @@ int main()
     offline.Submit("4682");
     offline.Submit("4682");
     CHECK(!offline.writes && offline.State().mode == Mode::Blocked);
-    std::uint32_t word = 1;
-    const sec::CryptoHardwareBackend mock{nullptr, nullptr,
-                                          [](void* ctx, std::uint32_t* out) noexcept
-                                          {
-                                              *out = ++*static_cast<std::uint32_t*>(ctx);
-                                              return true;
-                                          },
-                                          &word};
-    sec::RegisterCryptoBackend(&mock);
+    gbx::tests::SetupEntropy entropy;
     TestSetup();
     TestFiles();
     TestEntries();
     TestPolicy();
     TestCapacity();
     TestDevice();
-    sec::RegisterCryptoBackend(nullptr);
 }

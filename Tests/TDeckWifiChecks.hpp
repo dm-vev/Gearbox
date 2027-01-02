@@ -58,7 +58,9 @@ void VerifyWifiLinkEndToEnd(sys::TDeckRuntimeAssembly& a, hr::Esp32S3WifiBlobBri
     std::array<std::uint8_t, 28U> aw{};
     const net::ArpPacket rep{net::ArpPacket::kOpReply, kGwMac, kLanGw, kMeMac, kLanIp};
     InjectEth(r, net::EtherType::Arp, {aw.data(), *net::BareMetalNetif::EncodeArp(rep, aw)});
+    r.MarkStaConnected(true, -71);
     a.TickCore0(640ULL);
+    Check(a.BridgeSync()->StatusSnapshot().wifiRssiDbm == -71, "Measured link RSSI published");
     Check(lnk->HasGatewayMac() && lnk->Phase() == sys::WifiLinkPhase::Ready &&
               a.BridgeSync()->IsWifiConnected() &&
               a.BridgeSync()->QueueAiPrompt(1U, 0U, "ping", 650ULL).is_ok(),
@@ -87,6 +89,7 @@ ui_apps::LiveSettingsSnapshot SyntheticWifi() noexcept
         (void)snap.wifiPassword.append("7b");
     }
     (void)snap.bridgeToken.append_unsigned(12345U);
+    Check(snap.pins.Enroll("1357", "97531"), "Enroll Wi-Fi fixture PINs");
     snap.oobeCompleted = true;
     return snap;
 }
@@ -144,8 +147,7 @@ void VerifyReconnect(sys::TDeckRuntimeAssembly& assembly, ui_apps::DesktopShellL
           "Missing profile never starts open STA");
 }
 
-void VerifySetup(ui_apps::DesktopShell& shell, ui_apps::DesktopShellLiveContext& live,
-                 sys::TDeckLiveServices& svc, sys::TDeckRuntimeAssembly& a) noexcept
+void VerifyCustomEntry(ui_apps::DesktopShell& shell) noexcept
 {
     using K = ui_apps::ShellKey;
     const auto key = [&](K k, char c = 0) noexcept { shell.HandleInput({k, c, true}, 800U); };
@@ -183,12 +185,32 @@ void VerifySetup(ui_apps::DesktopShell& shell, ui_apps::DesktopShellLiveContext&
               shell.BuildSettingsSnapshot().wifiSsid.view() == "x",
           "Custom Wi-Fi editor and backspace");
     key(K::Back);
-    std::array<net::WifiScanEntry, 1U> scan{};
-    (void)scan[0].ssid.assign("Test-open");
-    scan[0].security_mode = net::WifiSecurityMode::Open;
-    Check(svc.WifiVault().IngestScanEntry(scan[0]).is_ok(), "Store scan result");
+}
+
+void VerifySetup(ui_apps::DesktopShell& shell, ui_apps::DesktopShellLiveContext& live,
+                 sys::TDeckLiveServices& svc, sys::TDeckRuntimeAssembly& a) noexcept
+{
+    using K = ui_apps::ShellKey;
+    const auto key = [&](K k, char c = 0) noexcept { shell.HandleInput({k, c, true}, 800U); };
+    VerifyCustomEntry(shell);
+    Check(live.wifiScanRequested, "Back to picker refreshes discovery");
+    a.TickCore0(799U);
+    Check(live.wifiScanFailed && live.wifiScan.empty(),
+          "Missing host radio yields no fake entries");
+    WifiScanFixture scan{};
+    hr::WifiApRecord record{};
+    record.channel = 6;
+    record.rssi = -63;
+    (void)std::memcpy(record.ssid.data(), "Test-open", 9U);
+    Check(sys::TDeckWifiLinkPump::DecodeAccessPoint(record, scan.entries[0]).is_ok(),
+          "Decode station AP");
+    scan.size = 1U;
+    scan.ready = true;
+    Check(svc.WifiController().BeginScan(scan.Provider(), 800U).is_ok(), "Start discovery");
     a.TickCore0(800U);
-    Check(live.wifiScan.size() == 1U, "Scan result reaches wizard");
+    Check(live.wifiScan.size() == 1U && live.wifiScan[0].rssi_dbm == -63 &&
+              live.wifiScan[0].security_mode == net::WifiSecurityMode::Open,
+          "AP metadata reaches picker");
     key(K::Down);
     key(K::Enter);
     key(K::Enter);
@@ -197,12 +219,59 @@ void VerifySetup(ui_apps::DesktopShell& shell, ui_apps::DesktopShellLiveContext&
     Check(shell.BuildSettingsSnapshot().wifiSsid.view() == "Test-open" &&
               shell.BuildSettingsSnapshot().wifiPassword.empty(),
           "Scan selection clears previous key");
-    key(K::Enter);
-    key(K::Enter);
     key(K::Down);
     key(K::Enter);
     Check(shell.BuildSettingsSnapshot().loraRegion == 1U && live.radio.region == 1U,
           "Apply OOBE US915");
+    key(K::Down);
     key(K::Enter);
-    Check(!shell.IsOobeActive(), "Complete OOBE");
+    Check(shell.LiveClock().tzOffsetMinutes == 0, "Apply UTC live");
+    for (char c : std::string_view{"2468"})
+    {
+        key(K::Char, c);
+    }
+    key(K::Enter);
+    for (char c : std::string_view{"98765"})
+    {
+        key(K::Char, c);
+    }
+    key(K::Enter);
+    key(K::Enter);
+    key(K::Enter);
+    Check(!shell.IsOobeActive() && live.settingsSaved, "Complete OOBE");
+}
+
+void VerifySavedSetup(ui_apps::DesktopShell& shell, ui_apps::DesktopShellLiveContext& live,
+                      sys::TDeckStorageClock& clock) noexcept
+{
+    namespace sb = gbx::environment::settings_broker_service;
+    sb::PersistentSettingsRepository reload{};
+    auto completed = [&]() noexcept
+    {
+        const auto flag = reload.Store().Get(sb::SettingsScope::System, "sys.oobe_done");
+        return flag.has_value() && *flag == "1";
+    };
+    Check(reload.LoadFlashState(clock.Storage()).is_ok() && completed() &&
+              reload.FindWifiProfile("Test-open") &&
+              clock.Clock().TimeZone().total_offset_minutes() == 0,
+          "OOBE and Wi-Fi profile on flash");
+    sb::WallClockManager restored{};
+    Check(restored.BootRestore(clock.Storage(), nullptr).is_ok() &&
+              restored.TimeZone().total_offset_minutes() == 0,
+          "Cold boot restores clock without RTC");
+    auto invalid = shell.BuildSettingsSnapshot();
+    Check(invalid.pins.panicEnabled && invalid.unlockPin.empty() && invalid.panicPin.empty(),
+          "Setup publishes both verifiers without plaintext PINs");
+    invalid.pins.panic = invalid.pins.unlock;
+    Check(!sys::detail::SavePersistedSettingsSnapshot(clock, live, invalid),
+          "Persistence rejects equal PINs");
+    shell.StartWifiPicker(820U);
+    Check(live.wifiScanRequested && shell.BuildSettingsSnapshot().oobeCompleted,
+          "Settings reuses scan");
+    shell.HandleInput({ui_apps::ShellKey::Back, 0, true}, 830U);
+    Check(shell.ViewMode() == ui_apps::ShellViewMode::MainMenu &&
+              shell.BuildSettingsSnapshot().oobeCompleted &&
+              shell.BuildSettingsSnapshot().wifiSsid.view() == "Test-open",
+          "Cancel Settings preserves profile");
+    shell.ReturnHome();
 }

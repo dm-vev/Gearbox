@@ -11,6 +11,7 @@
  * Lifecycle and callbacks live in `TDeckShellBridgeLifecycle.cpp`.
  */
 
+#include "TDeckGamePorts.hpp"
 #include "TDeckShellBridge.hpp"
 
 #include <new>
@@ -178,33 +179,6 @@ private:
     TDeckStorageClock& m_sc;
 };
 
-class VfsEmulatorStoragePort final : public apps::emulators::IEmulatorStoragePort
-{
-public:
-    explicit VfsEmulatorStoragePort(TDeckStorageClock& sc) noexcept
-        : m_sc(sc)
-    {
-    }
-    fnd::Expected<std::size_t>
-    ListRoms(std::string_view dir,
-             std::span<apps::emulators::RomCatalogEntry> out) noexcept override
-    {
-        return ListCatalogFiles(m_sc, dir, out);
-    }
-    fnd::Expected<std::size_t> ReadBinary(std::string_view p,
-                                          std::span<std::uint8_t> o) noexcept override
-    {
-        return ReadByteFile(m_sc, p, o);
-    }
-    fnd::Status WriteBinary(std::string_view p, std::span<const std::uint8_t> d) noexcept override
-    {
-        return detail::WriteVfsFileHelper(m_sc, p, d);
-    }
-
-private:
-    TDeckStorageClock& m_sc;
-};
-
 class VfsPimStoragePort final : public apps::pocket_pim::IPimStoragePort
 {
 public:
@@ -226,56 +200,16 @@ private:
     TDeckStorageClock& m_sc;
 };
 
-class VfsGameSavePort final : public apps::native_games::IArcadeSavePort,
-                              public apps::roguelike::IDungeonSavePort
-{
-public:
-    explicit VfsGameSavePort(TDeckStorageClock& sc) noexcept
-        : m_sc(sc)
-    {
-    }
-    fnd::Status WriteSave(std::string_view p, std::span<const std::uint8_t> d) noexcept override
-    {
-        return detail::WriteVfsFileHelper(m_sc, p, d);
-    }
-    fnd::Expected<std::size_t> ReadSave(std::string_view p,
-                                        std::span<std::uint8_t> out) noexcept override
-    {
-        return ReadByteFile(m_sc, p, out);
-    }
-
-private:
-    TDeckStorageClock& m_sc;
-};
-
-class MixerEmulatorAudioSink final : public apps::emulators::IEmulatorAudioSink
-{
-public:
-    explicit MixerEmulatorAudioSink(TDeckLiveServices& svc) noexcept
-        : m_svc(svc)
-    {
-    }
-    fnd::Status SubmitPcmSamples(std::span<const std::int16_t> samples,
-                                 std::uint32_t /*rateHz*/) noexcept override
-    {
-        const auto w = m_svc.AudioOut().write_samples(samples);
-        return w.has_value() ? fnd::Status::ok() : w.error();
-    }
-
-private:
-    TDeckLiveServices& m_svc;
-};
-
 } // namespace
 
 struct ShellBridgeCoreState
 {
     VfsFileSystemPort filesPort;
     VfsBookStoragePort booksPort;
-    VfsEmulatorStoragePort emuPort;
+    games::VfsEmulatorStoragePort emuPort;
     VfsPimStoragePort pimPort;
-    VfsGameSavePort gameSavesPort;
-    MixerEmulatorAudioSink emuAudio;
+    games::VfsGameSavePort gameSavesPort;
+    games::MixerEmulatorAudioSink emuAudio;
 
     apps::file_manager::FileBrowserLiveVfs files;
     apps::book_reader::BookLibrarySession books;
@@ -289,10 +223,10 @@ struct ShellBridgeCoreState
     explicit ShellBridgeCoreState(ShellBridgeDeps& d) noexcept
         : filesPort(d.storageClock)
         , booksPort(d.storageClock)
-        , emuPort(d.storageClock)
+        , emuPort(d)
         , pimPort(d.storageClock)
         , gameSavesPort(d.storageClock)
-        , emuAudio(d.services)
+        , emuAudio(d)
         , files(filesPort)
         , books(booksPort)
         , vaultHooks(detail::MakeVfsVaultHooks(d))

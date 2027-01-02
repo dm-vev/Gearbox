@@ -95,42 +95,11 @@ inline constexpr std::array<char, 16U> kCalcPadKeys{
 };
 
 inline constexpr std::array<SV, 5U> kPlayStates{"READY", "RUN", "PAUSED", "OVER", "WIN"};
-inline constexpr std::array<SV, 5U> kCardLabels{
-    "Telegram", "LoRa Mesh", "Email", "Mobile", "Group",
-};
-inline constexpr std::array<E72IconId, 5U> kCardIcons{
-    E72IconId::Telegram, E72IconId::Mesh, E72IconId::Email, E72IconId::Log, E72IconId::Contacts,
-};
-inline constexpr std::array<SV, 6U> kEditLabels{
-    "Name", "Telegram", "LoRa Mesh", "Email", "Mobile", "Group",
-};
-inline constexpr std::array<SV, 7U> kEventLabels{
-    "Subject", "Start", "End", "Location", "Alarm", "Repeat", "Notes",
-};
 inline constexpr std::array<SV, 4U> kMemButtons{"MC", "MR", "M+", "M-"};
 inline constexpr std::array<SV, 7U> kContactOpts{
-    "Send Telegram", "Send LoRa Mesh", "Send Email", "Call",
-    "Edit contact",  "Share vCard",    "Delete",
+    "Open Telegram", "Open LoRa Mesh", "Open Email", "New contact",
+    "Edit contact",  "Export vCard",   "Delete",
 };
-
-[[nodiscard]] inline std::uint8_t CoreForRomName(SV fn, std::uint8_t sysKind) noexcept
-{
-    auto end = [fn](SV ext) noexcept
-    { return fn.size() >= ext.size() && fn.substr(fn.size() - ext.size()) == ext; };
-    if (end(".ch8") || end(".CH8") || sysKind == 3U)
-    {
-        return 0U;
-    }
-    if (end(".nes") || end(".NES") || sysKind == 2U)
-    {
-        return 2U;
-    }
-    if (end(".z3") || end(".Z3") || end(".z5") || sysKind == 4U)
-    {
-        return 3U;
-    }
-    return 1U;
-}
 
 inline void WriteSize(foundation::BufferWriter& writer, std::uint64_t bytes) noexcept
 {
@@ -214,64 +183,6 @@ inline void BuildEmuHudRow(UiBuilder& b, NodeId body, bool s2, int score, int hp
     hn.flags |= api::user_interface::tree::kFlagSelected, hn.customColor = s2 ? 0xE146U : 0x10A4U;
     b.SetTexts(static_cast<NodeId>(&hn - &b.Tree().Node(0U)), sc.labels[0U].view(),
                s2 ? livesTxt : sc.labels[1U].view());
-}
-
-template <typename Chip8T, typename GbT, typename NesT, typename ZmT, typename LibT>
-inline bool LoadLiveRomTemplated(DesktopShell& sh, LibT& lib, std::size_t idx,
-                                 foundation::StaticString<44U>& romLabel) noexcept
-{
-    struct NesStage
-    {
-        NesT vm{};
-        std::array<std::uint8_t, 33792U> buf{};
-    };
-    struct ZmStage
-    {
-        ZmT vm{};
-        std::array<std::uint8_t, ZmT::kMaxStoryBytes> buf{};
-    };
-    const auto* re = lib.RomAt(idx);
-    if (!re)
-    {
-        return false;
-    }
-    const std::uint8_t core =
-        CoreForRomName(re->filename.view(), static_cast<std::uint8_t>(re->system));
-    sh.SetActiveEmulatorCore(core);
-    std::array<char, 44U> lb{};
-    (void)romLabel.assign(
-        foundation::BufferWriter{lb}.write("ROM: ").write(re->filename.view()).view());
-    if (core < 2U)
-    {
-        std::array<std::uint8_t, 4096U> buf{};
-        const auto n = lib.LoadRomIntoArena(idx, buf);
-        if (!n || !*n)
-        {
-            return false;
-        }
-        if (core == 0U)
-        {
-            auto* v0 = sh.EmplaceActiveState<Chip8T>();
-            return v0 != nullptr && v0->LoadRom({buf.data(), *n}).is_ok() &&
-                   ((void)v0->RunCycles(12U), true);
-        }
-        auto* v1 = sh.EmplaceActiveState<GbT>();
-        return v1 != nullptr && v1->LoadRom({buf.data(), *n}).is_ok() &&
-               ((void)v1->RunSteps(4096U), true);
-    }
-    if (core == 2U)
-    {
-        auto* ns = sh.EmplaceActiveState<NesStage>();
-        const auto n = ns != nullptr ? lib.LoadRomIntoArena(idx, ns->buf)
-                                     : foundation::Expected<std::size_t>{0U};
-        return ns != nullptr && n && *n > 0U && ns->vm.LoadRom({ns->buf.data(), *n}).is_ok() &&
-               ((void)ns->vm.RunSteps(3200U), true);
-    }
-    auto* zs = sh.EmplaceActiveState<ZmStage>();
-    const auto n =
-        zs != nullptr ? lib.LoadRomIntoArena(idx, zs->buf) : foundation::Expected<std::size_t>{0U};
-    return zs != nullptr && n && *n > 0U && zs->vm.LoadStory({zs->buf.data(), *n}).is_ok() &&
-           ((void)zs->vm.RunSteps(32U), true);
 }
 
 } // namespace gbx::apps::desktop_shell::views::app_seeds

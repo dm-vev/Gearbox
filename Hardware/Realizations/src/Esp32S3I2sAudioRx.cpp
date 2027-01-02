@@ -12,6 +12,8 @@
 
 #include "gbx/Hardware/Realizations/Esp32S3I2sAudioDriver.hpp"
 
+#include <algorithm>
+#include <atomic>
 #include <cstring>
 
 namespace gbx::hardware::realizations
@@ -106,13 +108,15 @@ abstract::HardwareHealthReport Esp32S3I2sAudioInput::health_report() const noexc
 foundation::Status
 Esp32S3I2sAudioInput::configure_stream(const abstract::PcmStreamFormat& format) noexcept
 {
-    if (format.sample_rate_hz < 8000U || format.sample_rate_hz > 96000U)
+    if (format.sample_rate_hz < 8000U || format.sample_rate_hz > 96000U || format.channels < 1U ||
+        format.channels > 2U || format.bits_per_sample != 16U)
     {
         return foundation::StatusCode::InvalidArgument;
     }
     m_format = format;
     if (m_initialized)
     {
+        m_rxRingHead = m_rxRingTail = m_rxRingCount = 0U;
         ConfigureI2s1Hardware();
     }
     return foundation::Status::ok();
@@ -176,6 +180,9 @@ Esp32S3I2sAudioInput::read_samples(std::span<std::int16_t> outSamples) noexcept
     {
         return foundation::unexpected(foundation::Status{foundation::StatusCode::InvalidState});
     }
+    // Injected PCM uses the software ring. Silicon writes the descriptors directly.
+    if (!m_rxRingCount)
+        return ReadCompletedSlot(outSamples);
     std::size_t readCount = 0U;
     const std::size_t cap = m_rxArena.size();
     while (readCount < outSamples.size() && m_rxRingCount >= 2U)
@@ -188,6 +195,38 @@ Esp32S3I2sAudioInput::read_samples(std::span<std::int16_t> outSamples) noexcept
         outSamples[readCount++] = static_cast<std::int16_t>(lo | (hi << 8U));
     }
     return readCount;
+}
+
+foundation::Expected<std::size_t>
+Esp32S3I2sAudioInput::ReadCompletedSlot(std::span<std::int16_t> out) noexcept
+{
+    using D = I2sDmaDescriptor;
+    constexpr auto bytes = Esp32S3I2sConfig::kPingPongBufferBytes;
+    const auto slot = m_rxRingTail / bytes;
+    const auto offset = m_rxRingTail % bytes;
+    volatile auto& control = m_rxDesc[slot].control;
+    const auto word = control;
+    if (word & D::kOwnerDmaBit)
+        return std::size_t{0};
+    std::atomic_thread_fence(std::memory_order_acquire);
+    const auto length = (word & D::kLengthMask) >> D::kLengthShift;
+    if (length > bytes || length <= offset || (length & 1U))
+        return foundation::unexpected(foundation::Status{foundation::StatusCode::HardwareFault});
+    const auto count = std::min<std::size_t>(out.size(), (length - offset) / 2U);
+    if (!count)
+        return count;
+    std::memcpy(out.data(), m_rxArena.data() + m_rxRingTail, count * 2U);
+    m_stats.frames_captured += count;
+    m_rxRingTail += count * 2U;
+    // DMA must not reuse a partially read slot.
+    if (offset + count * 2U == length)
+    {
+        m_rxRingTail = ((slot + 1U) * bytes) % m_rxArena.size();
+        std::atomic_thread_fence(std::memory_order_release);
+        control = bytes | D::kOwnerDmaBit;
+        RestartRxIfStalled();
+    }
+    return count;
 }
 
 abstract::AudioInputStatistics Esp32S3I2sAudioInput::input_statistics() const noexcept

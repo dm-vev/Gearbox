@@ -1646,21 +1646,18 @@ class TerminalApplication final : public api::application::IApplicationDelegate 
     // Hardware UART Serial Monitor TX (`Alt+3`).
     TerminalViewportWidget& uart_vp =
         viewports_[static_cast<std::size_t>(TerminalConsoleTab::HardwareSerialMonitor)];
-    if (!serial_session_.is_active()) {
-      (void)open_or_reconfigure_serial_port();
+    if (!serial_session_.is_active() && !open_or_reconfigure_serial_port().is_ok())
+        return;
+    if (!serial_session_.send_text(text).is_ok())
+    {
+        uart_vp.write_line("uart: ошибка передачи по /dev/uart_ext0", TerminalAnsiColor::ErrorRed);
+        return;
     }
     record_command_history(text);
     foundation::StaticString<127U> tx_echo{};
     (void)tx_echo.assign("[TX] ");
     (void)tx_echo.append(text);
-    uart_vp.write_line(tx_echo.view(), TerminalAnsiColor::PendingAmber);
-    if (serial_session_.is_active()) {
-      const foundation::Status st = serial_session_.send_text(text);
-      if (!st.is_ok()) {
-        uart_vp.write_line("uart: ошибка передачи по /dev/uart_ext0",
-                           TerminalAnsiColor::ErrorRed);
-      }
-    }
+    uart_vp.write_line(tx_echo.view(), TerminalAnsiColor::ReadyGreen);
   }
 
   // --- IApplicationDelegate overrides ---
@@ -2879,15 +2876,13 @@ class TerminalApplication final : public api::application::IApplicationDelegate 
     if (const auto hw = api::system::SystemDiagnostics::hardware_summary(); hw.has_value()) {
       foundation::StaticString<95U> hdr{};
       (void)hdr.assign("Плата: ");
-      (void)hdr.append(hw.value().board_name.empty() ? "LilyGO T-Deck Plus (ESP32-S3)"
-                                                     : hw.value().board_name.view());
+      (void)hdr.append(hw.value().board_name.empty() ? "?" : hw.value().board_name.view());
       (void)hdr.append(" @ ");
       (void)hdr.append_unsigned(hw.value().cpu_frequency_mhz);
       (void)hdr.append(" МГц");
       sh.write_line(hdr.view(), TerminalAnsiColor::ReadyGreen);
     } else {
-      sh.write_line("Плата: Gearbox6 Host/ESP32-S3 Microkernel ABI v1.0",
-                    TerminalAnsiColor::ReadyGreen);
+        sh.write_line("Плата: нет данных", TerminalAnsiColor::MutedGray);
     }
 
     if (const auto mem = api::system::SystemDiagnostics::memory_telemetry(); mem.has_value()) {
@@ -2951,9 +2946,8 @@ class TerminalApplication final : public api::application::IApplicationDelegate 
   // Bounded `< 1.6 KB` stack listing (`8 * 192 B = 1536 B`).
   void run_builtin_ps(TerminalViewportWidget& sh) noexcept {
     if (!task_dir_client_.is_connected()) {
-      sh.write_line("PID 1  [FG]     gbx.terminal (512 КБ PSRAM)",
-                    TerminalAnsiColor::ReadyGreen);
-      return;
+        sh.write_line("ps: TaskDirectory недоступен", TerminalAnsiColor::ErrorRed);
+        return;
     }
     std::array<api::application::TaskDirectoryEntry, 8U> tasks{};
     const auto cnt = task_dir_client_.list_tasks(tasks, true);
@@ -3159,7 +3153,7 @@ class TerminalApplication final : public api::application::IApplicationDelegate 
       }
     }
     sh.write_line(interactive_wifi_lease_.is_active() ? "Wi-Fi: активна локальная аренда"
-                                                      : "Wi-Fi: спит (0 мА)",
+                                                      : "Wi-Fi: нет данных",
                   TerminalAnsiColor::MutedGray);
   }
 
@@ -3307,8 +3301,8 @@ class TerminalApplication final : public api::application::IApplicationDelegate 
     const foundation::Status open_st = api::hardware_io::SerialMonitorSession::open_into(
         serial_session_, serial_config_, api::hardware_io::SerialPortIndex{1U});
     if (!open_st.is_ok()) {
-      announce_serial_config(uart_vp);
-      return open_st;
+        uart_vp.write_line("uart: порт недоступен", TerminalAnsiColor::ErrorRed);
+        return open_st;
     }
     serial_session_.set_inspector_mode(serial_inspector_mode_);
     announce_serial_config(uart_vp);
@@ -3322,7 +3316,7 @@ class TerminalApplication final : public api::application::IApplicationDelegate 
     (void)msg.append_unsigned(serial_config_.baud_rate());
     (void)msg.append_char(' ');
     (void)msg.append(serial_config_.framing_code().view());
-    (void)msg.append(serial_session_.is_active() ? " [ОТКРЫТ]" : " [ГОТОВ]");
+    (void)msg.append(serial_session_.is_active() ? " [ОТКРЫТ]" : " [ЗАКРЫТ]");
     uart_vp.write_line(msg.view(), TerminalAnsiColor::ReadyGreen);
   }
 

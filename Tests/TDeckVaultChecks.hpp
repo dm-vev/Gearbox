@@ -50,8 +50,10 @@ void VerifyVaultBridge(ui_apps::DesktopShell& shell, ui_apps::DesktopShellLiveCo
     Check(shell.CopySensitive("sensitive", 31001), "Copy again");
     shell.LockScreen(31002);
     Check(!services.Clipboard().HasContent(31003) &&
-              shell.SubmitLockPin("7391", 31004) == ui_apps::PinAttemptOutcome::Unlocked,
+              shell.SubmitLockPin("2468", 31004) == ui_apps::PinAttemptOutcome::Unlocked,
           "Lock scrubs system clipboard, verifier survives reload");
+    bool panic = false;
+    Check(!saved.pins.Verify("98765", panic) && panic, "Setup panic verifier survives reload");
     const auto& hooks = *live.vaultHooks;
     std::array<std::uint8_t, 2048> bytes{};
     const auto n = hooks.readFile(hooks.userContext, Store::kPath, bytes);
@@ -60,12 +62,16 @@ void VerifyVaultBridge(ui_apps::DesktopShell& shell, ui_apps::DesktopShellLiveCo
           "FAT32 guarded vault write and scrub");
 }
 
-void CheckVerifier(sys::TDeckStorageClock& clock)
+void CheckVerifier(sys::TDeckStorageClock& clock, std::string_view expected)
 {
     auto& store = clock.Settings().Store();
     const auto scope = gbx::environment::settings_broker_service::SettingsScope::System;
-    Check(store.Get(scope, "sys.oobe_done").value_or("") == "1" &&
-              store.Get(scope, "auth.verifier").has_value() &&
-              !store.Get(scope, "auth.unlock_pin") && !store.Get(scope, "auth.panic_pin"),
+    ui_apps::DevicePins pins{};
+    bool panic = false;
+    const auto verifier = store.Get(scope, "auth.verifier");
+    Check(store.Get(scope, "sys.oobe_done").value_or("") == "1" && verifier &&
+              sys::detail::security_settings::Decode(*verifier, pins) &&
+              pins.Verify(expected, panic) && !panic && !store.Get(scope, "auth.unlock_pin") &&
+              !store.Get(scope, "auth.panic_pin"),
           "OOBE persisted only a verifier");
 }

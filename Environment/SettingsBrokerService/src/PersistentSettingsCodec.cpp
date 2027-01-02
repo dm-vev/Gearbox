@@ -58,7 +58,7 @@ template <std::size_t Capacity>
 
 } // namespace
 
-Status PersistentSettingsRepository::SaveFlashState(StoragePersistenceCoordinator& storage) noexcept
+Status PersistentSettingsRepository::SaveSettings(StoragePersistenceCoordinator& storage) noexcept
 {
     std::array<std::uint8_t, SettingsStore::kMaxCheckpointBytes> env{};
     std::array<std::uint8_t, SettingsStore::kMaxSerializedPayloadBytes> scratch{};
@@ -74,7 +74,19 @@ Status PersistentSettingsRepository::SaveFlashState(StoragePersistenceCoordinato
         return st;
     }
     m_store.MarkClean();
+    return Status::ok();
+}
 
+Status PersistentSettingsRepository::SaveFlashState(StoragePersistenceCoordinator& storage) noexcept
+{
+    const auto write = SaveWifi(storage);
+    return write.is_ok() ? SaveSettings(storage) : write;
+}
+
+Status PersistentSettingsRepository::SaveWifi(StoragePersistenceCoordinator& storage) noexcept
+{
+    std::array<std::uint8_t, SettingsStore::kMaxCheckpointBytes> env{};
+    std::array<std::uint8_t, SettingsStore::kMaxSerializedPayloadBytes> scratch{};
     const auto wifiSz = EncodeWifiEnvelope(env, scratch);
     if (!wifiSz.has_value())
     {

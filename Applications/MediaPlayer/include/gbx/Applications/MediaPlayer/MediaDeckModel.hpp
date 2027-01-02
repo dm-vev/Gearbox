@@ -54,7 +54,7 @@ enum class RecorderState : std::uint8_t
 struct TrackEntry
 {
     static constexpr std::size_t kMaxTitleBytes = 47U;
-    static constexpr std::size_t kMaxPathBytes = 63U;
+    static constexpr std::size_t kMaxPathBytes = 127U;
 
     foundation::StaticString<kMaxTitleBytes> title{}; ///< Display title.
     foundation::StaticString<kMaxPathBytes> path{};   ///< VFS path to audio asset.
@@ -71,7 +71,7 @@ public:
     static constexpr std::uint32_t kCheckpointVersion = 1U;
     static constexpr std::size_t kMaxTracks = 16U;
     static constexpr std::size_t kMaxMemoLabelBytes = 31U;
-    static constexpr std::size_t kCheckpointBufferBytes = 2048U;
+    static constexpr std::size_t kCheckpointBufferBytes = 3072U;
     static constexpr std::uint8_t kMaxVolumePercent = 100U;
     static constexpr std::uint32_t kRestartThresholdMs = 3000U;
     static constexpr std::uint64_t kMinFreeBytesToStart = 1024ULL * 1024ULL;
@@ -106,6 +106,18 @@ public:
             return foundation::unexpected(foundation::Status{foundation::StatusCode::OutOfRange});
         }
         return m_tracks[PhysicalSlot(logicalIndex)];
+    }
+
+    /// Select exactly one logical entry regardless of shuffle or repeat mode.
+    [[nodiscard]] foundation::Status SelectTrack(std::size_t index) noexcept
+    {
+        if (index >= m_count)
+        {
+            return foundation::StatusCode::OutOfRange;
+        }
+        m_currentOffset = index;
+        m_positionMs = 0U;
+        return foundation::Status::ok();
     }
 
     /// Starts or resumes playback, auto-pausing any active voice recording for half-duplex safety.

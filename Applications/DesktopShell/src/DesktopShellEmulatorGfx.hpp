@@ -55,8 +55,8 @@ inline void DrawBezel(Cv& c, int x, int y, int w, int h) noexcept
     Box(c, x - 1, y - 1, w + 2, h + 2, 0x10A2U);
 }
 
-inline void DrawChrome(Cv& c, int x, int y, int w, int h, std::string_view rom,
-                       bool paused) noexcept
+inline void DrawChrome(Cv& c, int x, int y, int w, int h, std::string_view rom, bool paused,
+                       std::string_view sound) noexcept
 {
     const int my = y + h / 2 - 2;
     for (int s = 0; s < 12; ++s)
@@ -65,8 +65,13 @@ inline void DrawChrome(Cv& c, int x, int y, int w, int h, std::string_view rom,
         const int gw = 25 - 4 * (j < 0 ? -j : j), gy = my + (j < 0 ? -13 : 13) + j * 5;
         Box(c, cx - gw / 2, gy, gw, 1, 0x2125U), Box(c, cx - gw / 2, gy + 1, gw, 1, 0xAD55U);
     }
-    Txt(c, x + 37, my - 7, 16, paused ? "PAUSED" : "60 FPS", 0xFFFFU, 59);
-    Txt(c, x + w - 37, my - 7, 16, "Slot 1", 0xFFFFU, 59);
+    Txt(c, x + 37, my - 7, 16, paused ? "Paused" : "P Pause", 0xFFFFU, 62);
+    if (!sound.empty())
+    {
+        Txt(c, x + 37, my + 40, 15, "S Save", 0xFFFFU, 62);
+        Txt(c, x + w - 37, my + 40, 15, "L Load", 0xFFFFU, 62);
+    }
+    Txt(c, x + w - 37, my - 7, 16, sound, 0xFFFFU, 59);
     Txt(c, x + w / 2, y + h - 16, 15, rom, 0xFFFFU, 180);
 }
 
