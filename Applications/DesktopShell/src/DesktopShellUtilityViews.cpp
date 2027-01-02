@@ -6,6 +6,7 @@
  * File:   DesktopShellUtilityViews.cpp
  * Utility desktop shell views for Calculator, Clock, Settings, and Diagnostics.
  */
+#include "DesktopShellAppSeeds.hpp"
 #include "DesktopShellSeeds.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include "gbx/Applications/FileManager/FileBrowserLiveVfs.hpp"
@@ -16,6 +17,19 @@
 #include <array>
 namespace gbx::apps::desktop_shell::views
 {
+std::string_view app_seeds::FormatUsage(LiveUsage usage, std::span<char> buffer) noexcept
+{
+    if (!usage.totalBytes || usage.usedBytes > usage.totalBytes)
+    {
+        return "Unavailable";
+    }
+    foundation::BufferWriter writer{buffer};
+    WriteSize(writer, usage.usedBytes);
+    writer.write(" / ");
+    WriteSize(writer, usage.totalBytes);
+    return writer.view();
+}
+
 namespace
 {
 using namespace api::user_interface::tree;
@@ -109,92 +123,77 @@ void BuildControlPanelTab(const DesktopShell& shell, UiBuilder& b, NodeId body) 
         }
     }
 }
-
+void AddReading(UiBuilder& b, NodeId body, std::string_view label, std::string_view value) noexcept
+{
+    const auto id = b.AddNode(body, UiNodeKind::InfoRow, 17, UiSizeMode::Fixed);
+    b.SetTexts(id, label, value.empty() ? "Unavailable" : value);
+}
 void BuildTelemetryTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
-    const NodeId panel = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
-    auto& pn = b.Tree().Node(panel);
-    pn.padX = 4, pn.padY = 2, pn.gap = 1;
     const auto* ctx = shell.LiveContext();
-    auto& sc = SharedScratch();
-    std::array<char, 40U> buf{};
-    if (const NodeId sram = b.AddNode(panel, UiNodeKind::ProgressBar, 42, UiSizeMode::Fixed);
-        sram != kInvalidNode)
+    const auto data = ctx ? ctx->telemetry : LiveTelemetry{};
+    std::array<char, 48> buf{};
+    AddReading(b, body, "Static SRAM", app_seeds::FormatUsage(data.dram, buf));
+    AddReading(b, body, "Core 0 stack free",
+               data.stackFreeBytes != UINT32_MAX
+                   ? foundation::BufferWriter{buf}.write_u64(data.stackFreeBytes).write(" B").view()
+                   : "");
+    AddReading(b, body, "App PSRAM", app_seeds::FormatUsage(data.psram, buf));
+    AddReading(b, body, "/flash", app_seeds::FormatUsage(data.flash, buf));
+    AddReading(b, body, "/sd", app_seeds::FormatUsage(data.sd, buf));
+    if (!ctx)
     {
-        auto& sn = b.Tree().Node(sram);
-        constexpr std::int32_t kShellKb = static_cast<std::int32_t>(sizeof(DesktopShell) / 1024U);
-        sn.flags |= static_cast<std::uint8_t>(kFlagExpanded | kFlagAccent), sn.i0 = kShellKb,
-                                                                            sn.i1 = 160;
-        (void)sc.labels[3].assign(foundation::BufferWriter{buf}
-                                      .write_u64(static_cast<std::uint64_t>(kShellKb))
-                                      .write(" / 160 KB (Static)")
-                                      .view());
-        b.SetTexts(sram, "World0 DRAM", sc.labels[3].view());
+        return;
     }
-    if (const NodeId link = b.AddNode(panel, UiNodeKind::ProgressBar, 42, UiSizeMode::Fixed);
-        link != kInvalidNode)
-    {
-        auto& prn = b.Tree().Node(link);
-        prn.flags |= kFlagExpanded, prn.i1 = 100;
-        if (ctx != nullptr)
-        {
-            const auto& bs = ctx->bridgeStatus;
-            prn.i0 = bs.bridgeConnected ? 100 : (bs.wifiConnected ? 50 : 0);
-            (void)sc.labels[4].assign(foundation::BufferWriter{buf}
-                                          .write(bs.wifiConnected ? "Wi-Fi OK" : "Wi-Fi Off")
-                                          .write(bs.bridgeConnected ? " · Bridge OK" : " · Offline")
-                                          .view());
-            b.SetTexts(link, "Connectivity", sc.labels[4].view());
-        }
-        else
-        {
-            prn.i0 = 0, b.SetTexts(link, "World1 PSRAM", "8.0 MB TLSF Arena");
-        }
-    }
+    const auto& bs = ctx->bridgeStatus;
+    foundation::BufferWriter link{buf};
+    link.write(bs.wifiConnected ? "Wi-Fi OK" : "Wi-Fi Off");
+    AddReading(b, body, "Connectivity",
+               link.write(bs.bridgeConnected ? " · Bridge OK" : " · Offline").view());
     const auto& t = shell.PowerTelemetry();
     static constexpr std::array<std::string_view, 5U> kTiers{"Act", "Idle", "Dim", "Slp", "Deep"};
-    (void)sc.labels[0].assign(foundation::BufferWriter{buf}
-                                  .write("ESP32-S3 · ")
-                                  .write_u64(t.cpuFreqMhz)
-                                  .write(" MHz (")
-                                  .write(kTiers[std::min<std::size_t>(t.powerTier, 4U)])
-                                  .write(")")
-                                  .view());
-    const std::uint32_t centi = (t.batteryMv % 1000U) / 10U;
-    (void)sc.labels[1].assign(foundation::BufferWriter{buf}
-                                  .write_u64(t.batteryMv / 1000U)
-                                  .write(centi < 10U ? ".0" : ".")
-                                  .write_u64(centi)
-                                  .write(" V · ")
-                                  .write_u64(shell.BatteryPercent())
-                                  .write("% (~")
-                                  .write_u64(t.remainingHoursTenths / 10U)
-                                  .write("h)")
-                                  .view());
-    (void)sc.labels[2].assign(foundation::BufferWriter{buf}
-                                  .write_u64(t.estimatedDrawMa)
-                                  .write(" mA · BL ")
-                                  .write_u64(t.backlightPercent)
-                                  .write("% · GPS ")
-                                  .write(t.gpsSleeping ? "Off" : "On")
-                                  .view());
-    AddInfoRow(b, panel, "CPU", sc.labels[0].view()),
-        AddInfoRow(b, panel, "Battery", sc.labels[1].view()),
-        AddInfoRow(b, panel, "Power", sc.labels[2].view());
+    foundation::BufferWriter cpu{buf};
+    cpu.write_u64(t.cpuFreqMhz)
+        .write(" MHz · ")
+        .write(kTiers[std::min<std::size_t>(t.powerTier, 4U)]);
+    AddReading(b, body, "CPU", cpu.view());
+    foundation::BufferWriter battery{buf};
+    battery.write_u64(t.batteryMv).write(" mV · ").write_u64(shell.BatteryPercent());
+    battery.write("% (~").write_u64(t.remainingHoursTenths / 10U).write("h)");
+    AddReading(b, body, "Battery", battery.view());
+    foundation::BufferWriter power{buf};
+    power.write_u64(t.estimatedDrawMa).write(" mA · BL ").write_u64(t.backlightPercent);
+    power.write("% · GPS ").write(t.gpsSleeping ? "Off" : "On");
+    AddReading(b, body, "Power", power.view());
 }
-
 void BuildBootControlTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const auto* ctx = shell.LiveContext();
-    const std::pair<std::string_view, std::string_view> fields[4]{
-        {"Active slot", "Slot A"},
-        {"Target", ctx ? "ESP32-S3 T-Deck" : "Host Simulator"},
-        {"Bridge", ctx ? ctx->bridgeStatus.endpoint.view() : "Offline"},
-        {"Kernel ABI", "v1.0 C2x"}};
-    for (const auto& [label, val] : fields)
+    const auto boot = ctx ? ctx->telemetry.boot : LiveBootStatus{};
+    std::array<char, 24> buf{};
+    AddReading(b, body, "Active slot",
+               boot.slot ? foundation::BufferWriter{buf}.write("Slot ").write_char(boot.slot).view()
+                         : "");
+    AddReading(b, body, "Boot status",
+               !boot.slot       ? ""
+               : boot.confirmed ? "Verified"
+               : boot.pending   ? "Pending verification"
+                                : "Unconfirmed");
+    AddReading(b, body, "Slot rollbacks",
+               boot.slot ? foundation::BufferWriter{buf}.write_u64(boot.rollbacks).view() : "");
+    AddReading(b, body, "Bootloader", boot.lockState);
+    AddReading(b, body, "Bridge", ctx ? ctx->bridgeStatus.endpoint.view() : "");
+    foundation::BufferWriter version{buf};
+    if (ctx && ctx->telemetry.abiMajor)
     {
-        b.SetTexts(b.AddNode(body, UiNodeKind::SettingRow, 26, UiSizeMode::Fixed), label, val);
+        version.write("ABI ").write_u64(ctx->telemetry.abiMajor);
+        version.write(".").write_u64(ctx->telemetry.abiMinor);
     }
+#if defined(__XTENSA__)
+    AddReading(b, body, "ESP32-S3 T-Deck", version.view());
+#else
+    AddReading(b, body, "Host Simulator", version.view());
+#endif
     const std::size_t cur = shell.ActiveCursor() % 2U;
     AddIconListRow(b, body, 32, E72IconId::ControlPanel, "Reboot to Recovery", cur == 0U),
         AddIconListRow(b, body, 32, E72IconId::Terminal, "Enter Fastboot", cur == 1U);

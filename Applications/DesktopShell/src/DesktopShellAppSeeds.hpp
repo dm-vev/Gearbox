@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "gbx/Api/Graphics/E72IconsData.hpp"
+#include "gbx/Applications/DesktopShell/DesktopShellLiveContext.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 #include "gbx/Applications/DesktopShell/ShellTypes.hpp"
 #include "gbx/Foundation/Format.hpp"
@@ -203,40 +204,44 @@ inline void BuildVaultPolicyTab(const DesktopShell& shell, UiBuilder& b, NodeId 
     AddAppScrollbar(b, body, 48, 166, 4U, 8U, 0U);
 }
 
-inline void BuildFilesRootsView(const DesktopShell& shell, UiBuilder& b, NodeId body, bool liveMode,
-                                bool flashMnt, std::uint16_t flashCnt, bool sdMnt,
-                                std::uint16_t sdCnt) noexcept
+inline void WriteSize(foundation::BufferWriter& writer, std::uint64_t bytes) noexcept
+{
+    constexpr SV units[]{" B", " KiB", " MiB", " GiB"};
+    unsigned unit = 0;
+    while (unit < 3U && bytes >= 1024U && (bytes % 1024U == 0 || bytes >= 10240U))
+    {
+        bytes /= 1024U;
+        ++unit;
+    }
+    writer.write_u64(bytes).write(units[unit]);
+}
+
+[[nodiscard]] SV FormatUsage(LiveUsage usage, std::span<char> buffer) noexcept;
+
+inline void BuildFilesRootsView(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     using namespace api::user_interface::tree;
     AddTabStrip(b, body, {"Roots", "Browse", "Info"}, 0U);
     const NodeId panel = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
     auto& pn = b.Tree().Node(panel);
     pn.padX = 4, pn.padY = 8, pn.gap = 8;
-    auto& sc = SharedScratch();
+    const auto* ctx = shell.LiveContext();
     const std::size_t sel = std::min<std::size_t>(shell.ActiveCursor(), 1U);
     constexpr std::array<SV, 2U> kNames{"Internal Flash", "microSD Card"};
     for (std::size_t i = 0U; i < 2U; ++i)
     {
-        const bool mnt = (i == 0U) ? flashMnt : sdMnt;
-        const std::uint16_t cnt = (i == 0U) ? flashCnt : sdCnt;
-        std::array<char, 28U> ub{};
-        (void)sc.labels[i].assign(liveMode ? (mnt ? foundation::BufferWriter{ub}
-                                                        .write("Mounted · ")
-                                                        .write_u64(cnt)
-                                                        .write(" items")
-                                                        .view()
-                                                  : SV{"Not mounted"})
-                                           : (i == 0U ? SV{"/flash (RO)"} : SV{"/sd"}));
+        const auto usage = ctx ? (i ? ctx->telemetry.sd : ctx->telemetry.flash) : LiveUsage{};
+        std::array<char, 40U> buf{};
         const NodeId bar = b.AddNode(panel, UiNodeKind::ProgressBar, 46, UiSizeMode::Fixed);
         auto& bn = b.Tree().Node(bar);
         bn.flags |= static_cast<std::uint8_t>(kFlagExpanded) |
                     (i == 1U ? static_cast<std::uint8_t>(kFlagAccent) : 0U) |
                     ((i == sel) ? static_cast<std::uint8_t>(kFlagActive) : 0U);
-        bn.i0 = (liveMode && mnt)
-                    ? static_cast<std::int32_t>(std::min<std::uint16_t>(cnt * 8U, 100U))
-                    : (liveMode ? 0 : 25);
+        bn.i0 = usage.totalBytes && usage.usedBytes <= usage.totalBytes
+                    ? static_cast<std::int32_t>(usage.usedBytes * 100U / usage.totalBytes)
+                    : 0;
         bn.i1 = 100;
-        b.SetTexts(bar, kNames[i], sc.labels[i].view());
+        b.SetTexts(bar, kNames[i], FormatUsage(usage, buf));
     }
 }
 

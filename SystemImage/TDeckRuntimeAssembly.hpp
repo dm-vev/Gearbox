@@ -28,6 +28,8 @@
 #include "TDeckShellBridge.hpp"
 #include "TDeckStorageClock.hpp"
 #include "TDeckWifiLinkPump.hpp"
+#include "gbx/Bootloader/BootControlBlock.hpp"
+#include "gbx/Kernel/Abi/Core/Status.h"
 
 namespace gbx::system_image
 {
@@ -75,14 +77,8 @@ static_assert(Wave5PsramLayout::kLoaderTailOffset < SystemPsramWorkspace::kLoade
 
 struct RuntimeAssemblyReport
 {
-    bool psramLayoutOk{false};
-    bool bridgeSyncOk{false};
-    bool daemonExecReady{false};
-    bool shellBridgeOk{false};
-    bool all18Bound{false};
-    std::size_t reservedMarginUsedBytes{0U};
-    std::size_t mapTileCacheUsedBytes{0U};
-    std::size_t shellBridgeBytes{0U};
+    bool psramLayoutOk{}, bridgeSyncOk{}, daemonExecReady{}, shellBridgeOk{}, all18Bound{};
+    std::size_t reservedMarginUsedBytes{}, mapTileCacheUsedBytes{}, shellBridgeBytes{};
 };
 
 class TDeckRuntimeAssembly
@@ -92,11 +88,11 @@ public:
     ~TDeckRuntimeAssembly() noexcept { Destroy(); }
     TDeckRuntimeAssembly(const TDeckRuntimeAssembly&) = delete;
     TDeckRuntimeAssembly& operator=(const TDeckRuntimeAssembly&) = delete;
-
     [[nodiscard]] RuntimeAssemblyReport
     Initialize(TDeckKernelRuntime& kernel, TDeckStorageClock& storageClock,
                TDeckLiveServices& services, SystemPsramWorkspace& psram,
-               apps::desktop_shell::DesktopShellLiveContext& liveCtx) noexcept
+               apps::desktop_shell::DesktopShellLiveContext& liveCtx,
+               bootloader::BootMetadataStore* bootStore = nullptr) noexcept
     {
         Destroy();
         RuntimeAssemblyReport rep{};
@@ -132,9 +128,14 @@ public:
             rep.all18Bound = AreAll18BindingsNonNull(liveCtx);
         }
         m_liveCtx = &liveCtx;
+        m_bootStore = bootStore;
+        liveCtx.telemetry = {};
+        liveCtx.telemetry.abiMajor = GBX_ABI_VERSION_MAJOR;
+        liveCtx.telemetry.abiMinor = GBX_ABI_VERSION_MINOR;
+        m_nextTelemetryMs = 0;
+        RefreshTelemetry(0);
         return rep;
     }
-
     [[nodiscard]] bool StartRadioCore1(TDeckKernelRuntime& kernel) noexcept
     {
         if (m_radioAudio == nullptr || m_services == nullptr)
@@ -152,7 +153,6 @@ public:
         kernel.SetCore1WorkCallback(&TDeckRuntimeAssembly::Core1WorkCallback, this);
         return ok;
     }
-
     void TickCore0(std::uint64_t nowMs) noexcept
     {
         if (m_radioAudio != nullptr)
@@ -177,12 +177,12 @@ public:
             }
             m_bridgeSync->Tick(nowMs, epochSec, synced);
         }
-        if (m_shellBridge != nullptr && m_liveCtx != nullptr)
+        RefreshTelemetry(nowMs);
+        if (m_shellBridge && m_liveCtx)
         {
             m_shellBridge->RefreshLiveStatus(*m_liveCtx, nowMs);
         }
     }
-
     [[nodiscard]] static bool
     AreAll18BindingsNonNull(const apps::desktop_shell::DesktopShellLiveContext& c) noexcept
     {
@@ -193,7 +193,6 @@ public:
                (c.mail != nullptr) && (c.mesh != nullptr) && (c.rss != nullptr) &&
                (c.ai != nullptr) && (c.maps != nullptr) && (c.media != nullptr);
     }
-
     void Destroy() noexcept
     {
         m_core1Ready.store(false, std::memory_order_release);
@@ -231,8 +230,8 @@ public:
         m_services = nullptr;
         m_storageClock = nullptr;
         m_liveCtx = nullptr;
+        m_bootStore = nullptr;
     }
-
     [[nodiscard]] TDeckRadioAudioPump* RadioAudio() noexcept { return m_radioAudio; }
     [[nodiscard]] TDeckBridgeSyncPump* BridgeSync() noexcept { return m_bridgeSync; }
     [[nodiscard]] TDeckWifiLinkPump* WifiLink() noexcept { return m_wifiLink; }
@@ -244,6 +243,11 @@ public:
     }
 
 private:
+    void RefreshTelemetry(std::uint64_t nowMs) noexcept;
+    void ReadStorageTelemetry(apps::desktop_shell::LiveTelemetry& sample) noexcept;
+    bootloader::BootMetadataStore* m_bootStore{};
+    std::uint64_t m_nextTelemetryMs{};
+
     template <typename T> static void DestroyPtr(T*& ptr) noexcept
     {
         if (ptr != nullptr)
@@ -252,16 +256,15 @@ private:
             ptr = nullptr;
         }
     }
-
     void EnsureWifiLinkAttached(std::uint64_t nowMs) noexcept
     {
-        if (m_services == nullptr || m_bridgeSync == nullptr || m_storageClock == nullptr)
+        if (!m_services || !m_bridgeSync || !m_storageClock)
         {
             return;
         }
         if (m_wifiLink == nullptr)
         {
-            if (m_wifiLinkSlot == nullptr || m_services->WifiBlobBridge() == nullptr)
+            if (!m_wifiLinkSlot || !m_services->WifiBlobBridge())
             {
                 return;
             }
@@ -276,13 +279,12 @@ private:
         }
         m_wifiLink->StartIfDue(nowMs);
     }
-
     [[nodiscard]] bool AllocateShellBridge(TDeckKernelRuntime& kernel,
                                            TDeckStorageClock& storageClock,
                                            TDeckLiveServices& services,
                                            SystemPsramWorkspace& psram) noexcept
     {
-        const std::size_t shellBytes = TDeckShellBridge::RequiredPsramBytes();
+        const auto shellBytes = TDeckShellBridge::RequiredPsramBytes();
         m_psramPool = &kernel.PsramPool();
         auto arenaExp =
             m_psramPool->AllocateProcessArena(Wave5PsramLayout::kShellBridgeOwnerPid,

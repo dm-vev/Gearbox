@@ -11,7 +11,7 @@
  * target & `/sd/sys/profile.ckpt`).
  */
 
-#include "TDeckShellBridge.hpp"
+#include "TDeckRuntimeAssembly.hpp"
 #include "gbx/Applications/Launcher/LauncherLiveBinding.hpp"
 #include "gbx/Applications/Profiles/ProfileLiveBinding.hpp"
 #include "gbx/Applications/Shell/ShellLiveBindings.hpp"
@@ -19,35 +19,21 @@
 #include <algorithm>
 #include <array>
 #include <new>
+#if defined(__XTENSA__)
+extern "C"
+{
+    extern std::uint32_t _data_start, _bss_end, _core0_stack_bottom, _stack_top;
+}
+#endif
 namespace gbx::system_image
 {
 namespace
 {
 namespace fnd = gbx::foundation;
 namespace ds = gbx::apps::desktop_shell;
-
-constexpr std::size_t AlignUp16(std::size_t n) noexcept
-{
-    return (n + 15U) & ~static_cast<std::size_t>(15U);
-}
-[[nodiscard]] fnd::Expected<std::size_t> ReadCharFile(TDeckStorageClock& sc, std::string_view path,
-                                                      std::span<char> outText) noexcept
-{
-    return detail::ReadByteFile(
-        sc, path,
-        std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(outText.data()), outText.size()));
-}
-[[nodiscard]] fnd::Status WriteCharFile(TDeckStorageClock& sc, std::string_view path,
-                                        std::string_view text) noexcept
-{
-    return detail::WriteVfsFileHelper(
-        sc, path,
-        std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(text.data()),
-                                      text.size()));
-}
 [[nodiscard]] fnd::Expected<std::size_t> CopyStr(std::string_view s, std::span<char> out) noexcept
 {
-    if (out.empty() || s.size() >= out.size())
+    if (s.size() >= out.size())
     {
         return fnd::unexpected(fnd::Status{fnd::StatusCode::BufferTooSmall});
     }
@@ -55,7 +41,6 @@ constexpr std::size_t AlignUp16(std::size_t n) noexcept
     out[s.size()] = '\0';
     return s.size();
 }
-
 class VfsShellPort final : public apps::shell::IShellVfsPort
 {
 public:
@@ -85,11 +70,12 @@ public:
     }
     fnd::Expected<std::size_t> ReadFile(std::string_view p, std::span<char> o) noexcept override
     {
-        return ReadCharFile(m_sc, p, o);
+        return detail::ReadByteFile(m_sc, p, {reinterpret_cast<std::uint8_t*>(o.data()), o.size()});
     }
     fnd::Status WriteFile(std::string_view p, std::string_view t) noexcept override
     {
-        return WriteCharFile(m_sc, p, t);
+        return detail::WriteVfsFileHelper(
+            m_sc, p, {reinterpret_cast<const std::uint8_t*>(t.data()), t.size()});
     }
     fnd::Status MakeDir(std::string_view p) noexcept override
     {
@@ -145,7 +131,6 @@ public:
 private:
     TDeckBridgeSyncPump& m_bridge;
 };
-
 class UsbSerialPort final : public apps::terminal::ITerminalSerialPort
 {
 public:
@@ -199,7 +184,6 @@ private:
     Mode m_previous{};
     bool m_open{false};
 };
-
 class RegistryLauncherPort final : public apps::launcher::ILauncherLivePort
 {
 public:
@@ -249,7 +233,6 @@ public:
 private:
     TDeckStorageClock& m_sc;
 };
-
 class HardwareProfilePolicyTarget final : public apps::profiles::IProfilePolicyTarget
 {
 public:
@@ -290,31 +273,51 @@ struct ShellBridgeSystemState
     apps::terminal::Vt100TerminalCore termCore{};
     apps::launcher::LauncherModel launcherModel{};
     apps::profiles::ProfileSwitcherModel profileModel{};
-    apps::shell::ShellLiveSession shell;
-    apps::terminal::TerminalLiveSession terminal;
-    apps::launcher::LauncherLiveBinding launcher;
-    apps::profiles::ProfileLiveBinding profiles;
+    apps::shell::ShellLiveSession shell{shellRunner, &shellVfsPort, &shellNetPort};
+    apps::terminal::TerminalLiveSession terminal{termCore, nullptr, &serialPort};
+    apps::launcher::LauncherLiveBinding launcher{launcherModel, launcherPort};
+    apps::profiles::ProfileLiveBinding profiles{profileModel, profileTarget};
     explicit ShellBridgeSystemState(ShellBridgeDeps& d) noexcept
         : shellVfsPort(d.storageClock)
         , shellNetPort(d.bridgeSync)
         , serialPort(d.services)
         , launcherPort(d.storageClock)
         , profileTarget(d.storageClock, d.radioAudio)
-        , shell(shellRunner, &shellVfsPort, &shellNetPort)
-        , terminal(termCore, nullptr, &serialPort)
-        , launcher(launcherModel, launcherPort)
-        , profiles(profileModel, profileTarget)
     {
     }
 };
+void TDeckRuntimeAssembly::RefreshTelemetry(std::uint64_t nowMs) noexcept
+{
+    if (!m_liveCtx || nowMs < m_nextTelemetryMs)
+    {
+        return;
+    }
+    m_nextTelemetryMs = nowMs + 1000U;
+    auto& current = m_liveCtx->telemetry;
+    auto sample = current;
+    ReadStorageTelemetry(sample);
+    const auto pool = m_psramPool->Stats();
+    constexpr auto page = kernel::memory::PsramPoolManager::kPageSizeBytes;
+    sample.psram = {pool.usedPages * page, pool.totalPages * page};
+#if defined(__XTENSA__)
+    const auto start = reinterpret_cast<std::uintptr_t>(&_data_start);
+    const auto bottom = reinterpret_cast<std::uintptr_t>(&_core0_stack_bottom);
+    sample.dram = {reinterpret_cast<std::uintptr_t>(&_bss_end) - start, bottom - start};
+    std::uintptr_t sp{};
+    asm volatile("mov %0, a1" : "=a"(sp));
+    sample.stackFreeBytes = sp >= bottom && sp <= reinterpret_cast<std::uintptr_t>(&_stack_top)
+                                ? sp - bottom
+                                : UINT32_MAX;
+#endif
+    m_liveCtx->commsDirty |= current != sample;
+    current = sample;
+}
 namespace detail
 {
-
 std::size_t SystemBridgeRequiredBytes() noexcept
 {
-    return AlignUp16(sizeof(ShellBridgeSystemState));
+    return (sizeof(ShellBridgeSystemState) + 15U) & ~std::size_t{15U};
 }
-
 ShellBridgeSystemState* PlacementInitSystemBridge(std::span<std::uint8_t> arena,
                                                   ShellBridgeDeps& deps) noexcept
 {
@@ -322,7 +325,6 @@ ShellBridgeSystemState* PlacementInitSystemBridge(std::span<std::uint8_t> arena,
                                                                   ShellBridgeSystemState(deps)
                                                             : nullptr;
 }
-
 void PopulateSystemBridgeContext(ShellBridgeSystemState& sys,
                                  ds::DesktopShellLiveContext& ctx) noexcept
 {
@@ -331,7 +333,6 @@ void PopulateSystemBridgeContext(ShellBridgeSystemState& sys,
     ctx.launcher = &sys.launcher;
     ctx.profiles = &sys.profiles;
 }
-
 void DestroySystemBridge(ShellBridgeSystemState* sys) noexcept
 {
     if (sys != nullptr)

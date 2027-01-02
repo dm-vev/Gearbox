@@ -12,6 +12,7 @@
  */
 
 #include "TDeckStorageClock.hpp"
+#include "TDeckRuntimeAssembly.hpp"
 
 #include <new>
 
@@ -25,7 +26,75 @@ namespace
 
 namespace vfs_ns = gbx::kernel::virtual_file_system;
 
+namespace ds = apps::desktop_shell;
+
+ds::LiveUsage ReadVolume(TDeckStorageClock& storage, std::string_view path) noexcept
+{
+    const auto fs = storage.Vfs().StatFs(path, VfsStorageFileAdapter::SystemCaller());
+    if (!fs || fs->freeBytes > fs->totalBytes)
+    {
+        return {};
+    }
+    return {fs->totalBytes - fs->freeBytes, fs->totalBytes};
+}
+
+ds::LiveBootStatus ReadBoot(bootloader::BootMetadataStore& store) noexcept
+{
+    using namespace bootloader;
+    ds::LiveBootStatus result{};
+    BootOtaMetadata ota{};
+    if (store.LoadOta(ota) &&
+        (ota.active_slot == BootSlotId::SlotA || ota.active_slot == BootSlotId::SlotB))
+    {
+        const auto& slot = ota.slots[static_cast<unsigned>(ota.active_slot)];
+        result.slot = ota.active_slot == BootSlotId::SlotA ? 'A' : 'B';
+        result.rollbacks = slot.rollback_counter;
+        result.confirmed = slot.health_state == BootSlotHealthState::ConfirmedHealthy;
+        result.pending = slot.health_state == BootSlotHealthState::PendingVerify;
+    }
+    BootControlBlock bcb{};
+    if (store.LoadControlBlock(bcb))
+    {
+        if (bcb.lock_state == BootloaderLockState::ProductionLockdown)
+        {
+            result.lockState = "Locked";
+        }
+        else if (bcb.lock_state == BootloaderLockState::DevUnlocked)
+        {
+            result.lockState = "Unlocked (dev)";
+        }
+    }
+    return result;
+}
 } // namespace
+
+void TDeckRuntimeAssembly::ReadStorageTelemetry(ds::LiveTelemetry& sample) noexcept
+{
+    auto& storage = *m_storageClock;
+    sample.flash = storage.IsFlashMounted() ? ReadVolume(storage, "/flash") : ds::LiveUsage{};
+    sample.sd = storage.IsSdMounted() ? ReadVolume(storage, "/sd") : ds::LiveUsage{};
+    if (sample.boot.slot && !sample.boot.pending && !sample.boot.lockState.empty())
+    {
+        return;
+    }
+    if (m_bootStore)
+    {
+        sample.boot = ReadBoot(*m_bootStore);
+        return;
+    }
+#if defined(__XTENSA__)
+    // The runner initialized the ROM flash controller before mounting /flash.
+    // BootMeta is outside LittleFS. Keep the flash reader and buffers on the DRAM stack.
+    const hardware::realizations::ScopedFlashPeerCorePark guard(
+        storage.FlashDevice().CoreParkHooks());
+    if (guard.ParkStatus().is_ok())
+    {
+        bootloader::esp32s3::FlashStorage raw(true);
+        bootloader::BootMetadataStore store(raw);
+        sample.boot = ReadBoot(store);
+    }
+#endif
+}
 
 TDeckStorageClock::TDeckStorageClock(bootloader::esp32s3::FlashStorage& rawFlash) noexcept
     : m_arbiter(m_spiPort)

@@ -176,6 +176,31 @@ struct LiveRadioSettings
     std::int8_t powerDbm{14};
 };
 
+/// A zero total denotes unavailable data. Sizes are in bytes, including for large SD cards.
+struct LiveUsage
+{
+    std::uint64_t usedBytes{}, totalBytes{};
+    bool operator==(const LiveUsage&) const noexcept = default;
+};
+
+struct LiveBootStatus
+{
+    char slot{}; // Zero when neither copy supplies a valid A/B slot.
+    std::uint16_t rollbacks{};
+    bool confirmed{}, pending{};
+    std::string_view lockState{};
+    bool operator==(const LiveBootStatus&) const noexcept = default;
+};
+
+struct LiveTelemetry
+{
+    LiveBootStatus boot{};
+    LiveUsage psram{}, dram{}, flash{}, sd{};
+    std::uint32_t stackFreeBytes{UINT32_MAX}; // Outside the Core 0 stack, or unavailable.
+    std::uint16_t abiMajor{}, abiMinor{};
+    bool operator==(const LiveTelemetry&) const noexcept = default;
+};
+
 /// @brief Non-owning live binding table injected into `DesktopShell` by the system image.
 ///
 /// Every pointer defaults to `nullptr` so standalone host rendering and unit tests
@@ -222,6 +247,7 @@ struct DesktopShellLiveContext
     std::uint32_t budgetMs{0U};
     foundation::StaticString<64U> meshStatus{};
     bool meshChanged{false};
+    LiveTelemetry telemetry{};
 };
 
 } // namespace gbx::apps::desktop_shell
