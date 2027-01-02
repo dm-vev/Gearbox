@@ -18,7 +18,7 @@
 #include "gbx/Api/Security/SecureBuffer.hpp"
 #include "gbx/Applications/SecurityVault/KdbxCodec.hpp"
 #include "gbx/Foundation/BinaryWriter.hpp"
-#include "gbx/Foundation/ByteOrder.hpp"
+#include "gbx/Foundation/Format.hpp"
 
 namespace gbx::apps::security_vault::kdbx_detail
 {
@@ -27,23 +27,6 @@ using foundation::Status;
 
 namespace
 {
-
-[[nodiscard]] constexpr std::uint32_t RotL32(std::uint32_t v, std::uint32_t n) noexcept
-{
-    return (v << n) | (v >> (32U - n));
-}
-
-void QuarterRound(std::uint32_t& a, std::uint32_t& b, std::uint32_t& c, std::uint32_t& d) noexcept
-{
-    a += b;
-    d = RotL32(d ^ a, 16U);
-    c += d;
-    b = RotL32(b ^ c, 12U);
-    a += b;
-    d = RotL32(d ^ a, 8U);
-    c += d;
-    b = RotL32(b ^ c, 7U);
-}
 
 [[nodiscard]] bool AppendText(BinaryWriter& w, std::string_view text) noexcept
 {
@@ -184,69 +167,58 @@ constexpr std::array<XmlEntity, 5U> kXmlEntities{{
     return hex.size() / 2U;
 }
 
+bool ReadField(std::string_view key, std::string_view value, CredentialInput& in,
+               std::span<char> label, std::span<char> user, std::span<char> secret,
+               std::span<std::uint8_t> totp) noexcept
+{
+    if (key == "Title")
+        return DecodeXmlField(value, label, in.label);
+    if (key == "UserName")
+        return DecodeXmlField(value, user, in.username);
+    if (key == "Password")
+        return DecodeXmlField(value, secret, in.secret);
+    if (key == "otp_hex")
+    {
+        in.totpSecret = totp.first(DecodeHex(value, totp));
+        return !in.totpSecret.empty();
+    }
+    if (key == "otp_digits")
+    {
+        in.totpDigits = value == "8" ? 8U : 6U;
+        return value == "6" || value == "8";
+    }
+    if (key == "otp_period")
+    {
+        std::uint32_t period = 0;
+        for (const char c : value)
+        {
+            if (c < '0' || c > '9')
+                return false;
+            const auto digit = static_cast<std::uint32_t>(c - '0');
+            if (period > (UINT32_MAX - digit) / 10U)
+                return false;
+            period = period * 10U + digit;
+        }
+        in.totpPeriodSeconds = period;
+        return period != 0U;
+    }
+    return key != "otp" && key != "TOTP" && key != "TimeOtp-Secret-Base32";
+}
 } // namespace
 
-void ApplyChaCha20(std::span<const std::uint8_t, 32U> key, std::span<const std::uint8_t, 12U> nonce,
-                   std::span<const std::uint8_t> in, std::span<std::uint8_t> out) noexcept
-{
-    std::array<std::uint32_t, 16U> state{};
-    std::array<std::uint32_t, 16U> work{};
-    std::array<std::uint8_t, 64U> stream{};
-    api::security::ScopedMemoryZeroizer stateGuard{
-        std::span<std::uint8_t>{reinterpret_cast<std::uint8_t*>(state.data()), sizeof(state)}};
-    api::security::ScopedMemoryZeroizer workGuard{
-        std::span<std::uint8_t>{reinterpret_cast<std::uint8_t*>(work.data()), sizeof(work)}};
-    api::security::ScopedMemoryZeroizer guard{std::span<std::uint8_t>{stream}};
-    state[0] = 0x61707865U;
-    state[1] = 0x3320646EU;
-    state[2] = 0x79622D32U;
-    state[3] = 0x6B206574U;
-    for (std::size_t i = 0U; i < 8U; ++i)
-    {
-        state[4U + i] = foundation::read_little_endian_u32(key.data() + (i * 4U));
-    }
-    for (std::size_t i = 0U; i < 3U; ++i)
-    {
-        state[13U + i] = foundation::read_little_endian_u32(nonce.data() + (i * 4U));
-    }
-    for (std::size_t off = 0U; off < in.size(); off += 64U)
-    {
-        work = state;
-        for (int r = 0; r < 10; ++r)
-        {
-            QuarterRound(work[0], work[4], work[8], work[12]);
-            QuarterRound(work[1], work[5], work[9], work[13]);
-            QuarterRound(work[2], work[6], work[10], work[14]);
-            QuarterRound(work[3], work[7], work[11], work[15]);
-            QuarterRound(work[0], work[5], work[10], work[15]);
-            QuarterRound(work[1], work[6], work[11], work[12]);
-            QuarterRound(work[2], work[7], work[8], work[13]);
-            QuarterRound(work[3], work[4], work[9], work[14]);
-        }
-        for (std::size_t i = 0U; i < 16U; ++i)
-        {
-            foundation::write_little_endian_u32(stream.data() + (i * 4U), work[i] + state[i]);
-        }
-        const std::size_t chunk = (in.size() - off < 64U) ? (in.size() - off) : 64U;
-        for (std::size_t i = 0U; i < chunk; ++i)
-        {
-            out[off + i] = static_cast<std::uint8_t>(in[off + i] ^ stream[i]);
-        }
-        ++state[12];
-    }
-}
-
-Status SerializeVaultXml(const TotpVaultModel& vault, std::uint64_t nowMs,
-                         std::span<std::uint8_t> outXml, std::size_t& outLen) noexcept
+Status SerializeVaultXml(const TotpVaultModel& vault, std::uint64_t, std::span<std::uint8_t> outXml,
+                         std::size_t& outLen) noexcept
 {
     BinaryWriter w{outXml};
     bool ok = AppendText(w, "<KeePassFile><Root><Group>");
-    auto& mutableVault = const_cast<TotpVaultModel&>(vault);
+
     for (std::size_t i = 0U; ok && i < TotpVaultModel::kMaxEntries; ++i)
     {
         CredentialRecord rec{};
-        if (!mutableVault.ReadEntry(i, rec, nowMs).is_ok())
+        if (auto st = vault.PeekEntry(i, rec); !st.is_ok())
         {
+            if (st.code() != foundation::StatusCode::NotFound)
+                return st;
             continue;
         }
         ok = AppendText(w, "<Entry>") && AppendField(w, "Title", rec.label.view()) &&
@@ -255,13 +227,20 @@ Status SerializeVaultXml(const TotpVaultModel& vault, std::uint64_t nowMs,
         if (ok && rec.hasTotp)
         {
             std::array<char, 64U> hexBuf{};
+            api::security::ScopedMemoryZeroizer guard{std::span<std::uint8_t>{
+                reinterpret_cast<std::uint8_t*>(hexBuf.data()), hexBuf.size()}};
             static constexpr char kHex[] = "0123456789ABCDEF";
             for (std::size_t k = 0U; k < rec.totpSecretLen; ++k)
             {
                 hexBuf[k * 2U] = kHex[(rec.totpSecret[k] >> 4U) & 0x0FU];
                 hexBuf[(k * 2U) + 1U] = kHex[rec.totpSecret[k] & 0x0FU];
             }
-            ok = AppendField(w, "otp_hex", {hexBuf.data(), rec.totpSecretLen * 2U});
+            std::array<char, 16U> period{};
+            ok = AppendField(w, "otp_hex", {hexBuf.data(), rec.totpSecretLen * 2U}) &&
+                 AppendField(
+                     w, "otp_period",
+                     foundation::BufferWriter{period}.write_u64(rec.totpPeriodSeconds).view()) &&
+                 AppendField(w, "otp_digits", rec.totpDigits == 8U ? "8" : "6");
         }
         ok = ok && AppendText(w, "</Entry>");
         rec.Clear();
@@ -284,6 +263,7 @@ void ImportVaultXmlEntries(std::string_view cursor, TotpVaultModel& destVault, s
         const std::size_t eEnd = cursor.find("</Entry>", eStart);
         if (eEnd == std::string_view::npos)
         {
+            ++report.entriesSkipped;
             break;
         }
         const std::string_view entry = cursor.substr(eStart + 7U, eEnd - eStart - 7U);
@@ -303,27 +283,15 @@ void ImportVaultXmlEntries(std::string_view cursor, TotpVaultModel& destVault, s
             const std::size_t sEnd = entry.find("</String>", sPos);
             if (sEnd == std::string_view::npos)
             {
+                valid = false;
                 break;
             }
             const std::string_view kv = entry.substr(sPos, sEnd - sPos);
             const std::string_view k = ExtractTag(kv, "<Key>", "</Key>");
             const std::string_view v = ExtractTag(kv, "<Value>", "</Value>");
-            if (k == "Title")
-            {
-                valid = DecodeXmlField(v, labelBuf, in.label) && valid;
-            }
-            else if (k == "UserName")
-            {
-                valid = DecodeXmlField(v, userBuf, in.username) && valid;
-            }
-            else if (k == "Password")
-            {
-                valid = DecodeXmlField(v, secretBuf, in.secret) && valid;
-            }
-            else if (k == "otp_hex")
-            {
-                in.totpSecret = {totpBytes.data(), DecodeHex(v, totpBytes)};
-            }
+            valid = valid && kv.find("<Value>") != std::string_view::npos &&
+                    kv.find("</Value>") != std::string_view::npos &&
+                    ReadField(k, v, in, labelBuf, userBuf, secretBuf, totpBytes);
             sPos = sEnd + 9U;
         }
         if (valid && destVault.AddEntry(in, nowMs).has_value())

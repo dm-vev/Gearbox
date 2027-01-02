@@ -1,15 +1,4 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- *
- * Layer:  Layer 4 — Applications (World1)
- * Module: GbxApplications
- * File:   KdbxCodec.hpp
- *
- * KeePass KDBX 3.x / 4.x header inspector, inner-header parser, Gearbox6
- * ChaCha20 export/import, and KeePass KDBX 3.1 AES-KDF + AES-256-CBC + Gzip.
- */
-
+// Layer: Applications | KDBX 3.1 AES import and Gearbox ChaCha20 interchange
 #pragma once
 
 #include <array>
@@ -75,6 +64,7 @@ public:
     static constexpr std::size_t kMasterSeedBytes = 32U;
     static constexpr std::size_t kChaChaNonceBytes = 12U;
     static constexpr std::size_t kAesIvBytes = 16U;
+    static constexpr std::size_t kLiveXmlBytes = 8192U;
     static constexpr std::size_t kMaxXmlBytes = 2048U;
     static constexpr std::uint64_t kMaxAesKdfRounds = 500000ULL;
 
@@ -88,11 +78,13 @@ public:
     ExportVault(const TotpVaultModel& vault, std::span<const std::uint8_t> pass,
                 std::span<const std::uint8_t, kMasterSeedBytes> seed,
                 std::span<const std::uint8_t, kChaChaNonceBytes> nonce, std::span<std::uint8_t> out,
-                std::uint64_t nowMs, std::uint16_t ver = kVersionKdbx4) noexcept;
+                std::uint64_t nowMs, std::uint16_t ver = kVersionKdbx4,
+                std::span<std::uint8_t> workspace = {}) noexcept;
 
     [[nodiscard]] static foundation::Expected<KdbxImportReport>
     ImportVault(std::span<const std::uint8_t> bytes, std::span<const std::uint8_t> pass,
-                TotpVaultModel& dst, std::uint64_t nowMs) noexcept;
+                TotpVaultModel& dst, std::uint64_t nowMs,
+                std::span<std::uint8_t> workspace = {}) noexcept;
 };
 
 namespace kdbx_detail

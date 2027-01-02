@@ -12,6 +12,7 @@
 
 #include "gbx/Applications/SecurityVault/TotpVaultModel.hpp"
 
+#include "gbx/Applications/SecurityVault/VaultEntropy.hpp"
 #include <cstring>
 
 #include "gbx/Api/Security/HmacEngine.hpp"
@@ -34,9 +35,6 @@ using foundation::unexpected;
 
 namespace
 {
-constexpr std::string_view kMasterDomain = "gbx.vault.master.v1";
-constexpr std::string_view kDecoyDomain = "gbx.vault.decoy.v1";
-
 template <typename T> [[nodiscard]] bool ReadInto(Expected<T> value, T& out) noexcept
 {
     if (!value.has_value())
@@ -170,87 +168,6 @@ Expected<std::uint32_t> TotpVaultModel::GenerateTotpSha256(std::span<const std::
     return raw % ((digits == 8U) ? 100000000U : 1000000U);
 }
 
-Status TotpVaultModel::Initialize(std::span<const std::uint8_t> masterPassphrase,
-                                  std::span<const std::uint8_t> salt, std::uint32_t kdfIterations,
-                                  std::uint64_t autoLockTimeoutMs, std::uint64_t nowMs) noexcept
-{
-    if (masterPassphrase.empty() || salt.size() != kSaltBytes || kdfIterations == 0U)
-    {
-        return StatusCode::InvalidArgument;
-    }
-    PanicScrub();
-    std::array<std::uint8_t, kKeyBytes> key{};
-    ScopedMemoryZeroizer guard{std::span<std::uint8_t>{key}};
-    if (const auto st =
-            SetupProfile(m_master, masterPassphrase, salt, kdfIterations, kMasterDomain, key);
-        !st.is_ok())
-    {
-        return st;
-    }
-    if (const auto kst = m_cipher.SetKey(key); !kst.is_ok())
-    {
-        PanicScrub();
-        return kst;
-    }
-    m_autoLockTimeoutMs = autoLockTimeoutMs;
-    m_lastActivityMs = nowMs;
-    m_state = VaultState::Unlocked;
-    return Status::ok();
-}
-
-Status TotpVaultModel::ConfigureDecoyPassphrase(std::span<const std::uint8_t> decoyPassphrase,
-                                                std::span<const std::uint8_t> decoySalt,
-                                                std::uint32_t kdfIterations) noexcept
-{
-    if (m_state != VaultState::Unlocked)
-    {
-        return StatusCode::InvalidState;
-    }
-    std::array<std::uint8_t, kKeyBytes> key{};
-    ScopedMemoryZeroizer guard{std::span<std::uint8_t>{key}};
-    AuthProfile nextDecoy{};
-    const auto st =
-        SetupProfile(nextDecoy, decoyPassphrase, decoySalt, kdfIterations, kDecoyDomain, key);
-    if (st.is_ok())
-    {
-        m_decoy = nextDecoy;
-        m_decoyConfigured = true;
-    }
-    return st;
-}
-
-Status TotpVaultModel::Unlock(std::span<const std::uint8_t> passphrase,
-                              std::uint64_t nowMs) noexcept
-{
-    if (m_state == VaultState::Uninitialized || passphrase.empty())
-    {
-        return (m_state == VaultState::Uninitialized) ? StatusCode::InvalidState
-                                                      : StatusCode::InvalidArgument;
-    }
-    // Always drop the active key before re-authenticating so failed attempts leave the vault
-    // locked.
-    Lock();
-    std::array<std::uint8_t, kKeyBytes> key{};
-    ScopedMemoryZeroizer guard{std::span<std::uint8_t>{key}};
-    if (VerifyProfile(m_master, passphrase, kMasterDomain, key))
-    {
-        if (const auto kst = m_cipher.SetKey(key); !kst.is_ok())
-        {
-            return kst;
-        }
-        m_lastActivityMs = nowMs;
-        m_state = VaultState::Unlocked;
-        return Status::ok();
-    }
-    if (m_decoyConfigured && VerifyProfile(m_decoy, passphrase, kDecoyDomain, key))
-    {
-        m_lastActivityMs = nowMs;
-        m_state = VaultState::DecoyUnlocked;
-        return Status::ok();
-    }
-    return StatusCode::AuthenticationFailed;
-}
-
 Expected<std::size_t> TotpVaultModel::AddEntry(const CredentialInput& input,
                                                std::uint64_t nowMs) noexcept
 {
@@ -263,37 +180,69 @@ Expected<std::size_t> TotpVaultModel::AddEntry(const CredentialInput& input,
     {
         ++idx;
     }
-    std::array<std::uint8_t, EncryptedVaultSlot::kMaxPayloadBytes> plain{};
-    ScopedMemoryZeroizer guard{std::span<std::uint8_t>{plain}};
-    std::size_t plainLen = 0U;
     if (idx == kMaxEntries)
     {
         return unexpected(Status{StatusCode::QueueFull});
     }
+    const auto status = SealSlot(idx, input, nowMs);
+    return status.is_ok() ? Expected<std::size_t>{idx} : Expected<std::size_t>{unexpected(status)};
+}
+
+Status TotpVaultModel::UpdateEntry(std::size_t idx, const CredentialInput& input,
+                                   std::uint64_t nowMs) noexcept
+{
+    if (m_state != VaultState::Unlocked)
+        return StatusCode::AccessDenied;
+    if (idx >= kMaxEntries || !m_slots[idx].occupied)
+        return StatusCode::NotFound;
+    return SealSlot(idx, input, nowMs);
+}
+
+Status TotpVaultModel::SealSlot(std::size_t idx, const CredentialInput& input,
+                                std::uint64_t nowMs) noexcept
+{
+    std::array<std::uint8_t, EncryptedVaultSlot::kMaxPayloadBytes> plain{};
+    ScopedMemoryZeroizer guard{std::span<std::uint8_t>{plain}};
+    std::size_t plainLen = 0U;
     if (const auto st = SerializeCredential(input, plain, plainLen); !st.is_ok())
     {
-        return unexpected(st);
+        return st;
     }
-    auto& s = m_slots[idx];
+    EncryptedVaultSlot s{};
     std::array<std::uint8_t, 8U> aad{};
     BuildSlotAad(idx, aad);
-    BuildNextNonce(idx, s.nonce);
+    // A failed write can roll the checkpoint counter back. Use a fresh live nonce per seal.
+    if (m_randomNonces)
+    {
+        if (!FillRandom(s.nonce))
+            return StatusCode::DeviceOffline;
+    }
+    else
+        BuildNextNonce(idx, s.nonce);
     const auto st = m_cipher.SealGcm(s.nonce, aad, {plain.data(), plainLen},
                                      {s.ciphertext.data(), plainLen}, s.tag);
     if (!st.is_ok())
     {
-        api::security::secure_zero_memory(&s, sizeof(s));
-        return unexpected(st);
+        return st;
     }
     s.ciphertextLen = static_cast<std::uint16_t>(plainLen);
     s.hasTotp = !input.totpSecret.empty();
     s.occupied = true;
+    m_slots[idx] = s;
     m_lastActivityMs = nowMs;
-    return idx;
+    return Status::ok();
 }
 
 Status TotpVaultModel::ReadEntry(std::size_t slotIndex, CredentialRecord& outRecord,
                                  std::uint64_t nowMs) noexcept
+{
+    const auto st = PeekEntry(slotIndex, outRecord);
+    if (st.is_ok())
+        TouchActivity(nowMs);
+    return st;
+}
+
+Status TotpVaultModel::PeekEntry(std::size_t slotIndex, CredentialRecord& outRecord) const noexcept
 {
     outRecord.Clear();
     if (m_state != VaultState::Unlocked)
@@ -315,7 +264,6 @@ Status TotpVaultModel::ReadEntry(std::size_t slotIndex, CredentialRecord& outRec
     {
         return st;
     }
-    m_lastActivityMs = nowMs;
     return DeserializeCredential({plain.data(), s.ciphertextLen}, outRecord);
 }
 

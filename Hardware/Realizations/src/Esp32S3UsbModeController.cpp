@@ -65,11 +65,23 @@ Esp32S3UsbModeController::configure_mode(abstract::UsbDeviceMode mode,
     }
     const bool msc = mode == abstract::UsbDeviceMode::MassStorageBlockBridge ||
                      mode == abstract::UsbDeviceMode::CompositeConsoleMassStorage;
+    if (m_lunDevice && !m_msc.WasEjectedByHost() && m_lunDevice->is_media_present())
+    {
+        if (const auto st = m_lunDevice->flush(); !st.is_ok())
+        {
+            return st;
+        }
+    }
     if (msc)
     {
         if (lun == nullptr || lun->backing_storage == nullptr || m_mscBounce.size() < 512U)
         {
             return foundation::StatusCode::InvalidArgument;
+        }
+        if (lun->expected_media_generation != 0U &&
+            lun->expected_media_generation != lun->backing_storage->media_generation())
+        {
+            return foundation::StatusCode::MediaRemoved;
         }
         const auto st = m_msc.AttachLun(lun->backing_storage, lun->read_only, m_mscBounce);
         if (!st.is_ok())
@@ -266,7 +278,6 @@ bool Esp32S3UsbModeController::HandleEp0StdReq(std::uint8_t req, std::uint8_t bm
     done = (req == 0x01U && (bm & 0x1FU) == 0x02U);
     return done;
 }
-
 bool Esp32S3UsbModeController::HandleEp0ClassReq(std::uint8_t req, std::uint16_t wVal,
                                                  std::span<std::uint8_t> out, std::size_t& av,
                                                  bool& done) noexcept
@@ -279,10 +290,7 @@ bool Esp32S3UsbModeController::HandleEp0ClassReq(std::uint8_t req, std::uint16_t
     }
     if (req == 0xFFU && ModeHasMsc())
     {
-        if (m_lunDevice != nullptr && m_mscBounce.size() >= 512U)
-        {
-            (void)m_msc.AttachLun(m_lunDevice, m_lunReadOnly, m_mscBounce);
-        }
+        m_msc.ResetTransport();
         done = true;
         return true;
     }
@@ -306,7 +314,6 @@ bool Esp32S3UsbModeController::HandleEp0ClassReq(std::uint8_t req, std::uint16_t
     }
     return false;
 }
-
 bool Esp32S3UsbModeController::ProcessEp0Setup(std::span<const std::uint8_t, 8U> setup,
                                                std::span<std::uint8_t> out, std::size_t& rLen,
                                                bool& stall) noexcept
@@ -330,7 +337,6 @@ bool Esp32S3UsbModeController::ProcessEp0Setup(std::span<const std::uint8_t, 8U>
     rLen = done ? 0U : ((wLen < av) ? wLen : av);
     return true;
 }
-
 void Esp32S3UsbModeController::PollDwc2Hardware() noexcept
 {
 #if defined(__XTENSA__)
@@ -341,5 +347,4 @@ void Esp32S3UsbModeController::PollDwc2Hardware() noexcept
     }
 #endif
 }
-
 } // namespace gbx::hardware::realizations

@@ -84,7 +84,7 @@ void BuildProfilesListTab(const DesktopShell& shell, UiBuilder& b, NodeId body) 
 void BuildControlPanelTab(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept
 {
     const auto& active = kProfileRows[RowIndexForProfile(shell.Profiles().ActiveProfile())];
-    const SettingsRows rows{{
+    const SettingsRows<4> rows{{
         {shell.Tr("Active profile", "Профиль"), shell.Tr(active.en, active.ru)},
         {shell.Tr("Theme", "Тема"),
          kE72ThemeNames[static_cast<std::size_t>(shell.E72Theme()) % 3U]},

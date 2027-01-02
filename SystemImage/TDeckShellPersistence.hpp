@@ -19,6 +19,7 @@
 
 #include "TDeckLiveServices.hpp"
 #include "TDeckRadioProfile.hpp"
+#include "TDeckSecuritySettings.hpp"
 #include "TDeckSetupCommit.hpp"
 #include "TDeckStorageClock.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
@@ -118,14 +119,7 @@ inline void LoadPersistedSettingsIntoShell(TDeckStorageClock& sc,
     {
         (void)snap.language.assign(l.value());
     }
-    if (const auto uPin = store.Get(Scope::System, "auth.unlock_pin"); uPin.has_value())
-    {
-        (void)snap.unlockPin.assign(uPin.value());
-    }
-    if (const auto pPin = store.Get(Scope::System, "auth.panic_pin"); pPin.has_value())
-    {
-        (void)snap.panicPin.assign(pPin.value());
-    }
+    security_settings::Load(sc, snap);
     const auto host = store.Get(Scope::System, "bridge.host");
     const std::string_view resolved = (host.has_value() && !host.value().empty())
                                           ? host.value()
@@ -163,10 +157,8 @@ inline void LoadPersistedSettingsIntoShell(TDeckStorageClock& sc,
     }
     snap.tzOffsetMinutes = tzMin;
     const auto oobe = store.Get(Scope::System, "sys.oobe_done");
-    snap.oobeCompleted =
-        oobe.has_value() && oobe.value() == "1" &&
-        apps::desktop_shell::ValidSetupPins(snap.unlockPin.view(), snap.panicPin.view()) &&
-        snap.loraRegion != 3U && snap.loraRegion <= 5U;
+    snap.oobeCompleted = oobe.has_value() && *oobe == "1" && snap.pins.configured &&
+                         snap.loraRegion != 3U && snap.loraRegion <= 5U;
     shell.ApplyPersistedSettings(snap);
     (void)liveCtx.bridgeStatus.endpoint.assign(resolved);
     if (!snap.oobeCompleted)
@@ -208,8 +200,8 @@ inline void WipeFlashSecrets(TDeckStorageClock& sc,
 inline void PushLiveClockGnss(TDeckStorageClock& sc, TDeckLiveServices& services,
                               apps::desktop_shell::DesktopShell& shell) noexcept
 {
-    const auto local = sc.NowLocal();
     const auto utc = sc.NowUtc();
+    const auto local = api::system::CivilDateTime::from_utc(utc, sc.Clock().TimeZone());
     apps::desktop_shell::LiveWallClockSnapshot wc{};
     wc.year = static_cast<std::uint16_t>(local.year);
     wc.month = local.month;

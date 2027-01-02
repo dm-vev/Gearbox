@@ -32,25 +32,41 @@ inline constexpr std::array<ProfileRowSpec, 5U> kProfileRows{{
     return 0U;
 }
 
-using SettingsRows = std::array<std::pair<std::string_view, std::string_view>, 4>;
-inline void DrawSettingsRows(UiBuilder& b, NodeId body, const SettingsRows& rows,
-                             std::size_t cursor) noexcept
+template <std::size_t Count>
+using SettingsRows = std::array<std::pair<std::string_view, std::string_view>, Count>;
+
+template <std::size_t Count>
+inline void DrawSettingsRows(UiBuilder& b, NodeId body, const SettingsRows<Count>& rows,
+                             std::size_t cursor, std::string_view message = {}) noexcept
 {
     using namespace api::user_interface::tree;
     constexpr std::size_t visible = 3U;
+    static_assert(Count >= visible);
+    constexpr int top = 47;
+    const int pitch = message.empty() ? 56 : 48;
     const auto current = std::min(cursor, rows.size() - 1);
     const auto first = current >= visible ? current + 1U - visible : 0U;
     for (std::size_t i = 0; i < visible; ++i)
     {
         const auto row = b.AddAbsolute(body, UiNodeKind::SettingRow, 2,
-                                       static_cast<std::int16_t>(47 + 56 * i), 307, 55);
+                                       static_cast<std::int16_t>(top + pitch * i), 307, pitch - 1);
         if (row == kInvalidNode)
             return;
+        b.Tree().Node(row).flags |= kFlagAccent;
         if (first + i == current)
             b.Tree().Node(row).flags |= kFlagSelected;
         const auto& entry = rows[first + i];
         b.SetTexts(row, entry.first, entry.second);
     }
-    AddAppScrollbar(b, body, 47, 167, visible, rows.size(), first);
+    const auto height = static_cast<std::int16_t>(pitch * visible - 1);
+    AddAppScrollbar(b, body, top, height, visible, rows.size(), first);
+    if (!message.empty())
+    {
+        const auto footer = b.AddAbsolute(body, UiNodeKind::Label, 4, top + height + 1, 312, 24);
+        if (footer == kInvalidNode)
+            return;
+        b.Tree().Node(footer).align = api::graphics::e72::E72TextAlign::Center;
+        b.SetTexts(footer, message);
+    }
 }
 } // namespace gbx::apps::desktop_shell::views

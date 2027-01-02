@@ -2,6 +2,7 @@
 #pragma once
 
 #include "DesktopShellWifiSetup.hpp"
+#include "gbx/Api/Security/SecureBuffer.hpp"
 
 namespace gbx::apps::desktop_shell::setup
 {
@@ -141,18 +142,29 @@ inline bool CompleteSetup(DesktopShell& shell, ShellSecurityBundle& security) no
         return false;
     }
     auto snap = shell.BuildSettingsSnapshot();
-    (void)snap.unlockPin.assign(ob.m_pin.view());
-    (void)snap.panicPin.assign(ob.m_panicDraft.view());
+    auto* live = shell.LiveContext();
+    if (live && !snap.pins.Enroll(ob.m_pin.view(), ob.m_panicDraft.view()))
+    {
+        live->settingsSaved = false;
+        return false;
+    }
     snap.oobeCompleted = true;
     snap.finishingSetup = true;
     if (!setup::SaveSetup(shell, snap))
     {
         return false;
     }
-    security.m_lock.m_unlockPin = ob.m_pin;
-    security.m_lock.m_panicPin = ob.m_panicDraft;
-    ob.m_pin.clear();
-    ob.m_panicDraft.clear();
+    if (live)
+    {
+        shell.RestoreSecurity(snap);
+    }
+    else
+    {
+        security.m_lock.m_unlockPin = ob.m_pin;
+        security.m_lock.m_panicPin = ob.m_panicDraft;
+    }
+    api::security::secure_zero_memory(&ob.m_pin, sizeof(ob.m_pin));
+    api::security::secure_zero_memory(&ob.m_panicDraft, sizeof(ob.m_panicDraft));
     ob.m_completed = true;
     return true;
 }

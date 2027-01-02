@@ -31,32 +31,31 @@ Status LittleFsVolume::Mount(hardware::abstract::IBlockStorageDevice& flashDevic
     {
         return StatusCode::InvalidArgument;
     }
-    m_device = &flashDevice;
+    Unmount();
     m_totalBlocks = static_cast<std::uint32_t>(
         (geom.total_blocks > kMaxBlocks) ? kMaxBlocks : geom.total_blocks);
-    m_handles.fill(OpenHandle{});
-
-    SuperblockImage imgA{};
-    SuperblockImage imgB{};
-    const bool validA = ReadSuperblockSlot(0U, imgA).is_ok();
-    const bool validB = ReadSuperblockSlot(1U, imgB).is_ok();
-    if (!validA && !validB)
+    bool valid = false;
+    SuperblockImage candidate{};
+    for (std::uint8_t slot = 0U; slot < 2U; ++slot)
     {
-        m_device = nullptr;
-        m_mounted = false;
+        // A transport failure can hide the newest valid checkpoint.
+        if (const auto st = flashDevice.read_blocks(slot, 1U, m_sectorScratch); !st.is_ok())
+        {
+            return st;
+        }
+        if (DecodeSuperblock(candidate).is_ok() &&
+            (!valid || candidate.revision > m_state.revision))
+        {
+            m_state = candidate;
+            m_activeSuperblock = slot;
+            valid = true;
+        }
+    }
+    if (!valid)
+    {
         return StatusCode::CheckpointCorrupt;
     }
-    if (validA && (!validB || imgA.revision >= imgB.revision))
-    {
-        m_state = imgA;
-        m_activeSuperblock = 0U;
-    }
-    else
-    {
-        m_state = imgB;
-        m_activeSuperblock = 1U;
-    }
-    m_totalBlocks = m_state.totalBlocks;
+    m_device = &flashDevice;
     m_mounted = true;
     return Status::ok();
 }

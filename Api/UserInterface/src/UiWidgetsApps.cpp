@@ -289,7 +289,7 @@ void PaintAppNode(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
         }
         return R::DrawIcon(canvas, node.icon, node.iconSize, node.x, node.y, node.alpha);
     case UiNodeKind::SettingRow:
-        if (node.h >= 54)
+        if (node.h >= 54 || (node.h >= 47 && (node.flags & kFlagAccent) != 0U))
         {
             return PaintChromeNode(tree, node, canvas);
         }

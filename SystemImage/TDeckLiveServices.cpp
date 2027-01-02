@@ -205,7 +205,8 @@ void TDeckLiveServices::TickAll(std::uint64_t nowMs) noexcept
     static_cast<void>(&HookBlobRxToNetif);
 #endif
     PumpGnssClock(nowMs);
-    if (IsUsbMscActive())
+    if (m_usb.active_mode() != hardware::abstract::UsbDeviceMode::ChargingOnly &&
+        m_usb.active_mode() != hardware::abstract::UsbDeviceMode::Disabled)
     {
         (void)m_usb.poll_mass_storage_io();
     }
@@ -219,16 +220,7 @@ void TDeckLiveServices::SetFastbootLatchCallback(
 
 foundation::Status TDeckLiveServices::EnableUsbMassStorageSd() noexcept
 {
-    auto* sdDev = m_storageClock.ActiveSdDevice();
-    if (sdDev == nullptr || !sdDev->is_media_present())
-    {
-        return foundation::StatusCode::DeviceOffline;
-    }
-    hardware::abstract::UsbMassStorageLunBinding lun{};
-    lun.backing_storage = sdDev;
-    lun.read_only = sdDev->is_write_protected();
-    lun.expected_media_generation = sdDev->media_generation();
-    return m_usb.configure_mode(hardware::abstract::UsbDeviceMode::MassStorageBlockBridge, &lun);
+    return SetUsbMode(hardware::abstract::UsbDeviceMode::MassStorageBlockBridge);
 }
 
 bool TDeckLiveServices::HasActiveWakeDemand() const noexcept

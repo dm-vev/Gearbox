@@ -107,6 +107,8 @@ public:
 
     static constexpr u16 kTileCols = 4U;
     static constexpr u16 kTileColWidth = kRecoveryDisplayWidth / kTileCols;
+    static constexpr u16 kDmaStripRows = 12U;
+    static constexpr u16 kDamageBandRows = 2U * kDmaStripRows;
     static constexpr u16 kGdmaQuantumRows = 16U;
     static constexpr u32 kHighSpeedSpiMhz = 80U;
     static constexpr u32 kFallbackSpiMhz = 40U;
@@ -120,6 +122,7 @@ public:
     [[nodiscard]] u16 Height() const noexcept override { return kRecoveryDisplayHeight; }
     void BlitRgb565(const u16* pixels) noexcept override;
     [[nodiscard]] bool BlitRectDma(const u16* pixels, u16 x0, u16 y0, u16 x1, u16 y1) noexcept;
+    [[nodiscard]] bool BlitDamageBand(const u16* pixels, DirtyRect band) noexcept;
     [[nodiscard]] bool BlitRectClipped(const u16* pixels, DirtyRect rect) noexcept;
     void SetClockFallback40Mhz(bool fallback) noexcept;
     void ReportTransferError() noexcept;

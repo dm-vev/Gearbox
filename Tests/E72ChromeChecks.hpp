@@ -127,17 +127,35 @@ bool CheckDialogs() noexcept
 bool CheckPolicy() noexcept
 {
     const auto& tree = DesktopShell::LastUiTree();
+    if (!Expect(g_shell.SetSecurityPolicy({}), "Reset demo policy"))
+        return false;
     g_shell.OpenApp(ActiveAppId::SecurityVault, 90400);
     PressKey(ShellKey::Tab, 0, 90401);
     PressKey(ShellKey::Tab, 0, 90402);
-    PressKey(ShellKey::Up, 0, 90403);
+    PressKey(ShellKey::Enter, 0, 90403);
     g_shell.Render(g_fb);
-    const auto* lock = FindNode(UiNodeKind::SettingRow, 2);
-    if (!Expect(lock && (lock->flags & kFlagSelected) &&
-                    tree.TextOf(lock->text0) == g_shell.Tr("Lock vault", "Заблокировать"),
-                "Last policy row identifies the lock action"))
+    const auto* autoLock = FindNode(UiNodeKind::SettingRow);
+    const auto* wipe = FindNode(UiNodeKind::SettingRow, 2);
+    const auto* notice = FindNode(UiNodeKind::Label);
+    if (!Expect(autoLock && g_shell.Security().policy.lockMinutes == 2 &&
+                    tree.TextOf(autoLock->text1) == g_shell.Tr("2 minutes", "2 минуты") && wipe &&
+                    notice && wipe->y + wipe->h <= notice->y && notice->y + notice->h <= 216 &&
+                    tree.TextOf(notice->text0) == g_shell.Tr("Policy saved", "Политика сохранена"),
+                "Updated policy value and save feedback fit above the soft keys"))
         return false;
-    Tap(160, 185, 90404);
+    PressKey(ShellKey::Up, 0, 90404);
+    g_shell.Render(g_fb);
+    const auto* pin = FindNode(UiNodeKind::SettingRow, 1);
+    const auto* lock = FindNode(UiNodeKind::SettingRow, 2);
+    const auto* scroll = FindNode(UiNodeKind::Scrollbar);
+    if (!Expect(scroll && scroll->i0 == 3 && scroll->i1 == 5 && scroll->i2 == 2 && pin &&
+                    tree.TextOf(pin->text0) ==
+                        g_shell.Tr("Change master PIN", "Сменить мастер-PIN") &&
+                    lock && (lock->flags & kFlagSelected) &&
+                    tree.TextOf(lock->text0) == g_shell.Tr("Lock vault", "Заблокировать"),
+                "Five policy actions include distinct PIN change and lock rows"))
+        return false;
+    Tap(160, 185, 90405);
     g_shell.Render(g_fb);
     return Expect(FindNode(UiNodeKind::TextInput) && !FindNode(UiNodeKind::SettingRow),
                   "Tapping the scrolled lock action opens the vault unlock dialog");

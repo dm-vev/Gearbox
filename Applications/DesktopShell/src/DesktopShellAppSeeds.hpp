@@ -8,7 +8,7 @@
  */
 
 #pragma once
-#include "DesktopShellSettings.hpp"
+
 #include <array>
 #include <cstdint>
 #include <string_view>
@@ -39,13 +39,6 @@ inline constexpr std::array<VaultMetaEntry, 4U> kVaultMeta{{
     {"Cloudflare", "dns@gearbox.local", "Zero Trust API", "NB2W45DFOIZA443U", E72IconId::Security},
 }};
 inline constexpr SV kDefaultPass{"gearbox"};
-inline constexpr std::array<SV, 3U> kAutoLockOpts{"1 minute", "2 minutes", "5 minutes"};
-inline constexpr std::array<SV, 3U> kClipOpts{"15 seconds", "30 seconds", "60 seconds"};
-inline constexpr std::array<SV, 3U> kWipeOpts{"5 tries", "10 tries", "Off"};
-inline constexpr std::array<SV, 3U> kAutoLockOptsRu{"1 минута", "2 минуты", "5 минут"};
-inline constexpr std::array<SV, 3U> kClipOptsRu{"15 секунд", "30 секунд", "60 секунд"};
-inline constexpr std::array<SV, 3U> kWipeOptsRu{"5 попыток", "10 попыток", "Выкл."};
-
 inline constexpr std::array<SV, 5U> kRssFeedNames{
     "Gearbox6 OS", "Hackaday", "Embedded FM", "ESP32 News", "Linux Weekly",
 };
@@ -107,70 +100,6 @@ inline constexpr std::array<SV, 7U> kContactOpts{
     "Open Telegram", "Open LoRa Mesh", "Open Email", "New contact",
     "Edit contact",  "Export vCard",   "Delete",
 };
-
-inline void
-AddVaultLabel(UiBuilder& b, NodeId parent, std::int16_t h, SV txt,
-              api::graphics::e72::E72FontFace font, std::uint8_t flags = 0U, std::uint16_t col = 0U,
-              api::graphics::e72::E72TextAlign align = api::graphics::e72::E72TextAlign::Start,
-              std::int16_t fixedW = 0) noexcept
-{
-    auto& n = b.Tree().Node(b.AddNode(parent, UiNodeKind::Label, h, UiSizeMode::Fixed));
-    n.font = font, n.flags |= flags, n.customColor = col, n.align = align;
-    n.wMode = (fixedW > 0) ? UiSizeMode::Fixed : UiSizeMode::Fill, n.fixedW = fixedW;
-    b.SetTexts(static_cast<NodeId>(&n - &b.Tree().Node(0U)), txt);
-}
-
-inline void BuildVaultLockedModal(UiBuilder& b, NodeId body, bool wrongPass,
-                                  std::uint8_t passLen) noexcept
-{
-    using namespace api::graphics::e72;
-    using namespace api::user_interface::tree;
-    auto& tr = b.Tree();
-    const NodeId dim = b.AddNode(body, UiNodeKind::Panel, 0, UiSizeMode::Fill);
-    tr.Node(dim).flags |= kFlagDarkBg, tr.Node(dim).alpha = 110U;
-    (void)b.AddAbsolute(body, UiNodeKind::SelectionCard, 20, 44, 280, 150);
-    const NodeId card = b.AddAbsolute(body, UiNodeKind::Paper, 22, 46, 276, 146);
-    tr.Node(card).padX = 12, tr.Node(card).padY = 10, tr.Node(card).gap = 4;
-    const NodeId hdr = b.AddNode(card, UiNodeKind::HStack, 36, UiSizeMode::Fixed);
-    tr.Node(hdr).gap = 10;
-    auto& in = tr.Node(b.AddNode(hdr, UiNodeKind::Icon, 32, UiSizeMode::Fixed));
-    in.wMode = UiSizeMode::Fixed, in.fixedW = 32;
-    in.icon = E72IconId::Security, in.iconSize = E72IconSize::S32;
-    const NodeId titles = b.AddNode(hdr, UiNodeKind::VStack, 36, UiSizeMode::Fixed);
-    AddVaultLabel(b, titles, 18, "Unlock Vault", E72FontFace::Bold14, kFlagDarkBg);
-    AddVaultLabel(b, titles, 16, wrongPass ? "Wrong PIN · Retry" : "AES-256-GCM · Encrypted",
-                  E72FontFace::Small13, 0U, wrongPass ? 0xC800U : 0x52AAU);
-    (void)b.AddNode(card, UiNodeKind::DottedDivider, 2, UiSizeMode::Fixed);
-    AddVaultLabel(b, card, 16, "Master PIN", E72FontFace::Small13, 0U, 0x52AAU);
-    std::array<char, 40U> mask{};
-    foundation::BufferWriter mw{mask};
-    for (std::uint8_t i = 0U; i < std::min<std::uint8_t>(passLen, 10U); ++i)
-    {
-        mw.write("\xE2\x80\xA2");
-    }
-    AddSymbianInput(b, card, mw.view(), "Enter master PIN", true);
-    (void)b.AddNode(card, UiNodeKind::DottedDivider, 2, UiSizeMode::Fixed);
-    const NodeId keys = b.AddNode(card, UiNodeKind::HStack, 20, UiSizeMode::Fixed);
-    AddVaultLabel(b, keys, 20, "Unlock", E72FontFace::Bold14, kFlagDarkBg);
-    AddVaultLabel(b, keys, 20, "Exit", E72FontFace::Bold14, 0U, 0x52AAU, E72TextAlign::End);
-}
-
-inline void BuildVaultPolicyTab(const DesktopShell& shell, UiBuilder& b, NodeId body,
-                                std::uint8_t autoLockIdx, std::uint8_t clipIdx,
-                                std::uint8_t wipeIdx) noexcept
-{
-    const bool ru = shell.IsRussian();
-    const SettingsRows rows{{
-        {shell.Tr("Auto-lock", "Автоблокировка"),
-         (ru ? kAutoLockOptsRu : kAutoLockOpts)[autoLockIdx % 3U]},
-        {shell.Tr("Clipboard clear", "Очистка буфера"),
-         (ru ? kClipOptsRu : kClipOpts)[clipIdx % 3U]},
-        {shell.Tr("Wipe on fail", "Стирание при ошибке"),
-         (ru ? kWipeOptsRu : kWipeOpts)[wipeIdx % 3U]},
-        {shell.Tr("Lock vault", "Заблокировать"), shell.Tr("Lock now", "Сейчас")},
-    }};
-    DrawSettingsRows(b, body, rows, shell.ActiveCursor());
-}
 
 inline void WriteSize(foundation::BufferWriter& writer, std::uint64_t bytes) noexcept
 {

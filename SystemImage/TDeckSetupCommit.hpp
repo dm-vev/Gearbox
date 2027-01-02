@@ -1,6 +1,7 @@
 // Gearbox6 OS - ordered settings, profile and wall-clock commits.
 #pragma once
 
+#include "TDeckSecuritySettings.hpp"
 #include "TDeckStorageClock.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellLiveContext.hpp"
 #include "gbx/Foundation/Format.hpp"
@@ -113,8 +114,9 @@ SavePersistedSettingsSnapshot(TDeckStorageClock& sc,
     const bool completing =
         snap.oobeCompleted && (snap.finishingSetup || !marker.has_value() || *marker != "1");
     if (snap.loraRegion > 5U || snap.loraRegion == 3U ||
-        (snap.oobeCompleted &&
-         !apps::desktop_shell::ValidSetupPins(snap.unlockPin.view(), snap.panicPin.view())) ||
+        (snap.oobeCompleted && !snap.pins.configured) ||
+        (snap.finishingSetup && !snap.pins.panicEnabled) ||
+        (snap.pins.panicEnabled && snap.pins.unlock == snap.pins.panic) ||
         (!snap.wifiPassword.empty() && (ssid.empty() || snap.wifiPassword.size() < 8U)) ||
         (!old && !ssid.empty() && repo.WifiProfileCount() == repo.kMaxWifiProfiles))
     {
@@ -126,9 +128,7 @@ SavePersistedSettingsSnapshot(TDeckStorageClock& sc,
     const auto set = [&](std::string_view key, std::string_view val) noexcept
     { return store.Set(Scope::System, key, val).is_ok(); };
     if (!repo.SetTheme(snap.theme.view()).is_ok() ||
-        !repo.SetLanguage(snap.language.view()).is_ok() ||
-        !set("auth.unlock_pin", snap.unlockPin.view()) ||
-        !set("auth.panic_pin", snap.panicPin.view()) || !set("bridge.host", host) ||
+        !repo.SetLanguage(snap.language.view()).is_ok() || !set("bridge.host", host) ||
         !set("bridge.token", snap.bridgeToken.view()) ||
         !set("sys.oobe_done", snap.oobeCompleted && !completing ? "1" : "0") ||
         !set("radio.lora_region", {&region, 1U}) || !set("sys.tz_offset_min", tzStr))
@@ -146,11 +146,13 @@ SavePersistedSettingsSnapshot(TDeckStorageClock& sc,
             return false;
         }
     }
-    if (!PersistZone(sc, snap.tzOffsetMinutes, completing) ||
+    security_settings::Update update{store};
+    if (!update.Apply(snap) || !PersistZone(sc, snap.tzOffsetMinutes, completing) ||
         !CommitWifiProfile(sc, liveCtx, snap, backup) || (completing && !PublishCompletion(sc)))
     {
         return false;
     }
+    update.Commit();
     (void)liveCtx.bridgeStatus.endpoint.assign(host);
     return true;
 }
