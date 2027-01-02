@@ -11,6 +11,7 @@
 
 #include "gbx/Kernel/VirtualFileSystem/VfsRouter.hpp"
 
+#include "gbx/Foundation/AsciiText.hpp"
 #include <array>
 
 namespace gbx::kernel::virtual_file_system
@@ -205,6 +206,39 @@ Expected<VfsVolumeStats> VfsRouter::StatFs(std::string_view rawPath,
     return match->entry.backend->StatFs();
 }
 
+Expected<VfsDescriptor> VfsRouter::OpenAtomicTemp(const PathNormalizer::CanonicalPath& canonical,
+                                                  PathNormalizer::CanonicalPath& tempPath,
+                                                  const messaging::CallerIdentity& caller) noexcept
+{
+    for (std::size_t attempt = 0U; attempt < kMaxOpenDescriptors; ++attempt)
+    {
+        std::uint32_t seq;
+        {
+            ScopedLock guard(m_lock);
+            seq = m_nextAtomicTempSeq++;
+        }
+        if (!BuildSiblingTempPath(canonical.view(), seq, tempPath))
+        {
+            return Status{StatusCode::PathTooLong};
+        }
+        if (foundation::AsciiText::EqualsIgnoreCase(canonical.view(), tempPath.view()))
+        {
+            continue;
+        }
+        const auto opened =
+            Open(tempPath.view(), GBX_OPEN_WRITE | GBX_OPEN_CREATE | GBX_OPEN_EXCLUSIVE, caller);
+        if (opened)
+        {
+            return *opened;
+        }
+        if (opened.error() != StatusCode::AlreadyExists)
+        {
+            return opened.error();
+        }
+    }
+    return Status{StatusCode::AlreadyExists};
+}
+
 Status VfsRouter::WriteFileAtomic(std::string_view rawPath, std::span<const std::uint8_t> data,
                                   const messaging::CallerIdentity& caller) noexcept
 {
@@ -213,29 +247,23 @@ Status VfsRouter::WriteFileAtomic(std::string_view rawPath, std::span<const std:
     {
         return normSt;
     }
-    std::uint32_t seq = 0U;
+    const auto target = m_mountTable.ResolveLongestPrefix(canonical.view());
+    if (!target)
     {
-        ScopedLock guard(m_lock);
-        seq = m_nextAtomicTempSeq++;
-        if (m_nextAtomicTempSeq == 0U)
-        {
-            m_nextAtomicTempSeq = 1U;
-        }
+        return target.error();
+    }
+    if (const auto st = CheckMountAccess(target->entry, canonical.view(), true, caller);
+        !st.is_ok())
+    {
+        return st;
     }
     PathNormalizer::CanonicalPath tempPath{};
-    if (!BuildSiblingTempPath(canonical.view(), seq, tempPath))
+    const auto opened = OpenAtomicTemp(canonical, tempPath, caller);
+    if (!opened)
     {
-        return StatusCode::PathTooLong;
+        return opened.error();
     }
-
-    const auto fdRes =
-        Open(tempPath.view(), GBX_OPEN_WRITE | GBX_OPEN_CREATE | GBX_OPEN_TRUNCATE, caller);
-    if (!fdRes.has_value())
-    {
-        return fdRes.error();
-    }
-    const VfsDescriptor fd = fdRes.value();
-
+    const auto fd = *opened;
     Status status = Status::ok();
     if (!data.empty())
     {
@@ -256,12 +284,17 @@ Status VfsRouter::WriteFileAtomic(std::string_view rawPath, std::span<const std:
     const Status closeSt = Close(fd, caller.processId);
     if (!status.is_ok() || !closeSt.is_ok())
     {
-        (void)Unlink(tempPath.view(), caller);
+        const Status cleanup = Unlink(tempPath.view(), caller);
+        if (!cleanup.is_ok() && cleanup != StatusCode::NotFound)
+        {
+            return cleanup;
+        }
         return !status.is_ok() ? status : closeSt;
     }
     if (const Status renSt = Rename(tempPath.view(), canonical.view(), caller); !renSt.is_ok())
     {
-        (void)Unlink(tempPath.view(), caller);
+        // FAT can fail after publishing the destination. Unlinking the source
+        // then frees the live destination chain. Leave uncertain state for recovery.
         return renSt;
     }
     return SyncMount(canonical.view(), caller);

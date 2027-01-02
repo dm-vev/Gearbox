@@ -183,13 +183,13 @@ void DesktopShell::SetLiveWallClock(const LiveWallClockSnapshot& c) noexcept
 void DesktopShell::SetBatteryState(std::uint8_t percent, bool charging) noexcept
 {
     const std::uint8_t clamped = (percent <= 100U) ? percent : 100U;
-    // The demo already shows its initial level. A live view starts with an unknown level.
-    if ((m_batteryKnown || !m_liveCtx) && clamped == m_batteryPercent && charging == m_charging)
+    const bool firstLiveSample = m_liveCtx && !m_batteryKnown;
+    m_batteryKnown = true;
+    if (!firstLiveSample && clamped == m_batteryPercent && charging == m_charging)
     {
         m_batteryKnown = true;
         return;
     }
-    m_batteryKnown = true;
     m_batteryPercent = clamped;
     m_charging = charging;
     SyncStatusBar(m_lastNowMs);

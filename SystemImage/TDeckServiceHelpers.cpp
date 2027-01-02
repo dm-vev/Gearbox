@@ -137,4 +137,44 @@ void TDeckLiveServices::HookFlushXipCaches(void* /*ctx*/, bool flushI, bool flus
 #endif
 }
 
+foundation::Status TDeckLiveServices::SetUsbMode(hardware::abstract::UsbDeviceMode mode) noexcept
+{
+    using Mode = hardware::abstract::UsbDeviceMode;
+    if (m_usb.active_mode() == Mode::MassStorageBlockBridge ||
+        m_usb.active_mode() == Mode::CompositeConsoleMassStorage)
+    {
+        if (const auto st = m_usb.configure_mode(Mode::ChargingOnly); !st.is_ok())
+        {
+            return st;
+        }
+    }
+    if (const auto st = m_storageClock.EndSdExport(); !st.is_ok())
+    {
+        return st;
+    }
+    if (mode != Mode::MassStorageBlockBridge && mode != Mode::CompositeConsoleMassStorage)
+    {
+        return m_usb.configure_mode(mode);
+    }
+    auto* sd = m_storageClock.ActiveSdDevice();
+    if (!sd || !sd->is_media_present())
+    {
+        return foundation::StatusCode::DeviceOffline;
+    }
+    hardware::abstract::UsbMassStorageLunBinding lun{};
+    lun.backing_storage = sd;
+    lun.read_only = sd->is_write_protected();
+    lun.expected_media_generation = sd->media_generation();
+    if (const auto st = m_storageClock.BeginSdExport(); !st.is_ok())
+    {
+        return st;
+    }
+    if (const auto st = m_usb.configure_mode(mode, &lun); !st.is_ok())
+    {
+        const auto restore = m_storageClock.EndSdExport();
+        return restore.is_ok() ? st : restore;
+    }
+    return foundation::Status::ok();
+}
+
 } // namespace gbx::system_image

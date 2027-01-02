@@ -99,8 +99,8 @@ fnd::Status TDeckSx1262Spi2Bus::Transfer(std::span<const std::uint8_t> txData,
         return lease.error();
     }
     const auto st = m_arbiter.Transfer(lease->ticketId, txData, rxData);
-    (void)m_arbiter.ReleaseBus(lease->ticketId);
-    if (st.is_ok())
+    const auto release = m_arbiter.ReleaseBus(lease->ticketId);
+    if (st.is_ok() && release.is_ok())
     {
         ++m_transfers;
     }
@@ -108,7 +108,7 @@ fnd::Status TDeckSx1262Spi2Bus::Transfer(std::span<const std::uint8_t> txData,
     {
         ++m_arbiterErrors;
     }
-    return st;
+    return st.is_ok() ? release : st;
 }
 
 bool TDeckSx1262Spi2Bus::ReadBusy() const noexcept

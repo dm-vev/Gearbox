@@ -78,6 +78,8 @@ public:
     [[nodiscard]] foundation::Status
     Mount(hardware::abstract::IBlockStorageDevice& flashDevice) noexcept;
 
+    [[nodiscard]] foundation::Status
+    FormatIfErased(hardware::abstract::IBlockStorageDevice& device) noexcept;
     void Unmount() noexcept;
 
     [[nodiscard]] bool IsMounted() const noexcept { return m_mounted; }
@@ -107,6 +109,8 @@ public:
     [[nodiscard]] foundation::Expected<VfsVolumeStats> StatFs() noexcept override;
 
 private:
+    [[nodiscard]] foundation::Status LoadWriteBlock(const FileRecord& oldRec,
+                                                    std::uint8_t b) noexcept;
     struct OpenHandle
     {
         bool active{false};
@@ -130,8 +134,7 @@ private:
     [[nodiscard]] static bool IsDirectChild(std::string_view dirPath, std::string_view entryPath,
                                             std::string_view& outChildName) noexcept;
 
-    [[nodiscard]] foundation::Status ReadSuperblockSlot(std::uint8_t slot,
-                                                        SuperblockImage& outImg) noexcept;
+    [[nodiscard]] foundation::Status DecodeSuperblock(SuperblockImage& outImg) noexcept;
     [[nodiscard]] foundation::Status CommitSuperblock(const SuperblockImage& nextImg) noexcept;
     [[nodiscard]] foundation::Expected<std::uint16_t>
     AllocateColdestBlock(const SuperblockImage& currentImg,
