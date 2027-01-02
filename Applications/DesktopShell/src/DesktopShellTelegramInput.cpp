@@ -21,19 +21,6 @@
 namespace gbx::apps::desktop_shell::views::live_comms
 {
 
-std::span<const std::uint8_t> ExtractEnvelope(std::span<const std::uint8_t> buf,
-                                              std::uint32_t expectedMagic) noexcept
-{
-    foundation::BinaryReader r{buf};
-    const auto mg = r.ReadU32();
-    const auto ver = r.ReadU32();
-    const auto len = r.ReadU32();
-    const std::size_t tot = (mg && ver && len && *mg == expectedMagic)
-                                ? (foundation::CheckpointHeader::kEncodedBytes + *len)
-                                : (buf.size() + 1U);
-    return (tot <= buf.size()) ? buf.subspan(0U, tot) : std::span<const std::uint8_t>{};
-}
-
 SV FormatClockHm(const LiveWallClockSnapshot& clk, std::span<char, 12U> out) noexcept
 {
     const std::uint64_t h = clk.hour % 24U;
@@ -98,19 +85,6 @@ void StepMeshNodeCursor(DesktopShell& sh, ShellKey k) noexcept
     }
 }
 
-void UnsubscribeRssSlot(rss_reader::RssFeedStore& store, std::span<std::uint32_t> feedIds,
-                        std::span<std::uint8_t> extra, std::size_t& feedCount,
-                        std::size_t cur) noexcept
-{
-    (void)store.UnsubscribeFeed(feedIds[cur]);
-    for (std::size_t i = cur + 1U; i < feedCount; ++i)
-    {
-        feedIds[i - 1U] = feedIds[i];
-        extra[i - 1U] = extra[i];
-    }
-    extra[--feedCount] = 0U;
-}
-
 } // namespace gbx::apps::desktop_shell::views::live_comms
 
 namespace gbx::apps::desktop_shell::views
@@ -125,7 +99,7 @@ using live_comms::DispatchTelegramOutgoing;
 
 void OpenThread(DesktopShell& sh, TelegramViewState& st, std::int64_t id) noexcept
 {
-    if (st.ctrl.SelectDialog(id).is_ok())
+    if (st.Controller().SelectDialog(id).is_ok())
     {
         st.inThread = true;
         st.searchMode = false;
@@ -142,11 +116,11 @@ void ExecTelegramOption(DesktopShell& sh, TelegramViewState& st) noexcept
     const std::size_t p = st.optionsCursor;
     st.optionsOpen = false;
     std::array<const tg::TelegramDialog*, tg::TelegramChatController::kMaxDialogs> dlgs{};
-    const std::size_t n = CollectDialogs(st.ctrl, dlgs);
+    const std::size_t n = CollectDialogs(st.Controller(), dlgs);
     const std::int64_t tid = st.inThread
-                                 ? st.ctrl.ActiveDialogId()
+                                 ? st.Controller().ActiveDialogId()
                                  : (n ? dlgs[std::min(sh.ActiveCursor(), n - 1U)]->dialogId : 101);
-    const auto* d = st.ctrl.FindDialog(tid);
+    const auto* d = st.Controller().FindDialog(tid);
     if (p == 0U)
     {
         if (!st.inThread)
@@ -171,25 +145,39 @@ void ExecTelegramOption(DesktopShell& sh, TelegramViewState& st) noexcept
     }
     if ((p == 2U || p == 3U) && st.inThread)
     {
-        DispatchTelegramOutgoing(sh, st, tid,
-                                 p == 2U ? "[Voice note 0:04]" : "[SD: relay_log.txt]");
-        st.threadScroll = 0U;
+        st.notice = p == 2 ? "Voice recording unavailable" : "SD attachments unavailable";
     }
     else if ((p == 4U || p == 5U) && d != nullptr)
     {
         if (p == 4U)
         {
-            (void)st.ctrl.SetDialogMuted(tid, !d->muted);
+            (void)st.Controller().SetDialogMuted(tid, !d->muted);
         }
         else
         {
-            (void)st.ctrl.SetDialogPinned(tid, !d->pinned);
+            (void)st.Controller().SetDialogPinned(tid, !d->pinned);
         }
     }
     else if (p == 6U)
     {
-        (void)st.ctrl.ClearDraft(tid);
+        (void)st.Controller().ClearDraft(tid);
         st.inThread = false;
+    }
+}
+
+void HandleTelegramOptions(DesktopShell& sh, TelegramViewState& st, ShellKey k) noexcept
+{
+    if (k == ShellKey::Back || k == ShellKey::Menu)
+    {
+        st.optionsOpen = false;
+    }
+    else if (k == ShellKey::Enter)
+    {
+        ExecTelegramOption(sh, st);
+    }
+    else if (k == ShellKey::Up || k == ShellKey::Down)
+    {
+        st.optionsCursor = (st.optionsCursor + (k == ShellKey::Up ? 6U : 1U)) % 7U;
     }
 }
 
@@ -210,7 +198,8 @@ void HandleSearchOrList(DesktopShell& sh, TelegramViewState& st, const ShellInpu
         }
         std::array<tg::SearchMatch, tg::TelegramChatController::kMaxMessages> hits{};
         const SV q{st.searchQuery.data(), st.searchLen};
-        const std::size_t n = st.ctrl.SearchLocal(q.empty() ? "relay" : q, hits);
+        const std::size_t n =
+            st.Controller().SearchLocal(q.empty() && !st.live ? "relay" : q, hits);
         if (k == ShellKey::Enter && n > 0U)
         {
             OpenThread(sh, st, hits[std::min(sh.ActiveCursor(), n - 1U)].dialogId);
@@ -224,7 +213,7 @@ void HandleSearchOrList(DesktopShell& sh, TelegramViewState& st, const ShellInpu
     if (k == ShellKey::Left || k == ShellKey::Right || k == ShellKey::Tab)
     {
         st.tab = static_cast<std::uint8_t>((st.tab + (k == ShellKey::Left ? 2U : 1U)) % 3U);
-        (void)st.ctrl.SelectFolder(st.tab == 1U ? 1U : (st.tab == 2U ? 2U : 0U));
+        (void)st.Controller().SelectFolder(st.tab == 1U ? 1U : (st.tab == 2U ? 2U : 0U));
         sh.SetActiveCursor(0U);
         return;
     }
@@ -235,7 +224,7 @@ void HandleSearchOrList(DesktopShell& sh, TelegramViewState& st, const ShellInpu
         return;
     }
     std::array<const tg::TelegramDialog*, tg::TelegramChatController::kMaxDialogs> dlgs{};
-    const std::size_t n = CollectDialogs(st.ctrl, dlgs);
+    const std::size_t n = CollectDialogs(st.Controller(), dlgs);
     const std::size_t cur = n ? std::min(sh.ActiveCursor(), n - 1U) : 0U;
     if (k == ShellKey::Enter && n > 0U)
     {
@@ -243,7 +232,7 @@ void HandleSearchOrList(DesktopShell& sh, TelegramViewState& st, const ShellInpu
     }
     else if (k == ShellKey::Char && n > 0U && (ev.ascii | 32) == 'm')
     {
-        (void)st.ctrl.SetDialogMuted(dlgs[cur]->dialogId, !dlgs[cur]->muted);
+        (void)st.Controller().SetDialogMuted(dlgs[cur]->dialogId, !dlgs[cur]->muted);
     }
     else
     {
@@ -267,22 +256,11 @@ void HandleTelegramInput(DesktopShell& sh, const ShellInputEvent& ev,
         return;
     }
     auto* st = &box->state;
+    st->notice = {};
     const auto k = ev.key;
     if (st->optionsOpen)
     {
-        if (k == ShellKey::Back || k == ShellKey::Menu)
-        {
-            st->optionsOpen = false;
-        }
-        else if (k == ShellKey::Enter)
-        {
-            ExecTelegramOption(sh, *st);
-        }
-        else if (k == ShellKey::Up || k == ShellKey::Down)
-        {
-            st->optionsCursor = (st->optionsCursor + (k == ShellKey::Up ? 6U : 1U)) % 7U;
-        }
-        return;
+        return HandleTelegramOptions(sh, *st, k);
     }
     if (k == ShellKey::Menu ||
         (!st->inThread && !st->searchMode && k == ShellKey::Char && (ev.ascii | 32) == 'o'))
@@ -314,7 +292,7 @@ void HandleTelegramInput(DesktopShell& sh, const ShellInputEvent& ev,
         {
             std::array<const tg::TelegramMessage*, tg::TelegramChatController::kMaxMessages> msgs{};
             const std::size_t total =
-                CollectThreadMessages(st->ctrl, st->ctrl.ActiveDialogId(), msgs);
+                CollectThreadMessages(st->Controller(), st->Controller().ActiveDialogId(), msgs);
             const std::size_t maxSc = (total > kPageRows) ? (total - kPageRows) : 0U;
             st->threadScroll = (k == ShellKey::Up)
                                    ? std::min(st->threadScroll + 1U, maxSc)
@@ -327,8 +305,11 @@ void HandleTelegramInput(DesktopShell& sh, const ShellInputEvent& ev,
         else if (!EditLineInput(st->input.data(), st->input.size(), st->inputLen, ev) &&
                  k == ShellKey::Enter && st->inputLen > 0U)
         {
-            DispatchTelegramOutgoing(sh, *st, st->ctrl.ActiveDialogId(),
-                                     {st->input.data(), st->inputLen});
+            if (!DispatchTelegramOutgoing(sh, *st, st->Controller().ActiveDialogId(),
+                                          {st->input.data(), st->inputLen}))
+            {
+                return;
+            }
             st->threadScroll = 0U;
             st->inputLen = 0U;
             st->input[0U] = '\0';

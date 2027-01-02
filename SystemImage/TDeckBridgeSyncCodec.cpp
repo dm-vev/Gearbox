@@ -6,17 +6,17 @@
  * Module: gbx_tdeck_os
  * File:   TDeckBridgeSyncCodec.cpp
  *
- * Stateless IPv4, Base64 SPKI SHA-256 pin decoder, tagged outbox framing,
- * and inbound TLS 1.3 handshake/record (`OUTBOX_ACK`/`PONG`) processing for
- * `TDeckBridgeSyncPump`.
+ * Fragmented TLS and GRBX streams, authenticated dispatch and response correlation.
  */
 
+#include "TDeckBridgeEndpoint.hpp"
 #include "TDeckBridgeSyncPump.hpp"
 
 #include <algorithm>
 #include <array>
 
-#include "gbx/Foundation/BinaryWriter.hpp"
+#include "gbx/Foundation/ByteOrder.hpp"
+#include <cstring>
 
 namespace gbx::system_image
 {
@@ -28,189 +28,275 @@ namespace cmp = gbx::api::companion;
 namespace net = gbx::api::networking;
 namespace sync_svc = gbx::environment::companion_sync_service;
 
-[[nodiscard]] int DecodeBase64Char(char c) noexcept
-{
-    if (c >= 'A' && c <= 'Z')
-    {
-        return c - 'A';
-    }
-    if (c >= 'a' && c <= 'z')
-    {
-        return (c - 'a') + 26;
-    }
-    if (c >= '0' && c <= '9')
-    {
-        return (c - '0') + 52;
-    }
-    return (c == '+') ? 62 : ((c == '/') ? 63 : -1);
-}
-
 } // namespace
 
-bool TDeckBridgeSyncPump::ParseIpv4(std::string_view text, net::Ipv4Address& outIp) noexcept
+bool TDeckBridgeSyncPump::ParseIpv4(std::string_view text, net::Ipv4Address& ip) noexcept
 {
-    std::array<std::uint8_t, 4U> octets{};
-    std::size_t idx = 0U;
-    std::uint32_t val = 0U;
-    bool hasDigit = false;
-    for (const char c : text)
-    {
-        if (c >= '0' && c <= '9')
-        {
-            hasDigit = true;
-            val = (val * 10U) + static_cast<std::uint32_t>(c - '0');
-            if (val > 255U)
-            {
-                return false;
-            }
-        }
-        else if (c == '.' && hasDigit && idx < 3U)
-        {
-            octets[idx++] = static_cast<std::uint8_t>(val);
-            val = 0U;
-            hasDigit = false;
-        }
-        else
-        {
-            return false;
-        }
-    }
-    octets[3] = static_cast<std::uint8_t>(val);
-    outIp = net::Ipv4Address{octets[0], octets[1], octets[2], octets[3]};
-    return hasDigit && (idx == 3U);
+    return bridge::ParseIpv4(text, ip);
 }
-
 bool TDeckBridgeSyncPump::DecodeSpkiPinBase64(std::string_view b64,
-                                              net::SpkiSha256Digest& outDigest) noexcept
+                                              net::SpkiSha256Digest& pin) noexcept
 {
-    if (b64.size() != 44U || b64[43] != '=')
-    {
-        return false;
-    }
-    std::size_t outPos = 0U;
-    for (std::size_t i = 0U; i < b64.size(); i += 4U)
-    {
-        const int a = DecodeBase64Char(b64[i]);
-        const int b = DecodeBase64Char(b64[i + 1U]);
-        const int c = (b64[i + 2U] == '=') ? 0 : DecodeBase64Char(b64[i + 2U]);
-        const int d = (b64[i + 3U] == '=') ? 0 : DecodeBase64Char(b64[i + 3U]);
-        if (a < 0 || b < 0 || c < 0 || d < 0)
-        {
-            return false;
-        }
-        const std::uint32_t t =
-            (static_cast<std::uint32_t>(a) << 18U) | (static_cast<std::uint32_t>(b) << 12U) |
-            (static_cast<std::uint32_t>(c) << 6U) | static_cast<std::uint32_t>(d);
-        const std::array<std::uint8_t, 3U> tri{static_cast<std::uint8_t>((t >> 16U) & 0xFFU),
-                                               static_cast<std::uint8_t>((t >> 8U) & 0xFFU),
-                                               static_cast<std::uint8_t>(t & 0xFFU)};
-        const std::size_t emit = (b64[i + 2U] == '=') ? 1U : ((b64[i + 3U] == '=') ? 2U : 3U);
-        for (std::size_t k = 0U; k < emit && outPos < outDigest.size(); ++k)
-        {
-            outDigest[outPos++] = tri[k];
-        }
-    }
-    return outPos == outDigest.size();
+    return bridge::DecodeSpkiPinBase64(b64, pin);
 }
-
-fnd::Status TDeckBridgeSyncPump::ProcessTlsServerFlight(
-    std::span<const std::uint8_t> serverFlightRecords,
-    std::span<const std::uint8_t> /*serverFinishedMsg*/, const net::Tls13PeerCertInfo& /*peerCert*/,
-    std::uint64_t utcEpochSeconds, bool clockSynced, std::uint64_t nowMs) noexcept
+void TDeckBridgeSyncPump::DrainTcp(std::uint64_t nowMs, std::uint64_t epoch, bool synced) noexcept
 {
     if (m_psramScratch.size() < kMinPsramScratchBytes)
     {
-        return fnd::StatusCode::BufferTooSmall;
+        return;
     }
-    // Disjoint PSRAM slices inside the 16 KiB scratch buffer (after 8 KiB TCP RX ring).
-    auto clientFinishedBuf = m_psramScratch.subspan(kTcpRxRingBytes + 256U, 512U);
-    auto tcpOut = m_psramScratch.subspan(kTcpRxRingBytes + 768U, 1024U);
-    auto plaintextScratch = m_psramScratch.subspan(kTcpRxRingBytes + 1792U, 2048U);
-    auto hsReasmBuf = m_psramScratch.subspan(kTcpRxRingBytes + 3840U, 4352U);
-    const auto finLen = m_tlsHandshake.ProcessServerFlight(
-        serverFlightRecords, m_pinValidator, utcEpochSeconds, clockSynced, false, plaintextScratch,
-        hsReasmBuf, clientFinishedBuf, m_tlsRecord);
-    if (!finLen.has_value())
+    const auto chunk = m_psramScratch.subspan(kTx + 2560, 512);
+    while (const auto n = m_tcp.ReadAvailable(chunk))
     {
-        m_bridgeConnected = false;
-        m_tlsRecord.Wipe();
-        return finLen.error();
+        if (!ProcessInboundTcpPayload(chunk.first(n), nowMs, epoch, synced).is_ok())
+        {
+            return;
+        }
     }
-    const auto segLen =
-        m_tcp.BuildDataSegment(clientFinishedBuf.subspan(0U, finLen.value()), nowMs, tcpOut);
-    if (!segLen.has_value())
+    if (m_tcp.State() == net::TcpState::Closed || m_tcp.State() == net::TcpState::CloseWait)
     {
-        return segLen.error();
+        Abort(nowMs);
     }
-    if (m_linkTx != nullptr)
+}
+
+fnd::Status TDeckBridgeSyncPump::ProcessInboundTcpPayload(bridge::Bytes bytes, std::uint64_t nowMs,
+                                                          std::uint64_t epoch, bool synced) noexcept
+{
+    if (m_psramScratch.size() < kMinPsramScratchBytes || !m_linkTx)
     {
-        if (const auto st = m_linkTx(m_linkTxCtx, tcpOut.subspan(0U, segLen.value())); !st.is_ok())
+        return fnd::StatusCode::InvalidState;
+    }
+    if (!m_syncFsm.Tick(nowMs).is_ok())
+    {
+        Abort(nowMs);
+        return fnd::StatusCode::TimedOut;
+    }
+    const auto record = m_psramScratch.subspan(kRecord, kPlain - kRecord);
+    while (!bytes.empty())
+    {
+        const auto total = m_recordBytes < Tls::kHeaderBytes
+                               ? Tls::kHeaderBytes
+                               : Tls::kHeaderBytes + fnd::read_big_endian_u16(record.data() + 3);
+        if (total > record.size() ||
+            (m_recordBytes >= Tls::kHeaderBytes && total == Tls::kHeaderBytes))
+        {
+            Abort(nowMs);
+            return fnd::StatusCode::MalformedPayload;
+        }
+        const auto n = std::min(bytes.size(), total - m_recordBytes);
+        std::memcpy(record.data() + m_recordBytes, bytes.data(), n);
+        bytes = bytes.subspan(n);
+        m_recordBytes += n;
+        if (m_recordBytes == Tls::kHeaderBytes)
+        {
+            const auto declared = fnd::read_big_endian_u16(record.data() + 3);
+            if (!declared || declared > Tls::kMaxPlaintextBytes + 1U + Tls::kTagBytes)
+            {
+                Abort(nowMs);
+                return fnd::StatusCode::MalformedPayload;
+            }
+        }
+        if (m_recordBytes == total && total > Tls::kHeaderBytes)
+        {
+            m_recordBytes = 0;
+            const auto st = OpenRecord(record.first(total), nowMs, epoch, synced);
+            if (!st.is_ok())
+            {
+                Abort(nowMs);
+                return st;
+            }
+        }
+    }
+    return fnd::Status::ok();
+}
+
+fnd::Status TDeckBridgeSyncPump::OpenRecord(bridge::Bytes record, std::uint64_t nowMs,
+                                            std::uint64_t epoch, bool synced) noexcept
+{
+    using State = net::Tls13HandshakeState;
+    const auto plain = m_psramScratch.subspan(kPlain, kAssembly - kPlain);
+    if (!m_tlsRecord.IsInitialized())
+    {
+        if (m_tlsHandshake.State() == State::ClientHelloSent)
+        {
+            return m_tlsHandshake.ProcessServerHello(record);
+        }
+        const auto st = m_tlsHandshake.ProcessServerRecord(
+            record, m_pinValidator, epoch, synced, false, plain,
+            m_psramScratch.subspan(kAssembly, kTx - kAssembly), m_assemblyBytes);
+        if (!st.is_ok() || m_tlsHandshake.State() != State::ServerFinishedVerified)
+        {
+            return st;
+        }
+        if (m_assemblyBytes || !HasAuthToken())
+        {
+            return fnd::StatusCode::AuthenticationFailed;
+        }
+        const auto n = m_tlsHandshake.BuildClientFinished(TxRecord(), m_tlsRecord);
+        if (!n)
+        {
+            return n.error();
+        }
+        const auto sent = SendSegment(TxRecord().first(*n), nowMs);
+        return sent.is_ok() ? SendHello(nowMs) : sent;
+    }
+    net::TlsContentType type{};
+    const auto n = m_tlsRecord.OpenRecord(record, type, plain);
+    if (!n)
+    {
+        return n.error();
+    }
+    if (type == net::TlsContentType::Handshake)
+    {
+        return fnd::Status::ok();
+    }
+    if (type != net::TlsContentType::ApplicationData)
+    {
+        return fnd::StatusCode::ProtocolError;
+    }
+    return FeedFrames(plain.first(*n), nowMs);
+}
+
+fnd::Status TDeckBridgeSyncPump::FeedFrames(bridge::Bytes bytes, std::uint64_t nowMs) noexcept
+{
+    using Frame = cmp::BridgeFrameCodec;
+    const auto frame = m_psramScratch.subspan(kAssembly, Frame::kMaxFrameBytes);
+    while (!bytes.empty())
+    {
+        const auto total = m_assemblyBytes < Frame::kHeaderBytes
+                               ? Frame::kHeaderBytes
+                               : Frame::EncodedSize(fnd::read_little_endian_u32(frame.data() + 12));
+        if (total > frame.size() || total < m_assemblyBytes)
+        {
+            return fnd::StatusCode::MalformedPayload;
+        }
+        const auto n = std::min(bytes.size(), total - m_assemblyBytes);
+        std::memcpy(frame.data() + m_assemblyBytes, bytes.data(), n);
+        bytes = bytes.subspan(n);
+        m_assemblyBytes += n;
+        if (m_assemblyBytes == Frame::kHeaderBytes)
+        {
+            if (fnd::read_little_endian_u32(frame.data()) != Frame::kMagic ||
+                fnd::read_little_endian_u16(frame.data() + 4) != Frame::kVersion ||
+                !Frame::IsValidMessageType(fnd::read_little_endian_u16(frame.data() + 6)) ||
+                fnd::read_little_endian_u32(frame.data() + 12) > Frame::kMaxPayloadBytes)
+            {
+                return fnd::StatusCode::MalformedPayload;
+            }
+        }
+        else if (m_assemblyBytes == total)
+        {
+            m_assemblyBytes = 0;
+            const auto decoded = Frame::Decode(frame.first(total));
+            if (!decoded)
+            {
+                return decoded.error();
+            }
+            if (auto st = Dispatch(*decoded, nowMs); !st.is_ok())
+            {
+                return st;
+            }
+        }
+    }
+    return fnd::Status::ok();
+}
+
+fnd::Status TDeckBridgeSyncPump::Dispatch(const cmp::BridgeFrame& frame,
+                                          std::uint64_t nowMs) noexcept
+{
+    using bridge::Type;
+    auto& q = m_pending;
+    if (q.op.empty() || frame.seqId != q.sequence)
+    {
+        return fnd::StatusCode::ProtocolError;
+    }
+    if (!m_bridgeConnected)
+    {
+        constexpr std::string_view banner = "GBX-BRIDGE-V1";
+        if (q.op != "hello" || frame.msgType != Type::HelloAck ||
+            frame.payload.size() != banner.size() ||
+            std::memcmp(frame.payload.data(), banner.data(), banner.size()) != 0)
+        {
+            return fnd::StatusCode::AuthenticationFailed;
+        }
+        const auto st = m_syncFsm.OnConnected(nowMs);
+        m_bridgeConnected = st.is_ok();
+        q = {};
+        return st;
+    }
+    if (!m_inbox)
+    {
+        return fnd::StatusCode::InvalidState;
+    }
+    if (frame.msgType == Type::OutboxAck)
+    {
+        bridge::Ack ack{};
+        if (!bridge::DecodeAck(frame.payload, ack) ||
+            (ack.ok && (ack.op != q.op || q.data == Type::AiChunk ||
+                        (!q.entry && q.data != Type::OutboxAck && ack.count != q.count) ||
+                        (q.op == "rss_add_feed" && !ack.remote))))
+        {
+            return fnd::StatusCode::ProtocolError;
+        }
+        return FinishRequest(ack, nowMs);
+    }
+    if (frame.msgType != q.data)
+    {
+        return fnd::StatusCode::ProtocolError;
+    }
+    if (const auto st = m_inbox->Receive(q, frame.payload, nowMs); !st.is_ok())
+    {
+        return st;
+    }
+    if (q.finalChunk)
+    {
+        return FinishRequest({q.op, 0, 0, true}, nowMs);
+    }
+    return fnd::Status::ok();
+}
+
+fnd::Status TDeckBridgeSyncPump::FinishRequest(const bridge::Ack& ack, std::uint64_t nowMs) noexcept
+{
+    const auto q = m_pending;
+    if (ack.ok)
+    {
+        if (auto st = m_inbox->Complete(q, ack, nowMs); !st.is_ok())
         {
             return st;
         }
     }
-    m_bridgeConnected = m_tlsRecord.IsInitialized();
-    (void)m_syncFsm.OnConnected(nowMs);
-    return fnd::Status::ok();
-}
-
-fnd::Status TDeckBridgeSyncPump::ProcessInboundTcpPayload(std::span<const std::uint8_t> tcpPayload,
-                                                          std::uint64_t nowMs) noexcept
-{
-    if (!m_tlsRecord.IsInitialized() || m_psramScratch.size() < kMinPsramScratchBytes)
+    else
     {
-        return fnd::StatusCode::InvalidState;
+        m_inbox->Failed(q);
     }
-    auto plainOut = m_psramScratch.subspan(kTcpRxRingBytes + 1792U, 1024U);
-    net::TlsContentType contentType = net::TlsContentType::Invalid;
-    const auto plainLen = m_tlsRecord.OpenRecord(tcpPayload, contentType, plainOut);
-    if (!plainLen.has_value())
+    m_pending = {};
+    if (q.entry)
     {
-        return plainLen.error();
+        return ack.ok ? m_syncFsm.OnItemAcked(q.entry, nowMs)
+                      : m_syncFsm.OnItemFailed(q.entry, nowMs);
     }
-    if (contentType != net::TlsContentType::ApplicationData)
+    if (q.data == bridge::Type::OutboxAck)
     {
+        m_skipChanges = !ack.ok;
+        if (ack.ok && q.op == "rss_add_feed")
+        {
+            (void)RequestRssRefresh(q.localFeed);
+        }
         return fnd::Status::ok();
     }
-    const auto frame = cmp::BridgeFrameCodec::Decode(plainOut.subspan(0U, plainLen.value()));
-    if (!frame.has_value())
+    if (q.refresh)
     {
-        return frame.error();
+        if (!ack.ok)
+        {
+            return m_syncFsm.OnDeltasSynced(nowMs);
+        }
+        --m_rssRefreshCount;
+        for (unsigned i = 0; i < m_rssRefreshCount; ++i)
+        {
+            m_refresh[i] = m_refresh[i + 1];
+        }
     }
-    if (frame->msgType == cmp::BridgeMessageType::Pong)
-    {
-        return m_syncFsm.OnDeltasSynced(nowMs);
-    }
-    if (frame->msgType == cmp::BridgeMessageType::OutboxAck && m_inFlightEntryId != 0ULL)
-    {
-        const std::uint64_t ackId = m_inFlightEntryId;
-        m_inFlightEntryId = 0ULL;
-        return m_syncFsm.OnItemAcked(ackId, nowMs);
-    }
+    ++m_pull;
     return fnd::Status::ok();
 }
-
-fnd::Status TDeckBridgeSyncPump::EnqueueTaggedPayload(sync_svc::OutboxEntryKind kind,
-                                                      std::uint32_t tagA, std::uint32_t tagB,
-                                                      std::string_view text,
-                                                      std::uint64_t nowMs) noexcept
-{
-    std::array<std::uint8_t, sync_svc::OutboxEntry::kMaxPayloadBytes> buf{};
-    fnd::BinaryWriter w{buf};
-    if (!w.WriteU32(tagA).is_ok() || !w.WriteU32(tagB).is_ok())
-    {
-        return w.GetStatus();
-    }
-    const std::size_t copyLen = std::min(text.size(), buf.size() - w.BytesWritten());
-    if (const auto st = w.WriteBytes(std::span<const std::uint8_t>(
-            reinterpret_cast<const std::uint8_t*>(text.data()), copyLen));
-        !st.is_ok())
-    {
-        return st;
-    }
-    const auto q = m_syncFsm.QueueOffline(
-        kind, std::span<const std::uint8_t>(buf.data(), w.BytesWritten()), nowMs);
-    return q.has_value() ? fnd::Status::ok() : q.error();
-}
-
 } // namespace gbx::system_image

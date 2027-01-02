@@ -182,6 +182,8 @@ struct LiveRadioSettings
 /// remain completely deterministic without requiring live peripherals.
 struct DesktopShellLiveContext
 {
+    bool commsDirty{};
+    foundation::StaticString<47> commsStatus{};
     ai_assistant::AiLiveBinding* ai{nullptr};
     book_reader::BookLibrarySession* books{nullptr};
     emulators::EmulatorLiveLibrary* emulators{nullptr};

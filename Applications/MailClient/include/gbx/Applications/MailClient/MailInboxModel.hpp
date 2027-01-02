@@ -161,6 +161,29 @@ public:
     [[nodiscard]] gbx::foundation::Status MarkQueuedSent(std::uint32_t queueId,
                                                          std::uint64_t sentTimestampMs) noexcept;
 
+    [[nodiscard]] std::uint32_t NextMessageId() const noexcept { return m_nextMessageId; }
+    [[nodiscard]] bool ReserveInboxSlot() noexcept
+    {
+        if (m_messageCount < kMaxMessages)
+        {
+            return true;
+        }
+        for (std::size_t i = 0; i < m_messageCount; ++i)
+        {
+            if (m_messages[i].folder != MailFolder::Inbox || m_messages[i].IsStarred())
+            {
+                continue;
+            }
+            for (; i + 1 < m_messageCount; ++i)
+            {
+                m_messages[i] = m_messages[i + 1];
+            }
+            --m_messageCount;
+            return true;
+        }
+        return false;
+    }
+
     /// Returns the total number of stored messages across all folders.
     [[nodiscard]] std::size_t MessageCount() const noexcept { return m_messageCount; }
     /// Returns the number of outbound messages awaiting transmission.

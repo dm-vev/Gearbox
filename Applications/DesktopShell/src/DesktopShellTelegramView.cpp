@@ -110,7 +110,7 @@ void BuildDialogList(const DesktopShell& sh, const TelegramViewState& st, UiBuil
     AddTabStrip(b, body, {"All", "Work", "Channels"}, st.tab, false);
     const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
     std::array<const tg::TelegramDialog*, tg::TelegramChatController::kMaxDialogs> dlgs{};
-    const std::size_t total = CollectDialogs(st.ctrl, dlgs);
+    const std::size_t total = CollectDialogs(st.Controller(), dlgs);
     if (isLive && total == 0U)
     {
         const NodeId empty = b.AddNode(paper, UiNodeKind::Label, 40, UiSizeMode::Fixed);
@@ -128,18 +128,14 @@ void BuildDialogList(const DesktopShell& sh, const TelegramViewState& st, UiBuil
     for (std::size_t r = 0U; r < kPageRows && (first + r) < total; ++r)
     {
         const auto& d = *dlgs[first + r];
-        std::array<char, 12U> tBuf{};
         SV rightLabel{};
         std::int32_t unread = static_cast<std::int32_t>(d.unreadCount);
         if (isLive)
         {
-            rightLabel =
-                d.muted ? SV{"Muted"}
-                        : (d.hasQueuedOutbox
-                               ? SV{"Outbox"}
-                               : (sh.LiveClock().synced
-                                      ? live_comms::FormatClockHm(sh.LiveClock(), tBuf)
-                                      : SV{ctx->bridgeStatus.bridgeConnected ? "Live" : "Off"}));
+            rightLabel = d.muted                             ? "Muted"
+                         : d.hasQueuedOutbox                 ? "Outbox"
+                         : ctx->bridgeStatus.bridgeConnected ? "Live"
+                                                             : "Offline";
             unread = d.muted ? 0 : static_cast<std::int32_t>(d.unreadCount);
         }
         else
@@ -151,7 +147,7 @@ void BuildDialogList(const DesktopShell& sh, const TelegramViewState& st, UiBuil
                              : ((d.dialogId == 102LL && d.unreadCount == 1U)
                                     ? 12
                                     : ((d.dialogId == 101LL && d.unreadCount == 0U &&
-                                        st.ctrl.ActiveDialogId() != 101LL)
+                                        st.Controller().ActiveDialogId() != 101LL)
                                            ? 2
                                            : static_cast<std::int32_t>(d.unreadCount)));
         }
@@ -166,7 +162,7 @@ void BuildThread(const DesktopShell& sh, const TelegramViewState& st, UiBuilder&
 {
     const auto* ctx = sh.LiveContext();
     const bool isLive = (ctx != nullptr && ctx->telegram != nullptr);
-    const auto* dlg = st.ctrl.FindDialog(st.ctrl.ActiveDialogId());
+    const auto* dlg = st.Controller().FindDialog(st.Controller().ActiveDialogId());
     std::array<char, 48U> hBuf{};
     SV statusSuffix{};
     if (isLive)
@@ -192,7 +188,8 @@ void BuildThread(const DesktopShell& sh, const TelegramViewState& st, UiBuilder&
     b.Tree().Node(feed).wMode = UiSizeMode::Fixed;
     b.Tree().Node(feed).fixedW = 310;
     std::array<const tg::TelegramMessage*, tg::TelegramChatController::kMaxMessages> msgs{};
-    const std::size_t total = dlg ? CollectThreadMessages(st.ctrl, dlg->dialogId, msgs) : 0U;
+    const std::size_t total =
+        dlg ? CollectThreadMessages(st.Controller(), dlg->dialogId, msgs) : 0U;
     const std::size_t maxSc = (total > kPageRows) ? (total - kPageRows) : 0U;
     const std::size_t endIdx = total - std::min(st.threadScroll, maxSc);
     const std::size_t startIdx = (endIdx > kPageRows) ? (endIdx - kPageRows) : 0U;
@@ -204,11 +201,7 @@ void BuildThread(const DesktopShell& sh, const TelegramViewState& st, UiBuilder&
             static_cast<std::uint8_t>(kFlagExpanded | (msg->outgoing ? kFlagAccent : kFlagNone));
         std::array<char, 12U> tBuf{};
         SV ts{};
-        if (isLive && sh.LiveClock().synced)
-        {
-            ts = live_comms::FormatClockHm(sh.LiveClock(), tBuf);
-        }
-        else
+        if (!isLive)
         {
             const auto mOff = static_cast<std::uint64_t>((5LL + msg->messageId) % 60LL);
             ts = foundation::BufferWriter{tBuf}
@@ -218,17 +211,19 @@ void BuildThread(const DesktopShell& sh, const TelegramViewState& st, UiBuilder&
         }
         const SV who = msg->outgoing
                            ? (isLive && msg->receipt == tg::DeliveryReceipt::Failed
-                                  ? SV{"You · err"}
+                                  ? SV{"You · failed"}
                                   : (isLive && msg->receipt == tg::DeliveryReceipt::QueuedOffline
                                          ? SV{"You · queued"}
-                                         : SV{"You"}))
+                                     : isLive ? SV{"You · sent"}
+                                              : SV{"You"}))
                            : msg->sender.view();
         b.SetTexts(row, who, ts, msg->text.view());
     }
     AddTelegramScrollbar(b, body, 50, 134, total, startIdx);
     const NodeId inp = b.AddNode(body, UiNodeKind::TextInput, 30, UiSizeMode::Fixed);
     b.Tree().Node(inp).flags |= static_cast<std::uint8_t>(kFlagSelected | kFlagAccent);
-    b.SetTexts(inp, {st.input.data(), st.inputLen}, "Write a message...");
+    b.SetTexts(inp, st.notice.empty() ? SV{st.input.data(), st.inputLen} : st.notice,
+               "Write a message...");
 }
 
 void BuildSearch(const DesktopShell& sh, const TelegramViewState& st, UiBuilder& b,
@@ -238,16 +233,19 @@ void BuildSearch(const DesktopShell& sh, const TelegramViewState& st, UiBuilder&
     const NodeId paper = b.AddNode(body, UiNodeKind::Paper, 0, UiSizeMode::Fill);
     const SV q{st.searchQuery.data(), st.searchLen};
     std::array<tg::SearchMatch, tg::TelegramChatController::kMaxMessages> hits{};
-    const std::size_t n = st.ctrl.SearchLocal(q.empty() ? "relay" : q, hits);
+    const std::size_t n = st.Controller().SearchLocal(q.empty() && !st.live ? "relay" : q, hits);
     const std::size_t cur = n ? std::min(sh.ActiveCursor(), n - 1U) : 0U;
     const std::size_t first = (cur >= 3U) ? (cur - 2U) : 0U;
     for (std::size_t r = 0U; r < 3U && (first + r) < n; ++r)
     {
         const auto& hit = hits[first + r];
-        const auto* dlg = st.ctrl.FindDialog(hit.dialogId);
-        const auto* msg = hit.isDialogTitle ? nullptr : st.ctrl.FindMessage(hit.messageId);
+        const auto* dlg = st.Controller().FindDialog(hit.dialogId);
+        const auto* msg = hit.isDialogTitle ? nullptr : st.Controller().FindMessage(hit.messageId);
         AddTelegramRow(b, paper, dlg ? AvatarForDialog(dlg->dialogId) : 3U,
-                       dlg ? dlg->title.view() : "Chat", hit.isDialogTitle ? "CHAT" : "10:07",
+                       dlg ? dlg->title.view() : "Chat",
+                       hit.isDialogTitle ? "CHAT"
+                       : st.live         ? ""
+                                         : "10:07",
                        msg ? msg->text.view() : "Matching dialog", (first + r) == cur, 0);
     }
     const NodeId sb = b.AddNode(body, UiNodeKind::SearchBar, 26, UiSizeMode::Fixed);
@@ -260,12 +258,13 @@ void BuildSearch(const DesktopShell& sh, const TelegramViewState& st, UiBuilder&
 void InitTelegramView(DesktopShell& sh, std::uint64_t /*nowMs*/) noexcept
 {
     auto* box = sh.EmplaceActiveState<live_comms::TelegramLiveBox>();
-    if (live_comms::SyncTelegramFromLive(sh, *box))
+    if (auto* ctx = sh.LiveContext(); ctx && ctx->telegram)
     {
+        box->state.live = &ctx->telegram->Controller();
         return;
     }
     auto* st = &box->state;
-    auto& c = st->ctrl;
+    auto& c = st->Controller();
     (void)c.AddFolder(1U, "Work");
     (void)c.AddFolder(2U, "Channels");
     for (const auto& d : kDialogSeeds)

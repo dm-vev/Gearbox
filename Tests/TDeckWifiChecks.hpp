@@ -86,6 +86,7 @@ ui_apps::LiveSettingsSnapshot SyntheticWifi() noexcept
         (void)snap.wifiSsid.append_char('a');
         (void)snap.wifiPassword.append("7b");
     }
+    (void)snap.bridgeToken.append_unsigned(12345U);
     snap.oobeCompleted = true;
     return snap;
 }

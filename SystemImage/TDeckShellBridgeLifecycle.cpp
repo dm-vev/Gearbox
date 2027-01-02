@@ -272,7 +272,10 @@ void TDeckShellBridge::RefreshLiveStatus(ds::DesktopShellLiveContext& ctx,
         detail::RefreshMapMediaBridgeState(*m_mapMedia, nowMs);
     }
     ctx.wifiScan = m_deps.services.WifiVault().ScanResults();
-    ctx.bridgeStatus = m_deps.bridgeSync.StatusSnapshot();
+    const auto status = m_deps.bridgeSync.StatusSnapshot();
+    ctx.commsDirty |= ctx.bridgeStatus.bridgeConnected != status.bridgeConnected ||
+                      ctx.bridgeStatus.pendingOutbox != status.pendingOutbox;
+    ctx.bridgeStatus = status;
 }
 
 apps::security_vault::VaultFileHooks TDeckShellBridge::MakeVaultHooks() noexcept

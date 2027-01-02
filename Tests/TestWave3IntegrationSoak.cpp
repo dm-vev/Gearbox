@@ -8,6 +8,7 @@
 #include <span>
 
 #include "SyntheticGbxPackage.hpp"
+#include "TDeckBridgeWire.hpp"
 #include "TDeckInputPump.hpp"
 #include "TDeckKernelRuntime.hpp"
 #include "TDeckLiveServices.hpp"
@@ -321,6 +322,10 @@ void TestWave5UsbPowerImePersistence(SoakEnv& env) noexcept
     shell->~DesktopShell();
 }
 
+#include "TDeckBridgeChecks.hpp"
+
+#include "TDeckBridgeActions.hpp"
+
 #include "TDeckMeshChecks.hpp"
 #include "TDeckPeripheralChecks.hpp"
 #include "TDeckWifiChecks.hpp"
@@ -345,9 +350,10 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     ui_apps::DesktopShellLiveContext liveCtx{};
     sys::TDeckRuntimeAssembly assembly{};
     const auto rep = assembly.Initialize(env.kernel, clock, svc, *ws, liveCtx);
-    Check(rep.psramLayoutOk && rep.bridgeSyncOk && rep.daemonExecReady && rep.shellBridgeOk &&
-              rep.all18Bound && liveCtx.persistSettings && liveCtx.launchGbxPackage &&
-              liveCtx.setUsbMode && liveCtx.configureBridge &&
+    Check(assembly.BridgeSync()->HasAuthToken() && rep.psramLayoutOk && rep.bridgeSyncOk &&
+              rep.daemonExecReady && rep.shellBridgeOk && rep.all18Bound &&
+              liveCtx.persistSettings && liveCtx.launchGbxPackage && liveCtx.setUsbMode &&
+              liveCtx.configureBridge &&
               assembly.BridgeSync()->EndpointText() == "198.244.165.114:8443" &&
               svc.StartAll(500ULL).daemonsStarted == sys::TDeckLiveServices::kDaemonCount &&
               assembly.DaemonExecutor()->Stats().daemonsRunning == 14U,
@@ -383,6 +389,16 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     VerifyLaunch(assembly, liveCtx, clock);
     VerifyAudio(assembly, liveCtx, clock);
     VerifyMesh(assembly, liveCtx, svc, *shell);
+    svc.Outbox().Clear();
+    BridgeWire wirePeer{*assembly.BridgeSync()};
+    CheckBridgeAuth(wirePeer);
+    CheckStreamBoundaries(wirePeer);
+    CheckBridgePulls(wirePeer, liveCtx);
+    CheckCommsActions(wirePeer, {*shell}, liveCtx, clock);
+    CheckSubscriptions(wirePeer, {*shell}, liveCtx);
+    CheckAiActions(wirePeer, {*shell}, liveCtx);
+    CheckBridgeCaches(clock);
+    CheckBridgeFailures(wirePeer, liveCtx, svc);
     shell->~DesktopShell();
     assembly.Destroy();
     Check(!liveCtx.mesh && !liveCtx.launchGbxPackage, "Assembly clears bindings");

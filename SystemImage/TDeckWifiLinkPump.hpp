@@ -139,7 +139,6 @@ public:
         m_dhcp.Reset(m_dhcp.TransactionId() + 1U);
         m_hasGatewayMac = false;
         m_gatewayMac = {};
-        m_tlsFlightLen = 0U;
         m_phase = WifiLinkPhase::Idle;
     }
 
@@ -169,37 +168,6 @@ public:
     [[nodiscard]] std::uint32_t TcpSegmentsForwarded() const noexcept { return m_tcpForwarded; }
 
 private:
-    [[nodiscard]] static bool HasCompleteTlsServerFlight(std::span<const std::uint8_t> buf) noexcept
-    {
-        std::size_t off = 0U;
-        bool seenHandshake = false;
-        bool seenAppData = false;
-        while (off < buf.size())
-        {
-            if ((buf.size() - off) < 5U)
-            {
-                return false;
-            }
-            const std::uint8_t type = buf[off];
-            const std::size_t payload =
-                (static_cast<std::size_t>(buf[off + 3U]) << 8U) | buf[off + 4U];
-            if (payload > (buf.size() - off - 5U))
-            {
-                return false;
-            }
-            if (type == 0x16U)
-            {
-                seenHandshake = true;
-            }
-            else if (type == 0x17U)
-            {
-                seenAppData = true;
-            }
-            off += 5U + payload;
-        }
-        return (off == buf.size()) && seenHandshake && seenAppData;
-    }
-
     [[nodiscard]] static foundation::Status
     OnBridgeLinkTx(void* ctx, std::span<const std::uint8_t> tcpOrIpBytes) noexcept
     {
@@ -262,6 +230,8 @@ private:
         {
             m_hasGatewayMac = true;
             m_phase = WifiLinkPhase::Ready;
+            m_bridgeSync.UpdateWifiLink(true, m_radio.RssiDbm(), m_dhcp.Lease().offeredIp,
+                                        m_dhcp.Lease().routerIp);
         }
     }
     void HandleInboundIpv4(std::span<const std::uint8_t> ipBytes, std::uint64_t nowMs,
@@ -282,8 +252,6 @@ private:
     std::array<std::uint8_t, kMaxFrameBytes> m_txFrame{};
     std::array<std::uint8_t, kMaxFrameBytes> m_ipScratch{};
     std::array<std::uint8_t, 512U> m_dhcpScratch{};
-    std::array<std::uint8_t, 4096U> m_tlsFlightBuf{};
-    std::size_t m_tlsFlightLen{0U};
     std::uint64_t m_nextStartMs{0U};
     std::uint64_t m_lastRetryMs{0ULL};
     std::uint64_t m_lastNowMs{0ULL};

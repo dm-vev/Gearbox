@@ -6,8 +6,7 @@
  * Module: GbxApplications (DesktopShell)
  * File:   DesktopShellRender.cpp
  *
- * Declarative UiTree scene construction, automatic Select/Cancel SoftKeyBar
- * switching whenever any popup or modal is open, and RGB565 frame rendering.
+ * Declarative UiTree scene construction and RGB565 frame rendering.
  */
 
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
@@ -338,6 +337,10 @@ void DesktopShell::Render(std::span<std::uint16_t> framebuffer320x240) noexcept
     UiLayoutEngine::ComputeLayout(g_uiTree, {0, 0, kDisplayWidth, kDisplayHeight});
     Rgb565Canvas canvas{framebuffer320x240, kDisplayWidth, kDisplayHeight};
     UiRenderPipeline::Render(g_uiTree, canvas);
+    if (m_liveCtx)
+    {
+        m_liveCtx->commsDirty = false;
+    }
     m_dirty = false;
     m_lastRenderedMinute = m_lastNowMs / 60000ULL;
     m_lastRealtimeRenderMs = m_lastNowMs;

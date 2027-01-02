@@ -19,7 +19,7 @@
 #include <new>
 #include <span>
 
-#include "TDeckBridgeSyncPump.hpp"
+#include "TDeckBridgeEndpoint.hpp"
 #include "TDeckDaemonExecutor.hpp"
 #include "TDeckKernelRuntime.hpp"
 #include "TDeckLiveServices.hpp"
@@ -42,7 +42,7 @@ struct Wave5PsramLayout
     static constexpr std::size_t kBridgeScratchOffset = 48U * 1024U;
     static constexpr std::size_t kLoaderTailOffset = 128U * 1024U;
     static constexpr GbxProcessId kShellBridgeOwnerPid = 1U;
-    static constexpr std::size_t kShellBridgeArenaBytes = 128U * 1024U;
+    static constexpr std::size_t kShellBridgeArenaBytes = 192U * 1024U;
     static constexpr std::size_t kKernelIpcBytes =
         AlignPsram32(sizeof(kernel::messaging::PubSubBroker)) +
         AlignPsram32(sizeof(kernel::messaging::RpcChannelBroker));
@@ -61,9 +61,11 @@ static_assert(TDeckRadioAudioPump::kMixedScratchOffset +
                       (TDeckRadioAudioPump::kPcmChunkSamples * sizeof(std::int16_t)) <=
                   Wave5PsramLayout::kBridgeScratchOffset,
               "BridgeSync scratch overlaps RadioAudio");
-static_assert(Wave5PsramLayout::kBridgeScratchOffset + TDeckBridgeSyncPump::kMinPsramScratchBytes <=
+static_assert(Wave5PsramLayout::kBridgeScratchOffset + 16384U <=
                   SystemPsramWorkspace::kAudioStreamBytes,
               "BridgeSync scratch overflows audioStreamScratch");
+static_assert(128U * 1024U + TDeckBridgeSyncPump::kMinPsramScratchBytes <=
+              Wave5PsramLayout::kShellBridgeArenaBytes);
 static_assert(Wave5PsramLayout::kBridgeSyncEnd <= SystemPsramWorkspace::kReservedMarginBytes,
               "BridgeSync exceeds reservedMargin");
 static_assert(Wave5PsramLayout::kMapTileUsedEnd <= SystemPsramWorkspace::kMapTileCacheBytes,
@@ -114,23 +116,14 @@ public:
         m_daemonExec->SetAppCapabilityCeiling(GBX_CAP_VFS_READ);
         services.SetDaemonIpcCallbacks(m_daemonExec->MakeSupervisorCallbacks());
         rep.daemonExecReady = true;
-        auto bridgeScratch =
-            std::span{psram.audioStreamScratch}.subspan(Wave5PsramLayout::kBridgeScratchOffset);
-        rep.bridgeSyncOk = m_bridgeSync->BindPsramScratch(bridgeScratch).is_ok() &&
-                           m_bridgeSync->Initialize().is_ok();
+        rep.psramLayoutOk = AllocateShellBridge(kernel, storageClock, services, psram);
         m_wifiLinkSlot = tiles + Wave5PsramLayout::kWifiLinkOffset;
         EnsureWifiLinkAttached(0ULL);
-        const auto token = storageClock.Settings().Store().Get(
-            environment::settings_broker_service::SettingsScope::System, "bridge.token");
-        if (rep.bridgeSyncOk && !liveCtx.bridgeStatus.endpoint.empty())
-        {
-            (void)m_bridgeSync->ConfigureEndpoint(liveCtx.bridgeStatus.endpoint.view(),
-                                                  token.has_value() ? *token : std::string_view{});
-        }
+        rep.bridgeSyncOk =
+            rep.psramLayoutOk && bridge::RestoreEndpoint(*m_bridgeSync, storageClock, liveCtx);
         rep.reservedMarginUsedBytes = Wave5PsramLayout::kBridgeSyncEnd;
         rep.mapTileCacheUsedBytes = Wave5PsramLayout::kMapTileUsedEnd;
         rep.shellBridgeBytes = TDeckShellBridge::RequiredPsramBytes();
-        rep.psramLayoutOk = AllocateShellBridge(kernel, storageClock, services, psram);
         rep.shellBridgeOk = (m_shellBridge != nullptr) && m_shellBridge->IsReady();
         if (rep.shellBridgeOk)
         {
@@ -298,8 +291,14 @@ private:
         {
             return false;
         }
-        auto* raw = static_cast<std::uint8_t*>(arenaExp.value()->Allocate(shellBytes, 16U));
-        if (raw == nullptr)
+        constexpr auto scratch = TDeckBridgeSyncPump::kMinPsramScratchBytes;
+        if (shellBytes > Wave5PsramLayout::kShellBridgeArenaBytes - scratch)
+        {
+            return false;
+        }
+        auto* raw =
+            static_cast<std::uint8_t*>(arenaExp.value()->Allocate(shellBytes + scratch, 16U));
+        if (raw == nullptr || !m_bridgeSync->BindPsramScratch({raw + shellBytes, scratch}).is_ok())
         {
             return false;
         }

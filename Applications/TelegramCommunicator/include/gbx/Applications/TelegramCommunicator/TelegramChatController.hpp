@@ -252,6 +252,28 @@ public:
     }
     [[nodiscard]] foundation::Status UpdateReceipt(std::int64_t id,
                                                    DeliveryReceipt receipt) noexcept;
+    [[nodiscard]] bool ReserveMessage() noexcept
+    {
+        if (m_messageCount < kMaxMessages)
+        {
+            return true;
+        }
+        std::size_t i = 0;
+        while (i < m_messageCount && m_messages[i].queuedOutbox)
+        {
+            ++i;
+        }
+        if (i == m_messageCount)
+        {
+            return false;
+        }
+        for (; i + 1 < m_messageCount; ++i)
+        {
+            m_messages[i] = m_messages[i + 1];
+        }
+        --m_messageCount;
+        return true;
+    }
     [[nodiscard]] std::size_t MessageCount() const noexcept { return m_messageCount; }
     [[nodiscard]] const TelegramMessage* MessageAt(std::size_t i) const noexcept
     {

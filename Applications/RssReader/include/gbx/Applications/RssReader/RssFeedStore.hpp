@@ -90,6 +90,34 @@ public:
     /// Removes a feed and any articles belonging to it.
     [[nodiscard]] gbx::foundation::Status UnsubscribeFeed(std::uint32_t feedId) noexcept;
     [[nodiscard]] const RssFeed* FindFeed(std::uint32_t feedId) const noexcept;
+    [[nodiscard]] const RssFeed* FeedAt(std::size_t i) const noexcept
+    {
+        return i < m_feedCount ? &m_feeds[i] : nullptr;
+    }
+
+    // An overlapping bridge pull may replace only an unsaved article.
+    [[nodiscard]] bool ReserveArticle() noexcept
+    {
+        if (m_articleCount < kMaxArticles)
+        {
+            return true;
+        }
+        std::size_t i = 0;
+        while (i < m_articleCount && m_articles[RingSlot(i)].IsSaved())
+        {
+            ++i;
+        }
+        if (i == m_articleCount)
+        {
+            return false;
+        }
+        for (; i + 1 < m_articleCount; ++i)
+        {
+            m_articles[RingSlot(i)] = m_articles[RingSlot(i + 1)];
+        }
+        --m_articleCount;
+        return true;
+    }
     [[nodiscard]] std::size_t FeedCount() const noexcept { return m_feedCount; }
 
     /// Appends an article (evicting the oldest ring entry when full) and returns its ID.

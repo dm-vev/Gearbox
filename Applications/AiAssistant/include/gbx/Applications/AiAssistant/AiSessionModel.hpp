@@ -141,6 +141,10 @@ public:
     /// Pops the oldest offline-queued prompt in FIFO order.
     [[nodiscard]] gbx::foundation::Status DrainNextQueuedPrompt(QueuedPrompt* outPrompt) noexcept;
     /// Returns the number of prompts waiting in the offline queue.
+    [[nodiscard]] const QueuedPrompt* PendingPrompt() const noexcept
+    {
+        return m_queueCount ? &m_promptQueue[0] : nullptr;
+    }
     [[nodiscard]] std::size_t QueuedPromptCount() const noexcept { return m_queueCount; }
     /// Returns the number of retained turns in the ring buffer.
     [[nodiscard]] std::size_t TurnCount() const noexcept { return m_turnCount; }

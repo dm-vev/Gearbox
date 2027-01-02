@@ -77,6 +77,7 @@ public:
         if (const auto st = m_port.EnqueueOutboxMessage(dialogId, msgId.value(), textUtf8);
             !st.is_ok())
         {
+            (void)m_ctrl.UpdateReceipt(*msgId, DeliveryReceipt::Failed);
             return foundation::unexpected(st);
         }
         return msgId;
@@ -103,6 +104,8 @@ public:
         return m_ctrl.LoadCheckpoint(
             envScratch.subspan(0U, std::min(n.value(), envScratch.size())));
     }
+
+    [[nodiscard]] TelegramChatController& Controller() noexcept { return m_ctrl; }
 
     void ScrollDialogs(std::int32_t delta) noexcept
     {
