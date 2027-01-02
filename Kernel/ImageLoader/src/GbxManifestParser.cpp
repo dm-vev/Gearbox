@@ -13,6 +13,7 @@
 
 #include "gbx/Foundation/AsciiText.hpp"
 #include "gbx/Foundation/Format.hpp"
+#include "gbx/Kernel/ImageLoader/PackageVerifier.hpp"
 
 namespace gbx::kernel::loader
 {
@@ -56,169 +57,254 @@ namespace
     return true;
 }
 
-[[nodiscard]] bool ExtractJsonString(std::string_view json, std::string_view key,
-                                     std::string_view& outValue) noexcept
+// Recognize fields only in their owning object. Unknown metadata is skipped at bounded depth.
+class ManifestReader
 {
-    const std::size_t keyPos = json.find(key);
-    const std::size_t colon = (keyPos != std::string_view::npos)
-                                  ? json.find(':', keyPos + key.size())
-                                  : std::string_view::npos;
-    const std::size_t q0 =
-        (colon != std::string_view::npos) ? json.find('"', colon + 1U) : std::string_view::npos;
-    const std::size_t q1 =
-        (q0 != std::string_view::npos) ? json.find('"', q0 + 1U) : std::string_view::npos;
-    if (q1 == std::string_view::npos)
+public:
+    explicit ManifestReader(std::string_view input) noexcept
+        : m_input(input)
     {
-        return false;
     }
-    outValue = json.substr(q0 + 1U, q1 - (q0 + 1U));
+
+    bool Read(ParsedAppManifest& out) noexcept
+    {
+        if (!Take('{'))
+            return false;
+        do
+        {
+            std::string_view key;
+            if (!String(key) || !Take(':') || !Field(key, out))
+                return false;
+        } while (Take(','));
+        if (!Take('}') || !Remaining().empty() || (m_seen & 7U) != 7U)
+            return false;
+        if (out.serviceTokens)
+        {
+            // Service tokens are opaque to the kernel. PackGbx resolves only VFS read scopes.
+            out.capabilities = out.scopeCount ? GBX_CAP_VFS_READ : GBX_CAP_NONE;
+        }
+        return true;
+    }
+
+private:
+    std::string_view Remaining() noexcept
+    {
+        m_input = foundation::AsciiText::TrimWhitespace(m_input);
+        return m_input;
+    }
+    bool Take(char ch) noexcept
+    {
+        if (!Remaining().starts_with(ch))
+            return false;
+        m_input.remove_prefix(1);
+        return true;
+    }
+    bool String(std::string_view& value) noexcept
+    {
+        if (!Take('"'))
+            return false;
+        const auto end = m_input.find('"');
+        if (end == std::string_view::npos)
+            return false;
+        value = m_input.substr(0, end);
+        for (const auto c : value)
+            if (static_cast<unsigned char>(c) < 32U || c == '\\')
+                return false;
+        m_input.remove_prefix(end + 1U);
+        return true;
+    }
+    bool Number(std::uint64_t& value) noexcept
+    {
+        std::string_view token;
+        if (Remaining().starts_with('"'))
+            return String(token) && ParseDecimalOrHex(token, value);
+        token = m_input.substr(0, m_input.find_first_of(",}] \t\r\n"));
+        m_input.remove_prefix(token.size());
+        return ParseDecimalOrHex(token, value);
+    }
+    bool Skip(unsigned depth) noexcept
+    {
+        if (!depth)
+            return false;
+        std::string_view token;
+        if (Remaining().starts_with('"'))
+            return String(token);
+        const bool object = Take('{');
+        if (object || Take('['))
+        {
+            const auto end = object ? '}' : ']';
+            if (Take(end))
+                return true;
+            do
+            {
+                if ((object && (!String(token) || !Take(':'))) || !Skip(depth - 1U))
+                    return false;
+            } while (Take(','));
+            return Take(end);
+        }
+        token = m_input.substr(0, m_input.find_first_of(",}] \t\r\n"));
+        m_input.remove_prefix(token.size());
+        std::uint64_t number{};
+        return token == "true" || token == "false" || token == "null" ||
+               ParseDecimalOrHex(token, number);
+    }
+    bool Once(unsigned bit) noexcept
+    {
+        if (m_seen & bit)
+            return false;
+        m_seen |= bit;
+        return true;
+    }
+    bool Capabilities(ParsedAppManifest& out) noexcept
+    {
+        if (!Take('['))
+            return Number(out.capabilities);
+        out.serviceTokens = true;
+        if (Take(']'))
+            return true;
+        do
+        {
+            std::string_view token;
+            if (!String(token) || token.empty() || token.find_first_of(" \t") != token.npos ||
+                out.capabilityTokenCount == UINT8_MAX)
+                return false;
+            ++out.capabilityTokenCount;
+        } while (Take(','));
+        return Take(']');
+    }
+    bool Scope(GbxCapabilityRule& rule) noexcept
+    {
+        std::string_view key, path, access;
+        if (!Take('{'))
+            return false;
+        do
+        {
+            if (!String(key) || !Take(':'))
+                return false;
+            if (key == "path" && path.empty())
+            {
+                if (!String(path) || !path.starts_with('/') || path.size() >= sizeof(rule.pattern))
+                    return false;
+            }
+            else if (key == "access" && access.empty())
+            {
+                if (!String(access) || (access != "read_only" && access != "read_write"))
+                    return false;
+            }
+            else
+                return false;
+        } while (Take(','));
+        if (!Take('}') || path.empty() || access.empty())
+            return false;
+        rule.kind = GBX_SCOPE_VFS_PATH_PREFIX;
+        rule.access_flags = GBX_CAP_SCOPE_ACCESS_READ;
+        rule.pattern_length = static_cast<std::uint16_t>(path.size());
+        path.copy(rule.pattern, path.size());
+        return true;
+    }
+    bool Scopes(ParsedAppManifest& out) noexcept
+    {
+        if (!Take('['))
+            return false;
+        if (Take(']'))
+            return true;
+        do
+        {
+            if (out.scopeCount == out.scopes.size() || !Scope(out.scopes[out.scopeCount]))
+                return false;
+            ++out.scopeCount;
+        } while (Take(','));
+        return Take(']');
+    }
+    bool Field(std::string_view key, ParsedAppManifest& out) noexcept
+    {
+        std::string_view text;
+        if (key == "app_id" || key == "id")
+            return Once(1) && String(text) && !text.empty() && out.appId.assign(text);
+        const bool quota = key == "psram_quota_bytes";
+        if (quota || key == "main_thread_stack_bytes" || key == "stack_bytes")
+        {
+            std::uint64_t bytes{};
+            if (!Once(quota ? 2 : 4) || !Number(bytes) || bytes > UINT32_MAX)
+                return false;
+            (quota ? out.psramQuotaBytes : out.stackBytes) = static_cast<std::uint32_t>(bytes);
+            return true;
+        }
+        if (key == "capabilities")
+            return Once(8) && Capabilities(out);
+        if (key == "directory_scopes")
+            return Once(16) && Scopes(out);
+        if (key == "xip")
+        {
+            if (!Once(32) || !String(text))
+                return false;
+            if (text == "flash")
+                out.preferredXip = GBX_XIP_FLASH_CACHE;
+            return true;
+        }
+        return Skip(6);
+    }
+    std::string_view m_input;
+    unsigned m_seen{};
+};
+bool ValidId(std::string_view id) noexcept
+{
+    if (id.empty() || id.size() > 31 || id == "." || id.find("..") != id.npos)
+        return false;
+    for (const auto c : id)
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+              c == '_' || c == '-' || c == '.'))
+            return false;
     return true;
 }
-
-// Counts opaque string tokens in a JSON `"capabilities": [ ... ]` array without
-// leaking higher-layer OS/application capability names into Layer 1 Kernel.
-[[nodiscard]] bool ParseCapabilitiesArray(std::string_view json,
-                                          std::uint8_t& outTokenCount) noexcept
-{
-    const std::size_t keyPos = json.find("\"capabilities\"");
-    const std::size_t colon =
-        (keyPos != std::string_view::npos) ? json.find(':', keyPos + 14U) : std::string_view::npos;
-    if (colon == std::string_view::npos)
-    {
-        return false;
-    }
-    std::size_t pos = colon + 1U;
-    while (pos < json.size() &&
-           (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n' || json[pos] == '\r'))
-    {
-        ++pos;
-    }
-    if (pos >= json.size() || json[pos] != '[')
-    {
-        return false;
-    }
-    const std::size_t closePos = json.find(']', pos + 1U);
-    if (closePos == std::string_view::npos)
-    {
-        return false;
-    }
-    std::uint8_t count = 0U;
-    std::size_t cursor = pos + 1U;
-    while (cursor < closePos)
-    {
-        const std::size_t q0 = json.find('"', cursor);
-        if (q0 == std::string_view::npos || q0 >= closePos)
-        {
-            break;
-        }
-        const std::size_t q1 = json.find('"', q0 + 1U);
-        if (q1 == std::string_view::npos || q1 > closePos)
-        {
-            break;
-        }
-        if (q1 > q0 + 1U && count < 255U)
-        {
-            ++count;
-        }
-        cursor = q1 + 1U;
-    }
-    outTokenCount = count;
-    return true;
-}
-
 } // namespace
 
-bool GbxImageLoader::ExtractJsonU64(std::string_view json, std::string_view key,
-                                    std::uint64_t& outValue) noexcept
+bool ParsedAppManifest::Allows(const GbxCapabilityProfile& profile) const noexcept
 {
-    const std::size_t keyPos = json.find(key);
-    const std::size_t colon = (keyPos != std::string_view::npos)
-                                  ? json.find(':', keyPos + key.size())
-                                  : std::string_view::npos;
-    if (colon == std::string_view::npos)
-    {
+    if (profile.rule_count > GBX_MAX_CAPABILITY_RULES || scopeCount > scopes.size())
         return false;
-    }
-    std::size_t start = colon + 1U;
-    while (start < json.size() && (json[start] == ' ' || json[start] == '\t' || json[start] == '"'))
+    if (!serviceTokens && !scopeCount)
+        return true;
+    if (profile.mask && !profile.rule_count)
+        return false;
+    for (std::size_t i = 0; i < profile.rule_count; ++i)
     {
-        ++start;
+        const auto& rule = profile.rules[i];
+        bool found = false;
+        for (std::size_t j = 0; j < scopeCount; ++j)
+        {
+            const auto& grant = scopes[j];
+            if (rule.kind == grant.kind && rule.access_flags == grant.access_flags &&
+                rule.pattern_length == grant.pattern_length &&
+                rule.pattern_length < sizeof(rule.pattern) &&
+                std::string_view{rule.pattern, rule.pattern_length} ==
+                    std::string_view{grant.pattern, grant.pattern_length})
+                found = true;
+        }
+        if (!found)
+            return false;
     }
-    std::size_t end = start;
-    while (end < json.size() && json[end] != ',' && json[end] != '}' && json[end] != '\n' &&
-           json[end] != '\r' && json[end] != ' ' && json[end] != '"')
-    {
-        ++end;
-    }
-    return ParseDecimalOrHex(json.substr(start, end - start), outValue);
+    return true;
 }
 
 foundation::Expected<ParsedAppManifest>
 GbxImageLoader::ParseManifestJson(std::string_view jsonText) noexcept
 {
-    jsonText = foundation::AsciiText::TrimWhitespace(jsonText);
-    constexpr auto malformed = foundation::Status{foundation::StatusCode::MalformedPayload};
-    if (!jsonText.starts_with('{') || !jsonText.ends_with('}') ||
-        jsonText.find('\0') != std::string_view::npos)
-        return malformed;
     ParsedAppManifest manifest{};
-    std::string_view idVal{};
-    if (!ExtractJsonString(jsonText, "\"id\"", idVal) &&
-        !ExtractJsonString(jsonText, "\"app_id\"", idVal))
-    {
-        return foundation::unexpected(foundation::Status{foundation::StatusCode::MalformedPayload});
-    }
-    const std::string_view trimmed = foundation::AsciiText::TrimWhitespace(idVal);
-    if (trimmed.empty() || !manifest.appId.assign(trimmed))
-    {
-        return foundation::unexpected(foundation::Status{foundation::StatusCode::MalformedPayload});
-    }
-    std::uint64_t value = 0ULL;
-    if (jsonText.find("\"psram_quota_bytes\"") != std::string_view::npos)
-    {
-        if (!ExtractJsonU64(jsonText, "\"psram_quota_bytes\"", value) || value > UINT32_MAX)
-            return malformed;
-        manifest.psramQuotaBytes = static_cast<std::uint32_t>(value);
-    }
-    if (ExtractJsonU64(jsonText, "\"main_thread_stack_bytes\"", value) ||
-        ExtractJsonU64(jsonText, "\"stack_bytes\"", value))
-    {
-        if (value > UINT32_MAX)
-            return malformed;
-        manifest.stackBytes = static_cast<std::uint32_t>(value);
-    }
-    std::uint8_t capTokens = 0U;
-    if (ParseCapabilitiesArray(jsonText, capTokens))
-    {
-        manifest.capabilityTokenCount = capTokens;
-        // Service names belong to World1. The binary profile carries the resolved rules.
-        manifest.capabilities =
-            GBX_CAP_VFS_READ | GBX_CAP_IPC_ENDPOINT_CONNECT | GBX_CAP_MEMORY_MAP_EXECUTABLE;
-        if (jsonText.find("\"read_write\"") != std::string_view::npos)
-            manifest.capabilities |= GBX_CAP_VFS_WRITE;
-    }
-    else if (ExtractJsonU64(jsonText, "\"capabilities\"", value))
-    {
-        manifest.capabilities = static_cast<GbxCapabilityMask>(value);
-    }
-    else if (jsonText.find("\"capabilities\"") != std::string_view::npos)
-        return malformed;
-    std::string_view xipVal{};
-    if (ExtractJsonString(jsonText, "\"xip\"", xipVal) && xipVal == "flash")
-    {
-        manifest.preferredXip = GBX_XIP_FLASH_CACHE;
-    }
-    if (manifest.psramQuotaBytes == 0U || manifest.stackBytes == 0U)
-    {
-        return foundation::unexpected(foundation::Status{foundation::StatusCode::QuotaExceeded});
-    }
+    if (jsonText.size() > kManifestScratchBytes || !ManifestReader{jsonText}.Read(manifest) ||
+        !ValidId(manifest.appId.view()))
+        return foundation::Status{foundation::StatusCode::MalformedPayload};
+    if (!manifest.stackBytes || manifest.stackBytes > manifest.psramQuotaBytes ||
+        manifest.stackBytes > PackageVerifier::kMaxMainStackBytes ||
+        manifest.psramQuotaBytes > PackageVerifier::kMaxHeapQuotaBytes)
+        return foundation::Status{foundation::StatusCode::QuotaExceeded};
     return manifest;
 }
 
 foundation::Status GbxImageLoader::FormatAppPath(std::string_view appId, std::string_view fileName,
                                                  std::span<char> outPath) noexcept
 {
-    if (appId.empty() || outPath.size() < 24U)
+    if (!ValidId(appId) || outPath.size() < 24U)
     {
         return foundation::StatusCode::InvalidArgument;
     }

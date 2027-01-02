@@ -286,6 +286,11 @@ DaemonExecutorStats TDeckDaemonExecutor::Stats() const noexcept
 {
     DaemonExecutorStats stats{};
     stats.externalLoadFailures = m_externalLoadFailures;
+    if (m_world)
+    {
+        stats.openHandles = m_world->HandleCount();
+        stats.liveObjects = m_world->ObjectCount();
+    }
     stats.lruEvictions = m_lruEvictions;
     stats.appLaunchCount = m_appLaunchCount;
     for (const DaemonSlot& d : m_daemons)

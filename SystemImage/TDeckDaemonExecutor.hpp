@@ -138,6 +138,8 @@ struct DaemonExecutorStats
     std::size_t daemonsRunning{0U};
     std::size_t externalDaemons{0U};
     std::size_t inImageDaemons{0U};
+    std::size_t openHandles{};
+    std::size_t liveObjects{};
     std::size_t appsRunning{0U};
     std::size_t appsSuspended{0U};
     std::uint32_t externalLoadFailures{0U};
@@ -154,7 +156,6 @@ public:
     static constexpr std::uint32_t kDefaultHeartbeatTimeoutMs = 5000U;
     static constexpr std::size_t kManifestScratchBytes =
         kernel::loader::GbxImageLoader::kManifestScratchBytes;
-    static constexpr std::size_t kMinFreePsramPagesBeforeEvict = 2U;
 
     TDeckDaemonExecutor(TDeckKernelRuntime& kernel, TDeckStorageClock& storageClock,
                         TDeckLiveServices& services,
@@ -244,6 +245,9 @@ private:
         foundation::StaticString<31U> appId{};
     };
 
+    static void* RegisterGate(GateSlotState& gate) noexcept;
+    static void RevokeGate(GateSlotState& gate) noexcept;
+    static GateSlotState* ResolveGate(void* token) noexcept;
     static GbxStatus DispatchWorld1(void*, const GbxSystemCallFrame*, std::uintptr_t*,
                                     std::uintptr_t*) noexcept;
     void Retire(GbxProcessId pid) noexcept;
@@ -267,7 +271,8 @@ private:
     LoadIntoSlot(std::string_view id, GbxProcessId pid, const StorageReadContext& readCtx,
                  GbxCapabilityMask ceiling, GateSlotState& gate, GbxSystemCallTableV1& outTable,
                  std::int32_t& outExitCode, std::uint64_t nowMs) noexcept;
-    [[nodiscard]] bool EvictLruApp(std::uint64_t nowMs, bool freeSlot) noexcept;
+    [[nodiscard]] std::size_t FindLruApp(bool freeSlot) const noexcept;
+    [[nodiscard]] bool EvictLruApp(std::uint64_t nowMs) noexcept;
     [[nodiscard]] foundation::Expected<AppSlotSnapshot>
     CommitAppLaunch(World1AppSlot& slot, std::string_view appId, const StorageReadContext& readCtx,
                     std::uint64_t nowMs) noexcept;

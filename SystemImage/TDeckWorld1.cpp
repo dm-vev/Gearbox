@@ -34,19 +34,32 @@ TDeckWorld1::ObjectRef TDeckWorld1::Create(World1Session& session, GbxObjectType
     }
     return {};
 }
-World1Session* TDeckWorld1::Start(GbxProcessId pid, const GbxCapabilityProfile& profile,
-                                  std::uintptr_t base, std::size_t size) noexcept
+std::size_t TDeckWorld1::ObjectCount() const noexcept
+{
+    std::size_t count = 0;
+    for (const auto& object : m_objects)
+        count += object.has_value();
+    return count;
+}
+std::size_t TDeckWorld1::HandleCount() const noexcept
+{
+    std::size_t count = 0;
+    for (const auto& session : m_sessions)
+        count += session.handles.active_count();
+    return count;
+}
+World1Session* TDeckWorld1::Start(const kernel::loader::LoadedGbxInstance& image,
+                                  const GbxCapabilityProfile& profile) noexcept
 {
     for (auto& s : m_sessions)
     {
         if (s.identity.processId)
             continue;
-        s.identity.processId = pid;
+        s.identity.processId = image.processId;
         s.identity.capabilities = profile;
         s.exiting = false;
         s.exitCode = 0;
-        s.base = base;
-        s.length = size;
+        s.image = &image;
         return &s;
     }
     return nullptr;
@@ -57,6 +70,7 @@ void TDeckWorld1::Finish(GbxProcessId pid) noexcept
     {
         if (!pid || s.identity.processId != pid)
             continue;
+        s.image = nullptr;
         s.handles.close_all();
         (void)m_clock.Vfs().CloseAllForProcess(pid);
         s.identity = {};

@@ -222,6 +222,8 @@ Status TDeckWorld1::Messages(World1Session& s, const World1Frame& f, std::uintpt
     if (!receive && f.syscall_number != GBX_SYSCALL_CHANNEL_SEND_PULSE &&
         f.syscall_number != GBX_SYSCALL_CHANNEL_SEND_ASYNC)
         return StatusCode::NotSupported;
+    if (f.arg0 > UINT32_MAX)
+        return StatusCode::InvalidHandle;
     auto h = s.handles.lookup_any(static_cast<GbxHandle>(f.arg0),
                                   receive ? GBX_RIGHT_READ : GBX_RIGHT_WRITE);
     if (!h)

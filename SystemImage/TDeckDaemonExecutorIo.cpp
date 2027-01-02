@@ -43,28 +43,49 @@ GbxStatus TDeckDaemonExecutor::HookSlotSyscall(void* ctx, const GbxSystemCallFra
     {
         return static_cast<GbxStatus>(StatusCode::InvalidArgument);
     }
-    auto* gate = static_cast<GateSlotState*>(ctx);
-    TDeckDaemonExecutor* self = gate->executor;
-    if (!self || !gate->caller.processId || !gate->session ||
-        gate->session->identity.processId != gate->caller.processId)
+    auto* gate = ResolveGate(ctx);
+    if (!gate || !gate->executor || !gate->session || !gate->caller.processId ||
+        gate->session->identity.processId != gate->caller.processId || gate->session->exiting)
         return Status{StatusCode::InvalidState}.raw();
     if (gate->suspended)
         return Status{StatusCode::ProcessSuspended}.raw();
-    const auto backend = self->m_syscallBackend;
-    if (!backend.invoke)
+    auto& session = *gate->session;
+    const auto valid = [&](const auto* p)
     {
-        const auto st = gate->callGate.AuthorizeCall(gate->caller, *frame);
-        if (!st)
-            return st.raw();
-        if (frame->syscall_number == GBX_SYSCALL_CLOCK_READ)
-            return self->m_world->Clock(*frame, outValue0, outValue1).raw();
-        return Status{StatusCode::NotSupported}.raw();
-    }
+        using T = std::remove_cvref_t<decltype(*p)>;
+        return session.Buffer<T>(reinterpret_cast<std::uintptr_t>(p)) != nullptr;
+    };
+    if (!valid(frame) || (outValue0 && !valid(outValue0)) || (outValue1 && !valid(outValue1)))
+        return Status{StatusCode::InvalidVirtualAddress}.raw();
+    if (outValue0 && outValue0 == outValue1)
+        return Status{StatusCode::InvalidArgument}.raw();
+
+    auto* self = gate->executor;
+    const auto backend = self->m_syscallBackend;
+    const auto request = *frame;
+    std::uintptr_t low{}, high{};
+    auto* lo = outValue0 ? &low : nullptr;
+    auto* hi = outValue1 ? &high : nullptr;
     void* context = backend.invoke == &DispatchWorld1 ? gate : backend.context;
-    const auto st = gate->callGate.DispatchCall(gate->caller, *frame, backend.invoke, context,
-                                                outValue0, outValue1);
-    if (gate->session && gate->session->exiting && !gate->launching)
-        self->Exit(gate->caller.processId);
+    auto st = backend.invoke ? gate->callGate.DispatchCall(gate->caller, request, backend.invoke,
+                                                           context, lo, hi)
+                             : gate->callGate.AuthorizeCall(gate->caller, request);
+    if (st && !backend.invoke)
+        st = request.syscall_number == GBX_SYSCALL_CLOCK_READ
+                 ? self->m_world->Clock(request, lo, hi)
+                 : Status{StatusCode::NotSupported};
+    if (ResolveGate(ctx) != gate)
+        return Status{StatusCode::ProcessFaulted}.raw();
+    if (session.exiting)
+    {
+        if (!gate->launching)
+            self->Exit(gate->caller.processId);
+        return st.raw();
+    }
+    if (st && outValue0)
+        *outValue0 = low;
+    if (st && outValue1)
+        *outValue1 = high;
     return st.raw();
 }
 
@@ -130,7 +151,8 @@ std::size_t TDeckDaemonExecutor::FindAppSlot(GbxProcessId processId) const noexc
 {
     for (std::size_t i = 0U; i < kMaxAppSlots; ++i)
     {
-        const bool isEmpty = (m_apps[i].snap.state == AppSlotState::Empty);
+        const bool isEmpty =
+            (m_apps[i].snap.state == AppSlotState::Empty && !m_apps[i].gate.launching);
         if ((processId == 0U && isEmpty) ||
             (processId != 0U && !isEmpty && m_apps[i].snap.processId == processId))
         {
@@ -211,16 +233,33 @@ TDeckDaemonExecutor::LoadIntoSlot(std::string_view id, GbxProcessId pid,
     if (readCtx.manifestPath.empty())
         return unexpected(Status{StatusCode::NotFound});
     StorageReadContext mutableCtx = readCtx;
-    outTable = InitGate(gate, pid, GBX_CAP_NONE);
+    GateSlotState pending{};
+    const auto table = InitGate(pending, pid, GBX_CAP_NONE);
+    auto bind = [&]() noexcept -> void*
+    {
+        if (gate.caller.processId)
+        {
+            if (!KillApplication(gate.caller.processId))
+                return nullptr;
+            ++m_lruEvictions;
+        }
+        gate = pending;
+        return RegisterGate(gate);
+    };
     outExitCode = 0;
     const std::span<char> mfBuf{reinterpret_cast<char*>(m_loaderScratch.data()),
                                 kManifestScratchBytes};
     const auto image = m_loaderScratch.subspan(kManifestScratchBytes);
     auto loaded = m_services.ImageLoader().LoadFromSd(
-        id, pid, GBX_HANDLE_INVALID, {&mutableCtx, &HookReadImage}, image, mfBuf, outTable, ceiling,
-        {}, nullptr, outExitCode, nowMs);
+        id, pid, GBX_HANDLE_INVALID, {&mutableCtx, &HookReadImage}, image, mfBuf, table, ceiling,
+        {}, nullptr, outExitCode, nowMs, bind);
     if (!loaded)
+    {
+        if (gate.caller.processId == pid)
+            RevokeGate(gate);
         return loaded;
+    }
+    outTable = loaded->boundSyscallTable;
     gate.caller.capabilities = loaded->effectiveCapabilities;
     GbxCapabilityProfile profile{};
     std::memcpy(&profile,
@@ -228,10 +267,9 @@ TDeckDaemonExecutor::LoadIntoSlot(std::string_view id, GbxProcessId pid,
                     offsetof(GbxExecutableImageManifest, capabilities),
                 sizeof(profile));
     profile.mask = gate.caller.capabilities;
-    const auto* lease = m_kernel.PsramPool().FindLease(pid);
-    if (lease)
-        gate.session = m_world->Start(
-            pid, profile, reinterpret_cast<std::uintptr_t>(lease->basePointer), lease->byteSize);
+    const auto* instance = m_services.ImageLoader().FindLoaded(pid);
+    if (instance)
+        gate.session = m_world->Start(*instance, profile);
     if (!gate.session)
     {
         Retire(pid);
@@ -239,17 +277,17 @@ TDeckDaemonExecutor::LoadIntoSlot(std::string_view id, GbxProcessId pid,
     }
     gate.launching = true;
     outExitCode = m_appTrampoline(loaded->entryVirtualAddress, &outTable, pid, GBX_HANDLE_INVALID);
+    if (!gate.session || gate.caller.processId != pid)
+        return unexpected(Status{StatusCode::ProcessFaulted});
     gate.launching = false;
     if (gate.session->exiting || outExitCode)
     {
         if (gate.session->exiting)
             outExitCode = gate.session->exitCode;
         Retire(pid);
-        gate = {};
-        outTable = {};
         if (outExitCode)
             return unexpected(Status{StatusCode::ProcessFaulted});
-        loaded->active = false;
+        return kernel::loader::LoadedGbxInstance{.processId = pid, .appId = loaded->appId};
     }
     return loaded;
 }
@@ -262,7 +300,7 @@ GbxSystemCallTableV1 TDeckDaemonExecutor::InitGate(GateSlotState& gate, GbxProce
                                         kernel::core::ExecutionWorld::kWorld1User, caps}};
     return {static_cast<std::uint32_t>(sizeof(GbxSystemCallTableV1)),
             GbxAbiVersion{GBX_ABI_VERSION_MAJOR, GBX_ABI_VERSION_MINOR, GBX_ABI_VERSION_PATCH, 0U},
-            &gate, &HookSlotSyscall};
+            nullptr, &HookSlotSyscall};
 }
 
 } // namespace gbx::system_image

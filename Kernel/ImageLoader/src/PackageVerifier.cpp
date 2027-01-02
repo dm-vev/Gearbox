@@ -12,6 +12,7 @@
  */
 
 #include "gbx/Kernel/ImageLoader/PackageVerifier.hpp"
+#include "gbx/Kernel/Messaging/CapabilityScopeMatcher.hpp"
 
 #include <cstring>
 #include <string_view>
@@ -79,6 +80,13 @@ foundation::Status PackageVerifier::ValidateManifest(const GbxExecutableImageMan
         manifest.capabilities.rule_count > GBX_MAX_CAPABILITY_RULES)
     {
         return foundation::StatusCode::MalformedPayload;
+    }
+    for (std::size_t i = 0; i < manifest.capabilities.rule_count; ++i)
+    {
+        const auto& rule = manifest.capabilities.rules[i];
+        if (!messaging::CapabilityScopeMatcher::IsValidRule(rule) ||
+            rule.pattern[rule.pattern_length] != '\0' || !rule.access_flags)
+            return foundation::StatusCode::MalformedPayload;
     }
     if ((manifest.capabilities.mask & ~allowedCeiling) != 0ULL)
     {

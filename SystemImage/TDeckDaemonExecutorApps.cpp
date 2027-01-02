@@ -70,15 +70,10 @@ TDeckDaemonExecutor::LaunchGbxApplication(std::string_view appId, std::uint64_t 
     // A missing execution port must never evict another process.
     if (!m_appTrampoline)
         return unexpected(Status{StatusCode::NotSupported});
-    if (m_kernel.PsramPool().Stats().freePages < kMinFreePsramPagesBeforeEvict)
-    {
-        (void)EvictLruApp(nowMs, false);
-    }
     std::size_t idx = FindAppSlot(0U);
-    if (idx >= kMaxAppSlots && EvictLruApp(nowMs, true))
-    {
-        idx = FindAppSlot(0U);
-    }
+    // Select a victim without touching its gate or resources until the loader commits.
+    if (idx >= kMaxAppSlots)
+        idx = FindLruApp(true);
     if (idx >= kMaxAppSlots)
     {
         return unexpected(Status{StatusCode::QuotaExceeded});
@@ -99,8 +94,8 @@ TDeckDaemonExecutor::CommitAppLaunch(World1AppSlot& slot, std::string_view appId
     for (std::size_t attempt = 0U; attempt < kMaxAppSlots && !loaded.has_value(); ++attempt)
     {
         const StatusCode err = loaded.error().code();
-        if ((err != StatusCode::OutOfMemory && err != StatusCode::QuotaExceeded) ||
-            !EvictLruApp(nowMs, false))
+        // A rejected manifest or stack cannot be fixed by killing other apps.
+        if (err != StatusCode::OutOfMemory || !EvictLruApp(nowMs))
         {
             break;
         }
@@ -150,6 +145,9 @@ Status TDeckDaemonExecutor::SuspendApplication(GbxProcessId processId, std::uint
     {
         return StatusCode::NotFound;
     }
+    // The arena snapshot format cannot restore relocated image pages or their MMU mappings.
+    if (m_services.ImageLoader().FindLoaded(processId))
+        return StatusCode::CheckpointUnsupported;
     if (!m_storageClock.Storage().CanWriteSd() || m_loaderScratch.empty())
     {
         return StatusCode::DeviceOffline;
@@ -183,7 +181,7 @@ TDeckDaemonExecutor::ResumeApplication(GbxProcessId processId, std::uint64_t now
     {
         const StatusCode err = arena.error().code();
         if ((err != StatusCode::OutOfMemory && err != StatusCode::QuotaExceeded) ||
-            !EvictLruApp(nowMs, false))
+            !EvictLruApp(nowMs))
         {
             break;
         }
@@ -203,7 +201,7 @@ TDeckDaemonExecutor::ResumeApplication(GbxProcessId processId, std::uint64_t now
 Status TDeckDaemonExecutor::KillApplication(GbxProcessId processId) noexcept
 {
     const std::size_t idx = FindAppSlot(processId);
-    if (idx >= kMaxAppSlots)
+    if (!processId || idx >= kMaxAppSlots)
     {
         return StatusCode::NotFound;
     }
@@ -214,7 +212,7 @@ Status TDeckDaemonExecutor::KillApplication(GbxProcessId processId) noexcept
 
 void TDeckDaemonExecutor::TouchApplication(GbxProcessId processId, std::uint64_t nowMs) noexcept
 {
-    if (const std::size_t idx = FindAppSlot(processId); idx < kMaxAppSlots)
+    if (const std::size_t idx = FindAppSlot(processId); processId && idx < kMaxAppSlots)
     {
         m_apps[idx].snap.lastActiveMs = nowMs;
         m_kernel.PsramPool().TouchProcess(processId, nowMs);
@@ -223,7 +221,7 @@ void TDeckDaemonExecutor::TouchApplication(GbxProcessId processId, std::uint64_t
 
 void TDeckDaemonExecutor::SetApplicationPinned(GbxProcessId processId, bool pinned) noexcept
 {
-    if (const std::size_t idx = FindAppSlot(processId); idx < kMaxAppSlots)
+    if (const std::size_t idx = FindAppSlot(processId); processId && idx < kMaxAppSlots)
     {
         m_apps[idx].snap.pinned = pinned;
         m_kernel.PsramPool().SetProcessPinned(processId, pinned);
@@ -234,14 +232,14 @@ foundation::Expected<AppSlotSnapshot>
 TDeckDaemonExecutor::QueryApplication(GbxProcessId processId) const noexcept
 {
     const std::size_t idx = FindAppSlot(processId);
-    if (idx >= kMaxAppSlots)
+    if (!processId || idx >= kMaxAppSlots)
     {
         return unexpected(Status{StatusCode::NotFound});
     }
     return m_apps[idx].snap;
 }
 
-bool TDeckDaemonExecutor::EvictLruApp(std::uint64_t nowMs, bool freeSlot) noexcept
+std::size_t TDeckDaemonExecutor::FindLruApp(bool freeSlot) const noexcept
 {
     std::size_t victim = kMaxAppSlots;
     for (std::size_t i = 0U; i < kMaxAppSlots; ++i)
@@ -265,12 +263,18 @@ bool TDeckDaemonExecutor::EvictLruApp(std::uint64_t nowMs, bool freeSlot) noexce
             victim = i;
         }
     }
+    return victim;
+}
+
+bool TDeckDaemonExecutor::EvictLruApp(std::uint64_t nowMs) noexcept
+{
+    const auto victim = FindLruApp(false);
     if (victim >= kMaxAppSlots)
     {
         return false;
     }
     const GbxProcessId pid = m_apps[victim].snap.processId;
-    if (!freeSlot && SuspendApplication(pid, nowMs).is_ok())
+    if (SuspendApplication(pid, nowMs).is_ok())
     {
         ++m_lruEvictions;
         return true;

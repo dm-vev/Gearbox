@@ -16,6 +16,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 #include "gbx/Foundation/Status.hpp"
 #include "gbx/Foundation/Synchronization.hpp"
@@ -41,6 +42,10 @@ public:
     /// @brief Initializes the allocator over an initial backing pool with a hard byte quota.
     [[nodiscard]] foundation::Status initialize(std::uint8_t* initial_pool, std::size_t pool_bytes,
                                                 std::size_t hard_quota_bytes) noexcept;
+    /// Restore a freshly initialized single pool from an equal-sized image at its original address.
+    [[nodiscard]] foundation::Status RestorePool(std::uint8_t* pool,
+                                                 std::span<const std::uint8_t> bytes,
+                                                 std::uint32_t used) noexcept;
     /// @brief Registers an additional contiguous memory pool region into the segregated lists.
     [[nodiscard]] foundation::Status add_memory_pool(std::uint8_t* pool,
                                                      std::size_t pool_bytes) noexcept;
