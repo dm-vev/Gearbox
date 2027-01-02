@@ -55,7 +55,7 @@ public:
         InitHardwareKernel();
         m_shell = InitUiShell();
         auto* services = InitServices();
-        m_lastInputMs = m_hw.MonotonicMs();
+        m_lastInputMs = m_kernel.NowMs();
         RunMainLoop(*m_shell, *services);
     }
 
@@ -90,8 +90,11 @@ private:
         kCfg.watchdogTimeoutMs = esp::board::kBootWatchdogTimeoutMs;
         kCfg.bootNowMs = m_hw.MonotonicMs();
         kCfg.minidumpHooks = m_storageClock.MakeMinidumpHooks({});
-        m_hw.LogLine(m_kernel.Boot(kCfg).is_ok() ? "[OS] Kernel online" : "[OS] Kernel degraded");
-
+        if (!m_kernel.Boot(kCfg).is_ok())
+            for (;;)
+                asm volatile("waiti 15");
+        m_display.SetBusYieldCallback(&TDeckStorageClock::ShouldDisplayYieldCallback,
+                                      &m_storageClock);
         m_display.Init();
         m_input.Init(true);
         (void)m_touch.Init(m_input);
@@ -115,8 +118,7 @@ private:
         m_liveCtx.persistSettings = &TDeckOsRunner::OnPersistSettings;
         m_liveCtx.wifiRssiMeasured = false; // The STA callback supplies a nominal RSSI.
         shell->BindLiveContext(&m_liveCtx);
-        detail::LoadPersistedSettingsIntoShell(m_storageClock, *shell, m_liveCtx,
-                                               m_hw.MonotonicMs());
+        detail::LoadPersistedSettingsIntoShell(m_storageClock, *shell, m_liveCtx, m_kernel.NowMs());
         shell->Render(m_psram->FramebufferPixels());
         detail::DisplayPump first(shell->LastRenderedRegions());
         m_firstFrameOk =
@@ -135,7 +137,7 @@ private:
         services->SetFastbootLatchCallback(&TDeckOsRunner::OnFastbootLatch, this);
         const auto aRep =
             m_assembly.Initialize(m_kernel, m_storageClock, *services, *m_psram, m_liveCtx);
-        const auto lRep = services->StartAll(static_cast<std::uint64_t>(m_hw.MonotonicMs()));
+        const auto lRep = services->StartAll(m_kernel.NowMs());
         if (auto* pump = m_assembly.RadioAudio())
             pump->AttachMicrophone(detail::Microphone(m_input));
         const bool rOk = m_assembly.StartRadioCore1(m_kernel);
@@ -150,10 +152,10 @@ private:
         detail::FrameSchedule frame;
         for (;;)
         {
-            const std::uint64_t nowMs = m_hw.MonotonicMs();
-            m_hw.FeedWatchdog();
-            (void)m_kernel.FeedCore0Watchdog(nowMs);
-            (void)m_kernel.CheckWatchdogs(nowMs);
+            const auto nowMs = m_kernel.NowMs();
+            if (!m_kernel.CheckWatchdogs(nowMs).is_ok() ||
+                !m_kernel.FeedCore0Watchdog(nowMs).is_ok())
+                continue;
             const bool input =
                 detail::PumpShellInputs(m_input, m_touch, m_gesture, services, shell, nowMs);
             if (input)
@@ -176,7 +178,7 @@ private:
             const bool ready = ApplyPowerTarget(shell, target, br, services);
             if (ready && !target.displaySleep)
             {
-                if (frame.Present(shell, m_hw.MonotonicMs(), input, m_storageClock.Arbiter(),
+                if (frame.Present(shell, m_kernel.NowMs(), input, m_storageClock.Arbiter(),
                                   m_storageClock.Spi2Slots().displaySlot, m_display,
                                   m_psram->FramebufferPixels()))
                 {
@@ -187,18 +189,18 @@ private:
             {
                 frame.display = detail::DisplayPump{};
             }
-            const auto after = m_hw.MonotonicMs();
-            Background(shell, services, frame, after);
+            Background(shell, services, frame, m_kernel.NowMs());
             if (ready && !frame.display.Pending())
             {
-                detail::SleepOrIdle(m_powerSup, m_kernel, m_input, shell, target,
-                                    m_hw.MonotonicMs());
+                detail::SleepOrIdle(m_powerSup, m_kernel, m_input, shell, target, m_kernel.NowMs());
             }
         }
     }
     void Background(DesktopShell& shell, TDeckLiveServices& services, detail::FrameSchedule& frame,
                     std::uint64_t nowMs) noexcept
     {
+        // RPC deadlines must advance even on frames that skip the link pump.
+        (void)m_kernel.Ipc().Tick(foundation::MonotonicTime{nowMs * 1000000ULL});
         if (frame.MaintenanceDue(nowMs))
         {
             if (!m_kernel.PanicStorageFailed() &&
@@ -279,7 +281,7 @@ private:
         (void)m_powerSup.TryEnterLightSleep(st, &m_kernel);
         (void)detail::ApplyDisplaySleepState(m_storageClock, false, m_lastBacklightPercent,
                                              m_display, m_periph, m_input, m_gesture, *m_shell);
-        m_lastInputMs = static_cast<std::uint64_t>(m_hw.MonotonicMs());
+        m_lastInputMs = m_kernel.NowMs();
     }
     static void OnPersistSettings(void* ctx, const LiveSettingsSnapshot& snap) noexcept
     {
@@ -290,6 +292,9 @@ private:
     [[nodiscard]] static foundation::Status OnFastbootLatch(void* ctx, std::uint32_t) noexcept
     {
         auto* s = static_cast<TDeckOsRunner*>(ctx);
+        hardware::realizations::ScopedFlashPeerCorePark park(s->m_kernel.MakeFlashCoreParkHooks());
+        if (!park.ParkStatus().is_ok())
+            return park.ParkStatus();
         return s->m_store.RequestBootMode(bl::BootRequestMode::Fastboot);
     }
     static void OnSystemAction(void* ctx, SystemAction action) noexcept

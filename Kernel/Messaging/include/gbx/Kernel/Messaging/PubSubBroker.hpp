@@ -10,6 +10,7 @@
  * reference-counted slab copies and zero-copy descriptors. Guarded by SpinLock.
  */
 #pragma once
+#include "gbx/Kernel/Messaging/IpcWait.hpp"
 
 #include <array>
 #include <cstddef>
@@ -83,6 +84,10 @@ struct TopicStats
 class PubSubBroker
 {
 public:
+    [[nodiscard]] foundation::Status WaitForMessage(SubscriptionId id, GbxProcessId pid,
+                                                    std::uint8_t core,
+                                                    foundation::Deadline deadline) noexcept;
+    void BindWait(IpcWait wait) noexcept { m_wait = wait; }
     static constexpr std::size_t kMaxTopics = 16U;
     static constexpr std::size_t kMaxSubscribersPerTopic = 8U;
     static constexpr std::size_t kMaxTopicNameBytes = 47U;
@@ -118,7 +123,7 @@ public:
                                                      const CallerIdentity& caller) noexcept;
     [[nodiscard]] foundation::Expected<TopicId> FindTopic(std::string_view name) const noexcept
     {
-        foundation::ScopedLock guard(m_lock);
+        foundation::ScopedInterruptLock guard(m_lock);
         for (const TopicSlot& topic : m_topics)
         {
             if (topic.active && topic.name.view() == name)
@@ -163,7 +168,7 @@ public:
 
     [[nodiscard]] foundation::Expected<TopicStats> GetTopicStats(TopicId topicId) const noexcept
     {
-        foundation::ScopedLock guard(m_lock);
+        foundation::ScopedInterruptLock guard(m_lock);
         const std::size_t idx = FindTopicIndexLocked(topicId);
         return (idx < kMaxTopics) ? foundation::Expected<TopicStats>{m_topics[idx].stats}
                                   : foundation::Expected<TopicStats>{foundation::Status{
@@ -177,13 +182,13 @@ public:
 
     [[nodiscard]] std::uint64_t SlabReleaseErrors() const noexcept
     {
-        foundation::ScopedLock guard(m_lock);
+        foundation::ScopedInterruptLock guard(m_lock);
         return m_slabReleaseErrors;
     }
 
     [[nodiscard]] std::size_t ActiveTopicCount() const noexcept
     {
-        foundation::ScopedLock guard(m_lock);
+        foundation::ScopedInterruptLock guard(m_lock);
         std::size_t count = 0U;
         for (const TopicSlot& topic : m_topics)
         {
@@ -294,6 +299,7 @@ private:
                 ReleaseSlabLocked(entry.slabIndex);
             }
         }
+        m_wait.Signal(IpcWait::kSubscriber | sub.subscriptionId);
         sub = SubscriberSlot{};
     }
 
@@ -325,7 +331,8 @@ private:
                     std::span<const std::uint8_t> slabBytes, const ZeroCopyDescriptor& zeroCopy,
                     foundation::MonotonicTime now) noexcept;
 
-    mutable foundation::SpinLock m_lock{};
+    IpcWait m_wait{};
+    mutable foundation::InterruptSafeSpinLock m_lock{};
     memory::SlabCache<kSlabPayloadBytes, kSlabBlockCount> m_payloadPool{};
     std::array<SlabSlot, kSlabBlockCount> m_slabSlots{};
     std::array<TopicSlot, kMaxTopics> m_topics{};

@@ -4,6 +4,7 @@
 #include "DesktopShellHitTest.hpp"
 #include "DesktopShellMapsState.hpp"
 #include "DesktopShellMediaState.hpp"
+#include "DesktopShellMenuDefs.hpp"
 #include "gbx/Api/UserInterface/UiGestureRouter.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include <algorithm>

@@ -110,13 +110,16 @@ foundation::Status XtensaExceptionHandler::InstallVectorTable(std::uint32_t vecb
 
 foundation::Status XtensaExceptionHandler::RegisterInterruptHandler(std::uint8_t cpuIntLine,
                                                                     XtensaInterruptHandler handler,
-                                                                    void* context) noexcept
+                                                                    void* context,
+                                                                    std::uint8_t core) noexcept
 {
-    if (cpuIntLine >= kCpuInterruptCount || handler == nullptr)
+    if (core >= kMaxCores || cpuIntLine >= kCpuInterruptCount || handler == nullptr)
     {
         return foundation::StatusCode::InvalidArgument;
     }
-    m_irqSlots[cpuIntLine] = XtensaIrqSlot{handler, context};
+    if (m_irqSlots[core][cpuIntLine].handler)
+        return foundation::StatusCode::AlreadyExists;
+    m_irqSlots[core][cpuIntLine] = XtensaIrqSlot{handler, context};
     return foundation::Status::ok();
 }
 
@@ -131,14 +134,14 @@ foundation::Status XtensaExceptionHandler::SetInterruptLevelMask(std::uint32_t l
     return foundation::Status::ok();
 }
 
-foundation::Status
-XtensaExceptionHandler::UnregisterInterruptHandler(std::uint8_t cpuIntLine) noexcept
+foundation::Status XtensaExceptionHandler::UnregisterInterruptHandler(std::uint8_t cpuIntLine,
+                                                                      std::uint8_t core) noexcept
 {
-    if (cpuIntLine >= kCpuInterruptCount)
+    if (core >= kMaxCores || cpuIntLine >= kCpuInterruptCount)
     {
         return foundation::StatusCode::InvalidArgument;
     }
-    m_irqSlots[cpuIntLine] = XtensaIrqSlot{};
+    m_irqSlots[core][cpuIntLine] = XtensaIrqSlot{};
     return foundation::Status::ok();
 }
 
@@ -173,7 +176,7 @@ GBX_XTENSA_IRAM_FN void XtensaExceptionHandler::DispatchInterruptMask(std::uint3
         const auto line = static_cast<std::uint8_t>(__builtin_ctz(mask));
         mask &= (mask - 1U);
         ++m_isrCount[safeCore];
-        const XtensaIrqSlot slot = m_irqSlots[line];
+        const XtensaIrqSlot slot = m_irqSlots[safeCore][line];
         if (slot.handler != nullptr)
         {
             slot.handler(line, slot.context);
@@ -212,7 +215,8 @@ GbxFaultReason XtensaExceptionHandler::LastFaultReason(std::uint8_t coreId) cons
 
 void XtensaExceptionHandler::Reset() noexcept
 {
-    m_irqSlots.fill(XtensaIrqSlot{});
+    m_irqSlots = {};
+    SetIrqReturn(nullptr, nullptr);
     m_exceptionCallback = nullptr;
     m_exceptionContext = nullptr;
     m_installedVecbase = 0U;
@@ -227,18 +231,16 @@ void XtensaExceptionHandler::Reset() noexcept
 extern "C"
 {
     volatile std::uint32_t gbx_xtensa_level_masks[6] = {
-        0U, 0xFFFFFFFFU, 0U, 0U, 0U, 0U,
+        0U, 0x000637FFU, 0x00380000U, 0x28C08800U, 0x53000000U, 0x84010000U,
     };
 }
 extern "C" void gbx_xtensa_vector_table(void) noexcept {}
 
-extern "C" void gbx_xtensa_context_switch(GbxXtensaIsaRegisters* outgoing,
-                                          const GbxXtensaIsaRegisters* incoming) noexcept
+extern "C" void gbx_xtensa_context_switch(void) noexcept
 {
-    (void)outgoing;
-    (void)incoming;
+    g_activeExceptionHandler.DispatchInterruptMask(1U << 7U, 0U);
 }
-
+extern "C" void gbx_xtensa_task_entry(void) noexcept {}
 extern "C" void gbx_xtensa_spill_windows(void) noexcept {}
 
 extern "C" std::uint32_t gbx_xtensa_read_vecbase(void) noexcept
@@ -287,6 +289,16 @@ extern "C" void gbx_xtensa_park_core_loop(volatile std::uint32_t* parkFlag,
 }
 #endif
 
+extern "C"
+{
+    std::uintptr_t gbx_xtensa_isr_top[2]{};
+    GBX_XTENSA_IRAM_FN GbxXtensaIsaRegisters*
+    gbx_xtensa_irq_return(GbxXtensaIsaRegisters* frame) noexcept
+    {
+        return g_activeExceptionHandler.SelectFrame(
+            frame, static_cast<std::uint8_t>(gbx_xtensa_core_id()));
+    }
+}
 extern "C" GBX_XTENSA_IRAM_FN void
 gbx_xtensa_dispatch_exception(GbxXtensaIsaRegisters* frame) noexcept
 {

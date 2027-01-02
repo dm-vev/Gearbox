@@ -74,6 +74,8 @@ inline void RouteIntr(void* ctx, std::int32_t cpu, std::uint32_t src, std::uint3
     auto* r = static_cast<kernel::architecture::isa::xtensa::XtensaInterruptRouter*>(ctx);
     if (r != nullptr)
     {
+        if (cpu != 0 || num >= 32 || (0x8AU & (1U << num)))
+            return;
         static_cast<void>(r->RoutePeripheral(static_cast<std::uint16_t>(src),
                                              static_cast<std::uint8_t>(cpu),
                                              static_cast<std::uint8_t>(num)));
@@ -85,14 +87,17 @@ inline void ClearIntr(void* ctx, std::uint32_t src, std::uint32_t num) noexcept
     auto* r = static_cast<kernel::architecture::isa::xtensa::XtensaInterruptRouter*>(ctx);
     if (r != nullptr)
     {
-        static_cast<void>(r->UnroutePeripheral(static_cast<std::uint16_t>(src),
-                                               static_cast<std::uint8_t>(num & 1U)));
+        const auto route = r->QueryRoute(static_cast<std::uint16_t>(src), 0U);
+        if (!route.enabled || route.cpuIntLine != num)
+            return;
+        static_cast<void>(r->UnroutePeripheral(static_cast<std::uint16_t>(src), 0U));
     }
 }
 
 inline void SetIsr(std::int32_t line, void* fn, void* arg) noexcept
 {
-    if (line < 0 || static_cast<std::size_t>(line) >= g_wifiIsrTable.size())
+    if (line == 1 || line == 3 || line == 7 || line < 0 ||
+        static_cast<std::size_t>(line) >= g_wifiIsrTable.size())
     {
         return;
     }
@@ -116,9 +121,12 @@ inline void SetIsr(std::int32_t line, void* fn, void* arg) noexcept
 inline void IntsOn(std::uint32_t mask) noexcept
 {
 #if defined(__XTENSA__)
+    const auto saved = IrqSave(nullptr);
+    mask &= ~0x8AU;
     std::uint32_t cur = 0U;
     asm volatile("rsr.intenable %0" : "=r"(cur));
     asm volatile("wsr.intenable %0; rsync" ::"r"(cur | mask) : "memory");
+    IrqRestore(nullptr, saved);
 #else
     static_cast<void>(mask);
 #endif
@@ -127,9 +135,12 @@ inline void IntsOn(std::uint32_t mask) noexcept
 inline void IntsOff(std::uint32_t mask) noexcept
 {
 #if defined(__XTENSA__)
+    const auto saved = IrqSave(nullptr);
+    mask &= ~0x8AU;
     std::uint32_t cur = 0U;
     asm volatile("rsr.intenable %0" : "=r"(cur));
     asm volatile("wsr.intenable %0; rsync" ::"r"(cur & ~mask) : "memory");
+    IrqRestore(nullptr, saved);
 #else
     static_cast<void>(mask);
 #endif

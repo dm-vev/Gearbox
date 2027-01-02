@@ -116,6 +116,7 @@ std::size_t PubSubBroker::EnqueueToSubscribersLocked(TopicSlot& topic,
         {
             RetainSlabLocked(proto.slabIndex);
         }
+        m_wait.Signal(IpcWait::kSubscriber | sub.subscriptionId);
         ++enqueued;
     }
     return enqueued;
@@ -138,7 +139,7 @@ foundation::Expected<TopicId> PubSubBroker::RegisterTopic(std::string_view name,
     {
         return access;
     }
-    foundation::ScopedLock guard(m_lock);
+    foundation::ScopedInterruptLock guard(m_lock);
     TopicSlot* freeSlot = nullptr;
     for (TopicSlot& slot : m_topics)
     {
@@ -168,7 +169,7 @@ foundation::Expected<TopicId> PubSubBroker::RegisterTopic(std::string_view name,
 foundation::Status PubSubBroker::UnregisterTopic(TopicId topicId,
                                                  const CallerIdentity& caller) noexcept
 {
-    foundation::ScopedLock guard(m_lock);
+    foundation::ScopedInterruptLock guard(m_lock);
     const std::size_t idx = FindTopicIndexLocked(topicId);
     if (idx >= kMaxTopics)
     {
@@ -186,7 +187,7 @@ foundation::Status PubSubBroker::UnregisterTopic(TopicId topicId,
 foundation::Expected<SubscriptionId> PubSubBroker::Subscribe(TopicId topicId,
                                                              const CallerIdentity& caller) noexcept
 {
-    foundation::ScopedLock guard(m_lock);
+    foundation::ScopedInterruptLock guard(m_lock);
     foundation::Status access = foundation::Status::ok();
     TopicSlot* topic = AccessTopicLocked(topicId, caller, false, access);
     if (topic == nullptr)
@@ -211,7 +212,7 @@ foundation::Expected<SubscriptionId> PubSubBroker::Subscribe(TopicId topicId,
 foundation::Status PubSubBroker::Unsubscribe(SubscriptionId subscriptionId,
                                              GbxProcessId callerProcessId) noexcept
 {
-    foundation::ScopedLock guard(m_lock);
+    foundation::ScopedInterruptLock guard(m_lock);
     TopicSlot* topic = nullptr;
     foundation::Status status = foundation::Status::ok();
     SubscriberSlot* sub = RequireSubscriberLocked(subscriptionId, callerProcessId, topic, status);
@@ -230,7 +231,7 @@ PubSubBroker::PublishInternal(TopicId topicId, const CallerIdentity& caller,
                               const ZeroCopyDescriptor& zeroCopy,
                               foundation::MonotonicTime now) noexcept
 {
-    foundation::ScopedLock guard(m_lock);
+    foundation::ScopedInterruptLock guard(m_lock);
     foundation::Status access = foundation::Status::ok();
     TopicSlot* topic = AccessTopicLocked(topicId, caller, true, access);
     if (topic == nullptr)
@@ -276,7 +277,7 @@ PubSubBroker::PublishInternal(TopicId topicId, const CallerIdentity& caller,
 foundation::Expected<PubSubBroker::DeliveredMessage>
 PubSubBroker::Poll(SubscriptionId subscriptionId, GbxProcessId callerProcessId) noexcept
 {
-    foundation::ScopedLock guard(m_lock);
+    foundation::ScopedInterruptLock guard(m_lock);
     TopicSlot* topic = nullptr;
     foundation::Status status = foundation::Status::ok();
     SubscriberSlot* sub = RequireSubscriberLocked(subscriptionId, callerProcessId, topic, status);
@@ -303,10 +304,23 @@ PubSubBroker::Poll(SubscriptionId subscriptionId, GbxProcessId callerProcessId) 
     return out;
 }
 
+foundation::Status PubSubBroker::WaitForMessage(SubscriptionId id, GbxProcessId pid,
+                                                std::uint8_t core,
+                                                foundation::Deadline deadline) noexcept
+{
+    foundation::ScopedInterruptLock guard(m_lock);
+    TopicSlot* topic = nullptr;
+    foundation::Status st = foundation::Status::ok();
+    auto* sub = RequireSubscriberLocked(id, pid, topic, st);
+    if (!sub || sub->count)
+        return st;
+    return m_wait.Park(core, IpcWait::kSubscriber | id, GBX_THREAD_BLOCKED_IPC_RECEIVE, deadline);
+}
+
 std::size_t PubSubBroker::CleanupProcess(GbxProcessId exitingProcessId) noexcept
 {
     std::size_t removed = 0U;
-    foundation::ScopedLock guard(m_lock);
+    foundation::ScopedInterruptLock guard(m_lock);
     for (TopicSlot& topic : m_topics)
     {
         if (topic.active && topic.ownerProcessId == exitingProcessId)

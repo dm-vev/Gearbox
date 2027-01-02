@@ -83,6 +83,10 @@ foundation::Status Esp32S3InterruptTimerRuntime::RouteKernelInterrupts() noexcep
     {
         return st;
     }
+    st = m_router.RoutePeripheral(Esp32S3CpuIrqMap::kParkSource, 1U,
+                                  Esp32S3CpuIrqMap::kCore1ParkLine);
+    if (!st.is_ok())
+        return st;
     return m_router.RoutePeripheral(GBX_ESP32S3_INTR_SOURCE_FROM_CPU1, 1U,
                                     Esp32S3CpuIrqMap::kCore1IpiLine);
 }
@@ -103,9 +107,13 @@ std::uint64_t Esp32S3InterruptTimerRuntime::ReadSystimerNanoseconds() const noex
         }
     }
 #endif
-    const std::uint64_t hi = ReadReg(soc_regs::kSystimerUnit0ValueHiReg) & 0xFFFFFU;
-    const std::uint64_t lo = ReadReg(soc_regs::kSystimerUnit0ValueLoReg);
-    const std::uint64_t ticks = (hi << 32U) | lo;
+    std::uint32_t hi, lo;
+    do
+    {
+        hi = ReadReg(soc_regs::kSystimerUnit0ValueHiReg) & 0xFFFFFU;
+        lo = ReadReg(soc_regs::kSystimerUnit0ValueLoReg);
+    } while (hi != (ReadReg(soc_regs::kSystimerUnit0ValueHiReg) & 0xFFFFFU));
+    const std::uint64_t ticks = (static_cast<std::uint64_t>(hi) << 32U) | lo;
     // 16 MHz timer => 62.5 ns per tick (ticks * 125 / 2).
     return (ticks * 125U) / 2U;
 }
@@ -119,33 +127,28 @@ Esp32S3InterruptTimerRuntime::ProgramSystimerCompare(std::uint8_t coreId,
         return foundation::StatusCode::InvalidArgument;
     }
     // Convert nanoseconds to 16 MHz ticks (deadlineNs * 2 / 125).
-    const std::uint64_t ticks = (deadlineNs * 2U) / 125U;
-    const auto hi = static_cast<std::uint32_t>((ticks >> 32U) & 0xFFFFFU);
-    const auto lo = static_cast<std::uint32_t>(ticks & 0xFFFFFFFFU);
-    if (coreId == 0U)
-    {
-        WriteReg(soc_regs::kSystimerConfReg,
-                 ReadReg(soc_regs::kSystimerConfReg) | soc_regs::kSystimerClkEnBit |
-                     soc_regs::kSystimerUnit0WorkEnBit | soc_regs::kSystimerTarget0WorkEnBit);
-        WriteReg(soc_regs::kSystimerTarget0ConfReg, 0U); // One-shot, Unit0
-        WriteReg(soc_regs::kSystimerTarget0HiReg, hi);
-        WriteReg(soc_regs::kSystimerTarget0LoReg, lo);
-        WriteReg(soc_regs::kSystimerComp0LoadReg, soc_regs::kSystimerCompLoadBit);
-        WriteReg(soc_regs::kSystimerIntEnaReg,
-                 ReadReg(soc_regs::kSystimerIntEnaReg) | soc_regs::kSystimerTarget0IntBit);
-    }
-    else
-    {
-        WriteReg(soc_regs::kSystimerConfReg,
-                 ReadReg(soc_regs::kSystimerConfReg) | soc_regs::kSystimerClkEnBit |
-                     soc_regs::kSystimerUnit0WorkEnBit | soc_regs::kSystimerTarget1WorkEnBit);
-        WriteReg(soc_regs::kSystimerTarget1ConfReg, 0U); // One-shot, Unit0
-        WriteReg(soc_regs::kSystimerTarget1HiReg, hi);
-        WriteReg(soc_regs::kSystimerTarget1LoReg, lo);
-        WriteReg(soc_regs::kSystimerComp1LoadReg, soc_regs::kSystimerCompLoadBit);
-        WriteReg(soc_regs::kSystimerIntEnaReg,
-                 ReadReg(soc_regs::kSystimerIntEnaReg) | soc_regs::kSystimerTarget1IntBit);
-    }
+    using namespace soc_regs;
+    const bool first = coreId == 0U;
+    const auto work = first ? kSystimerTarget0WorkEnBit : kSystimerTarget1WorkEnBit;
+    const auto irq = first ? kSystimerTarget0IntBit : kSystimerTarget1IntBit;
+    WriteReg(kSystimerIntEnaReg, ReadReg(kSystimerIntEnaReg) & ~irq);
+    WriteReg(kSystimerConfReg, ReadReg(kSystimerConfReg) & ~work);
+    ClearSystimerInterrupt(coreId);
+    if (deadlineNs == UINT64_MAX)
+        return foundation::Status::ok();
+    // Round up to the next 62.5 ns tick without overflowing a nanosecond deadline.
+    const auto ticks = (deadlineNs / 125U) * 2U + ((deadlineNs % 125U) * 2U + 124U) / 125U;
+    if (ticks >= (1ULL << 52U))
+        return foundation::StatusCode::OutOfRange;
+    WriteReg(first ? kSystimerTarget0ConfReg : kSystimerTarget1ConfReg, 0U);
+    WriteReg(first ? kSystimerTarget0HiReg : kSystimerTarget1HiReg,
+             static_cast<std::uint32_t>(ticks >> 32U));
+    WriteReg(first ? kSystimerTarget0LoReg : kSystimerTarget1LoReg,
+             static_cast<std::uint32_t>(ticks));
+    WriteReg(first ? kSystimerComp0LoadReg : kSystimerComp1LoadReg, kSystimerCompLoadBit);
+    WriteReg(kSystimerConfReg,
+             ReadReg(kSystimerConfReg) | kSystimerClkEnBit | kSystimerUnit0WorkEnBit | work);
+    WriteReg(kSystimerIntEnaReg, ReadReg(kSystimerIntEnaReg) | irq);
     return foundation::Status::ok();
 }
 
@@ -174,7 +177,7 @@ foundation::Status
 Esp32S3InterruptTimerRuntime::ConfigureTimerWatchdog(std::uint8_t coreId,
                                                      std::uint32_t timeoutMs) noexcept
 {
-    if (coreId >= GBX_ESP32S3_CPU_CORE_COUNT || timeoutMs == 0U)
+    if (coreId >= GBX_ESP32S3_CPU_CORE_COUNT || timeoutMs == 0U || timeoutMs > UINT32_MAX / 2U)
     {
         return foundation::StatusCode::InvalidArgument;
     }
@@ -183,14 +186,14 @@ Esp32S3InterruptTimerRuntime::ConfigureTimerWatchdog(std::uint8_t coreId,
     WriteReg(kSystemPeripRstEn0Reg, ReadReg(kSystemPeripRstEn0Reg) & ~clkBit);
     const std::uint32_t base = TimerGroupBase(coreId);
     WriteReg(base + soc_regs::kTimgWdtWProtectOffset, soc_regs::kTimgWdtWKey);
+    WriteReg(base + soc_regs::kTimgWdtConfig0Offset, 0U);
     WriteReg(base + soc_regs::kTimgWdtConfig1Offset,
              soc_regs::kTimgWdtPrescaler40k << soc_regs::kTimgWdtPrescalerShift);
-    WriteReg(base + soc_regs::kTimgWdtConfig2Offset, timeoutMs);
+    WriteReg(base + soc_regs::kTimgWdtConfig2Offset, timeoutMs * 2U);
     WriteReg(base + soc_regs::kTimgWdtFeedOffset, 1U);
     WriteReg(base + soc_regs::kTimgWdtConfig0Offset,
              soc_regs::kTimgWdtEnableBit | soc_regs::kTimgWdtStg0ResetSys |
-                 soc_regs::kTimgWdtSysResetLenMax | soc_regs::kTimgWdtCpuResetLenMax |
-                 soc_regs::kTimgWdtUseXtalBit | soc_regs::kTimgWdtConfUpdateEnBit);
+                 soc_regs::kTimgWdtSysResetLenMax | soc_regs::kTimgWdtCpuResetLenMax);
     WriteReg(base + soc_regs::kTimgWdtWProtectOffset, 0U);
     return foundation::Status::ok();
 }
@@ -216,7 +219,7 @@ foundation::Status Esp32S3InterruptTimerRuntime::DisableTimerWatchdog(std::uint8
     }
     const std::uint32_t base = TimerGroupBase(coreId);
     WriteReg(base + soc_regs::kTimgWdtWProtectOffset, soc_regs::kTimgWdtWKey);
-    WriteReg(base + soc_regs::kTimgWdtConfig0Offset, soc_regs::kTimgWdtConfUpdateEnBit);
+    WriteReg(base + soc_regs::kTimgWdtConfig0Offset, 0U);
     WriteReg(base + soc_regs::kTimgWdtWProtectOffset, 0U);
     return foundation::Status::ok();
 }

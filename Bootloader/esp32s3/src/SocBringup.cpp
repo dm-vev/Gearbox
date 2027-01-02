@@ -25,7 +25,9 @@ namespace
 
 // ESP32-S3 SoC bringup register addresses and bitfields.
 inline constexpr u32 kSystemCore1Control0Reg = 0x600C0000U;
-inline constexpr u32 kSystemCore1Control1Reg = 0x600C0004U;
+#if defined(__XTENSA__)
+extern "C" void ets_set_appcpu_boot_addr(u32 address);
+#endif
 inline constexpr u32 kSystemCpuPerConfReg = regs::kSystemCpuPerConfReg;
 inline constexpr u32 kSystemSysclkConfReg = regs::kSystemSysclkConfReg;
 inline constexpr u32 kRtcCntlSwCpuStallReg = 0x600080BCU;
@@ -186,17 +188,21 @@ bool SocBringup::BootAppCpuCore1(Core1EntryFn entryPoint) noexcept
 
 #if defined(__XTENSA__)
     const u32 entryAddr = static_cast<u32>(reinterpret_cast<std::uintptr_t>(entryPoint));
-    regs::WriteReg(kSystemCore1Control1Reg, entryAddr);
+    ets_set_appcpu_boot_addr(0U);
 
     // Clear software stall bits for APP_CPU before ungating and releasing reset.
     regs::ClearBits(kRtcCntlSwCpuStallReg, kRtcSwStallAppCpuC1Mask);
+    regs::ClearBits(0x60008000U, 3U); // RTC_CNTL_OPTIONS0.SW_STALL_APPCPU_C0
 
     u32 ctrl0 = regs::ReadReg(kSystemCore1Control0Reg);
-    ctrl0 |= kCore1ClkGateEnBit | kCore1ResettingBit;
+    ctrl0 |= kCore1ClkGateEnBit;
     regs::WriteReg(kSystemCore1Control0Reg, ctrl0);
-
-    ctrl0 &= ~(kCore1ResettingBit | kCore1RunstallBit);
+    ctrl0 &= ~kCore1RunstallBit;
     regs::WriteReg(kSystemCore1Control0Reg, ctrl0);
+    regs::WriteReg(kSystemCore1Control0Reg, ctrl0 | kCore1ResettingBit);
+    regs::WriteReg(kSystemCore1Control0Reg, ctrl0 & ~kCore1ResettingBit);
+    asm volatile("memw" ::: "memory");
+    ets_set_appcpu_boot_addr(entryAddr);
 #endif
 
     g_core1Entry = entryPoint;

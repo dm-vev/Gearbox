@@ -1,11 +1,4 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Tests — Host ASan/UBSan Verification
- * Module: GbxTests
- * File:   TestStage2XtensaDualCore.cpp
- * Unit tests for dual-core Stage-2 boot handoff and cross-core synchronisation.
- */
+// Gearbox6 OS — TestStage2XtensaDualCore.cpp
 #include "gbx/Foundation/StaticString.hpp"
 #include "gbx/Kernel/Abi/Core/CrashReport.h"
 #include "gbx/Kernel/Architecture/Isa/Xtensa/XtensaExceptionHandler.hpp"
@@ -51,7 +44,6 @@ public:
         std::uint32_t addr{0U};
         std::uint32_t value{0U};
     };
-
     [[nodiscard]] std::uint32_t ReadU32(std::uint32_t address) const noexcept override
     {
         for (std::size_t i = 0U; i < m_count; ++i)
@@ -63,7 +55,6 @@ public:
         }
         return 0U;
     }
-
     void WriteU32(std::uint32_t address, std::uint32_t value) noexcept override
     {
         ++m_writeCount;
@@ -80,7 +71,6 @@ public:
             m_entries[m_count++] = Entry{address, value};
         }
     }
-
     std::array<Entry, 64> m_entries{};
     std::size_t m_count{0U};
     std::uint32_t m_writeCount{0U};
@@ -90,11 +80,9 @@ void TestXtensaExceptionHandler() noexcept
 {
     XtensaExceptionHandler& handler = XtensaExceptionHandler::Active();
     handler.Reset();
-
     CHECK(handler.InstallVectorTable(0x40378100U).code() == StatusCode::InvalidArgument);
     CHECK(handler.InstallVectorTable(0x40378400U).is_ok() &&
           handler.InstalledVecbase() == 0x40378400U);
-
     CHECK(XtensaExceptionHandler::ClassifyExceptionCause(GBX_XTENSA_EXCCAUSE_LOAD_PROHIBITED) ==
           GBX_FAULT_MEMORY_PROTECTION_VIOLATION);
     CHECK(XtensaExceptionHandler::ClassifyExceptionCause(GBX_XTENSA_EXCCAUSE_ILLEGAL_INSTRUCTION) ==
@@ -148,7 +136,6 @@ void TestEsp32S3InterruptTimerRuntime() noexcept
     MockRegBus bus{};
     Esp32S3InterruptTimerRuntime soc{};
     soc.SetRegisterBus(&bus);
-
     CHECK(soc.RouteKernelInterrupts().is_ok());
     const std::uint32_t sysConf = bus.ReadU32(soc_regs::kSystimerConfReg);
     CHECK((sysConf & soc_regs::kSystimerTarget0WorkEnBit) != 0U &&
@@ -164,11 +151,18 @@ void TestEsp32S3InterruptTimerRuntime() noexcept
     soc.ClearSystimerInterrupt(1U);
     CHECK(soc.RaiseIpi(1U).is_ok() && soc.Router().IsIpiPending(1U) &&
           soc.AcknowledgeIpi(1U).is_ok() && !soc.Router().IsIpiPending(1U));
-
     CHECK(soc.ConfigureTimerWatchdog(0U, 5000U).is_ok());
     const std::uint32_t wdt0 = bus.ReadU32(soc_regs::kTimg0Base + soc_regs::kTimgWdtConfig0Offset);
-    CHECK((wdt0 & soc_regs::kTimgWdtConfUpdateEnBit) != 0U &&
-          (wdt0 & soc_regs::kTimgWdtUseXtalBit) != 0U);
+    CHECK((wdt0 & soc_regs::kTimgWdtEnableBit) != 0U && bus.ReadU32(0x6001F050U) == 10000U);
+    CHECK(soc.ConfigureTimerWatchdog(0U, UINT32_MAX).code() == StatusCode::InvalidArgument);
+    CHECK(soc.Router().QueryRoute(81U, 1U).cpuIntLine == 5U);
+    for (std::uint8_t i = 0; i < 4U; ++i)
+    {
+        CHECK(soc.RaiseIpi(i).is_ok() && bus.ReadU32(0x600C0030U + 4U * i) == 1U);
+        CHECK(soc.AcknowledgeIpi(i).is_ok() && bus.ReadU32(0x600C0030U + 4U * i) == 0U);
+    }
+    CHECK(soc.ProgramSystimerCompare(0U, UINT64_MAX).is_ok());
+    CHECK((bus.ReadU32(soc_regs::kSystimerIntEnaReg) & 3U) == 2U);
     CHECK(soc.ConfigureTimerWatchdog(1U, 5000U).is_ok() && soc.FeedTimerWatchdog(0U).is_ok() &&
           soc.FeedTimerWatchdog(1U).is_ok() && soc.DisableTimerWatchdog(1U).is_ok() &&
           bus.m_writeCount > 15U);
@@ -222,7 +216,6 @@ void TestDualCoreRuntimeParking() noexcept
     RuntimeHarness h{};
     DualCoreScheduler sched{};
     DualCoreRuntime runtime(sched, h.MakeHooks());
-
     static DualCoreStackPool stackPool{};
     runtime.SetStackLayout(stackPool.Layout());
     CHECK(runtime.StackLayout().TotalBytes() == kTotalInternalStackBudgetBytes &&
@@ -260,7 +253,6 @@ void TestDualCoreWatchdog() noexcept
         std::uint8_t panicCore{0xFFU};
         std::uint64_t stallMs{0U};
     } wdt{};
-
     WatchdogHardwareHooks hooks{};
     hooks.context = &wdt;
     hooks.feedTimerWdt = [](std::uint8_t core, void* ctx) noexcept
@@ -281,7 +273,6 @@ void TestDualCoreWatchdog() noexcept
         m->panicCore = core;
         m->stallMs = stall;
     };
-
     DualCoreWatchdog monitor(hooks);
     CHECK(monitor.ArmCore(0U, 1000U, 0U).is_ok() && monitor.ArmCore(1U, 1000U, 0U).is_ok());
     CHECK(monitor.HeartbeatCore(0U, 800U).is_ok() && monitor.CheckHealth(900U).is_ok());
@@ -296,13 +287,11 @@ void TestIpcDispatcher() noexcept
     RpcChannelBroker rpc{};
     std::uint8_t lastCore = 0xFFU;
     std::uint32_t notifications = 0U;
-
     struct NotifyCtx
     {
         std::uint8_t* lastCore;
         std::uint32_t* count;
     } nctx{&lastCore, &notifications};
-
     IpcDispatcher dispatcher(
         pubSub, rpc,
         [](std::uint8_t core, std::uint32_t, void* ctx) noexcept
@@ -312,7 +301,6 @@ void TestIpcDispatcher() noexcept
             ++(*c->count);
         },
         &nctx);
-
     CallerIdentity sys{};
     sys.processId = 1U;
     sys.securityDomainId = GBX_SECURITY_DOMAIN_SYSTEM;
@@ -323,7 +311,6 @@ void TestIpcDispatcher() noexcept
         GBX_SCOPE_IPC_ENDPOINT_NAME,
         static_cast<std::uint8_t>(GBX_CAP_SCOPE_ACCESS_BIND | GBX_CAP_SCOPE_ACCESS_CONNECT), 3U,
         "sys"};
-
     CHECK(dispatcher.RegisterCoreTopics(sys).is_ok() && dispatcher.CoreTopicsReady());
     const auto inputRoute = dispatcher.RouteInfo(KernelTopicRouteKind::Input);
     CHECK(inputRoute.has_value() && inputRoute.value().targetCore == 1U);
@@ -356,7 +343,6 @@ int main() noexcept
     TestMinidumpWriterTwoTier();
     TestDualCoreWatchdog();
     TestIpcDispatcher();
-
     if (g_failures != 0)
     {
         (void)std::fprintf(stderr, "TestStage2XtensaDualCore FAILED (%d failure(s))\n", g_failures);

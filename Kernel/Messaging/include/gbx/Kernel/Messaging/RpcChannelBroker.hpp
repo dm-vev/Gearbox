@@ -12,6 +12,7 @@
  */
 
 #pragma once
+#include "gbx/Kernel/Messaging/IpcWait.hpp"
 
 #include <array>
 #include <cstddef>
@@ -59,6 +60,7 @@ struct RpcEndpointConfig
 class RpcChannelBroker
 {
 public:
+    void BindWait(IpcWait wait) noexcept { m_wait = wait; }
     static constexpr std::size_t kMaxEndpoints = 16U;
     static constexpr std::size_t kMaxPendingCalls = 32U;
     static constexpr std::size_t kMaxEndpointNameBytes = 47U;
@@ -113,15 +115,45 @@ public:
     PollReply(RpcCallToken callToken, GbxProcessId clientProcessId,
               foundation::MonotonicTime now) noexcept;
 
+    [[nodiscard]] foundation::Status WaitForReply(RpcCallToken token, GbxProcessId pid,
+                                                  std::uint8_t core) noexcept
+    {
+        foundation::ScopedInterruptLock guard(m_lock);
+        auto* slot = ResolveCallLocked(token);
+        if (!slot)
+            return foundation::StatusCode::StaleHandle;
+        if (slot->clientProcessId != pid)
+            return foundation::StatusCode::AccessDenied;
+        if (!IsActiveCall(slot->state))
+            return foundation::Status::ok();
+        return m_wait.Park(core, IpcWait::kReply | slot->generation, GBX_THREAD_BLOCKED_IPC_REPLY,
+                           foundation::Deadline{slot->deadlineNs});
+    }
+
+    [[nodiscard]] foundation::Status WaitForRequest(RpcEndpointId id, GbxProcessId pid,
+                                                    std::uint8_t core,
+                                                    foundation::Deadline deadline) noexcept
+    {
+        foundation::ScopedInterruptLock guard(m_lock);
+        auto* ep = FindEndpointLocked(id);
+        if (!ep || ep->ownerProcessId != pid)
+            return foundation::StatusCode::AccessDenied;
+        for (const auto& call : m_calls)
+            if (call.endpointId == id && call.state == RpcCallState::Pending)
+                return foundation::Status::ok();
+        return m_wait.Park(core, IpcWait::kRequest | id, GBX_THREAD_BLOCKED_IPC_RECEIVE, deadline);
+    }
+
     std::size_t ExpireTimedOutCalls(foundation::MonotonicTime now) noexcept
     {
         std::size_t expired = 0U;
-        foundation::ScopedLock guard(m_lock);
+        foundation::ScopedInterruptLock guard(m_lock);
         for (CallSlot& call : m_calls)
         {
             if (IsActiveCall(call.state) && foundation::Deadline{call.deadlineNs}.is_expired(now))
             {
                 call.state = RpcCallState::TimedOut;
+                m_wait.Signal(IpcWait::kReply | call.generation);
                 ++expired;
             }
         }
@@ -132,7 +164,7 @@ public:
 
     [[nodiscard]] std::size_t ActiveEndpointCount() const noexcept
     {
-        foundation::ScopedLock guard(m_lock);
+        foundation::ScopedInterruptLock guard(m_lock);
         std::size_t count = 0U;
         for (const EndpointSlot& endpoint : m_endpoints)
         {
@@ -143,7 +175,7 @@ public:
 
     [[nodiscard]] std::size_t PendingCallCount() const noexcept
     {
-        foundation::ScopedLock guard(m_lock);
+        foundation::ScopedInterruptLock guard(m_lock);
         std::size_t count = 0U;
         for (const CallSlot& call : m_calls)
         {
@@ -225,12 +257,15 @@ private:
             if (call.endpointId == endpoint.endpointId && IsActiveCall(call.state))
             {
                 call.state = RpcCallState::PeerClosed;
+                m_wait.Signal(IpcWait::kReply | call.generation);
             }
         }
+        m_wait.Signal(IpcWait::kRequest | endpoint.endpointId);
         endpoint = EndpointSlot{};
     }
 
-    mutable foundation::SpinLock m_lock{};
+    IpcWait m_wait{};
+    mutable foundation::InterruptSafeSpinLock m_lock{};
     std::array<EndpointSlot, kMaxEndpoints> m_endpoints{};
     std::array<CallSlot, kMaxPendingCalls> m_calls{};
     std::uint32_t m_nextEndpointId{1U};
