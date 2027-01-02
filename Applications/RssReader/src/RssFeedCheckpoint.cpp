@@ -85,6 +85,9 @@ RssFeedStore::SaveCheckpoint(std::span<std::uint8_t> destination) const noexcept
              w.WriteLengthPrefixedString(a.title.view()).is_ok() &&
              w.WriteLengthPrefixedString(a.snippet.view()).is_ok();
     }
+    // Optional trailing URL table keeps pre-URL caches readable.
+    for (std::size_t i = 0; i < m_articleCount && ok; ++i)
+        ok = w.WriteLengthPrefixedString(m_articles[RingSlot(i)].url.view()).is_ok();
     if (!ok)
     {
         return unexpected(w.GetStatus().is_ok() ? Status{StatusCode::BufferTooSmall}
@@ -136,6 +139,15 @@ Status RssFeedStore::DecodePayload(std::span<const std::uint8_t> payload, bool a
         {
             return StatusCode::MalformedPayload;
         }
+    }
+    const bool links = !r.IsAtEnd();
+    for (std::size_t i = 0; i < *aCount; ++i)
+    {
+        auto& url = apply ? m_articles[i].url : sArt.url;
+        if (!links)
+            url.clear();
+        else if (!ReadStr(r, url, apply))
+            return StatusCode::MalformedPayload;
     }
     return r.IsAtEnd() ? Status::ok() : StatusCode::MalformedPayload;
 }

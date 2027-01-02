@@ -53,9 +53,9 @@ void PolicyAction(DesktopShell& sh, Bundle& vb) noexcept
         return Lock(sh, vb);
     }
     if (!sh.SetSecurityPolicy(policy))
-        return vb.Show(Mode::List, "Settings save failed");
+        return vb.Show(Mode::List, sh.Tr("Settings save failed", "Сбой сохранения настроек"));
     vb.vault.SetAutoLockTimeout(policy.LockMs());
-    vb.Show(Mode::List, "Policy saved");
+    vb.Show(Mode::List, sh.Tr("Policy saved", "Политика сохранена"));
 }
 
 void Browse(DesktopShell& sh, Bundle& vb, const ShellInputEvent& ev, std::uint64_t now) noexcept

@@ -14,6 +14,7 @@ struct MailViewState
 {
     MailInboxModel local{};
     MailInboxModel* live{};
+    SV notice{};
     MailInboxModel& Model() noexcept { return live ? *live : local; }
     const MailInboxModel& Model() const noexcept { return live ? *live : local; }
     std::array<std::uint8_t, kMailCkptBytes> ckpt{};
@@ -28,13 +29,15 @@ struct MailViewState
 inline void StartCompose(MailViewState& st, const MailMessage* msg, bool fwd) noexcept
 {
     st.composeOpen = true;
+    st.notice = {};
     st.optionsOpen = false;
     st.fld = {};
     st.flen = {};
     st.composeField = (msg && !fwd) ? 3U : 0U;
     if (msg)
     {
-        const SV raw = msg->sender.view(), pfx = fwd ? "Fwd: " : "Re: ";
+        const SV raw = msg->folder == MailFolder::Sent ? msg->recipient.view() : msg->sender.view(),
+                 pfx = fwd ? "Fwd: " : "Re: ";
         const std::size_t lt = raw.find('<'), gt = raw.find('>');
         const SV addr = (lt != SV::npos && gt != SV::npos && gt > lt + 1U)
                             ? raw.substr(lt + 1U, gt - lt - 1U)
@@ -49,6 +52,58 @@ inline void StartCompose(MailViewState& st, const MailMessage* msg, bool fwd) no
     }
 }
 
+inline void ResumeDraft(MailViewState& st) noexcept
+{
+    const auto& draft = st.Model().GetDraft();
+    StartCompose(st, nullptr, false);
+    st.flen[0] = foundation::BufferWriter{st.fld[0]}.write(draft.recipient.view()).size();
+    st.flen[2] = foundation::BufferWriter{st.fld[2]}.write(draft.subject.view()).size();
+    st.flen[3] = foundation::BufferWriter{st.fld[3]}.write(draft.body.view()).size();
+}
+
+inline bool SaveDraft(DesktopShell& shell, MailViewState& st) noexcept
+{
+    if (!st.live)
+        return true;
+    auto& binding = *shell.LiveContext()->mail;
+    if (!binding.SetDraft(st.Field(0), st.Field(2), st.Field(3)).is_ok() ||
+        !live_comms::Persist(shell, binding, st.ckpt))
+    {
+        st.notice = "Draft save failed";
+        return false;
+    }
+    st.notice = {};
+    return true;
+}
+
+inline void SendDraft(DesktopShell& shell, MailViewState& st) noexcept
+{
+    auto& binding = *shell.LiveContext()->mail;
+    const auto address = st.Field(0);
+    const auto at = address.find('@');
+    if (at == SV::npos || !at || at + 1 >= address.size() ||
+        address.find_first_of(" ,;\r\n") != SV::npos || address.find('@', at + 1) != SV::npos ||
+        st.Field(2).empty())
+    {
+        st.notice = "Check recipient and subject";
+        return;
+    }
+    if (!SaveDraft(shell, st))
+        return;
+    const auto& clock = shell.LiveClock();
+    if (!binding.SendDraftToOutbox(clock.synced ? clock.utcEpochSeconds * 1000ULL : 0))
+    {
+        st.notice = "Queue failed, draft retained";
+        return;
+    }
+    st.composeOpen = false;
+    st.folderIdx = 2;
+    shell.SetActiveDetailOpen(false);
+    shell.SetActiveCursor(st.Model().OutboxCount() - 1);
+    st.notice =
+        live_comms::Persist(shell, binding, st.ckpt) ? "Queued" : "Queued, cache write failed";
+}
+
 inline void HandleCompose(DesktopShell& shell, MailViewState& st, const ShellInputEvent& ev,
                           std::uint64_t nowMs) noexcept
 {
@@ -57,20 +112,14 @@ inline void HandleCompose(DesktopShell& shell, MailViewState& st, const ShellInp
         st.composeField =
             static_cast<std::uint8_t>((st.composeField + (ev.key == ShellKey::Up ? 3U : 1U)) % 4U);
     }
+    if (st.live && st.composeField == 1)
+        st.composeField = ev.key == ShellKey::Up ? 0 : 2;
+    if (st.live && ev.key == ShellKey::Enter)
+        return SendDraft(shell, st);
     if (ev.key == ShellKey::Enter && st.flen[0U] > 0U && st.flen[2U] > 0U)
     {
-        auto* ctx = shell.LiveContext();
-        if (ctx && ctx->mail)
-        {
-            st.composeOpen = !ctx->mail->SetDraft(st.Field(0), st.Field(2), st.Field(3)).is_ok() ||
-                             !ctx->mail->SendDraftToOutbox(nowMs);
-            if (st.composeOpen)
-            {
-                (void)ctx->commsStatus.assign("Mail queue failed");
-            }
-            (void)live_comms::Persist(shell, *ctx->mail, st.ckpt);
+        if (shell.LiveContext())
             return;
-        }
         if (st.Model().SetDraft(st.Field(0U), st.Field(2U), st.Field(3U)).is_ok() &&
             st.Model().QueueDraftForSend(nowMs).has_value())
         {
@@ -88,10 +137,12 @@ inline void HandleCompose(DesktopShell& shell, MailViewState& st, const ShellInp
     {
         const std::size_t f = std::min<std::size_t>(st.composeField, 3U);
         const std::size_t cap = (f == 3U) ? 160U : (f == 2U ? 64U : 48U);
-        (EditLineInput(st.fld[f].data(), cap, st.flen[f], ev) && shell.LiveContext() &&
-         shell.LiveContext()->mail)
-            ? (void)shell.LiveContext()->mail->SetDraft(st.Field(0U), st.Field(2U), st.Field(3U))
-            : void();
+        if (EditLineInput(st.fld[f].data(), cap, st.flen[f], ev))
+        {
+            (void)SaveDraft(shell, st);
+        }
+        else if (ev.key == ShellKey::Char)
+            st.notice = "Field full";
     }
 }
 

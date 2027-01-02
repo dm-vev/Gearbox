@@ -11,6 +11,7 @@
  */
 
 #include "gbx/Applications/RssReader/RssFeedStore.hpp"
+#include "gbx/Foundation/Utf8.hpp"
 
 #include <utility>
 
@@ -200,6 +201,13 @@ Status RssFeedStore::UnsubscribeFeed(std::uint32_t feedId) noexcept
         m_feeds[i - 1U] = m_feeds[i];
     }
     --m_feedCount;
+    for (auto i = m_articleCount; i > 0; --i)
+    {
+        const auto& article = m_articles[RingSlot(i - 1)];
+        if (article.feedId == feedId && !article.IsSaved())
+            RemoveArticle(article.articleId);
+    }
+
     return Status::ok();
 }
 
@@ -217,7 +225,8 @@ const RssFeed* RssFeedStore::FindFeed(std::uint32_t feedId) const noexcept
 
 Expected<std::uint32_t> RssFeedStore::PushArticle(std::uint32_t feedId, std::string_view title,
                                                   std::string_view htmlBody,
-                                                  std::uint64_t publishedMs) noexcept
+                                                  std::uint64_t publishedMs,
+                                                  std::string_view url) noexcept
 {
     const std::string_view t = AsciiText::TrimWhitespace(title);
     if (FindFeed(feedId) == nullptr || t.empty())
@@ -228,24 +237,19 @@ Expected<std::uint32_t> RssFeedStore::PushArticle(std::uint32_t feedId, std::str
     {
         return unexpected(Status{StatusCode::BufferTooSmall});
     }
-    std::array<char, 128U> snippet{};
+    std::array<char, 256U> snippet{};
     const std::size_t len = StripHtmlSnippet(htmlBody, snippet);
     RssArticle art{m_nextArticleId++, feedId, 0U, publishedMs, {}, {}};
-    if (!art.title.assign(t) || !art.snippet.assign(std::string_view{snippet.data(), len}))
+    if (!art.url.assign(url) || !art.title.assign(t) ||
+        !art.snippet.assign(std::string_view{
+            snippet.data(), foundation::utf8::safe_prefix_length({snippet.data(), len}, len)}))
     {
         return unexpected(Status{StatusCode::InternalError});
     }
     // Evict the oldest article by advancing `m_articleHead` once the ring is saturated.
-    const bool wasFull = (m_articleCount == kMaxArticles);
-    m_articles[(m_articleHead + m_articleCount) % kMaxArticles] = art;
-    if (wasFull)
-    {
-        m_articleHead = (m_articleHead + 1U) % kMaxArticles;
-    }
-    else
-    {
-        ++m_articleCount;
-    }
+    if (!ReserveArticle())
+        return unexpected(Status{StatusCode::QueueFull});
+    m_articles[RingSlot(m_articleCount++)] = art;
     return art.articleId;
 }
 

@@ -184,19 +184,19 @@ TelegramSyncBackend::ParseMediaPreviewAck(std::span<const std::uint8_t> ackCborP
     return meta;
 }
 
-fnd::Expected<std::uint64_t> TelegramSyncBackend::QueueOfflineSend(OfflineOutboxStore& outbox,
-                                                                   std::uint64_t dialogId,
-                                                                   std::string_view text,
-                                                                   std::string_view clientMsgId,
-                                                                   std::uint64_t nowMs) noexcept
+fnd::Expected<std::uint64_t>
+TelegramSyncBackend::QueueOfflineSend(OfflineOutboxStore& outbox, std::uint64_t dialogId,
+                                      std::string_view text, std::string_view clientMsgId,
+                                      std::uint64_t nowMs, std::uint64_t reply) noexcept
 {
     std::array<std::uint8_t, OutboxEntry::kMaxPayloadBytes> cbor{};
     CborWriter w{cbor};
-    const bool ok = w.WriteMapHeader(4U).is_ok() && w.WriteText("op").is_ok() &&
+    const bool ok = w.WriteMapHeader(reply ? 5U : 4U).is_ok() && w.WriteText("op").is_ok() &&
                     w.WriteText("tg_send").is_ok() && w.WriteText("dialog_id").is_ok() &&
                     w.WriteUInt(dialogId).is_ok() && w.WriteText("text").is_ok() &&
                     w.WriteText(text).is_ok() && w.WriteText("client_msg_id").is_ok() &&
-                    w.WriteText(clientMsgId).is_ok();
+                    w.WriteText(clientMsgId).is_ok() &&
+                    (!reply || (w.WriteText("reply_to").is_ok() && w.WriteUInt(reply).is_ok()));
     if (!ok)
     {
         return fnd::unexpected(w.GetStatus());

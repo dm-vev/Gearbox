@@ -1,11 +1,3 @@
-/*
- * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
- * Copyright (c) 2026 Gearbox6 Project
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   DesktopShellViews.hpp
- * Shared UiTree builders, scratch buffer, and view dispatch declarations.
- */
 #pragma once
 
 #include <algorithm>
@@ -214,11 +206,11 @@ inline void AddPopupOverlay(UiBuilder& b, NodeId root, std::span<const std::stri
     {
         sc.popupItems[i] = items[i];
     }
-    const std::int16_t rowH = (count > 5U) ? 21 : 23;
-    const std::int16_t h = static_cast<std::int16_t>(
-        static_cast<std::int16_t>(std::min<std::size_t>(count, 6U)) * rowH + 10);
+    const bool compact = count >= 6U;
+    const auto height = static_cast<std::int16_t>(compact ? 10 + 6 * 21 : 17 + count * 23);
     const NodeId id =
-        b.AddAbsolute(root, UiNodeKind::PopupMenu, x, static_cast<std::int16_t>(216 - h), w, h);
+        b.AddAbsolute(root, UiNodeKind::PopupMenu, compact ? 76 : x,
+                      static_cast<std::int16_t>(210 - height), compact ? 197 : w, height);
     if (id != api::user_interface::tree::kInvalidNode)
     {
         auto& n = b.Tree().Node(id);

@@ -18,6 +18,8 @@ struct RssViewState
     std::array<char, 96> url{};
     std::size_t len{};
     bool editing{}, overflow{};
+    bool link{};
+    std::uint32_t opened{};
     SV notice{};
     RssFeedStore& Store() noexcept { return live ? *live : local; }
     const RssFeedStore& Store() const noexcept { return live ? *live : local; }
@@ -125,16 +127,49 @@ inline void EditSubscription(DesktopShell& sh, RssViewState& st, const ShellInpu
     st.tabIdx = 1;
     sh.SetActiveDetailOpen(false);
     sh.SetActiveCursor(st.Store().FeedCount() - 1);
-    st.notice = st.live ? "Subscription queued" : "Feed added";
+    st.notice = st.live ? "Saved, pending sync" : "Feed added";
     st.Save(sh);
 }
+inline void ApplyArticleOption(DesktopShell& sh, RssViewState& st, const RssArticle& art) noexcept
+{
+    const auto op = st.optCursor;
+    if (op == 1)
+    {
+        const bool save = !art.IsSaved();
+        (void)st.Store().SetSaved(art.articleId, save);
+        st.notice = save ? "Saved offline" : "Removed from saved";
+        if (!save && st.tabIdx == 2)
+            sh.SetActiveDetailOpen(false);
+    }
+    else if (op == 6)
+    {
+        if (st.tabIdx == 2)
+            (void)st.Store().SetSaved(art.articleId, false);
+        else
+            (void)st.Store().RemoveArticle(art.articleId);
+        sh.SetActiveDetailOpen(false);
+    }
+    else
+    {
+        if (op == 2 && art.url.empty())
+        {
+            st.notice = "No link cached";
+            return;
+        }
+        st.link = op == 2;
+        st.readerScroll = st.maxScroll = 0;
+        st.opened = art.articleId;
+        sh.SetActiveDetailOpen(true);
+    }
+}
+
 inline void ExecRssOpt(DesktopShell& sh, RssViewState& st, std::span<std::uint32_t> ids,
                        std::size_t n, std::size_t cur, std::uint64_t nowMs) noexcept
 {
     st.optionsOpen = false;
     const std::size_t op = st.optCursor;
     const auto* art = (st.tabIdx != 1U && n > 0U) ? st.Store().FindArticle(ids[cur]) : nullptr;
-    if (op == 2)
+    if (op == 2 && (!st.live || !art))
     {
         st.tabIdx = 1U;
         st.filterFeedId = 0;
@@ -146,21 +181,15 @@ inline void ExecRssOpt(DesktopShell& sh, RssViewState& st, std::span<std::uint32
         st.notice = "Select an article or feed";
         return;
     }
-    if (op == 3 || op == 5 || (op == 1 && st.tabIdx == 2))
+    if (op == 3 || op == 5)
         sh.SetActiveDetailOpen(false);
-    if (art != nullptr && (op <= 2U || op == 6U))
-    {
-        (op == 1U) ? static_cast<void>(st.Store().SetSaved(art->articleId, !art->IsSaved()))
-        : (op == 6U)
-            ? (static_cast<void>(st.tabIdx == 2U ? st.Store().SetSaved(art->articleId, false)
-                                                 : st.Store().SetRead(art->articleId, true)),
-               sh.SetActiveDetailOpen(false))
-            : static_cast<void>(st.readerScroll = 0U, sh.SetActiveDetailOpen(true));
-        return;
-    }
+    if (art && (op <= 2U || op == 6U))
+        return ApplyArticleOption(sh, st, *art);
+    const auto selected = st.tabIdx == 1 && n ? st.FeedId(cur) : st.filterFeedId;
     if (op == 3U)
     {
-        for (std::size_t i = 0U, t = st.Store().FilterArticles({0U, true, false}, ids); i < t; ++i)
+        for (std::size_t i = 0U, t = st.Store().FilterArticles({selected, true, false}, ids); i < t;
+             ++i)
         {
             (void)st.Store().SetRead(ids[i], true);
         }
@@ -177,14 +206,13 @@ inline void ExecRssOpt(DesktopShell& sh, RssViewState& st, std::span<std::uint32
     }
     else if (op == 5U)
     {
-        st.filterFeedId = st.tabIdx = 0U, sh.SetActiveCursor(0U);
         if (sh.LiveContext() && sh.LiveContext()->rss)
         {
             st.extra.fill(0U);
-            st.notice =
-                sh.LiveContext()->rss->RefreshFeed(0).is_ok() ? "Refresh queued" : "Refresh failed";
+            st.notice = sh.LiveContext()->rss->RefreshFeed(selected).is_ok() ? "Refresh queued"
+                                                                             : "Refresh failed";
         }
-        else if (!st.refreshed && st.Store().FeedCount() > 0U)
+        else if (!sh.LiveContext() && !st.refreshed && st.Store().FeedCount() > 0U)
         {
             st.refreshed =
                 st.Store()
@@ -195,6 +223,7 @@ inline void ExecRssOpt(DesktopShell& sh, RssViewState& st, std::span<std::uint32
     else if (op == 6U && st.tabIdx == 1U && cur < st.Store().FeedCount())
     {
         (void)st.Store().UnsubscribeFeed(st.FeedId(cur));
+        st.notice = "Removed feed, kept saved articles";
         st.extra.fill(0);
         sh.SetActiveCursor(0U);
     }

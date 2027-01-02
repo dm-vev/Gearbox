@@ -1,6 +1,7 @@
 // Gearbox6 OS — Copyright (c) 2026 Gearbox6 Project
 // Layer: Applications. Desktop shell lifecycle and tick scheduling.
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
+#include "DesktopShellAvailability.hpp"
 #include "DesktopShellEmulatorSession.hpp"
 #include "DesktopShellGameSession.hpp"
 #include "DesktopShellStatus.hpp"
@@ -22,9 +23,7 @@ void DesktopShell::BindLiveContext(DesktopShellLiveContext* ctx) noexcept
     const bool changed = ctx != m_liveCtx;
     if (changed)
     {
-        if (m_activeApp == ActiveAppId::Terminal || m_activeApp == ActiveAppId::Shell ||
-            m_activeApp == ActiveAppId::Emulators || m_activeApp == ActiveAppId::NativeGames ||
-            m_activeApp == ActiveAppId::Roguelike || m_activeApp == ActiveAppId::SecurityVault)
+        if (views::NeedsRebind(m_activeApp))
             ReturnHome();
         ScrubClipboard();
         m_security = {};
@@ -117,6 +116,8 @@ void DesktopShell::OpenApp(ActiveAppId appId, std::uint64_t nowMs) noexcept
     {
         indicators::RecordRecentApp(m_recentApps, appId);
     }
+    if (m_activeApp == ActiveAppId::TelegramCommunicator && m_liveCtx && m_liveCtx->telegram)
+        m_liveCtx->telegram->Controller().CloseDialog();
     views::FlushGameSession(*this);
     views::CloseLiveEmulator(*this);
     DestroyActiveState();
@@ -129,13 +130,16 @@ void DesktopShell::OpenApp(ActiveAppId appId, std::uint64_t nowMs) noexcept
     m_lastTickMs = nowMs;
     m_lastNowMs = (nowMs >= m_lastNowMs) ? nowMs : m_lastNowMs;
     m_viewMode = ShellViewMode::ActiveApp;
-    views::IsCoreApp(appId) ? views::InitCoreView(*this, appId, nowMs)
-                            : views::InitPocketView(*this, appId, nowMs);
+    if (!views::BindingMissing(*this))
+        views::IsCoreApp(appId) ? views::InitCoreView(*this, appId, nowMs)
+                                : views::InitPocketView(*this, appId, nowMs);
     MarkDirty();
     SyncStatusBar(nowMs);
 }
 void DesktopShell::ReturnHome() noexcept
 {
+    if (m_activeApp == ActiveAppId::TelegramCommunicator && m_liveCtx && m_liveCtx->telegram)
+        m_liveCtx->telegram->Controller().CloseDialog();
     views::FlushGameSession(*this);
     views::CloseLiveEmulator(*this);
     DestroyActiveState();
@@ -263,6 +267,13 @@ void DesktopShell::HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) n
     }
     else if (m_viewMode == ShellViewMode::ActiveApp)
     {
+        if (views::BindingMissing(*this) ||
+            (views::IsCommunication(m_activeApp) && !m_activeStorageUsed))
+        {
+            if (ev.key == ShellKey::Back)
+                ReturnHome();
+            return;
+        }
         views::IsCoreApp(m_activeApp) ? views::HandleCoreInput(*this, ev, nowMs)
                                       : views::HandlePocketInput(*this, ev, nowMs);
     }

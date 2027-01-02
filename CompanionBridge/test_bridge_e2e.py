@@ -17,7 +17,9 @@ _BRIDGE_DIR = str(Path(__file__).resolve().parent)
 if _BRIDGE_DIR not in sys.path:
     sys.path.insert(0, _BRIDGE_DIR)
 
-from ai_proxy import AiProxyService
+from ai_proxy import AiProxyService, MockAiProvider, UnavailableAiProvider, AiProxyError
+from telegram_gateway import UnavailableTelegram, LoopbackTelegramGateway
+from mail_relay import UnavailableMail
 from backup_store import BackupIntegrityError, BackupStore, encrypt_envelope, load_backup_key_from_env
 from bridge_framing import (
     BRIDGE_HELLO_BANNER,
@@ -127,6 +129,15 @@ def _make_solid_bmp24(width: int, height: int, rgb: tuple[int, int, int]) -> byt
 
 
 class CompanionBridgeE2ETest(unittest.TestCase):
+    def test_unavailable_providers(self) -> None:
+        self.assertEqual(RssFetcherService().list_feeds(), [])
+        with self.assertRaises(RuntimeError):
+            UnavailableTelegram().send_message(42, "test")
+        with self.assertRaises(RuntimeError):
+            UnavailableMail().send_mail(1, "a@example.invalid", "test", "test")
+        with self.assertRaises(AiProxyError):
+            AiProxyService(provider=UnavailableAiProvider()).stream_completion("test", 1, "test")
+
     def test_selftest_wire_compat(self) -> None:
         self.assertEqual(run_selftest(), 0)
 
@@ -255,6 +266,51 @@ class CompanionBridgeE2ETest(unittest.TestCase):
         self.assertTrue(chunks[-1].is_final)
         self.assertTrue(all(len(c.token_text.encode()) <= 511 for c in chunks))
         self.assertEqual("".join(c.token_text for c in chunks), token)
+
+    def test_bot_cursor_recovery_and_replies(self) -> None:
+        from unittest.mock import patch
+
+        updates = [
+            {"update_id": 170, "message": {"message_id": 90, "text": "€" * 100,
+                "chat": {"id": -1, "type": "supergroup", "title": "Group"}}},
+            {"update_id": 175, "channel_post": {"message_id": 2, "caption": "News",
+                "chat": {"id": -2, "type": "channel", "title": "Channel"}}},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "telegram.json"
+            gateway = BotApiTelegramGateway("synthetic", state_path=path)
+            with patch.object(gateway, "_api_call", return_value=updates):
+                page, cursor = gateway.pull_updates(0, 1)
+            self.assertEqual((cursor, page[0].sender, page[0].flags), (170, "Group", 8))
+            self.assertEqual(page[0].preview, "€" * 85)
+            restored = BotApiTelegramGateway("synthetic", state_path=path)
+            with patch.object(restored, "_api_call", return_value=[]):
+                legacy, update_id = restored.pull_updates(cursor, 1)
+                positional, position = restored.pull_page(1, 1)
+            self.assertEqual((update_id, position), (175, 2))
+            self.assertEqual(legacy, positional)
+            self.assertEqual((legacy[0].message_id, legacy[0].flags), (2, 4))
+            with patch.object(restored, "_api_call", return_value={"message_id": 8}) as send:
+                receipt = restored.send_message(-2, "reply", "42.7", 2)
+                self.assertEqual(restored.send_message(-2, "reply", "42.7", 2), receipt)
+                send.assert_called_once_with("sendMessage", {
+                    "chat_id": -2, "text": "reply", "reply_parameters": {"message_id": 2}
+                })
+
+    def test_failed_pulls_do_not_skip_data(self) -> None:
+        from unittest.mock import MagicMock
+
+        relay = MagicMock()
+        conn = relay._open_imap.return_value.__enter__.return_value
+        conn.select.return_value = ("OK", [])
+        conn.uid.side_effect = [("OK", [b"14 11 12 9"]), ("NO", [])]
+        with self.assertRaisesRegex(RuntimeError, "UID 11"):
+            ImapSmtpMailRelay.pull_digests(relay, since_uid=10, limit=1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rss.json"
+            path.write_text('{"positions":[1],"next_position":2}', encoding="utf-8")
+            with self.assertRaises(RssFetcherError):
+                RssFetcherService(path)
 
     def test_mail_html_rfc822_and_persistence(self) -> None:
         self.assertEqual(
@@ -488,7 +544,7 @@ class CompanionBridgeE2ETest(unittest.TestCase):
 
             backup_key = load_backup_key_from_env()
             store = BackupStore(tmp_path / "backups", master_key=backup_key, chunk_size=256)
-            ai_proxy = AiProxyService(max_tokens_per_session=12)
+            ai_proxy = AiProxyService(provider=MockAiProvider(), max_tokens_per_session=12)
             cfg = BridgeServerConfig(
                 host="127.0.0.1",
                 port=0,
@@ -500,7 +556,7 @@ class CompanionBridgeE2ETest(unittest.TestCase):
                 health_host="127.0.0.1",
                 health_port=0,
             )
-            server = CompanionBridgeServer(cfg, ai_proxy=ai_proxy, backup_store=store)
+            server = CompanionBridgeServer(cfg, ai_proxy=ai_proxy, backup_store=store, telegram=LoopbackTelegramGateway(), mail_relay=LoopbackMailRelay(), rss_fetcher=RssFetcherService(seed_default_data=True))
             await server.start()
             client_ctx = _client_ssl_ctx(cert_path)
             try:

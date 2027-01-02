@@ -134,8 +134,17 @@ public:
                   kSize);
     explicit BridgeCache(ShellBridgeDeps& deps) noexcept
         : m_sc(deps.storageClock)
+        , m_outbox(deps.services.Outbox())
         , m_buf(std::span{deps.psramWorkspace.audioStreamScratch}.subspan(kOffset, kSize))
     {
+    }
+    bool Pending(std::uint64_t id) const noexcept { return m_outbox.FindById(id) != nullptr; }
+    bool HasPrompt() const noexcept
+    {
+        for (std::size_t i = 0; i < m_outbox.Count(); ++i)
+            if (m_outbox.At(i)->kind == svc::OutboxEntryKind::AiPrompt)
+                return true;
+        return false;
     }
     void Restore(Context& ctx) noexcept
     {
@@ -236,6 +245,7 @@ private:
     std::uint64_t m_telegramPosition{}, m_rssPosition{};
     std::uint64_t m_committedTelegram{}, m_committedMail{};
     TDeckStorageClock& m_sc;
+    svc::OfflineOutboxStore& m_outbox;
     Buffer m_buf;
     Context* m_live{};
     std::uint64_t m_nextRetry{};

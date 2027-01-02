@@ -90,9 +90,9 @@ void PaintStatusHeader(const UiTree& tree, const UiNode& node, Rgb565Canvas& can
         foundation::BufferWriter uw{ubuf};
         const std::uint32_t u = extras & 0xFFU;
         (u > 99U) ? (void)uw.write("99+") : (void)uw.write_u64(u);
-        DrawBevelBox(canvas, 247, 5, 28, 13, 6, R::C565(0xF9A6U), R::C565(0xB882U),
+        DrawBevelBox(canvas, 247, 5, 28, 14, 6, R::C565(0xF9A6U), R::C565(0xB882U),
                      R::C565(0x6041U));
-        R::DrawTextVertCentered(canvas, 261, 5, 13, uw.view(), R::C565(0xFFFFU), F::Small13, 26,
+        R::DrawTextVertCentered(canvas, 261, 5, 14, uw.view(), R::C565(0xFFFFU), F::Small13, 26,
                                 A::Center);
     }
     DrawBatteryWidget(canvas, node.i1, ink);
@@ -278,11 +278,12 @@ void PaintSetting(const UiTree& tree, const UiNode& node, Rgb565Canvas& canvas) 
     {
         DrawSelectionCard(canvas, node.x, node.y, node.w, node.h, th);
     }
-    R::DrawText(canvas, node.x + 16, node.y + 25, tree.TextOf(node.text0),
-                R::C565(sel ? th.selected : th.ink), F::Row17, 280);
-    R::FillRoundRect(canvas, node.x + 128, node.y + 34, 175, 21, 2,
+    const bool compact = node.h < 54;
+    R::DrawText(canvas, node.x + 16, node.y + (compact ? 18 : 25), tree.TextOf(node.text0),
+                R::C565(sel ? th.selected : th.ink), compact ? F::Title16 : F::Row17, 280);
+    R::FillRoundRect(canvas, node.x + 128, node.y + node.h - 26, 175, 21, 2,
                      sel ? ColorRgb565::from_hex(0x716970) : R::C565(th.value));
-    R::DrawTextCentered(canvas, node.x + 215, node.y + 51, tree.TextOf(node.text1),
+    R::DrawTextCentered(canvas, node.x + 215, node.y + node.h - 9, tree.TextOf(node.text1),
                         R::C565(sel ? 0xFFFF : th.ink), F::Title16, 165);
 }
 

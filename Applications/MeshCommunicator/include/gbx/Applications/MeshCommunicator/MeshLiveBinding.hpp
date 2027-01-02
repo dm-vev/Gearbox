@@ -41,6 +41,7 @@ class IMeshLivePort
 public:
     virtual ~IMeshLivePort() noexcept = default;
 
+    virtual void Changed() noexcept {}
     [[nodiscard]] virtual foundation::Status
     TransmitWire(api::mesh_radio::MeshProtocolKind proto,
                  std::span<const std::uint8_t> wireBytes) noexcept = 0;
@@ -77,6 +78,10 @@ public:
     ComposeTransmit(std::string_view text, std::span<std::uint8_t> wireScratch,
                     std::uint64_t nowMs) noexcept
     {
+        if (!m_ctrl.ActiveThread())
+            return foundation::unexpected(foundation::Status{foundation::StatusCode::InvalidState});
+        const auto previous = *m_ctrl.ActiveThread();
+        const auto tracker = m_ctrl.AckState();
         const auto tx = m_ctrl.ComposeWireMessage(text, wireScratch, nowMs);
         if (!tx.has_value())
         {
@@ -93,8 +98,11 @@ public:
         {
             if (const auto qSt = m_port.QueueOutbox(tx->protocol, frame); !qSt.is_ok())
             {
+                m_ctrl.UndoTransmit(previous, tracker, false);
                 return foundation::unexpected(qSt);
             }
+            m_ctrl.UndoTransmit(previous, tracker, true);
+            m_port.Changed();
             ++m_outboxQueued;
             return foundation::unexpected(sendSt);
         }
@@ -141,6 +149,7 @@ public:
     }
 
     /// @brief Scrolls the active thread cursor safely and selects the highlighted thread.
+    void Changed() noexcept { m_port.Changed(); }
     void ScrollThread(std::int32_t delta) noexcept
     {
         const std::size_t count = m_ctrl.ThreadCount();

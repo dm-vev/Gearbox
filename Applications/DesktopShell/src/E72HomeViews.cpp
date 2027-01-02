@@ -13,6 +13,7 @@
 #include "gbx/Foundation/Format.hpp"
 #include <algorithm>
 #include <array>
+#include <utility>
 
 namespace gbx::apps::desktop_shell
 {
@@ -27,12 +28,16 @@ using api::user_interface::tree::UiNodeKind;
 using e72_ui::E72HomeMode;
 
 using namespace menu_defs;
-std::array<TaskEntry, 4U> g_taskEntries{};
+std::array<std::pair<E72IconId, std::string_view>, 4U> g_taskEntries{};
 
 [[nodiscard]] E72IconId TaskIconForApp(ActiveAppId app) noexcept
 {
     using A = ActiveAppId;
-    return (app == A::TelegramCommunicator)          ? E72IconId::Telegram
+    return (app == A::Profiles)                      ? E72IconId::Profiles
+           : (app == A::BookReader)                  ? E72IconId::Reader
+           : (app == A::RssReader)                   ? E72IconId::Rss
+           : (app == A::AiAssistant)                 ? E72IconId::Aichat
+           : (app == A::TelegramCommunicator)        ? E72IconId::Telegram
            : (app == A::MeshCommunicator)            ? E72IconId::Mesh
            : (app == A::MailClient)                  ? E72IconId::Email
            : (app == A::OfflineMaps)                 ? E72IconId::Maps
@@ -61,7 +66,7 @@ std::array<TaskEntry, 4U> g_taskEntries{};
                    : ((app == A::MeshCommunicator)
                           ? (ru ? "Сеть" : "Mesh")
                           : ((app == A::PocketPim)
-                                 ? (ru ? "Календарь" : "Calendar")
+                                 ? (ru ? "Календ." : "Calendar")
                                  : ((app == A::Calculator) ? (ru ? "Калькул." : "Calc")
                                                            : (ru ? "Часы" : "Clock"))));
     }
@@ -73,26 +78,6 @@ std::array<TaskEntry, 4U> g_taskEntries{};
         }
     }
     return ru ? "Прилож." : "App";
-}
-
-[[nodiscard]] e72_ui::AnimRect StandbyFocusRect(std::size_t focus) noexcept
-{
-    if (focus < 6U)
-    {
-        return {static_cast<std::int16_t>(76 + static_cast<std::int32_t>(focus) * 39), 24, 39, 35};
-    }
-    return {65, static_cast<std::int16_t>(62 + static_cast<std::int32_t>(focus - 6U) * 23), 254,
-            23};
-}
-
-[[nodiscard]] ActiveAppId ResolveStandbyApp(E72HomeMode mode, std::size_t focus) noexcept
-{
-    if (focus < 6U)
-    {
-        return (mode == E72HomeMode::Business) ? kBizShortcutApps[focus] : kPersShortcutApps[focus];
-    }
-    const auto& rows = (mode == E72HomeMode::Business) ? kBizRows : kPersRows;
-    return rows[std::min(focus - 6U, rows.size() - 1U)].app;
 }
 } // namespace
 
@@ -115,7 +100,7 @@ void DesktopShell::ActivateStandby(E72HomeMode mode, std::uint64_t nowMs) noexce
         StartWifiPicker(nowMs);
         return static_cast<void>(m_activeFolder = e72_ui::E72FolderId::Root);
     }
-    const auto target = ResolveStandbyApp(mode, m_standbyFocus);
+    const auto target = standby::ResolveApp(business, m_standbyFocus);
     if (target == ActiveAppId::None)
         return SetHomeMode(business ? E72HomeMode::Personal : E72HomeMode::Business, nowMs);
     if (m_standbyFocus == 9U && standby::TelegramRow(m_indicators, business))
@@ -127,14 +112,14 @@ void DesktopShell::ActivateStandby(E72HomeMode mode, std::uint64_t nowMs) noexce
 
 void DesktopShell::HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
-    const auto prev = StandbyFocusRect(m_standbyFocus);
+    const auto prev = standby::FocusRect(m_standbyFocus);
     if (ev.key == ShellKey::Left || ev.key == ShellKey::Right)
     {
         if (m_homeMode != E72HomeMode::Basic && m_standbyFocus < 6U)
         {
             const std::size_t step = (ev.key == ShellKey::Left) ? 5U : 1U;
             m_standbyFocus = (m_standbyFocus + step) % 6U;
-            m_animator.StartFocusGlide(prev, StandbyFocusRect(m_standbyFocus), nowMs);
+            m_animator.StartFocusGlide(prev, standby::FocusRect(m_standbyFocus), nowMs);
         }
         return;
     }
@@ -146,7 +131,7 @@ void DesktopShell::HandleHomeInput(const ShellInputEvent& ev, std::uint64_t nowM
                                           : ((m_standbyFocus == 6U) ? 0U : 10U))
                 : ((m_standbyFocus < 6U) ? 6U
                                          : ((m_standbyFocus < 10U) ? (m_standbyFocus + 1U) : 0U));
-        m_animator.StartFocusGlide(prev, StandbyFocusRect(m_standbyFocus), nowMs);
+        m_animator.StartFocusGlide(prev, standby::FocusRect(m_standbyFocus), nowMs);
         return;
     }
     if (ev.key == ShellKey::Tab)
@@ -242,7 +227,7 @@ void DesktopShell::BuildStandbyNodes(UiBuilder& b, NodeId body, E72HomeMode mode
     }
     add(UiNodeKind::Panel, 65, 63, 254, 112).alpha =
         m_e72Theme == E72ThemeId::SilverWhite ? 48 : 51;
-    const auto focus = m_animator.CurrentFocusRect(StandbyFocusRect(m_standbyFocus));
+    const auto focus = m_animator.CurrentFocusRect(standby::FocusRect(m_standbyFocus));
     add(UiNodeKind::SelectionCard, focus.x, focus.y, focus.w, focus.h);
     for (int i = 0; i < 6; ++i)
     {
@@ -308,7 +293,9 @@ void DesktopShell::BuildTaskSwitcherNodes(UiBuilder& b, NodeId screen) const noe
         g_taskEntries[i] = {TaskIconForApp(m_recentApps[i]),
                             TaskLabelForApp(m_recentApps[i], IsRussian())};
     }
-    const NodeId tc = b.AddAbsolute(screen, UiNodeKind::TaskCarousel, 22, 58, 276, 120);
+    const NodeId tc = b.AddAbsolute(screen, UiNodeKind::TaskCarousel, 22, 62, 276, 113);
+    if (tc == api::user_interface::tree::kInvalidNode)
+        return;
     auto& tn = b.Tree().Node(tc);
     tn.i0 = static_cast<std::int32_t>(count);
     tn.i1 = static_cast<std::int32_t>(m_taskCursor);

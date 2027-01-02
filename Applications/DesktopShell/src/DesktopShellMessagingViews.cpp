@@ -1,8 +1,10 @@
 // Gearbox6 OS — local message editor and live LoRa mesh views.
+#include "DesktopShellMeshNodes.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
 
 #include <algorithm>
 #include <array>
+#include <string_view>
 #include <utility>
 
 #include "DesktopShellCommsLive.hpp"
@@ -50,77 +52,6 @@ void BuildChatsTab(const DesktopShell& sh, const MeshViewState& st, UiBuilder& b
                     (mesh.ActiveProtocol() == MeshProtocolKind::MeshCore) ? "200 B" : "232 B");
 }
 
-void BuildNodesTab(const DesktopShell& shell, const MeshViewState& st, UiBuilder& b,
-                   NodeId body) noexcept
-{
-    const auto* ctx = shell.LiveContext();
-    const bool isLive = (ctx != nullptr && ctx->mesh != nullptr);
-    auto& nodes = st.nodes;
-    const auto count = st.Controller().SnapshotFilteredNodes(nodes);
-    if (isLive && count == 0U)
-    {
-        const NodeId r = b.AddNode(body, UiNodeKind::Label, 40, UiSizeMode::Fixed);
-        b.Tree().Node(r).align = E72TextAlign::Center;
-        b.SetTexts(r, shell.Tr("No LoRa nodes heard", "Нет LoRa узлов"));
-        return;
-    }
-    const std::size_t cur = count ? std::min(shell.ActiveCursor(), count - 1U) : 0U;
-    const NodeId list = b.AddNode(body, UiNodeKind::VStack, 0, UiSizeMode::Fill);
-    b.Tree().Node(list).wMode = UiSizeMode::Fixed;
-    b.Tree().Node(list).fixedW = 310;
-    const auto first = cur >= kMaxNodes ? cur - kMaxNodes + 1U : 0U;
-    for (std::size_t i = first; i < count && i < first + kMaxNodes; ++i)
-    {
-        const NodeRecord& n = nodes[i];
-        const NodeId r = b.AddNode(list, UiNodeKind::ListRow, 48, UiSizeMode::Fixed);
-        if (r == kInvalidNode)
-        {
-            continue;
-        }
-        auto& rn = b.Tree().Node(r);
-        rn.icon =
-            (n.role == NodeRole::Router)
-                ? E72IconId::Mesh
-                : ((n.role == NodeRole::Repeater) ? E72IconId::Internet : E72IconId::ChatIcon);
-        rn.iconSize = E72IconSize::S24, rn.font = E72FontFace::Bold14, rn.i0 = rn.i1 = 1;
-        rn.flags |= (i == cur) ? kFlagSelected : kFlagNone;
-        std::array<char, 16U> idBuf{};
-        const SV call = n.short_name.empty() ? foundation::BufferWriter{idBuf}
-                                                   .write_u64(n.identity.node_number_32().raw())
-                                                   .view()
-                                             : n.short_name.view();
-        const SV roleStr = (n.role == NodeRole::Router)
-                               ? "Router"
-                               : ((n.role == NodeRole::Repeater) ? "Relay" : "Client");
-        std::array<char, 24U> dBuf{};
-        const SV dist = isLive ? foundation::BufferWriter{dBuf}
-                                     .write_i64(n.last_rssi_dbm)
-                                     .write(" dBm · ")
-                                     .write_u64(n.hops_away)
-                                     .write(" hop")
-                                     .view()
-                               : (call == "K3PL"   ? "1.4 km · 2m"
-                                  : call == "N7CW" ? "620 m · 4m"
-                                  : call == "W6DX" ? "3.2 km · 7m"
-                                                   : "5.8 km · 13m");
-        std::array<char, 28U> tBuf{};
-        std::array<char, 36U> sBuf{};
-        foundation::BufferWriter sw{sBuf};
-        // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c)
-        const std::int32_t q = n.last_snr_quarter_db, aq = (q >= 0) ? q : -q;
-        sw.write(q >= 0 ? "+" : "-")
-            .write_i64(aq / 4)
-            .write(std::array<SV, 4>{".0 dB", ".25 dB", ".5 dB", ".75 dB"}[aq % 4]);
-        if (n.battery.has_value())
-        {
-            sw.write(" · ").write_u64(n.battery->charge_percent).write("%");
-        }
-        b.SetTexts(r, foundation::BufferWriter{tBuf}.write(call).write("  ").write(roleStr).view(),
-                   dist, sw.view());
-    }
-    AddAppScrollbar(b, body, 26, 188, kMaxNodes, count, first);
-}
-
 void ExecMeshOption(DesktopShell& shell, MeshLiveBox& box, std::uint64_t nowMs) noexcept
 {
     auto& st = box.state;
@@ -146,7 +77,7 @@ void ExecMeshOption(DesktopShell& shell, MeshLiveBox& box, std::uint64_t nowMs) 
                 (void)mesh.SetThreadDraft(mesh.SelectedThreadIndex(), draft.view());
             }
         }
-        else if (!st.live)
+        else
         {
             PushFeed(ui, "Radio", "", "No live radio");
         }
@@ -154,6 +85,12 @@ void ExecMeshOption(DesktopShell& shell, MeshLiveBox& box, std::uint64_t nowMs) 
     }
     else if (p == 2U)
     {
+        if (st.live)
+        {
+            SelectRadioThread(shell, mesh, false);
+            shell.SetActiveSubTab(kTabChats);
+            return;
+        }
         ui.channelTab = static_cast<std::uint8_t>((mesh.SelectedThreadIndex() + 1U) %
                                                   std::max<std::size_t>(mesh.ThreadCount(), 1U));
         (void)mesh.SelectThread(ui.channelTab % std::max<std::size_t>(mesh.ThreadCount(), 1U));
@@ -176,9 +113,7 @@ void HandleChatsInput(DesktopShell& shell, MeshLiveBox& box, const ShellInputEve
     {
         if (box.state.live && mesh.ThreadCount())
         {
-            (void)mesh.SelectThread(
-                (sel + (ev.key == ShellKey::Up ? mesh.ThreadCount() - 1U : 1U)) %
-                mesh.ThreadCount());
+            SelectRadioThread(shell, mesh, ev.key == ShellKey::Up);
             return;
         }
         if (ev.key == ShellKey::Up)
@@ -209,9 +144,17 @@ void HandleChatsInput(DesktopShell& shell, MeshLiveBox& box, const ShellInputEve
         std::array<char, mesh_communicator::MeshThreadRecord::kMaxDraftBytes + 1U> buf{};
         std::size_t len = th->draftUtf8.size();
         std::copy_n(th->draftUtf8.view().data(), len, buf.data());
-        if (EditLineInput(buf.data(), buf.size(), len, ev, th->draftUtf8.view().data()))
+        if (EditLineInput(buf.data(), buf.size(), len, ev, th->draftUtf8.view().data()) &&
+            std::string_view{buf.data(), len} != th->draftUtf8.view())
         {
-            (void)mesh.SetThreadDraft(sel, {buf.data(), len});
+            const auto changed = mesh.SetThreadDraft(sel, {buf.data(), len});
+            if (box.state.live)
+            {
+                if (changed.is_ok())
+                    shell.LiveContext()->mesh->Changed();
+                else
+                    (void)shell.LiveContext()->meshStatus.assign("Message too long");
+            }
         }
     }
 }
@@ -237,6 +180,8 @@ void InitMeshView(DesktopShell& shell, std::uint64_t /*nowMs*/) noexcept
     {
         return;
     }
+    if (shell.LiveContext())
+        return;
     auto* st = &box->state;
     PushFeed(st->ui, "OPS · Beacon", "10:02", "Ridge solar relay online at 84%.");
     PushFeed(st->ui, "K3PL · 1 hop · +6.5 dB", "10:06", "Can you hear me from the ridge?");
@@ -264,6 +209,8 @@ void BuildMeshNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexce
     }
     const auto* st = &box->state;
     const std::uint8_t tab = shell.ActiveSubTab();
+    if (st->live)
+        AddTabStrip(b, body, {"Chats", "Nodes", "Radio"}, tab, false);
     tab == kTabNodes ? BuildNodesTab(shell, *st, b, body)
                      : (tab == kTabRadio ? BuildRadioTab(shell, *st, b, body)
                                          : BuildChatsTab(shell, *st, b, body));
@@ -309,6 +256,9 @@ void HandleMeshInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     }
     else if (k == ShellKey::Left || k == ShellKey::Right)
     {
+        const auto* thread = mesh.ActiveThread();
+        if (tab == kTabChats && ev.edit.apply && thread && !thread->draftUtf8.view().empty())
+            return HandleChatsInput(shell, *box, ev, nowMs);
         shell.SetActiveSubTab(
             static_cast<std::uint8_t>((tab + (k == ShellKey::Left ? 2U : 1U)) % 3U));
         shell.SetActiveCursor(shell.ActiveSubTab() == kTabChats ? mesh.SelectedThreadIndex() : 0U);
@@ -319,11 +269,7 @@ void HandleMeshInput(DesktopShell& shell, const ShellInputEvent& ev, std::uint64
     }
     else if (tab == kTabNodes)
     {
-        const auto count = mesh.SnapshotFilteredNodes(st->nodes);
-        if (k == ShellKey::Enter && count)
-            return mesh_detail::SelectPeer(shell, *st, count);
-        StepCursor(shell, k, count);
-        live_comms::StepMeshNodeCursor(shell, k);
+        NodeInput(shell, *st, k);
     }
     else if (tab == kTabRadio)
     {
