@@ -265,6 +265,10 @@ void TestDesktopShellPowerHooks() noexcept
     Expect(shell->NeedsGpsFix(), "OfflineMaps needs GPS fix");
     Expect(!shell->NeedsContinuousTick(), "OfflineMaps does not need continuous tick");
 
+    shell->OpenApp(ActiveAppId::Terminal, 2200ULL);
+    Expect(shell->NeedsContinuousTick(), "Terminal requires continuous input polling");
+    shell->ReturnHome();
+    Expect(!shell->NeedsContinuousTick(), "Leaving Terminal releases continuous polling");
     shell->OpenApp(ActiveAppId::Emulators, 3000ULL);
     Expect(shell->NeedsContinuousTick(), "Emulators needs continuous tick");
     shell->Render(*fb);
@@ -278,6 +282,8 @@ void TestDesktopShellPowerHooks() noexcept
     // Spurious clock/battery updates with unchanged displayed values must not mark dirty.
     gbx::apps::desktop_shell::LiveWallClockSnapshot clk{2026U, 12U, 27U,  0U,  12U,
                                                         30U,   1U,  0ULL, true};
+    shell->SetBatteryState(80U,
+                           false); // Establish a known reading before checking identical updates.
     shell->SetLiveWallClock(clk);
     shell->Render(*fb);
     Expect(!shell->NeedsRender(3020ULL), "Clean after clock render");

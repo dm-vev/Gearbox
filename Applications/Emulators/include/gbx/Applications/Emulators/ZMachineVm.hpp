@@ -31,7 +31,7 @@ class ZMachineVm
 public:
     static constexpr std::uint32_t kCheckpointMagic = 0x5A4D3356U, kCheckpointSchemaVersion = 1U;
     static constexpr std::uint8_t kSupportedVersion = 3U;
-    static constexpr std::size_t kHeaderBytes = 64U, kMaxStoryBytes = 16384U;
+    static constexpr std::size_t kHeaderBytes = 64U, kMaxStoryBytes = 65535U;
     static constexpr std::size_t kMaxFrames = 16U, kMaxLocals = 15U;
     static constexpr std::size_t kEvalStackDepth = 64U, kTranscriptBytes = 1024U;
 
@@ -180,10 +180,9 @@ public:
 private:
     [[nodiscard]] std::uint8_t ReadU8(std::uint32_t addr) const noexcept
     {
-        const std::uint32_t dynLimit =
-            (m_staticMemBase >= kHeaderBytes && m_staticMemBase <= kMaxStoryBytes)
-                ? static_cast<std::uint32_t>(m_staticMemBase)
-                : static_cast<std::uint32_t>(kMaxStoryBytes);
+        const std::uint32_t dynLimit = (m_staticMemBase >= kHeaderBytes)
+                                           ? static_cast<std::uint32_t>(m_staticMemBase)
+                                           : static_cast<std::uint32_t>(kMaxStoryBytes);
         if (m_pagedStory != nullptr && addr >= dynLimit)
         {
             return m_pagedStory->ReadU8(addr);

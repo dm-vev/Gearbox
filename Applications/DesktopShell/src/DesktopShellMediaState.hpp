@@ -20,7 +20,7 @@
 #include <string_view>
 
 #include "gbx/Applications/DesktopShell/DesktopShellViews.hpp"
-#include "gbx/Applications/MediaPlayer/MediaDeckModel.hpp"
+#include "gbx/Applications/MediaPlayer/MediaLiveAudioBinding.hpp"
 #include "gbx/Foundation/Format.hpp"
 
 namespace gbx::apps::desktop_shell::views::media_detail
@@ -47,15 +47,6 @@ struct LibraryCategory
     std::string_view count;
 };
 
-inline constexpr std::array<LibraryCategory, 6U> kLibraryRows{{
-    {E72IconId::Contacts, "Artists", "38"},
-    {E72IconId::Media, "Albums", "62"},
-    {E72IconId::Folder, "Playlists", "7"},
-    {E72IconId::Music, "All songs", "714"},
-    {E72IconId::Rss, "Podcasts", "12"},
-    {E72IconId::Notes, "Voice memos", "2"},
-}};
-
 struct TrackMeta
 {
     std::string_view title;
@@ -71,10 +62,15 @@ inline constexpr std::array<TrackMeta, 4U> kSeedTracks{{
     {"Relay Beacon", "Field Ops", "LoRa Sessions · WAV", 163000U},
 }};
 
-inline constexpr std::array<std::string_view, 5U> kPresetLabels{
-    "Preset: Bass booster", "Preset: Flat", "Preset: Rock", "Preset: Vocal", "Preset: Acoustic"};
-inline constexpr std::array<std::array<std::int8_t, 5U>, 5U> kPresetCurves{
-    {{6, 3, 0, 2, 4}, {0, 0, 0, 0, 0}, {5, 2, -2, 3, 6}, {-2, 1, 5, 4, 1}, {3, 2, 1, 3, 2}}};
+inline constexpr std::array<std::string_view, 6U> kPresetLabels{
+    "Default preset", "Bass booster", "Classical", "Jazz", "Pop", "Rock"};
+enum class LibraryPage : std::uint8_t
+{
+    Categories,
+    Artists,
+    Albums,
+    Songs
+};
 inline constexpr std::array<std::string_view, 5U> kEqFreqLabels{"60 Hz", "230 Hz", "910 Hz",
                                                                 "3.6 kHz", "14 kHz"};
 
@@ -96,8 +92,34 @@ struct MediaViewState
     std::array<std::uint32_t, kMaxMemos> memoDurationsMs{};
     std::size_t memoCount{0U};
     bool liveMode{false};
+    media_player::MediaLiveAudioBinding* media{};
+    bool editEq{}, confirmDelete{};
+    LibraryPage page{}, filter{};
+    std::array<std::size_t, MediaDeckModel::kMaxTracks> rows{};
+    std::size_t rowCount{}, group{}, memoCursor{};
+    foundation::Status error{}, libraryStatus{}, memoStatus{};
+
+    const MediaDeckModel& CurrentDeck() const noexcept { return media ? media->Deck() : deck; }
+    std::size_t FirstRow(std::size_t cursor) const noexcept
+    {
+        return cursor >= 6U ? cursor - 5U : 0U;
+    }
+    std::size_t FirstMemo() const noexcept { return memoCursor ? memoCursor - 1U : 0U; }
+    std::size_t MemoCount() const noexcept { return media ? media->RecordingCount() : memoCount; }
 };
 
+void InitLiveMediaDeck(DesktopShell& sh, MediaViewState& st) noexcept;
+void HandleLibraryInput(DesktopShell& sh, MediaViewState& st, const ShellInputEvent& ev) noexcept;
+void HandlePlayingInput(MediaViewState& st, const ShellInputEvent& ev) noexcept;
+void HandleEqInput(MediaViewState& st, const ShellInputEvent& ev) noexcept;
+void HandleVoiceInput(MediaViewState& st, const ShellInputEvent& ev) noexcept;
+bool MediaTouch(DesktopShell& sh, const api::input::TouchGestureEvent& gesture,
+                std::uint64_t nowMs) noexcept;
+void SeekTo(MediaViewState& st, std::uint32_t ms) noexcept;
+void SetVolume(MediaViewState& st, std::uint8_t pct) noexcept;
+void IdentifyPreset(MediaViewState& st) noexcept;
+void SetBand(MediaViewState& st, std::uint8_t band, std::int8_t gain) noexcept;
+void PushMemoRecord(MediaViewState& st, std::string_view label, std::uint32_t durMs) noexcept;
 void BuildLibraryTabNodes(const DesktopShell& shell, UiBuilder& b, NodeId body) noexcept;
 void BuildPlayingTabNodes(const MediaViewState& st, UiBuilder& b, NodeId body) noexcept;
 void BuildEqTabNodes(const MediaViewState& st, UiBuilder& b, NodeId body) noexcept;

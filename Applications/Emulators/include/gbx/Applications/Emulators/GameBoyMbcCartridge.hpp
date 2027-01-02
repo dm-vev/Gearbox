@@ -63,7 +63,7 @@ public:
         m_mapper = ParseMapperType(romSpan[0x147U]);
         m_romBankLo = 1U;
         m_bankHi = 0U;
-        m_ramEnabled = false;
+        m_ramEnabled = m_mapper == MapperKind::RomOnly && !m_sram.empty();
         m_mbc1RamMode = false;
         m_rtcLatchPrev = 0xFFU;
         m_rtcLatchedActive = false;
@@ -105,6 +105,8 @@ public:
 
     void Write(std::uint16_t addr, std::uint8_t value) noexcept
     {
+        if (m_mapper == MapperKind::RomOnly && addr < 0x8000U)
+            return;
         if (addr < 0x2000U)
         {
             m_ramEnabled = ((value & 0x0FU) == 0x0AU);
@@ -219,6 +221,28 @@ public:
         const std::size_t banks = m_sram.size() / kRamBankBytes;
         const std::size_t sel = (m_mapper == MapperKind::Mbc1 && !m_mbc1RamMode) ? 0U : m_bankHi;
         return sel % banks;
+    }
+
+    using Registers = std::array<std::uint8_t, 17U>;
+    [[nodiscard]] Registers Capture() const noexcept
+    {
+        Registers r{m_romBankLo,  m_bankHi,      m_rtcSelected,     m_rtcLatchPrev,
+                    m_ramEnabled, m_mbc1RamMode, m_rtcLatchedActive};
+        std::copy_n(m_rtcLive.begin(), 5, r.begin() + 7);
+        std::copy_n(m_rtcLatchedRegs.begin(), 5, r.begin() + 12);
+        return r;
+    }
+    void Restore(const Registers& r) noexcept
+    {
+        m_romBankLo = r[0];
+        m_bankHi = r[1];
+        m_rtcSelected = r[2];
+        m_rtcLatchPrev = r[3];
+        m_ramEnabled = r[4] != 0;
+        m_mbc1RamMode = r[5] != 0;
+        m_rtcLatchedActive = r[6] != 0;
+        std::copy_n(r.begin() + 7, 5, m_rtcLive.begin());
+        std::copy_n(r.begin() + 12, 5, m_rtcLatchedRegs.begin());
     }
 
     [[nodiscard]] MapperKind Mapper() const noexcept { return m_mapper; }

@@ -10,6 +10,7 @@
 #include "gbx/Foundation/BinaryWriter.hpp"
 #include "gbx/Foundation/CheckpointEnvelope.hpp"
 #include "gbx/Foundation/Crc32.hpp"
+#include <algorithm>
 
 namespace gbx::apps::emulators
 {
@@ -286,7 +287,7 @@ Expected<std::size_t> ZMachineVm::SaveCheckpoint(std::span<u8> dst) const noexce
     {
         return unexpected(Status{StatusCode::BufferTooSmall});
     }
-    const ZmHdr h{savedSize,       m_pc,
+    const ZmHdr h{m_storySize,     m_pc,
                   m_steps,         m_transcriptHead,
                   m_transcriptLen, m_totalChars,
                   m_highMemBase,   m_staticMemBase,
@@ -323,16 +324,17 @@ Status ZMachineVm::RestoreCheckpoint(std::span<const u8> envelope) noexcept
     ZmHdr h{};
     constexpr std::size_t kTail = sizeof(m_frames) + sizeof(m_evalStack) + kTranscriptBytes;
     if (!pl.has_value() || !r.ReadBytes({reinterpret_cast<u8*>(&h), sizeof(h)}).is_ok() ||
-        h.storySize > kMaxStoryBytes || h.fd > kMaxFrames || h.esp > kEvalStackDepth ||
-        h.tHead >= kTranscriptBytes || h.tLen > kTranscriptBytes ||
-        (h.storySize > 0U && h.pc >= h.storySize) || r.RemainingBytes() != (kTail + h.storySize))
+        (m_pagedStory ? h.storySize != m_pagedStory->SizeBytes() : h.storySize > kMaxStoryBytes) ||
+        h.fd > kMaxFrames || h.esp > kEvalStackDepth || h.tHead >= kTranscriptBytes ||
+        h.tLen > kTranscriptBytes || (h.storySize > 0U && h.pc >= h.storySize) ||
+        r.RemainingBytes() != (kTail + std::min<std::size_t>(h.storySize, kMaxStoryBytes)))
     {
         return pl.has_value() ? StatusCode::CheckpointCorrupt : pl.error();
     }
     if (!r.ReadBytes({reinterpret_cast<u8*>(m_frames.data()), sizeof(m_frames)}).is_ok() ||
         !r.ReadBytes({reinterpret_cast<u8*>(m_evalStack.data()), sizeof(m_evalStack)}).is_ok() ||
         !r.ReadBytes({reinterpret_cast<u8*>(m_transcript.data()), kTranscriptBytes}).is_ok() ||
-        !r.ReadBytes({m_memory.data(), h.storySize}).is_ok())
+        !r.ReadBytes({m_memory.data(), std::min<std::size_t>(h.storySize, kMaxStoryBytes)}).is_ok())
     {
         return StatusCode::CheckpointCorrupt;
     }

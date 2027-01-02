@@ -92,6 +92,33 @@ public:
         return foundation::Status::ok();
     }
 
+    void BindPrgRam(std::span<std::uint8_t> ram) noexcept { m_prgRam = ram; }
+    [[nodiscard]] std::uint8_t ReadRam(std::uint16_t addr) const noexcept
+    {
+        const auto index = addr - 0x6000U;
+        return index < m_prgRam.size() ? m_prgRam[index] : 0xFFU;
+    }
+    void WriteRam(std::uint16_t addr, std::uint8_t value) noexcept
+    {
+        const auto index = addr - 0x6000U;
+        if (index < m_prgRam.size())
+            m_prgRam[index] = value;
+    }
+    using Registers = std::array<std::uint8_t, 6U>;
+    [[nodiscard]] Registers Capture() const noexcept
+    {
+        return {m_prgBankLo, m_chrBank0, m_chrBank1, m_mmc1Control, m_mmc1Shift, m_mmc1ShiftCount};
+    }
+    void Restore(const Registers& r) noexcept
+    {
+        m_prgBankLo = r[0];
+        m_chrBank0 = r[1];
+        m_chrBank1 = r[2];
+        m_mmc1Control = r[3];
+        m_mmc1Shift = r[4];
+        m_mmc1ShiftCount = r[5];
+    }
+
     [[nodiscard]] std::uint8_t ReadPrg(std::uint16_t addr) const noexcept
     {
         if (m_prg.empty() || addr < 0x8000U)
@@ -245,6 +272,7 @@ private:
 
     std::span<const std::uint8_t> m_prg{};
     std::span<const std::uint8_t> m_chr{};
+    std::span<std::uint8_t> m_prgRam{};
     std::span<std::uint8_t> m_externalChrRam{};
     std::array<std::uint8_t, kChrRamBytes> m_chrRamStorage{};
     std::size_t m_prgBanks16k{1U};

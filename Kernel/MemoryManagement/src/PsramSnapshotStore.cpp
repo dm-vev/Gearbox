@@ -49,6 +49,8 @@ foundation::Status PsramPoolManager::SuspendProcessToSd(GbxProcessId ownerId,
         return foundation::StatusCode::NotFound;
     }
     PsramAllocationLease& lease = m_leases[idx];
+    if (lease.byteSize > PagesForBytes(lease.hardQuotaBytes) * kPageSizeBytes)
+        return foundation::StatusCode::CheckpointUnsupported;
     const AppPsramArena* arena = m_arenaManager.FindArena(ownerId);
     const std::uint32_t usedBytes = (arena != nullptr) ? arena->QueryStats().used_bytes : 0U;
     const std::size_t payloadBudget = 20U + lease.byteSize;

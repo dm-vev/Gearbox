@@ -45,28 +45,27 @@ GbxStatus TDeckDaemonExecutor::HookSlotSyscall(void* ctx, const GbxSystemCallFra
     }
     auto* gate = static_cast<GateSlotState*>(ctx);
     TDeckDaemonExecutor* self = gate->executor;
-    if (self != nullptr && self->m_syscallBackend.invoke != nullptr)
+    if (!self || !gate->caller.processId || !gate->session ||
+        gate->session->identity.processId != gate->caller.processId)
+        return Status{StatusCode::InvalidState}.raw();
+    if (gate->suspended)
+        return Status{StatusCode::ProcessSuspended}.raw();
+    const auto backend = self->m_syscallBackend;
+    if (!backend.invoke)
     {
-        return gate->callGate
-            .DispatchCall(gate->caller, *frame, self->m_syscallBackend.invoke,
-                          self->m_syscallBackend.context, outValue0, outValue1)
-            .raw();
+        const auto st = gate->callGate.AuthorizeCall(gate->caller, *frame);
+        if (!st)
+            return st.raw();
+        if (frame->syscall_number == GBX_SYSCALL_CLOCK_READ)
+            return self->m_world->Clock(*frame, outValue0, outValue1).raw();
+        return Status{StatusCode::NotSupported}.raw();
     }
-    if (const Status auth = gate->callGate.AuthorizeCall(gate->caller, *frame); !auth.is_ok())
-    {
-        return auth.raw();
-    }
-    if (frame->syscall_number == GBX_SYSCALL_CLOCK_READ && outValue0 != nullptr && self != nullptr)
-    {
-        const std::uint64_t nowUs = self->m_storageClock.RtcAdapter().ReadMonotonicRtcUs();
-        *outValue0 = static_cast<std::uintptr_t>(nowUs & 0xFFFFFFFFULL);
-        if (outValue1 != nullptr)
-        {
-            *outValue1 = static_cast<std::uintptr_t>(nowUs >> 32U);
-        }
-        return static_cast<GbxStatus>(StatusCode::Ok);
-    }
-    return static_cast<GbxStatus>(StatusCode::NotSupported);
+    void* context = backend.invoke == &DispatchWorld1 ? gate : backend.context;
+    const auto st = gate->callGate.DispatchCall(gate->caller, *frame, backend.invoke, context,
+                                                outValue0, outValue1);
+    if (gate->session && gate->session->exiting && !gate->launching)
+        self->Exit(gate->caller.processId);
+    return st.raw();
 }
 
 foundation::Expected<std::size_t>
@@ -82,18 +81,7 @@ TDeckDaemonExecutor::HookReadImage(void* ctx, std::string_view path,
     {
         return rc->self->ReadFileAt(rc->manifestPath.view(), outBuffer);
     }
-    std::array<char, 160> buf{};
-    foundation::BufferWriter writer{buf};
-    writer.write("{\"id\":\"")
-        .write(rc->appId.view())
-        .write(
-            "\",\"psram_quota_bytes\":131072,\"main_thread_stack_bytes\":8192,\"capabilities\":0}");
-    if (writer.truncated() || writer.size() > outBuffer.size())
-    {
-        return unexpected(Status{StatusCode::BufferTooSmall});
-    }
-    std::memcpy(outBuffer.data(), buf.data(), writer.size());
-    return writer.size();
+    return unexpected(Status{StatusCode::NotFound});
 }
 
 kernel::memory::StateSnapshotCallbacks TDeckDaemonExecutor::SnapshotHooks() noexcept
@@ -216,29 +204,52 @@ TDeckDaemonExecutor::LoadIntoSlot(std::string_view id, GbxProcessId pid,
     {
         return unexpected(Status{StatusCode::BufferTooSmall});
     }
+    if (!m_world)
+        return unexpected(Status{StatusCode::InvalidState});
+    if (!m_appTrampoline)
+        return unexpected(Status{StatusCode::NotSupported});
+    if (readCtx.manifestPath.empty())
+        return unexpected(Status{StatusCode::NotFound});
     StorageReadContext mutableCtx = readCtx;
-    // Fail-closed: bind GBX_CAP_NONE until LoadFromSd verifies manifest and package ceiling.
     outTable = InitGate(gate, pid, GBX_CAP_NONE);
     outExitCode = 0;
     const std::span<char> mfBuf{reinterpret_cast<char*>(m_loaderScratch.data()),
                                 kManifestScratchBytes};
+    const auto image = m_loaderScratch.subspan(kManifestScratchBytes);
     auto loaded = m_services.ImageLoader().LoadFromSd(
-        id, pid, GBX_HANDLE_INVALID, {&mutableCtx, &HookReadImage},
-        m_loaderScratch.subspan(kManifestScratchBytes), mfBuf, outTable, ceiling, {}, nullptr,
-        outExitCode, nowMs);
-    if (loaded.has_value())
+        id, pid, GBX_HANDLE_INVALID, {&mutableCtx, &HookReadImage}, image, mfBuf, outTable, ceiling,
+        {}, nullptr, outExitCode, nowMs);
+    if (!loaded)
+        return loaded;
+    gate.caller.capabilities = loaded->effectiveCapabilities;
+    GbxCapabilityProfile profile{};
+    std::memcpy(&profile,
+                image.data() + offsetof(GbxPackageHeader, manifest) +
+                    offsetof(GbxExecutableImageManifest, capabilities),
+                sizeof(profile));
+    profile.mask = gate.caller.capabilities;
+    const auto* lease = m_kernel.PsramPool().FindLease(pid);
+    if (lease)
+        gate.session = m_world->Start(
+            pid, profile, reinterpret_cast<std::uintptr_t>(lease->basePointer), lease->byteSize);
+    if (!gate.session)
     {
-        gate.caller.capabilities = loaded.value().effectiveCapabilities;
-        if (m_appTrampoline != nullptr)
-        {
-            outExitCode = m_appTrampoline(loaded.value().entryVirtualAddress, &outTable, pid,
-                                          GBX_HANDLE_INVALID);
-            if (outExitCode != 0)
-            {
-                gate.caller.capabilities = GBX_CAP_NONE;
-                m_services.ImageLoader().TeardownProcess(pid);
-            }
-        }
+        Retire(pid);
+        return unexpected(Status{StatusCode::QuotaExceeded});
+    }
+    gate.launching = true;
+    outExitCode = m_appTrampoline(loaded->entryVirtualAddress, &outTable, pid, GBX_HANDLE_INVALID);
+    gate.launching = false;
+    if (gate.session->exiting || outExitCode)
+    {
+        if (gate.session->exiting)
+            outExitCode = gate.session->exitCode;
+        Retire(pid);
+        gate = {};
+        outTable = {};
+        if (outExitCode)
+            return unexpected(Status{StatusCode::ProcessFaulted});
+        loaded->active = false;
     }
     return loaded;
 }

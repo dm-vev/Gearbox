@@ -1,5 +1,6 @@
 // Layer: Verification — exercisers for the real system image adapters.
 #pragma once
+#include "TDeckSerialChecks.hpp"
 
 void VerifySerial(ui_apps::DesktopShell& shell, sys::TDeckLiveServices& svc,
                   tw::MockSdDevice& sd) noexcept
@@ -8,11 +9,16 @@ void VerifySerial(ui_apps::DesktopShell& shell, sys::TDeckLiveServices& svc,
     auto& usb = svc.Usb();
     Check(usb.configure_mode(Mode::ChargingOnly).is_ok(), "USB baseline");
     shell.OpenCatalogApp("gbx.terminal", 1000U);
-    auto* term = shell.ActiveStateAs<gbx::apps::terminal::Vt100TerminalCore>();
+    auto* term = &shell.LiveContext()->terminal->Screen();
     Check(usb.active_mode() == Mode::CdcAcmSerial && term &&
               term->GetActiveTab() == gbx::apps::terminal::TerminalTab::UartMonitor,
           "Catalog opens CDC");
+    Check(shell.NeedsContinuousTick(), "Terminal requires continuous polling");
+    CheckCdcTraffic(shell, usb);
+    CheckTerminalView(shell);
+    CheckUart(shell);
     shell.ReturnHome();
+    Check(!shell.NeedsContinuousTick(), "No terminal polling on home");
     Check(usb.active_mode() == Mode::ChargingOnly, "Restore mode on exit");
     ha::UsbMassStorageLunBinding lun{&sd, false, 1U};
     Check(usb.configure_mode(Mode::MassStorageBlockBridge, &lun).is_ok(), "Mount test USB");
@@ -25,12 +31,25 @@ void VerifySerial(ui_apps::DesktopShell& shell, sys::TDeckLiveServices& svc,
     shell.ReturnHome();
 }
 
+#include "World1DispatchChecks.hpp"
 const GbxSystemCallTableV1* g_table = nullptr;
 GbxProcessId g_appPid{};
+void SetNotesScope(std::span<std::uint8_t> data) noexcept
+{
+    GbxPackageHeader pkg{};
+    std::memcpy(&pkg, data.data(), sizeof(pkg));
+    auto& caps = pkg.manifest.capabilities;
+    caps.rule_count = 1;
+    caps.rules[0] = {GBX_SCOPE_VFS_PATH_PREFIX, GBX_CAP_SCOPE_ACCESS_READ, 14, "/sd/apps/notes"};
+    pkg.header_crc32 = gbx::kernel::loader::PackageVerifier::ComputeHeaderCrc32(pkg);
+    std::memcpy(data.data(), &pkg, sizeof(pkg));
+}
+
 void VerifyLaunch(sys::TDeckRuntimeAssembly& a, ui_apps::DesktopShellLiveContext& live,
                   sys::TDeckStorageClock& clock) noexcept
 {
     auto* executor = a.DaemonExecutor();
+    Check(executor->HasSyscallBackend(), "Live syscall backend registered");
     executor->SetAppLaunchTrampoline(
         [](std::uintptr_t, const GbxSystemCallTableV1* table, GbxProcessId pid,
            GbxHandle) noexcept -> std::int32_t
@@ -43,6 +62,7 @@ void VerifyLaunch(sys::TDeckRuntimeAssembly& a, ui_apps::DesktopShellLiveContext
     const auto len = tw::BuildValidGbxPackage(
         data, GBX_CAP_VFS_READ,
         gbx::kernel::architecture::isa::host::HostRelocator::DefaultHostMachine());
+    SetNotesScope(data);
     constexpr std::string_view manifest =
         R"({"id":"notes","psram_quota_bytes":131072,"stack_bytes":8192,"capabilities":0xffffffff})";
     const auto caller = sys::VfsStorageFileAdapter::SystemCaller();
@@ -62,6 +82,7 @@ void VerifyLaunch(sys::TDeckRuntimeAssembly& a, ui_apps::DesktopShellLiveContext
           "Shell launched verified slot with ABI table");
     if (g_table)
     {
+        CheckWorld1(*g_table, clock);
         const auto slot = executor->QueryApplication(g_appPid);
         Check(slot.has_value() && slot->effectiveCapabilities == GBX_CAP_VFS_READ, "Read ceiling");
         GbxSystemCallFrame frame{};
@@ -75,6 +96,27 @@ void VerifyLaunch(sys::TDeckRuntimeAssembly& a, ui_apps::DesktopShellLiveContext
         Check(executor->KillApplication(g_appPid).is_ok(), "Slot teardown");
     }
     g_table = nullptr;
+    Check(live.launchGbxPackage(live.hostCtx, "notes") && g_table, "Relaunch after kill");
+    if (g_table)
+    {
+        GbxSystemCallFrame exitFrame{};
+        exitFrame.syscall_number = GBX_SYSCALL_PROCESS_EXIT;
+        Check(g_table->invoke(g_table->gate_context, &exitFrame, nullptr, nullptr) == 0 &&
+                  !executor->QueryApplication(g_appPid),
+              "Process exit reaps slot");
+    }
+    g_table = nullptr;
+    executor->SetAppLaunchTrampoline(nullptr);
+    Check(executor->LaunchGbxApplication("notes", 1U).error().code() ==
+              fnd::StatusCode::NotSupported,
+          "No phantom launch");
+    executor->SetAppLaunchTrampoline(
+        [](std::uintptr_t, const GbxSystemCallTableV1* table, GbxProcessId,
+           GbxHandle) noexcept -> std::int32_t
+        {
+            g_table = table;
+            return 0;
+        });
     const auto denied = tw::BuildValidGbxPackage(
         data, GBX_CAP_VFS_WRITE,
         gbx::kernel::architecture::isa::host::HostRelocator::DefaultHostMachine());

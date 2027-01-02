@@ -40,6 +40,12 @@
 #include "gbx/Hardware/Realizations/Esp32S3I2sAudioDriver.hpp"
 #include "gbx/Hardware/Realizations/Esp32S3Sx1262Transceiver.hpp"
 
+namespace gbx::apps::media_player
+{
+struct MediaLibraryFile;
+struct AudioProgress;
+} // namespace gbx::apps::media_player
+
 namespace gbx::system_image
 {
 
@@ -188,8 +194,12 @@ public:
     [[nodiscard]] std::uint32_t AudioDurationMs(std::string_view path) noexcept;
     [[nodiscard]] foundation::Status StartPlayback(std::string_view path,
                                                    std::uint32_t positionMs) noexcept;
+    [[nodiscard]] bool ProbeFile(apps::media_player::MediaLibraryFile& file) noexcept;
+    [[nodiscard]] apps::media_player::AudioProgress Progress() const noexcept;
+    [[nodiscard]] foundation::Status ResumePlayback() noexcept;
     [[nodiscard]] foundation::Status PausePlayback() noexcept;
     [[nodiscard]] foundation::Status StopPlayback() noexcept;
+    [[nodiscard]] foundation::Status SetMediaVolume(std::uint8_t percent, bool muted) noexcept;
     [[nodiscard]] foundation::Status SetOutputVolume(std::uint8_t percent, bool muted) noexcept;
     [[nodiscard]] foundation::Status SetEqBandGainDb(std::size_t bandIndex,
                                                      std::int8_t gainDb) noexcept;
@@ -248,6 +258,7 @@ private:
     void CloseRecordingFile() noexcept;
     void PumpAudioPlayback() noexcept;
     std::size_t DecodeAudio(std::span<std::int16_t> pcm) noexcept;
+    void FailRecording(foundation::Status error) noexcept;
     void PumpAudioRecording(std::uint64_t nowMs) noexcept;
 
     TDeckStorageClock& m_storageClock;
@@ -279,17 +290,21 @@ private:
     std::uint64_t m_discardFrames{};
     std::size_t m_channels{}, m_pcmOffset{}, m_pendingSamples{};
     std::uint32_t m_rateHz{};
+    std::uint64_t m_trackSamples{};
+    std::uint32_t m_startMs{};
+    foundation::Status m_playStatus{}, m_recordStatus{};
     detail::AudioEqualizer m_eq{};
     // PSRAM in the pump slot. No encoded bytes survive between Core 0 calls.
     std::array<std::uint8_t, kRawReadBytes> m_encoded{};
 
     kernel::virtual_file_system::VfsDescriptor m_recFd{
         kernel::virtual_file_system::kInvalidVfsDescriptor};
-    std::uint64_t m_lastRecCheckpointMs{0ULL};
-    foundation::StaticString<96U> m_recPath{};
+    std::uint64_t m_lastRecCheckpointMs{0ULL}, m_rxWaitSinceMs{};
+    foundation::StaticString<127U> m_recPath{};
 
     std::array<std::int8_t, 5U> m_eqBandDb{};
     bool m_audioRxInitialized{false};
+    std::uint8_t m_silenceSlots{};
     bool m_playing{false};
     bool m_recording{false};
     std::uint16_t m_lastRmsLevel{0U};

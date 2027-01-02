@@ -35,6 +35,7 @@
 #include "gbx/Applications/DesktopShell/DesktopShellLiveContext.hpp"
 #include "gbx/Applications/SecurityVault/TotpVaultPersistence.hpp"
 #include "gbx/Foundation/Status.hpp"
+#include "gbx/Kernel/MemoryManagement/PsramPoolManager.hpp"
 
 namespace gbx::system_image
 {
@@ -54,6 +55,7 @@ struct ShellBridgeDeps
     TDeckRadioAudioPump& radioAudio;
     TDeckBridgeSyncPump& bridgeSync;
     SystemPsramWorkspace& psramWorkspace;
+    kernel::memory::PsramPoolManager* pool{nullptr};
     TDeckDaemonExecutor* executor{nullptr};
     TDeckWifiLinkPump* wifi{nullptr};
     apps::desktop_shell::DesktopShellLiveContext* context{nullptr};
@@ -134,6 +136,7 @@ public:
                            SystemPsramWorkspace& psramWorkspace) noexcept;
 
     void StartRadio() noexcept;
+    void BindPool(kernel::memory::PsramPoolManager& pool) noexcept { m_deps.pool = &pool; }
     void BindRuntime(TDeckDaemonExecutor* executor, TDeckWifiLinkPump* wifi) noexcept
     {
         m_deps.executor = executor;

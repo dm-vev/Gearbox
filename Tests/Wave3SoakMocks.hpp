@@ -120,10 +120,11 @@ public:
 class MockSdDevice final : public hardware::abstract::IBlockStorageDevice
 {
 public:
-    explicit MockSdDevice(bool present) noexcept
-        : m_present(present)
+    explicit MockSdDevice(bool present, std::span<std::uint8_t> image = {}) noexcept
+        : m_buf(image.empty() ? std::span<std::uint8_t>{m_default} : image)
+        , m_present(present)
     {
-        m_buf.fill(0U);
+        std::memset(m_buf.data(), 0, m_buf.size());
     }
     [[nodiscard]] std::string_view component_name() const noexcept override { return "mock.sd"; }
     [[nodiscard]] foundation::Status initialize() noexcept override
@@ -194,7 +195,8 @@ public:
     }
 
 private:
-    std::array<std::uint8_t, kTestSdBytes> m_buf{};
+    std::array<std::uint8_t, kTestSdBytes> m_default{};
+    std::span<std::uint8_t> m_buf;
     bool m_present{true};
 };
 

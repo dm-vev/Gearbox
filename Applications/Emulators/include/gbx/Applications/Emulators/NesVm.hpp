@@ -43,7 +43,7 @@ enum class NesButton : std::uint8_t
 class NesVm
 {
 public:
-    static constexpr std::uint32_t kCheckpointMagic = 0x4E455356U, kCheckpointSchemaVersion = 1U;
+    static constexpr std::uint32_t kCheckpointMagic = 0x4E455356U, kCheckpointSchemaVersion = 2U;
     static constexpr std::size_t kRamBytes = 2048U, kPrgRomBytes = 32768U, kChrRomBytes = 8192U;
     static constexpr std::size_t kNametableBytes = 2048U, kPaletteBytes = 32U;
     static constexpr std::uint16_t kDisplayWidth = 256U, kDisplayHeight = 240U;
@@ -167,6 +167,8 @@ public:
         {
             return static_cast<std::uint8_t>((m_joy1Strobe ? m_joy1State : m_joy1Shift) & 1U);
         }
+        if (m_bankedCart && address >= 0x6000U && address < 0x8000U)
+            return m_bankedCart->ReadRam(address);
         if (address >= 0x8000U)
         {
             if (m_bankedCart != nullptr)
@@ -235,6 +237,8 @@ public:
             m_joy1Strobe = (value & 1U) != 0U;
             m_joy1Shift = m_joy1Strobe ? m_joy1State : m_joy1Shift;
         }
+        else if (m_bankedCart && address >= 0x6000U && address < 0x8000U)
+            m_bankedCart->WriteRam(address, value);
         else if (address >= 0x8000U && m_bankedCart != nullptr)
         {
             m_bankedCart->WritePrgRegister(address, value);

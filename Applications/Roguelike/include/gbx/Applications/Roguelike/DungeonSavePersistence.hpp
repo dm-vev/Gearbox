@@ -37,7 +37,7 @@
 namespace gbx::apps::roguelike
 {
 
-/// @brief Portable SD save-storage port for `/sd/saves/roguelike_*`.
+/// @brief Portable SD save-storage port for `/sd/saves/roguelike/roguelike_*`.
 class IDungeonSavePort
 {
 public:
@@ -50,7 +50,7 @@ public:
     ReadSave(std::string_view path, std::span<std::uint8_t> outData) noexcept = 0;
 };
 
-/// @brief Best expedition run persisted to `/sd/saves/roguelike_best.bin`.
+/// @brief Best expedition run persisted to `/sd/saves/roguelike/roguelike_best.bin`.
 struct DungeonBestRun
 {
     std::uint16_t maxDepth{0U};
@@ -64,8 +64,8 @@ class DungeonSavePersistence
 public:
     static constexpr std::uint32_t kBestMagic = 0x52474253U;
     static constexpr std::uint32_t kBestVersion = 1U;
-    static constexpr std::string_view kBestPath = "/sd/saves/roguelike_best.bin";
-    static constexpr std::string_view kStatePath = "/sd/saves/roguelike.state";
+    static constexpr std::string_view kBestPath = "/sd/saves/roguelike/roguelike_best.bin";
+    static constexpr std::string_view kStatePath = "/sd/saves/roguelike/roguelike.state";
 
     [[nodiscard]] static foundation::Status SaveBestRun(const DungeonBestRun& best,
                                                         IDungeonSavePort& port) noexcept

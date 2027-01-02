@@ -241,7 +241,7 @@ Chip8Vm::SaveCheckpoint(std::span<std::uint8_t> destination) const noexcept
                                           static_cast<std::uint8_t>(m_waitingForKey ? 1U : 0U),
                                           static_cast<std::uint8_t>(m_romLoaded ? 1U : 0U)}};
     const std::array<std::uint16_t, 2U> u16{{m_indexReg, m_pc}};
-    const std::array<std::uint32_t, 2U> u32{{m_rngState, m_cycleCount}};
+    const std::array<std::uint32_t, 3U> u32{{m_rngState, m_cycleCount, m_audioPhase}};
     const bool ok =
         w.WriteBytes({reinterpret_cast<const std::uint8_t*>(u16.data()), sizeof(u16)}).is_ok() &&
         w.WriteBytes(f).is_ok() &&
@@ -267,7 +267,7 @@ foundation::Status Chip8Vm::RestoreCheckpoint(std::span<const std::uint8_t> enve
     foundation::BinaryReader r{pl.value()};
     std::array<std::uint16_t, 2U> u16{};
     std::array<std::uint8_t, 6U> f{};
-    std::array<std::uint32_t, 2U> u32{};
+    std::array<std::uint32_t, 3U> u32{};
     std::array<std::uint8_t, kRegisterCount> regs{};
     std::array<std::uint16_t, kStackDepth> stk{};
     std::array<std::uint8_t, kKeyCount> keys{};
@@ -307,6 +307,7 @@ foundation::Status Chip8Vm::RestoreCheckpoint(std::span<const std::uint8_t> enve
     m_romLoaded = (f[5U] != 0U);
     m_rngState = u32[0U];
     m_cycleCount = u32[1U];
+    m_audioPhase = u32[2U];
     m_registers = regs;
     m_stack = stk;
     m_keys = keys;

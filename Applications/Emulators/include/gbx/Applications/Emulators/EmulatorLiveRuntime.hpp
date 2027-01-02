@@ -7,7 +7,7 @@
  * File:   EmulatorLiveRuntime.hpp
  *
  * Live caller/PSRAM-arena ROM loader for `/sd/roms/{gb,gbc,nes,chip8,if}/`,
- * SRAM save persistence to `/sd/saves/<crc>.sav`, and APU PCM output hook for
+ * SRAM save persistence to `/sd/saves/emu/<crc>.sav`, and APU PCM output hook for
  * `AudioMixerService`.
  *
  * Invariants:
@@ -45,13 +45,14 @@ enum class EmulatorSystemKind : std::uint8_t
     Nes = 2U,
     Chip8 = 3U,
     InteractiveFiction = 4U,
+    Root = 5U,
 };
 
 /// @brief Discovered ROM/story catalog entry from `/sd/roms/`.
 struct RomCatalogEntry
 {
-    foundation::StaticString<64U> path{};
-    foundation::StaticString<40U> filename{};
+    foundation::StaticString<80U> path{};
+    foundation::StaticString<63U> filename{};
     std::uint32_t sizeBytes{0U};
     EmulatorSystemKind system{EmulatorSystemKind::GameBoy};
 };
@@ -66,6 +67,18 @@ public:
     ListRoms(std::string_view dirPath, std::span<RomCatalogEntry> outRoms) noexcept = 0;
 
     [[nodiscard]] virtual foundation::Expected<std::size_t>
+    ListPage(std::string_view dir, std::span<RomCatalogEntry> out, std::uint64_t& cookie) noexcept
+    {
+        cookie = 0;
+        return ListRoms(dir, out);
+    }
+    [[nodiscard]] virtual std::span<std::uint8_t> AcquireWorkspace(std::size_t) noexcept
+    {
+        return {};
+    }
+    virtual void ReleaseWorkspace() noexcept {}
+
+    [[nodiscard]] virtual foundation::Expected<std::size_t>
     ReadBinary(std::string_view path, std::span<std::uint8_t> outBytes) noexcept = 0;
 
     [[nodiscard]] virtual foundation::Status
@@ -78,9 +91,25 @@ class IEmulatorAudioSink
 public:
     virtual ~IEmulatorAudioSink() noexcept = default;
 
+    [[nodiscard]] virtual foundation::Status SetEnabled(bool) noexcept
+    {
+        return foundation::Status::ok();
+    }
     [[nodiscard]] virtual foundation::Status
     SubmitPcmSamples(std::span<const std::int16_t> samples,
                      std::uint32_t sampleRateHz) noexcept = 0;
+};
+
+struct EmulatorSession
+{
+    GameBoyMbcCartridge gb{};
+    ZMachinePagedStory story{};
+    std::span<std::uint8_t> ram{}, scratch{};
+    std::string_view message{};
+    std::uint32_t crc{}, savedRamCrc{};
+    std::size_t batteryBytes{}, index{};
+    std::uint64_t nextFrame{}, rtcMs{};
+    bool active{}, paused{}, muted{}, output{}, inputPending{};
 };
 
 /// @brief Manages `/sd/roms/*` scanning, SRAM persistence (`/sd/saves/`), and APU PCM hooks.
@@ -88,7 +117,7 @@ class EmulatorLiveLibrary
 {
 public:
     static constexpr std::size_t kMaxRoms = 24U;
-    static constexpr std::string_view kSavesDir = "/sd/saves";
+    static constexpr std::string_view kSavesDir = "/sd/saves/emu";
 
     explicit EmulatorLiveLibrary(IEmulatorStoragePort& storage,
                                  IEmulatorAudioSink* audio = nullptr) noexcept
@@ -101,6 +130,8 @@ public:
     {
         switch (sys)
         {
+        case EmulatorSystemKind::Root:
+            return "/sd/roms";
         case EmulatorSystemKind::GameBoy:
             return "/sd/roms/gb";
         case EmulatorSystemKind::GameBoyColor:
@@ -115,27 +146,20 @@ public:
         return "/sd/roms";
     }
 
-    [[nodiscard]] foundation::Status ScanSystemRoms(EmulatorSystemKind sys) noexcept
+    [[nodiscard]] static bool Matches(EmulatorSystemKind system, std::string_view name) noexcept;
+    [[nodiscard]] foundation::Status ScanSystemRoms(EmulatorSystemKind system) noexcept;
+    [[nodiscard]] foundation::Status ScanAll(bool next = false) noexcept;
+    [[nodiscard]] bool HasNextPage() const noexcept
     {
-        const auto n = m_storage.ListRoms(RomDirFor(sys), m_roms);
-        if (!n.has_value())
-        {
-            return n.error();
-        }
-        m_romCount = std::min(n.value(), m_roms.size());
-        m_cursor = 0U;
-        return foundation::Status::ok();
+        return m_directory <= static_cast<std::uint8_t>(EmulatorSystemKind::Root);
     }
-
     [[nodiscard]] foundation::Expected<std::size_t>
-    LoadRomIntoArena(std::size_t index, std::span<std::uint8_t> arenaSpan) noexcept
-    {
-        if (index >= m_romCount)
-        {
-            return foundation::unexpected(foundation::Status{foundation::StatusCode::OutOfRange});
-        }
-        return m_storage.ReadBinary(m_roms[index].path.view(), arenaSpan);
-    }
+    LoadRomIntoArena(std::size_t index, std::span<std::uint8_t> dst) noexcept;
+    [[nodiscard]] foundation::Status WriteState(std::span<const std::uint8_t> data) noexcept;
+    [[nodiscard]] foundation::Expected<std::size_t> ReadState(std::span<std::uint8_t> dst) noexcept;
+    [[nodiscard]] EmulatorSession& Session() noexcept { return m_session; }
+    [[nodiscard]] IEmulatorAudioSink* Audio() const noexcept { return m_audio; }
+    [[nodiscard]] IEmulatorStoragePort& Storage() noexcept { return m_storage; }
 
     [[nodiscard]] static bool FormatSavePath(std::uint32_t romCrc32, std::string_view ext,
                                              foundation::StaticString<64U>& out) noexcept
@@ -207,6 +231,11 @@ public:
     }
 
 private:
+    [[nodiscard]] foundation::Status AppendDirectory(EmulatorSystemKind system,
+                                                     std::uint64_t& cookie) noexcept;
+    EmulatorSession m_session{};
+    std::uint64_t m_cookie{};
+    std::uint8_t m_directory{};
     IEmulatorStoragePort& m_storage;
     IEmulatorAudioSink* m_audio{nullptr};
     std::array<RomCatalogEntry, kMaxRoms> m_roms{};

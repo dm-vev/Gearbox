@@ -18,11 +18,15 @@
 #include "TDeckRuntimeAssembly.hpp"
 #include "TDeckStorageClock.hpp"
 #include "Wave3SoakMocks.hpp"
+#include "WifiScanFixture.hpp"
+#include "gbx/Api/Storage/OpenOptions.hpp"
 #include "gbx/Applications/BookReader/BookStreamSession.hpp"
+#include "gbx/Applications/Emulators/GameBoyVm.hpp"
 #include "gbx/Applications/MediaPlayer/MediaLiveAudioBinding.hpp"
 #include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
 #include "gbx/Applications/OfflineMaps/GpxTrackBrowser.hpp"
 #include "gbx/Applications/OfflineMaps/MapLiveOverlay.hpp"
+#include "gbx/Applications/Shell/ShellLiveBindings.hpp"
 #include "gbx/Applications/Terminal/TerminalLiveSession.hpp"
 #include "gbx/Bootloader/BootControlBlock.hpp"
 #include "gbx/Bootloader/Esp32S3/BatteryAdcEsp32S3.hpp"
@@ -163,8 +167,11 @@ void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
 
 #include "TDeckBridgeActions.hpp"
 
+#include "TDeckBookMapChecks.hpp"
+#include "TDeckMediaChecks.hpp"
 #include "TDeckMeshChecks.hpp"
 #include "TDeckPeripheralChecks.hpp"
+#include "TDeckShellChecks.hpp"
 #include "TDeckWifiChecks.hpp"
 
 void CheckTelemetry(SoakEnv& env, sys::TDeckStorageClock& clock,
@@ -214,81 +221,77 @@ void CheckRefresh(sys::TDeckRuntimeAssembly& assembly, sys::TDeckStorageClock& c
           "OTA status refreshed after confirmation");
 }
 
-void CheckSdBooks(sys::TDeckStorageClock& clock, ui_apps::DesktopShellLiveContext& ctx) noexcept
+void CheckCartridge(SoakEnv& env, sys::TDeckStorageClock& clock, sys::TDeckLiveServices& svc,
+                    ui_apps::DesktopShell& shell) noexcept
 {
-    using namespace gbx::apps;
-    std::array<std::uint8_t, 10000> text{};
-    text.fill('a');
-    text.back() = 'Z';
-    // Unsupported files must not consume any of the available book slots.
-    for (std::size_t i = 0; i < book_reader::BookLibrarySession::kMaxBooks; ++i)
+    using namespace ui_apps;
+    using gbx::apps::emulators::GameBoyVm;
+    const auto pages = env.kernel.PsramPool().Stats().usedPages;
+    const auto caller = sys::VfsStorageFileAdapter::SystemCaller();
+    auto& fs = clock.Vfs();
+    std::array<std::uint8_t, 32768U> rom{};
+    rom[0x100] = 0x76;
+    rom[0x147] = 3;
+    rom[0x149] = 2;
+    Check(fs.Mkdir("/sd/roms", caller) && fs.Mkdir("/sd/roms/gb", caller) &&
+              fs.WriteFileAtomic("/sd/roms/gb/cave.gb", rom, caller),
+          "ROM written to FAT32");
+    const auto launch = [&]()
     {
-        fnd::StaticString<40> path{"/sd/books/cover"};
-        Check(path.append_unsigned(i) && path.append(".jpg") &&
-                  sys::detail::WriteVfsFileHelper(clock, path.view(), std::span{text}.first(1))
-                      .is_ok(),
-              "FAT cover art fixture");
+        shell.OpenApp(ActiveAppId::Emulators, 1000);
+        shell.SetActiveCursor(2);
+        shell.HandleInput({ShellKey::Enter, 0, true}, 1001);
+        return shell.ActiveEmulatorCore() == 1 ? shell.ActiveStateAs<GameBoyVm>() : nullptr;
+    };
+    auto* vm = launch();
+    Check(vm && env.kernel.PsramPool().Stats().usedPages > pages, "ROM in PSRAM");
+    if (!vm)
+        return shell.ReturnHome();
+    vm->WriteByte(0, 10);
+    vm->WriteByte(0xA000, 71);
+    vm->WriteByte(0xC000, 27);
+    vm->WriteByte(0xFF26, 128);
+    vm->WriteByte(0xFF12, 240);
+    vm->WriteByte(0xFF14, 128);
+    shell.Tick(1020);
+    Check(!svc.AudioOut().is_amplifier_muted() && svc.AudioOut().PendingTxBytes() > 0,
+          "APU submitted through T-Deck I2S");
+    shell.HandleInput({ShellKey::Char, 'm', true}, 1021);
+    Check(svc.AudioOut().is_amplifier_muted(), "hardware mute");
+    shell.HandleInput({ShellKey::Char, 's', true}, 1022);
+    shell.ReturnHome();
+    Check(env.kernel.PsramPool().Stats().usedPages == pages, "ROM lease released");
+    vm = launch();
+    if (vm)
+    {
+        vm->WriteByte(0, 10);
+        Check(vm->ReadByte(0xA000) == 71, "SRAM reloaded from FAT32");
+        shell.HandleInput({ShellKey::Char, 'l', true}, 1040);
     }
-    Check(sys::detail::WriteVfsFileHelper(clock, "/sd/books/trip.txt", text).is_ok(),
-          "FAT book fixture");
-    auto& lib = *ctx.books;
-    Check(lib.RefreshLibrary().is_ok() && lib.BookCount() == 1,
-          "T-Deck catalog finds a book after 24 cover files");
-    if (!lib.BookCount())
-        return;
-    book_reader::BookStreamSession stream{};
-    book_reader::BookReaderEngine engine{};
-    std::array<std::uint8_t, 640> state{};
-    Check(lib.OpenBookAt(0, engine, stream, state).is_ok() && engine.GetPageCount() > 40 &&
-              engine.GoToPage(engine.GetPageCount() - 1).is_ok() &&
-              engine.GetPageText(engine.GetCurrentPageIndex()).find('Z') != std::string_view::npos,
-          "T-Deck book seeks beyond 8 KiB");
-    Check(engine.AddBookmark(engine.GetCurrentPageIndex(), "End") &&
-              lib.SaveBookmarks(engine, state).is_ok() && engine.PrevPage() &&
-              lib.SaveBookmarks(engine, state).is_ok() &&
-              lib.OpenBookAt(0, engine, stream, state).is_ok() && engine.GetBookmarkCount() == 1 &&
-              engine.GetCurrentPageIndex() + 2 == engine.GetPageCount(),
-          "T-Deck checkpoint replacement and reload");
+    Check(vm && vm->ReadByte(0xC000) == 27, "slot reloaded from FAT32");
+    shell.ReturnHome();
 }
 
-void CheckSdMaps(sys::TDeckStorageClock& clock, ui_apps::DesktopShellLiveContext& ctx) noexcept
+void CheckBridgeSession(BridgeWire& wirePeer, sys::TDeckLiveServices& svc,
+                        ui_apps::DesktopShellLiveContext& liveCtx, sys::TDeckStorageClock& clock,
+                        ui_apps::DesktopShell& shell) noexcept
 {
-    using namespace gbx::apps;
-    auto& maps = *ctx.maps;
-    auto& sd = *maps.Storage();
-    offline_maps::MapPinStorage pins{};
-    offline_maps::MapTileViewer fresh{};
-    Check(maps.Viewer().SaveWaypoint("Camp", 23, 42, 14) && pins.Save(sd, maps.Viewer()).is_ok() &&
-              pins.Load(sd, fresh).is_ok() && fresh.GetWaypointCount() == 1 &&
-              fresh.WaypointAt(0).name == "Camp",
-          "FAT pins.json");
-    Check(maps.StartGpxRecording("test").is_ok(), "FAT GPX open");
-    gbx::api::navigation::GnssFix fix{};
-    fix.quality = gbx::api::navigation::FixQuality::Fix3D;
-    fix.satellites_used = 8;
-    fix.hdop_hundredths = 100;
-    fix.coordinate.latitude_e7 = 510123456;
-    fix.coordinate.longitude_e7 = -123456;
-    maps.IngestGnssFix(fix, 10, false);
-    fix.coordinate.latitude_e7 += 50;
-    maps.IngestGnssFix(fix, 11, false);
-    offline_maps::GpxTrackBrowser browser{};
-    offline_maps::GpxTrack track{};
-    Check(maps.StopGpxRecording().is_ok() && browser.Refresh(sd).is_ok() && browser.Count() == 1 &&
-              browser.Load(sd, 0, track).is_ok() && track.total == 2 &&
-              track.points[0].lon == -123456 && track.points[1].lat == 510123506,
-          "T-Deck recorded decimal GPX round trip");
-    const std::array<std::uint8_t, 640> tile{};
-    Check(clock.Vfs().Mkdir("/sd/maps/osm", sys::VfsStorageFileAdapter::SystemCaller()).is_ok() &&
-              sys::detail::WriteVfsFileHelper(clock, "/sd/maps/osm/14/1_2.gbt", tile).is_ok() &&
-              offline_maps::TileCacheBytes(sd).value_or(0) == tile.size(),
-          "FAT nested tile size");
+    CheckBridgeAuth(wirePeer);
+    CheckStreamBoundaries(wirePeer);
+    CheckBridgePulls(wirePeer, liveCtx);
+    CheckCommsActions(wirePeer, {shell}, liveCtx, clock);
+    CheckSubscriptions(wirePeer, {shell}, liveCtx);
+    CheckAiActions(wirePeer, {shell}, liveCtx);
+    CheckBridgeCaches(clock);
+    CheckBridgeFailures(wirePeer, liveCtx, svc);
 }
 
 void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
 {
     auto* ws = sys::detail::ResolveSystemPsramWorkspace();
-    tw::MockSdDevice sd{true};
+    // A temporary FAT image large enough to exercise the production free-space guard.
+    static std::array<std::uint8_t, 2U * 1024U * 1024U> image{};
+    tw::MockSdDevice sd{true, image};
     sys::TDeckStorageClock clock(env.rawFlash);
     ui_apps::DesktopShellLiveContext temp{};
     auto snap = SyntheticWifi();
@@ -307,14 +310,15 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     auto ota = SeedTelemetry(env);
     const auto rep = assembly.Initialize(env.kernel, clock, svc, *ws, liveCtx, &env.bootStore);
     CheckTelemetry(env, clock, liveCtx.telemetry);
+    if (!rep.all18Bound)
+        return Check(false, "Assembly must bind all 18 live services before SD checks");
     CheckSdBooks(clock, liveCtx);
     CheckSdMaps(clock, liveCtx);
     Check(ota.confirm_active_slot().is_ok() && env.bootStore.CommitOta(ota).is_ok(),
           "persist confirmation after assembly startup");
     Check(assembly.BridgeSync()->HasAuthToken() && rep.psramLayoutOk && rep.bridgeSyncOk &&
-              rep.daemonExecReady && rep.shellBridgeOk && rep.all18Bound &&
-              liveCtx.persistSettings && liveCtx.launchGbxPackage && liveCtx.setUsbMode &&
-              liveCtx.configureBridge &&
+              rep.daemonExecReady && rep.shellBridgeOk && liveCtx.persistSettings &&
+              liveCtx.launchGbxPackage && liveCtx.setUsbMode && liveCtx.configureBridge &&
               assembly.BridgeSync()->EndpointText() == "198.244.165.114:8443" &&
               svc.StartAll(500ULL).daemonsStarted == sys::TDeckLiveServices::kDaemonCount &&
               assembly.DaemonExecutor()->Stats().daemonsRunning == 14U,
@@ -342,24 +346,18 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     env.kernel.RunCore1Step(600ULL);
     assembly.TickCore0(600ULL);
     Check(assembly.Core1RadioTicks() == before + 1U, "Core 1 pumped SX1262");
-    VerifyWifiLinkEndToEnd(assembly, *radio);
-    VerifyReconnect(assembly, liveCtx, *radio, clock);
+    CheckShellIntegration(assembly, *shell, *radio, clock);
     sys::detail::LoadPersistedSettingsIntoShell(clock, *shell, liveCtx, 730U);
     VerifySetup(*shell, liveCtx, svc, assembly);
+    VerifySavedSetup(*shell, liveCtx, clock);
     VerifySerial(*shell, svc, sd);
+    CheckCartridge(env, clock, svc, *shell);
     VerifyLaunch(assembly, liveCtx, clock);
-    VerifyAudio(assembly, liveCtx, clock);
+    VerifyMedia(assembly, liveCtx, clock, *shell);
     VerifyMesh(assembly, liveCtx, svc, *shell);
     svc.Outbox().Clear();
     BridgeWire wirePeer{*assembly.BridgeSync()};
-    CheckBridgeAuth(wirePeer);
-    CheckStreamBoundaries(wirePeer);
-    CheckBridgePulls(wirePeer, liveCtx);
-    CheckCommsActions(wirePeer, {*shell}, liveCtx, clock);
-    CheckSubscriptions(wirePeer, {*shell}, liveCtx);
-    CheckAiActions(wirePeer, {*shell}, liveCtx);
-    CheckBridgeCaches(clock);
-    CheckBridgeFailures(wirePeer, liveCtx, svc);
+    CheckBridgeSession(wirePeer, svc, liveCtx, clock, *shell);
     CheckRefresh(assembly, clock, liveCtx);
     shell->~DesktopShell();
     assembly.Destroy();

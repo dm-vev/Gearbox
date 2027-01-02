@@ -147,6 +147,13 @@ public:
     using Core1WorkFn = void (*)(std::uint64_t nowMs, void* ctx) noexcept;
 
     /// @brief Registers background work executed by Core 1 on every tick.
+    using ProcessReaper = bool (*)(void*, GbxProcessId) noexcept;
+    void SetProcessReaper(void* context, ProcessReaper reaper) noexcept
+    {
+        m_reaperContext = context;
+        m_reaper = reaper;
+    }
+
     void SetCore1WorkCallback(Core1WorkFn fn, void* ctx) noexcept
     {
         m_core1WorkCtx = ctx;
@@ -264,7 +271,11 @@ private:
     kernel::messaging::RpcChannelBroker* m_rpc{nullptr};
     alignas(kernel::memory::PsramPoolManager)
         std::array<std::uint8_t, sizeof(kernel::memory::PsramPoolManager)> m_psramPoolStorage{};
+#if !defined(__XTENSA__)
     std::array<std::uint8_t, kernel::core::kPanicSlotBytes> m_panicScratch{};
+#endif
+    void* m_reaperContext{};
+    ProcessReaper m_reaper{};
     bool m_booted{false};
     bool m_vecbaseInstalled{false};
     bool m_interruptsRouted{false};
