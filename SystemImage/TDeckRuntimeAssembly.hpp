@@ -298,12 +298,11 @@ private:
         {
             return false;
         }
-        auto* raw =
-            static_cast<std::uint8_t*>(arenaExp.value()->Allocate(shellBytes + scratch, 16U));
-        if (raw == nullptr || !m_bridgeSync->BindPsramScratch({raw + shellBytes, scratch}).is_ok())
-        {
+        // Separate TLSF requests avoid rounding the combined size past the last free bucket.
+        auto* raw = static_cast<std::uint8_t*>(arenaExp.value()->Allocate(shellBytes, 16U));
+        auto* buffer = static_cast<std::uint8_t*>(arenaExp.value()->Allocate(scratch, 16U));
+        if (!raw || !buffer || !m_bridgeSync->BindPsramScratch({buffer, scratch}).is_ok())
             return false;
-        }
         m_shellBridge = TDeckShellBridge::PlacementCreateInPsram(
             std::span<std::uint8_t>(raw, shellBytes), storageClock, services, *m_radioAudio,
             *m_bridgeSync, psram);

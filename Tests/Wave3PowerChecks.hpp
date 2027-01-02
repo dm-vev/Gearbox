@@ -162,9 +162,8 @@ void TestWave5UsbPowerImePersistence(SoakEnv& env) noexcept
     // Save/restore theme, locale, PIN, OOBE, bridge host, IME backlight, and panic wipe.
     (void)snap.theme.assign("daylight");
     (void)snap.language.assign("ru");
-    (void)snap.unlockPin.assign("4242");
+    Check(snap.pins.Enroll("4242", "8675309"), "Enroll PIN");
     (void)snap.bridgeHost.assign("198.244.165.114:8443");
-    (void)snap.panicPin.append_unsigned(8675309U);
     snap.oobeCompleted = true;
     sys::detail::SavePersistedSettingsSnapshot(env.storageClock, liveCtx, snap);
     sys::detail::LoadPersistedSettingsIntoShell(env.storageClock, *shell, liveCtx, 100ULL);

@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <string_view>
 
+#include "SetupEntropy.hpp"
 #include "gbx/Api/Graphics/Rgb565Canvas.hpp"
 #include "gbx/Api/Input/TouchEvent.hpp"
 #include "gbx/Api/Input/TouchGestureRecognizer.hpp"

@@ -19,14 +19,24 @@ DesktopShell::DesktopShell() noexcept
 }
 void DesktopShell::BindLiveContext(DesktopShellLiveContext* ctx) noexcept
 {
-    const bool reload = m_activeApp == ActiveAppId::PocketPim && m_liveCtx != ctx;
-    if (ctx != m_liveCtx &&
-        (m_activeApp == ActiveAppId::Terminal || m_activeApp == ActiveAppId::Shell ||
-         m_activeApp == ActiveAppId::Emulators || m_activeApp == ActiveAppId::NativeGames ||
-         m_activeApp == ActiveAppId::Roguelike))
-        ReturnHome();
+    const bool changed = ctx != m_liveCtx;
+    if (changed)
+    {
+        if (m_activeApp == ActiveAppId::Terminal || m_activeApp == ActiveAppId::Shell ||
+            m_activeApp == ActiveAppId::Emulators || m_activeApp == ActiveAppId::NativeGames ||
+            m_activeApp == ActiveAppId::Roguelike || m_activeApp == ActiveAppId::SecurityVault)
+            ReturnHome();
+        ScrubClipboard();
+        m_security = {};
+    }
     m_liveCtx = ctx;
-    if (reload)
+    if (!ctx)
+    {
+        (void)m_security.m_lock.m_unlockPin.assign("1234");
+        (void)m_security.m_lock.m_panicPin.assign("9119");
+        (void)m_security.m_oobe.m_pin.assign("1234");
+    }
+    if (changed && m_activeApp == ActiveAppId::PocketPim)
     {
         views::InitPimView(*this, m_lastNowMs);
     }
@@ -38,6 +48,8 @@ void DesktopShell::BindLiveContext(DesktopShellLiveContext* ctx) noexcept
 }
 DesktopShell::~DesktopShell() noexcept
 {
+    if (m_security.localExpiryMs)
+        ScrubClipboard();
     views::FlushGameSession(*this);
     views::CloseLiveEmulator(*this);
     DestroyActiveState();
@@ -108,6 +120,7 @@ void DesktopShell::OpenApp(ActiveAppId appId, std::uint64_t nowMs) noexcept
     views::FlushGameSession(*this);
     views::CloseLiveEmulator(*this);
     DestroyActiveState();
+    m_security.lastActivityMs = nowMs;
     m_activeApp = appId;
     m_activeCursor = 0U;
     m_activeSubTab = 0U;
@@ -236,6 +249,7 @@ void DesktopShell::SyncStatusBar(std::uint64_t nowMs) noexcept
 void DesktopShell::HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) noexcept
 {
     m_lastNowMs = nowMs;
+    TickSecurity(nowMs, ev.pressed && ev.key != ShellKey::None);
     if (ev.key == ShellKey::Power)
     {
         if (ev.pressed)
@@ -291,6 +305,7 @@ void DesktopShell::HandleInput(const ShellInputEvent& ev, std::uint64_t nowMs) n
 void DesktopShell::Tick(std::uint64_t nowMs) noexcept
 {
     m_lastNowMs = nowMs;
+    TickSecurity(nowMs, false);
     const bool wasAnimating = m_animator.IsAnimating();
     m_animator.Tick(nowMs);
     if (wasAnimating && !m_animator.IsAnimating())
@@ -306,40 +321,14 @@ void DesktopShell::Tick(std::uint64_t nowMs) noexcept
         OpenPowerMenu(nowMs);
     }
     static_cast<void>(m_profiles.Tick(nowMs));
+    if (m_activeApp == ActiveAppId::SecurityVault && m_viewMode != ShellViewMode::ActiveApp)
+        views::TickVaultView(*this, nowMs);
     if (m_viewMode == ShellViewMode::ActiveApp)
     {
         views::IsCoreApp(m_activeApp) ? views::TickCoreView(*this, nowMs)
                                       : views::TickPocketView(*this, nowMs);
     }
     SyncStatusBar(nowMs);
-}
-
-LiveSettingsSnapshot DesktopShell::BuildSettingsSnapshot() const noexcept
-{
-    constexpr std::array<std::int16_t, 6U> kTzOffsets{180, 0, 60, -300, 540, 0};
-    LiveSettingsSnapshot snap{};
-    const auto& ob = m_security.m_oobe;
-    (void)snap.theme.assign((m_e72Theme == E72ThemeId::SilverWhite)
-                                ? "silver"
-                                : ((m_e72Theme == E72ThemeId::TopazBrown) ? "topaz" : "obsidian"));
-    (void)snap.language.assign(IsRussian() ? "ru" : "en");
-    (void)snap.unlockPin.assign(m_security.m_lock.m_unlockPin.view());
-    (void)snap.panicPin.assign(m_security.m_lock.m_panicPin.view());
-    (void)snap.bridgeHost.assign(ob.m_bridgeHost.view());
-    (void)snap.bridgeToken.assign(ob.m_bridgeToken.view());
-    (void)snap.wifiSsid.assign(ob.m_wifiSsid.view());
-    (void)snap.wifiPassword.assign(ob.m_wifiPassword.view());
-    snap.loraRegion = static_cast<std::uint8_t>(ob.m_loraRegion);
-    snap.tzOffsetMinutes = kTzOffsets[static_cast<std::size_t>(ob.m_timezone) % kTzOffsets.size()];
-    snap.oobeCompleted = ob.m_completed;
-    return snap;
-}
-void DesktopShell::NotifySettingsChanged() noexcept
-{
-    if (m_liveCtx != nullptr && m_liveCtx->persistSettings != nullptr)
-    {
-        m_liveCtx->persistSettings(m_liveCtx->hostCtx, BuildSettingsSnapshot());
-    }
 }
 
 } // namespace gbx::apps::desktop_shell
