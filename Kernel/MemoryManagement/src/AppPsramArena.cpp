@@ -64,6 +64,17 @@ foundation::Status AppPsramArena::Initialize(GbxProcessId ownerId, std::uint8_t*
     return foundation::Status::ok();
 }
 
+foundation::Status AppPsramArena::Restore(std::span<const std::uint8_t> bytes,
+                                          std::uint32_t used) noexcept
+{
+    foundation::ScopedLock guard(m_lock);
+    if (!m_active || bytes.size() != m_backingBytes || m_quota.UsedBytes())
+        return foundation::StatusCode::InvalidState;
+    if (auto st = m_allocator.RestorePool(m_backingBuffer, bytes, used); !st)
+        return st;
+    return used ? m_quota.TryCharge(used) : foundation::Status::ok();
+}
+
 void* AppPsramArena::Allocate(std::size_t bytes, std::size_t alignment) noexcept
 {
     foundation::ScopedLock guard(m_lock);

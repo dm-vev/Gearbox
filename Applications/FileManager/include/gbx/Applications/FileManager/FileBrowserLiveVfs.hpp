@@ -62,6 +62,7 @@ public:
             return count.error();
         }
         m_currentPath = norm;
+        m_listingValid = true;
         m_entryCount = 0U;
         const std::size_t rawCount = std::min(count.value(), raw.size());
         for (std::size_t i = 0U; i < rawCount && m_entryCount < kMaxEntries; ++i)
@@ -138,7 +139,7 @@ public:
             return st;
         }
         const auto st = m_fs.CreateDirectory(target.view());
-        return st.is_ok() ? Refresh() : st;
+        return st.is_ok() ? RefreshAfterChange(target.view()) : st;
     }
 
     [[nodiscard]] foundation::Status RenameSelected(std::string_view newName) noexcept
@@ -160,7 +161,7 @@ public:
             return st;
         }
         const auto st = m_fs.Rename(entry->path.view(), target.view());
-        return st.is_ok() ? Refresh() : st;
+        return st.is_ok() ? RefreshAfterChange(target.view()) : st;
     }
 
     [[nodiscard]] foundation::Status DeleteSelected() noexcept
@@ -175,7 +176,7 @@ public:
             return foundation::Status{foundation::StatusCode::ReadOnlyFileSystem};
         }
         const auto st = m_fs.Remove(entry->path.view());
-        return st.is_ok() ? Refresh() : st;
+        return st.is_ok() ? RefreshAfterChange() : st;
     }
 
     [[nodiscard]] foundation::Status StageSelected(ClipboardOp op) noexcept
@@ -212,6 +213,8 @@ public:
         {
             return st;
         }
+        if (foundation::AsciiText::EqualsIgnoreCase(m_clipboardPath.view(), dst.view()))
+            return foundation::StatusCode::InvalidArgument;
         const auto st = (m_clipboardOp == ClipboardOp::Copy)
                             ? m_fs.CopyFile(m_clipboardPath.view(), dst.view(), scratch)
                             : m_fs.Rename(m_clipboardPath.view(), dst.view());
@@ -224,7 +227,7 @@ public:
             m_clipboardOp = ClipboardOp::None;
             m_clipboardPath.clear();
         }
-        return Refresh();
+        return RefreshAfterChange(dst.view());
     }
 
     [[nodiscard]] foundation::Expected<std::size_t>
@@ -275,6 +278,7 @@ public:
     }
 
     [[nodiscard]] std::string_view CurrentPath() const noexcept { return m_currentPath.view(); }
+    [[nodiscard]] bool HasListing() const noexcept { return m_listingValid; }
     [[nodiscard]] std::size_t EntryCount() const noexcept { return m_entryCount; }
     [[nodiscard]] std::size_t CursorIndex() const noexcept { return m_cursor; }
     [[nodiscard]] std::size_t ScrollOffset() const noexcept { return m_scrollOffset; }
@@ -290,6 +294,29 @@ public:
     }
 
 private:
+    // Re-select the new path after sorting, or the nearest surviving row after deletion.
+    [[nodiscard]] foundation::Status RefreshAfterChange(std::string_view target = {}) noexcept
+    {
+        auto index = m_cursor;
+        if (const auto st = Refresh(); !st)
+        {
+            // The mutation committed. Previously cached rows are unsafe to act on.
+            m_entryCount = m_cursor = m_scrollOffset = 0U;
+            m_listingValid = false;
+            return st;
+        }
+        for (std::size_t i = 0; i < m_entryCount; ++i)
+        {
+            if (m_entries[i].path.view() == target)
+            {
+                index = i;
+                break;
+            }
+        }
+        MoveCursor(static_cast<std::int32_t>(index));
+        return foundation::Status::ok();
+    }
+
     void SortEntries() noexcept
     {
         for (std::size_t i = 1U; i < m_entryCount; ++i)
@@ -314,6 +341,7 @@ private:
     std::size_t m_scrollOffset{0U};
     SortMode m_sortMode{SortMode::NameAsc};
     ClipboardOp m_clipboardOp{ClipboardOp::None};
+    bool m_listingValid{};
 };
 
 } // namespace gbx::apps::file_manager

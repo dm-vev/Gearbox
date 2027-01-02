@@ -53,10 +53,10 @@ public:
     [[noreturn]] void Run() noexcept
     {
         InitHardwareKernel();
-        m_shell = InitUiShell();
+        InitUiShell();
         auto* services = InitServices();
         m_lastInputMs = m_kernel.NowMs();
-        RunMainLoop(*m_shell, *services);
+        RunMainLoop(m_ui->shell, *services);
     }
 
 private:
@@ -105,38 +105,41 @@ private:
         m_hw.LogLine(sRep.flashMounted ? "[OS] /flash online" : "[OS] /flash failed");
         m_hw.LogLine(sRep.sdMounted ? "[OS] /sd online" : "[OS] /sd absent");
     }
-    DesktopShell* InitUiShell() noexcept
+    void InitUiShell() noexcept
     {
         using UiTree = api::user_interface::tree::UiTree;
         static_assert(Wave5PsramLayout::kBridgeSyncEnd + sizeof(UiTree) <=
                       SystemPsramWorkspace::kReservedMarginBytes);
         DesktopShell::AttachExternalUiTree(
             new (m_psram->reservedMargin.data() + Wave5PsramLayout::kBridgeSyncEnd) UiTree());
-        auto* shell = new (m_psram->shellStorage.data()) DesktopShell();
-        shell->SetSystemActionCallback(&TDeckOsRunner::OnSystemAction, this);
-        m_liveCtx.hostCtx = this;
-        m_liveCtx.persistSettings = &TDeckOsRunner::OnPersistSettings;
-        m_liveCtx.wifiRssiMeasured = false; // The STA callback supplies a nominal RSSI.
-        shell->BindLiveContext(&m_liveCtx);
-        detail::LoadPersistedSettingsIntoShell(m_storageClock, *shell, m_liveCtx, m_kernel.NowMs());
-        shell->Render(m_psram->FramebufferPixels());
-        detail::DisplayPump first(shell->LastRenderedRegions());
+        m_ui = new (m_psram->shellStorage.data()) ShellWorkspace();
+        auto& shell = m_ui->shell;
+        auto& live = m_ui->live;
+        shell.SetSystemActionCallback(&TDeckOsRunner::OnSystemAction, this);
+        live.hostCtx = this;
+        live.persistSettings = &TDeckOsRunner::OnPersistSettings;
+        live.wifiRssiMeasured = false; // The STA callback supplies a nominal RSSI.
+        shell.BindLiveContext(&live);
+        detail::LoadPersistedSettingsIntoShell(m_storageClock, shell, live, m_kernel.NowMs());
+        shell.Render(m_psram->FramebufferPixels());
+        detail::DisplayPump first(shell.LastRenderedRegions());
         m_firstFrameOk =
             first.Present(m_storageClock.Arbiter(), m_storageClock.Spi2Slots().displaySlot,
                           m_display, m_psram->FramebufferPixels().data(), 10U);
         if (!m_firstFrameOk)
         {
-            shell->MarkDirty();
+            shell.MarkDirty();
         }
-        return shell;
     }
     TDeckLiveServices* InitServices() noexcept
     {
         auto* services =
             new (m_svcBuf.data()) TDeckLiveServices(m_kernel, m_storageClock, *m_psram);
+        m_ui->shell.SetInputLayout(
+            api::input::KeyboardLayout::is_russian(services->Ime().ActiveLayout()));
         services->SetFastbootLatchCallback(&TDeckOsRunner::OnFastbootLatch, this);
         const auto aRep =
-            m_assembly.Initialize(m_kernel, m_storageClock, *services, *m_psram, m_liveCtx);
+            m_assembly.Initialize(m_kernel, m_storageClock, *services, *m_psram, m_ui->live);
         const auto lRep = services->StartAll(m_kernel.NowMs());
         if (auto* pump = m_assembly.RadioAudio())
             pump->AttachMicrophone(detail::Microphone(m_input));
@@ -157,7 +160,7 @@ private:
                 !m_kernel.FeedCore0Watchdog(nowMs).is_ok())
                 continue;
             const bool input =
-                detail::PumpShellInputs(m_input, m_touch, m_gesture, services, shell, nowMs);
+                detail::PumpShellInputs(m_input, m_touch, m_keyboard, services, shell, nowMs);
             if (input)
             {
                 m_lastInputMs = nowMs;
@@ -175,6 +178,8 @@ private:
                 {
                 }
             }
+            detail::UpdateKeyboardLight(m_input, services, shell, target.targetKeyboardBacklight,
+                                        nowMs);
             const bool ready = ApplyPowerTarget(shell, target, br, services);
             if (ready && !target.displaySleep)
             {
@@ -192,7 +197,8 @@ private:
             Background(shell, services, frame, m_kernel.NowMs());
             if (ready && !frame.display.Pending())
             {
-                detail::SleepOrIdle(m_powerSup, m_kernel, m_input, shell, target, m_kernel.NowMs());
+                detail::SleepOrIdle(m_powerSup, m_kernel, m_input, m_keyboard, shell, target,
+                                    m_kernel.NowMs());
             }
         }
     }
@@ -246,7 +252,7 @@ private:
         }
         if (!detail::ApplyDisplaySleepState(m_storageClock, t.displaySleep,
                                             t.targetBacklightPercent, m_display, m_periph, m_input,
-                                            m_gesture, shell))
+                                            m_touch, m_keyboard, shell))
         {
             return false;
         }
@@ -271,7 +277,7 @@ private:
     void EnterImmediateSleep() noexcept
     {
         if (!detail::ApplyDisplaySleepState(m_storageClock, true, m_lastBacklightPercent, m_display,
-                                            m_periph, m_input, m_gesture, *m_shell))
+                                            m_periph, m_input, m_touch, m_keyboard, m_ui->shell))
         {
             return;
         }
@@ -280,14 +286,15 @@ private:
         st.lightSleepSliceMs = 60000U;
         (void)m_powerSup.TryEnterLightSleep(st, &m_kernel);
         (void)detail::ApplyDisplaySleepState(m_storageClock, false, m_lastBacklightPercent,
-                                             m_display, m_periph, m_input, m_gesture, *m_shell);
+                                             m_display, m_periph, m_input, m_touch, m_keyboard,
+                                             m_ui->shell);
         m_lastInputMs = m_kernel.NowMs();
     }
     static void OnPersistSettings(void* ctx, const LiveSettingsSnapshot& snap) noexcept
     {
         auto* s = static_cast<TDeckOsRunner*>(ctx);
-        s->m_liveCtx.settingsSaved =
-            detail::SavePersistedSettingsSnapshot(s->m_storageClock, s->m_liveCtx, snap);
+        s->m_ui->live.settingsSaved =
+            detail::SavePersistedSettingsSnapshot(s->m_storageClock, s->m_ui->live, snap);
     }
     [[nodiscard]] static foundation::Status OnFastbootLatch(void* ctx, std::uint32_t) noexcept
     {
@@ -300,7 +307,7 @@ private:
     static void OnSystemAction(void* ctx, SystemAction action) noexcept
     {
         auto* s = static_cast<TDeckOsRunner*>(ctx);
-        detail::DispatchShellSystemAction(action, s->m_storageClock, s->m_liveCtx, s->m_store,
+        detail::DispatchShellSystemAction(action, s->m_storageClock, s->m_ui->live, s->m_store,
                                           s->m_hw, [s]() noexcept { s->EnterImmediateSleep(); });
     }
     esp::HardwareBringup& m_hw;
@@ -311,14 +318,13 @@ private:
     esp::DisplaySt7789 m_display{};
     esp::InputTDeck m_input{};
     esp::TouchGt911 m_touch{};
-    gbx::api::input::TouchGestureRecognizer m_gesture{};
+    detail::TDeckKeyboardState m_keyboard{};
     bl::BootMetadataStore m_store;
     TDeckKernelRuntime m_kernel{};
     TDeckStorageClock m_storageClock;
     TDeckPowerSupervisor m_powerSup;
-    DesktopShellLiveContext m_liveCtx{};
     TDeckRuntimeAssembly m_assembly{};
-    DesktopShell* m_shell{};
+    ShellWorkspace* m_ui{};
     SystemPsramWorkspace* m_psram{};
     alignas(TDeckLiveServices) std::array<std::uint8_t, sizeof(TDeckLiveServices)> m_svcBuf{};
     std::uint64_t m_lastInputMs{};

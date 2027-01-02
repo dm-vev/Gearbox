@@ -36,7 +36,7 @@ void HandleSearchOrList(DesktopShell& sh, TelegramViewState& st, const ShellInpu
     const auto k = ev.key;
     if (st.searchMode)
     {
-        if (k == ShellKey::Left || k == ShellKey::Right || k == ShellKey::Tab)
+        if (!ev.edit.apply && (k == ShellKey::Left || k == ShellKey::Right || k == ShellKey::Tab))
         {
             sh.SetActiveCursor(0);
             st.searchTab = static_cast<std::uint8_t>((st.searchTab + 1U) % 2U);

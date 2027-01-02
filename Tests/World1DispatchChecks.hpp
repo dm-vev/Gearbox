@@ -1,10 +1,22 @@
 // Verification — use the actual table installed by TDeckRuntimeAssembly.
 #pragma once
 
-void CheckWorld1(const GbxSystemCallTableV1& table, sys::TDeckStorageClock& clock) noexcept
+struct DispatchIo
 {
     GbxSystemCallFrame frame{};
     std::uintptr_t lo{}, hi{};
+    gbx::api::ipc::MessageHeader header{};
+    gbx::api::ipc::ReceivedChannelPacket packet{};
+    std::array<std::uint8_t, 3> payload{1, 2, 3}, result{};
+    decltype(gbx::api::storage::Path::parse_normalized("/")) path =
+        gbx::api::storage::Path::parse_normalized("/sd/apps/notes/manifest.json");
+    gbx::api::storage::OpenOptions opts = gbx::api::storage::OpenOptions::read_only();
+};
+static_assert(sizeof(DispatchIo) <= 8192);
+void CheckWorld1(const GbxSystemCallTableV1& table, sys::TDeckStorageClock& clock,
+                 DispatchIo& io) noexcept
+{
+    auto& [frame, lo, hi, header, packet, payload, result, path, opts] = io;
     auto call = [&](std::uint32_t op)
     {
         frame.syscall_number = op;
@@ -24,13 +36,11 @@ void CheckWorld1(const GbxSystemCallTableV1& table, sys::TDeckStorageClock& cloc
     Check(call(GBX_SYSCALL_CHANNEL_CREATE_PAIR).is_ok() && lo && hi, "Channel creation");
     const auto a = lo, b = hi;
     namespace ipc = gbx::api::ipc;
-    auto header = ipc::MessageHeader::make_one_way(ipc::ProtocolId{1U}, 1U);
+    header = ipc::MessageHeader::make_one_way(ipc::ProtocolId{1U}, 1U);
     header.payload_bytes = 3;
-    std::array<std::uint8_t, 3> payload{1, 2, 3}, result{};
     auto ptr = [](auto* value) { return reinterpret_cast<std::uintptr_t>(value); };
     frame = {0, 0, a, ptr(&header), ptr(payload.data()), payload.size(), 0, 0};
     Check(call(GBX_SYSCALL_CHANNEL_SEND_ASYNC).is_ok(), "Channel send");
-    ipc::ReceivedChannelPacket packet{};
     frame = {0, 0, b, ptr(&packet), ptr(result.data()), result.size(), 0, 0};
     Check(call(GBX_SYSCALL_CHANNEL_RECEIVE).is_ok() && result == payload, "Channel receive");
     frame = {};
@@ -55,8 +65,6 @@ void CheckWorld1(const GbxSystemCallTableV1& table, sys::TDeckStorageClock& cloc
           "Write policy");
     Check(call(GBX_SYSCALL_ENDPOINT_CONNECT).code() == fnd::StatusCode::CapabilityMissing,
           "IPC policy");
-    const auto path = gbx::api::storage::Path::parse_normalized("/sd/apps/notes/manifest.json");
-    auto opts = gbx::api::storage::OpenOptions::read_only();
     frame = {0, 0, ptr(&*path), ptr(&opts), 0, 0, 0, 0};
     Check(call(GBX_SYSCALL_VFS_OPEN).is_ok(), "Open with package scope");
     frame = {0, 0, lo, ptr(result.data()), 3, 0, 0, 0};

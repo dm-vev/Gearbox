@@ -30,6 +30,8 @@ struct TouchRawSample
     i16 x{0};
     i16 y{0};
     u32 timestampMs{0};
+    bool began{};
+    bool cancelled{};
 };
 
 /// Minimal polled GT911 capacitive touch controller driver.
@@ -45,6 +47,11 @@ public:
     [[nodiscard]] bool Init(InputTDeck& i2c) noexcept;
     /// Reads the latest touch point and clears the GT911 buffer-ready status byte.
     [[nodiscard]] bool Poll(InputTDeck& i2c, u32 nowMs, TouchRawSample& out) noexcept;
+    // A frame is committed only after both its data and status clear succeed.
+    [[nodiscard]] bool ConsumeFrame(u8 status, const u8* point, u32 nowMs,
+                                    TouchRawSample& out) noexcept;
+    void ResetContact(bool waitForLift = false) noexcept;
+
     /// Returns true when an I2C0 status poll is due based on 16 ms (~60 Hz) cadence & IRQ state.
     [[nodiscard]] static constexpr bool ShouldPollAt(u32 nowMs, u32 lastPollMs, bool hasPolled,
                                                      bool irqActive, bool wasTouched) noexcept
@@ -80,6 +87,8 @@ private:
     u8 m_addr7{0u};
     bool m_wasTouched{false};
     bool m_hasPolled{false};
+    bool m_releasePending{};
+    bool m_waitForLift{};
     u32 m_lastPollMs{0u};
     u32 m_lastContactMs{0u};
     i16 m_lastX{0};

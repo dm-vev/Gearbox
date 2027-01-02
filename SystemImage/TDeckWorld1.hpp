@@ -4,6 +4,7 @@
 #include "gbx/Api/Ipc/Pulse.hpp"
 #include "gbx/Api/Storage/Path.hpp"
 #include "gbx/Kernel/Abi/Core/SystemCallGate.h"
+#include "gbx/Kernel/ImageLoader/GbxImageLoader.hpp"
 #include "gbx/Kernel/ProcessManagement/HandleTable.hpp"
 #include "gbx/Kernel/VirtualFileSystem/VfsRouter.hpp"
 #include <array>
@@ -21,19 +22,24 @@ struct World1Session
     World1Table handles{};
     bool exiting{};
     std::int32_t exitCode{};
-    std::uintptr_t base{};
-    std::size_t length{};
+    const kernel::loader::LoadedGbxInstance* image{};
     template <class T>
     [[nodiscard]] T* Buffer(std::uintptr_t address, std::size_t count = 1U) const noexcept
     {
-        if (!address || address % alignof(T) || count > SIZE_MAX / sizeof(T))
+        if (!image || !image->active || image->processId != identity.processId || !address ||
+            address % alignof(T) || count > SIZE_MAX / sizeof(T))
             return nullptr;
-#if defined(__XTENSA__)
-        if (address < base || address - base > length ||
-            count * sizeof(T) > length - (address - base))
-            return nullptr;
-#endif
-        return reinterpret_cast<T*>(address);
+        const auto fits = [&](std::uintptr_t base, std::size_t length)
+        {
+            return address >= base && address - base <= length &&
+                   count * sizeof(T) <= length - (address - base);
+        };
+        if (fits(image->stackBase, image->stackBytes))
+            return reinterpret_cast<T*>(address);
+        for (const auto range : image->writable)
+            if (fits(reinterpret_cast<std::uintptr_t>(range.data()), range.size()))
+                return reinterpret_cast<T*>(address);
+        return nullptr;
     }
 };
 
@@ -64,8 +70,10 @@ public:
         : m_clock(clock)
     {
     }
-    World1Session* Start(GbxProcessId pid, const GbxCapabilityProfile& profile, std::uintptr_t base,
-                         std::size_t size) noexcept;
+    World1Session* Start(const kernel::loader::LoadedGbxInstance& image,
+                         const GbxCapabilityProfile& profile) noexcept;
+    [[nodiscard]] std::size_t ObjectCount() const noexcept;
+    [[nodiscard]] std::size_t HandleCount() const noexcept;
     void Finish(GbxProcessId pid) noexcept;
     [[nodiscard]] foundation::Status Invoke(World1Session& session, const World1Frame& frame,
                                             std::uintptr_t* low, std::uintptr_t* high) noexcept;

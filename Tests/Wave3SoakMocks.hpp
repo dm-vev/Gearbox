@@ -125,6 +125,9 @@ public:
 class MockSdDevice final : public hardware::abstract::IBlockStorageDevice
 {
 public:
+    // Inject one I/O failure on a specific synthetic payload sector, independent of FAT layout.
+    std::span<const std::uint8_t> failReadData{}, failWriteData{};
+
     explicit MockSdDevice(bool present, std::span<std::uint8_t> image = {}) noexcept
         : m_buf(image.empty() ? std::span<std::uint8_t>{m_default} : image)
         , m_present(present)
@@ -173,6 +176,12 @@ public:
         {
             return foundation::StatusCode::OutOfRange;
         }
+        if (!failReadData.empty() && failReadData.size() == bytes &&
+            std::memcmp(m_buf.data() + off, failReadData.data(), bytes) == 0)
+        {
+            failReadData = {};
+            return foundation::StatusCode::InputOutputError;
+        }
         std::memcpy(dst.data(), m_buf.data() + off, bytes);
         return foundation::Status::ok();
     }
@@ -185,6 +194,12 @@ public:
         if (off + bytes > m_buf.size() || src.size() < bytes)
         {
             return foundation::StatusCode::OutOfRange;
+        }
+        if (!failWriteData.empty() && failWriteData.size() == bytes &&
+            std::memcmp(src.data(), failWriteData.data(), bytes) == 0)
+        {
+            failWriteData = {};
+            return foundation::StatusCode::InputOutputError;
         }
         std::memcpy(m_buf.data() + off, src.data(), bytes);
         return foundation::Status::ok();

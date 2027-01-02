@@ -30,6 +30,7 @@ ImeRouter::ImeRouter(api::input::KeyboardLayoutId initialLayout,
 
 void ImeRouter::Reset() noexcept
 {
+    ClearFocus();
     m_symHeld = false;
     m_altHeld = false;
     m_shiftLeftHeld = false;
@@ -41,12 +42,13 @@ void ImeRouter::Reset() noexcept
     m_altSticky = StickyMode::Off;
     m_shiftSticky = StickyMode::Off;
     m_repeatKey = api::input::PhysicalKeyCode::None;
-    m_repeatExternalMods = {};
+    m_repeatMods = {};
     m_nextRepeatMs = 0ULL;
 }
 
 void ImeRouter::SetLayout(api::input::KeyboardLayoutId layout) noexcept
 {
+    m_repeatKey = api::input::PhysicalKeyCode::None;
     m_activeLayout = layout;
     if (api::input::KeyboardLayout::is_russian(layout))
     {
@@ -60,6 +62,7 @@ void ImeRouter::SetRussianLayout(api::input::KeyboardLayoutId russianLayout) noe
     {
         return;
     }
+    m_repeatKey = api::input::PhysicalKeyCode::None;
     m_russianLayout = russianLayout;
     if (api::input::KeyboardLayout::is_russian(m_activeLayout))
     {
@@ -77,6 +80,7 @@ void ImeRouter::CycleRussianLayout() noexcept
 
 void ImeRouter::ToggleLayout() noexcept
 {
+    m_repeatKey = api::input::PhysicalKeyCode::None;
     m_activeLayout = api::input::KeyboardLayout::is_russian(m_activeLayout)
                          ? api::input::KeyboardLayoutId::EnglishQwerty
                          : m_russianLayout;
@@ -137,12 +141,12 @@ void ImeRouter::HandleModifierKey(api::input::PhysicalKeyCode key, bool pressed,
     using Key = api::input::PhysicalKeyCode;
     if (key == Key::Sym)
     {
-        if (pressed)
+        if (pressed && !m_symHeld)
         {
             m_symHeld = true;
             m_symChordUsed = false;
         }
-        else if (m_symHeld)
+        else if (!pressed && m_symHeld)
         {
             m_symHeld = false;
             if (!m_symChordUsed)
@@ -153,12 +157,12 @@ void ImeRouter::HandleModifierKey(api::input::PhysicalKeyCode key, bool pressed,
     }
     else if (key == Key::Alt)
     {
-        if (pressed)
+        if (pressed && !m_altHeld)
         {
             m_altHeld = true;
             m_altChordUsed = false;
         }
-        else if (m_altHeld)
+        else if (!pressed && m_altHeld)
         {
             m_altHeld = false;
             if (!m_altChordUsed)
@@ -203,15 +207,15 @@ void ImeRouter::MarkHeldModifiersUsed() noexcept
 
 void ImeRouter::ConsumeOneShotModifiers() noexcept
 {
-    if (!m_symHeld && m_symSticky == StickyMode::OneShot)
+    if (m_symSticky == StickyMode::OneShot)
     {
         m_symSticky = StickyMode::Off;
     }
-    if (!m_altHeld && m_altSticky == StickyMode::OneShot)
+    if (m_altSticky == StickyMode::OneShot)
     {
         m_altSticky = StickyMode::Off;
     }
-    if (!m_shiftLeftHeld && !m_shiftRightHeld && m_shiftSticky == StickyMode::OneShot)
+    if (m_shiftSticky == StickyMode::OneShot)
     {
         m_shiftSticky = StickyMode::Off;
     }
@@ -220,7 +224,12 @@ void ImeRouter::ConsumeOneShotModifiers() noexcept
 ImeRouteResult ImeRouter::ProcessKey(api::input::PhysicalKeyCode key, bool pressed,
                                      api::input::KeyModifiers externalMods) noexcept
 {
-    return ProcessKeyAt(key, pressed, 0ULL, externalMods);
+    const auto result = ProcessKeyAt(key, pressed, 0ULL, externalMods);
+    if (pressed)
+    {
+        m_repeatKey = api::input::PhysicalKeyCode::None;
+    }
+    return result;
 }
 
 ImeRouteResult ImeRouter::ProcessKeyAt(api::input::PhysicalKeyCode key, bool pressed,
@@ -233,7 +242,12 @@ ImeRouteResult ImeRouter::ProcessKeyAt(api::input::PhysicalKeyCode key, bool pre
 
     if (key == Key::Sym || key == Key::Alt || key == Key::ShiftLeft || key == Key::ShiftRight)
     {
+        const auto before = EffectiveModifiers();
         HandleModifierKey(key, pressed, result);
+        if (before != EffectiveModifiers())
+        {
+            m_repeatKey = Key::None;
+        }
         return result;
     }
     if (!pressed)
@@ -249,10 +263,11 @@ ImeRouteResult ImeRouter::ProcessKeyAt(api::input::PhysicalKeyCode key, bool pre
 
     MarkHeldModifiersUsed();
     const api::input::KeyModifiers mods = EffectiveModifiers() | externalMods;
-    if (api::input::allows_key_repeat(key) && nowMs > 0ULL && !mods.is_sym_active())
+    if (api::input::allows_key_repeat(key) && !mods.is_sym_active() && !mods.is_ctrl_active() &&
+        !mods.is_fn_active())
     {
         m_repeatKey = key;
-        m_repeatExternalMods = externalMods;
+        m_repeatMods = mods;
         m_nextRepeatMs = nowMs + kRepeatDelayMs;
     }
     else
@@ -273,8 +288,9 @@ ImeRouteResult ImeRouter::PollRepeat(std::uint64_t nowMs) noexcept
     {
         return result;
     }
-    m_nextRepeatMs = nowMs + kRepeatIntervalMs;
-    return TranslateActionKey(m_repeatKey, EffectiveModifiers() | m_repeatExternalMods, true);
+    // Deliver at most one event per poll without accumulating scheduler jitter.
+    m_nextRepeatMs += ((nowMs - m_nextRepeatMs) / kRepeatIntervalMs + 1ULL) * kRepeatIntervalMs;
+    return TranslateActionKey(m_repeatKey, m_repeatMods, true);
 }
 
 } // namespace gbx::environment::input_method_service

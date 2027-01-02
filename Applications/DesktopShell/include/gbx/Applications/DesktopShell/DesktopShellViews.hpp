@@ -11,6 +11,7 @@
 #include "gbx/Api/UserInterface/UiTree.hpp"
 #include "gbx/Applications/DesktopShell/DesktopShell.hpp"
 #include "gbx/Foundation/StaticString.hpp"
+#include "gbx/Foundation/Utf8.hpp"
 
 namespace gbx::apps::desktop_shell::views
 {
@@ -82,6 +83,11 @@ inline void StepCursor(DesktopShell& shell, ShellKey key, std::size_t count) noe
         return;
     }
     const std::size_t cur = std::min(shell.ActiveCursor(), count - 1U);
+    if (shell.IsTouchScrolling() &&
+        ((key == ShellKey::Up && cur == 0U) || (key == ShellKey::Down && cur == count - 1U)))
+    {
+        return;
+    }
     if (key == ShellKey::Up || key == ShellKey::Left)
     {
         shell.SetActiveCursor((cur == 0U) ? (count - 1U) : (cur - 1U));
@@ -92,14 +98,19 @@ inline void StepCursor(DesktopShell& shell, ShellKey key, std::size_t count) noe
     }
 }
 
-inline bool EditLineInput(char* buf, std::size_t cap, std::size_t& len,
-                          const ShellInputEvent& ev) noexcept
+inline bool EditLineInput(char* buf, std::size_t cap, std::size_t& len, const ShellInputEvent& ev,
+                          const char* identity = nullptr) noexcept
 {
+    if (ev.edit.apply)
+    {
+        return ev.edit.apply(ev.edit.context, buf, cap, len, identity ? identity : buf, nullptr);
+    }
     if (ev.key == ShellKey::Backspace)
     {
         if (len > 0U)
         {
-            buf[--len] = '\0';
+            len = foundation::utf8::safe_prefix_length({buf, len}, len - 1U);
+            buf[len] = '\0';
         }
         return true;
     }

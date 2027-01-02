@@ -211,6 +211,8 @@ WorldCallGate::HandleWorld1Fault(const FaultRecord& fault, std::string_view proc
     GbxCrashMinidump dump{};
     if (const Status st = PopulateMinidump(fault, processName, dump); !st.is_ok())
     {
+        if (fault.processId && teardownCallback)
+            teardownCallback(fault.processId);
         return st;
     }
     foundation::Expected<std::size_t> written = SerializeMinidump(dump, minidumpBuffer);

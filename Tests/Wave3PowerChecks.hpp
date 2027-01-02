@@ -123,6 +123,62 @@ void TestPowerCutSdRoundTrip() noexcept
               bus.ReleaseBus(held->ticketId).is_ok(),
           "Frozen clock cannot strand competing display lease");
 }
+void TestHardwareTyping(sys::TDeckLiveServices& svc, ui_apps::DesktopShell& sh) noexcept
+{
+    using Key = bl::BootInputKey;
+    sys::detail::TDeckKeyboardState state{};
+    std::uint64_t ms = 205;
+    auto byte = [&](bl::u8 raw, bool chord = false)
+    { sys::detail::RouteKeyboardByteThroughIme(raw, svc, sh, ++ms, chord); };
+    auto roll = [&](Key key, bool pressed = true)
+    { sys::detail::RouteTrackball({key, pressed, false, 0}, state, svc, sh, ++ms); };
+    sh.ReturnHome();
+    svc.Ime().Reset();
+    svc.Ime().SetLayout(gbx::api::input::KeyboardLayoutId::EnglishQwerty);
+    roll(Key::Click);
+    byte(' ', state.held);
+    state.used = true;
+    roll(Key::Click, false);
+    Check(sh.ViewMode() == ui_apps::ShellViewMode::HomeGrid && svc.Ime().LocaleBadge() == "RU",
+          "Click chord switches layout without confirming");
+    byte('q');
+    byte('Q', true);
+    byte(0x03);
+    Check(svc.Clipboard().Paste(ms) == "йЁ", "Physical JCUKEN and overflow reach search");
+    roll(Key::Left);
+    byte('s', true);
+    roll(Key::Left);
+    byte(0x18);
+    Check(svc.Clipboard().Paste(ms) == "й", "Selection and Cut use codepoint offsets");
+    byte(0x16);
+    byte(0x01);
+    byte(0x03);
+    Check(svc.Clipboard().Paste(ms) == "йЁ", "Paste then Select All and Copy");
+    byte('d');
+    byte(0x08, true);
+    byte('\t', true);
+    byte('Q');
+    byte(0x03);
+    Check(svc.Clipboard().Paste(ms) == "вЯ", "Phonetic and forward delete at end");
+    sh.ReturnHome();
+    byte(0x16);
+    Check(sh.ViewMode() == ui_apps::ShellViewMode::HomeGrid, "Paste cannot trigger shortcuts");
+    byte('m');
+    Check(sh.ViewMode() == ui_apps::ShellViewMode::MainMenu, "Physical shortcut survives RU");
+    sh.ReturnHome();
+    svc.Clipboard().ClearAll();
+    sys::detail::RouteTouchSample({true, 30, 50, 400, true, false}, sh, 400);
+    sh.Tick(900);
+    sys::detail::RouteTouchSample({false, 30, 50, 1200, false, true}, sh, 1200);
+    Check(sh.ViewMode() == ui_apps::ShellViewMode::HomeGrid &&
+              sh.ActiveModal() == ui_apps::MenuModalKind::None,
+          "Sensor silence and cancellation produce no long press or tap");
+    sys::detail::RouteTouchSample({true, 30, 50, 1300, true, false}, sh, 1300);
+    sys::detail::RouteTouchSample({false, 30, 50, 1350}, sh, 1366);
+    Check(sh.CurrentApp() == ui_apps::ActiveAppId::Clock, "Debounced physical tap opens Clock");
+    sh.ReturnHome();
+}
+
 void TestWave5UsbPowerImePersistence(SoakEnv& env) noexcept
 {
     auto* ws = sys::detail::ResolveSystemPsramWorkspace();
@@ -167,8 +223,11 @@ void TestWave5UsbPowerImePersistence(SoakEnv& env) noexcept
     env.kernel.ResumeCore1AfterSleep();
     env.kernel.SetCore1WorkCallback(nullptr, nullptr);
     Check(hits == 1U && parked && !env.kernel.IsCore1ParkedForSleep(), "Core 1 cb + sleep park");
-    auto* shell = new (ws->shellStorage.data()) ui_apps::DesktopShell();
-    ui_apps::DesktopShellLiveContext liveCtx{};
+    auto* ui = new (ws->shellStorage.data()) sys::ShellWorkspace();
+    auto* shell = &ui->shell;
+    auto& liveCtx = ui->live;
+    Check(sys::IsAddressInSystemPsram(shell) && sys::IsAddressInSystemPsram(&liveCtx),
+          "Shell and live context share the reserved PSRAM slot");
     ui_apps::LiveSettingsSnapshot snap{};
     // Save/restore theme, locale, PIN, OOBE, bridge host, IME backlight, and panic wipe.
     (void)snap.theme.assign("daylight");
@@ -185,9 +244,10 @@ void TestWave5UsbPowerImePersistence(SoakEnv& env) noexcept
               liveCtx.bridgeStatus.endpoint.view() == "198.244.165.114:8443" &&
               svc.KeyboardBacklight().IsLit(),
           "Settings, OOBE, bridge, IME backlight");
+    TestHardwareTyping(svc, *shell);
     sys::detail::WipeFlashSecrets(env.storageClock, liveCtx);
     Check(env.storageClock.Settings().Store().Count() == 0U &&
               liveCtx.bridgeStatus.endpoint.view().empty(),
           "PanicWipe cleared");
-    shell->~DesktopShell();
+    ui->~ShellWorkspace();
 }

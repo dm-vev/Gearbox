@@ -18,6 +18,7 @@
 #include <string_view>
 
 #include "gbx/Foundation/Expected.hpp"
+#include "gbx/Foundation/Function.hpp"
 #include "gbx/Foundation/StaticString.hpp"
 #include "gbx/Foundation/Status.hpp"
 #include "gbx/Kernel/Abi/BinaryFormat/Elf32.h"
@@ -48,10 +49,14 @@ struct XipMmuBridge
 struct ParsedAppManifest
 {
     foundation::StaticString<31U> appId{};
-    std::uint32_t psramQuotaBytes{65536U};
-    std::uint32_t stackBytes{8192U};
+    std::uint32_t psramQuotaBytes{};
+    std::uint32_t stackBytes{};
     std::uint8_t capabilityTokenCount{0U};
     GbxCapabilityMask capabilities{GBX_CAP_NONE};
+    [[nodiscard]] bool Allows(const GbxCapabilityProfile& profile) const noexcept;
+    bool serviceTokens{};
+    std::uint8_t scopeCount{};
+    std::array<GbxCapabilityRule, GBX_MAX_CAPABILITY_RULES> scopes{};
     GbxXipPlacement preferredXip{GBX_XIP_RAM};
 };
 
@@ -68,6 +73,10 @@ using AppLaunchFn = std::int32_t (*)(std::uintptr_t entryAddress,
                                      const GbxSystemCallTableV1* syscallTable,
                                      GbxProcessId processId, GbxHandle bootstrapChannel) noexcept;
 
+// The executor may need to retire a resident before reusing its gate. Bind only
+// after the incoming image has been checked, relocated and mapped successfully.
+using BindGateFn = foundation::FunctionView<void*()>;
+
 struct LoadedGbxInstance
 {
     GbxProcessId processId{0U};
@@ -81,6 +90,11 @@ struct LoadedGbxInstance
     GbxCapabilityMask effectiveCapabilities{GBX_CAP_NONE};
     std::uint64_t contentHash64{0ULL};
     GbxSystemCallTableV1 boundSyscallTable{};
+    // Only writable mapped data and the reserved stack may be used for syscall buffers.
+    std::array<std::span<std::uint8_t>, 8> writable{};
+    std::uintptr_t stackBase{};
+    std::uint32_t stackBytes{};
+    std::uint32_t launchId{};
     bool active{false};
 };
 
@@ -93,7 +107,7 @@ class GbxImageLoader
 public:
     static constexpr std::size_t kMaxLoadedApps = 8U;
     static constexpr std::size_t kManifestScratchBytes = 2048U;
-    static constexpr std::size_t kMaxSegments = 8U;
+    static constexpr std::size_t kMaxSegments = LoadedGbxInstance{}.writable.size();
     static constexpr std::uintptr_t kDefaultCodeWindowBase = 0x42400000U;
     static constexpr std::size_t kDefaultMmuPageBytes = 65536U;
 
@@ -110,15 +124,15 @@ public:
                std::span<char> manifestScratch, const GbxSystemCallTableV1& syscallTable,
                GbxCapabilityMask allowedCeiling,
                std::span<const architecture::RelocationEntry> relocations,
-               AppLaunchFn entryTrampoline, std::int32_t& outExitCode,
-               std::uint64_t nowTick) noexcept;
+               AppLaunchFn entryTrampoline, std::int32_t& outExitCode, std::uint64_t nowTick,
+               BindGateFn bindGate = {}) noexcept;
 
     [[nodiscard]] foundation::Expected<LoadedGbxInstance>
     LoadPackageBytes(std::string_view appId, GbxProcessId processId,
                      std::span<const std::uint8_t> packageBytes, const ParsedAppManifest& manifest,
                      const GbxSystemCallTableV1& syscallTable, GbxCapabilityMask allowedCeiling,
                      std::span<const architecture::RelocationEntry> relocations,
-                     std::uint64_t nowTick) noexcept;
+                     std::uint64_t nowTick, BindGateFn bindGate = {}) noexcept;
 
     void TeardownProcess(GbxProcessId processId) noexcept;
 
@@ -126,18 +140,21 @@ public:
     [[nodiscard]] std::size_t ActiveCount() const noexcept;
 
 private:
+    [[nodiscard]] foundation::Status Publish(LoadedGbxInstance& instance,
+                                             BindGateFn bindGate) noexcept;
     [[nodiscard]] static foundation::Status FormatAppPath(std::string_view appId,
                                                           std::string_view fileName,
                                                           std::span<char> outPath) noexcept;
-    [[nodiscard]] static bool ExtractJsonU64(std::string_view json, std::string_view key,
-                                             std::uint64_t& outValue) noexcept;
     [[nodiscard]] foundation::Status
     MapSegments(GbxProcessId processId, std::uint64_t contentHash64,
                 std::span<const std::uint8_t> elfPayload,
-                std::span<const ValidatedSegmentInfo> segments, const ParsedAppManifest& manifest,
+                std::span<const ValidatedSegmentInfo> segments, std::uint32_t quotaBytes,
+                std::uint32_t stackBytes,
                 std::span<const architecture::RelocationEntry> relocations, std::uint64_t nowTick,
                 LoadedGbxInstance& outInstance) noexcept;
 
+    std::uint32_t m_launchId{};
+    void ReleaseMappings(GbxProcessId processId) noexcept;
     XipMmuBridge m_mmuBridge{};
     const architecture::IBinaryRelocator& m_relocator;
     memory::PsramPoolManager& m_psramPool;

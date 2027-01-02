@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace gbx::apps::desktop_shell
@@ -31,6 +32,15 @@ enum class ShellKey : std::uint8_t
     Char = 9U,
     Menu = 10U,
     Power = 11U,
+    Edit = 12U,
+};
+
+// Optional synchronous edit on a focused field. The caller owns the context
+// for this dispatch only. No service or hardware types cross into the app.
+struct ShellEdit
+{
+    void* context{};
+    bool (*apply)(void*, char*, std::size_t, std::size_t&, const char*, std::size_t*) noexcept {};
 };
 
 struct ShellInputEvent
@@ -38,6 +48,7 @@ struct ShellInputEvent
     ShellKey key{ShellKey::None};
     char ascii{'\0'};
     bool pressed{false};
+    ShellEdit edit{};
 };
 
 enum class SystemAction : std::uint8_t

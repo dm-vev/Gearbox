@@ -111,6 +111,7 @@ target_link_libraries(GbxKernelAbi INTERFACE gearbox_compile_options)
 
 add_library(GbxMemoryManagement STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/MemoryManagement/src/TlsfAllocator.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/MemoryManagement/src/TlsfRestore.cpp"
 )
 target_include_directories(GbxMemoryManagement PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Libraries/MemoryManagement/include"
@@ -345,6 +346,7 @@ add_library(GbxKernelImageLoader STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ImageLoader/src/ElfSegmentValidator.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ImageLoader/src/PackageVerifier.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ImageLoader/src/GbxImageLoader.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ImageLoader/src/GbxImageLayout.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Kernel/ImageLoader/src/GbxManifestParser.cpp"
 )
 target_include_directories(GbxKernelImageLoader PUBLIC
@@ -356,6 +358,7 @@ target_link_libraries(GbxKernelImageLoader PUBLIC
   GbxKernelArchitecture
   GbxKernelMemory
   GbxKernelProcess
+  GbxKernelMessaging
 )
 
 add_library(GbxKernelMessaging STATIC
@@ -480,6 +483,7 @@ add_library(GbxApiUserInterface STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/FocusListWidget.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/UiFastRender.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/UiGestureRouter.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/UiGestureHitTest.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/UiLayoutEngine.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/UiRenderPipeline.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Api/UserInterface/src/UiWidgetsChrome.cpp"
@@ -780,6 +784,7 @@ add_library(GbxApplications STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellCalcInput.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTouch.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTouchUi.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTouchMotion.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellBooksTabs.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellBooksView.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/Applications/DesktopShell/src/DesktopShellTerminalNodes.cpp"
@@ -1297,6 +1302,7 @@ if(GEARBOX_TARGET STREQUAL "host")
 
   add_executable(TestWave3IntegrationSoak
     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestWave3IntegrationSoak.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestWorld1Lifecycle.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelRuntime.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckKernelHooks.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/SystemImage/TDeckTaskPort.cpp"
@@ -1355,6 +1361,18 @@ if(GEARBOX_TARGET STREQUAL "host")
     GbxHostSystemRuntime
   )
   add_test(NAME TestWave3IntegrationSoak COMMAND TestWave3IntegrationSoak)
+  set(GBX_WORLD1_PACKAGE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/build-esp32s3" CACHE PATH
+      "Directory containing the standalone Xtensa app packages")
+  set(_world1_pairs "")
+  foreach(_manifest IN LISTS _world1_manifests)
+    get_filename_component(_dir "${_manifest}" DIRECTORY)
+    get_filename_component(_app "${_dir}" NAME)
+    string(REGEX REPLACE "([a-z])([A-Z])" "\\1_\\2" _app "${_app}")
+    string(TOLOWER "${_app}" _app)
+    list(APPEND _world1_pairs "${_manifest}" "${GBX_WORLD1_PACKAGE_DIR}/gbx_app_${_app}.gbx")
+  endforeach()
+  add_test(NAME TestWorld1Lifecycle COMMAND TestWave3IntegrationSoak ${_world1_pairs})
+  set_tests_properties(TestWorld1Lifecycle PROPERTIES SKIP_RETURN_CODE 77)
 elseif(GEARBOX_TARGET STREQUAL "esp32s3")
   enable_language(ASM)
   target_sources(GbxKernelArchitecture PRIVATE

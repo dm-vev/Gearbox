@@ -23,6 +23,9 @@ PsramPoolManager::PsramPoolManager(ArenaManager& arenaManager) noexcept
 foundation::Status PsramPoolManager::Initialize(std::uint8_t* backingBase,
                                                 std::size_t backingBytes) noexcept
 {
+    for (const auto& lease : m_leases)
+        if (lease.active || lease.suspended)
+            return foundation::StatusCode::InvalidState;
     if (backingBase == nullptr || backingBytes < kPageSizeBytes)
     {
         return foundation::StatusCode::InvalidArgument;
@@ -49,7 +52,7 @@ foundation::Status PsramPoolManager::InitializeHardwareWindow() noexcept
 
 std::size_t PsramPoolManager::PagesForBytes(std::size_t bytes) const noexcept
 {
-    return (bytes == 0U) ? 0U : ((bytes + (kPageSizeBytes - 1U)) / kPageSizeBytes);
+    return (bytes == 0U) ? 0U : (1U + (bytes - 1U) / kPageSizeBytes);
 }
 
 std::uint16_t PsramPoolManager::FindContiguousRun(std::size_t pageCount) const noexcept
@@ -119,7 +122,8 @@ std::size_t PsramPoolManager::FindLruVictim(GbxProcessId protectedOwnerId) const
     for (std::size_t i = 0U; i < kMaxLeases; ++i)
     {
         const PsramAllocationLease& lease = m_leases[i];
-        if (!lease.active || lease.pinned || lease.ownerId == protectedOwnerId)
+        if (!lease.active || lease.pinned || lease.ownerId == protectedOwnerId ||
+            lease.byteSize != PagesForBytes(lease.hardQuotaBytes) * kPageSizeBytes)
         {
             continue;
         }

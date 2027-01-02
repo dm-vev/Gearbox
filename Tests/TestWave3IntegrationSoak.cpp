@@ -1,5 +1,4 @@
 /* Layer: Verification — Host ASan/UBSan Integration & Soak Suite (TestWave3IntegrationSoak.cpp) */
-
 #include "SetupEntropy.hpp"
 #include "SyntheticGbxPackage.hpp"
 #include "TDeckBridgeWire.hpp"
@@ -16,6 +15,7 @@
 #include "gbx/Api/Storage/OpenOptions.hpp"
 #include "gbx/Applications/BookReader/BookStreamSession.hpp"
 #include "gbx/Applications/Emulators/GameBoyVm.hpp"
+#include "gbx/Applications/FileManager/FileBrowserLiveVfs.hpp"
 #include "gbx/Applications/MediaPlayer/MediaLiveAudioBinding.hpp"
 #include "gbx/Applications/MeshCommunicator/MeshLiveBinding.hpp"
 #include "gbx/Applications/OfflineMaps/GpxTrackBrowser.hpp"
@@ -67,7 +67,6 @@ foundation::Status FlashStorage::Write(u32, const u8*, usize) noexcept
 }
 } // namespace gbx::bootloader::esp32s3
 #endif
-
 namespace
 {
 namespace sys = gbx::system_image;
@@ -88,7 +87,6 @@ constexpr net::Ipv4Address kSrvIp{198U, 244U, 165U, 114U};
 constexpr std::size_t kTestFlashBytes = 64U * 4096U;
 constexpr std::size_t kTestPsramPoolBytes = 8U * 65536U;
 int g_failures = 0;
-
 void Check(bool cond, const char* msg) noexcept
 {
     if (!cond)
@@ -111,7 +109,6 @@ struct SoakEnv
     sys::TDeckStorageClock storageClock{rawFlash};
     sys::TDeckPowerSupervisor powerSup{esp::PowerControlEsp32S3::Instance(),
                                        esp::BatteryAdcEsp32S3::Instance(), bootStore, storageClock};
-
     SoakEnv() noexcept { norPort.ResetErased(); }
 };
 
@@ -183,13 +180,13 @@ void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
               reloaded.slots[0].health_state == bl::BootSlotHealthState::ConfirmedHealthy,
           "OTA slot persisted as ConfirmedHealthy");
 }
-#include "Wave3PowerChecks.hpp"
-
 #include "TDeckBridgeChecks.hpp"
+#include "Wave3PowerChecks.hpp"
 
 #include "TDeckBookMapChecks.hpp"
 #include "TDeckBridgeActions.hpp"
 #include "TDeckBridgeRecovery.hpp"
+#include "TDeckFileChecks.hpp"
 #include "TDeckMediaChecks.hpp"
 #include "TDeckMeshChecks.hpp"
 #include "TDeckOutboxChecks.hpp"
@@ -197,7 +194,6 @@ void TestDelayedOtaConfirmation(SoakEnv& env) noexcept
 #include "TDeckShellChecks.hpp"
 #include "TDeckVaultChecks.hpp"
 #include "TDeckWifiChecks.hpp"
-
 void CheckTelemetry(SoakEnv& env, sys::TDeckStorageClock& clock,
                     const ui_apps::LiveTelemetry& sample) noexcept
 {
@@ -387,6 +383,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     const auto usedBefore = env.kernel.PsramPool().Stats().usedPages;
     if (!CheckRuntimeBindings(env, clock, svc, *ws, assembly, liveCtx))
         return assembly.Destroy();
+    CheckSdFiles(clock, *liveCtx.files, sd);
     auto* shell = new (ws->shellStorage.data()) ui_apps::DesktopShell();
     Check(!assembly.WifiLink(), "No STA before blob attachment");
     svc.SetWifiBlobBridge(radio.get());
@@ -412,7 +409,7 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     CheckVerifier(clock, "2468");
     VerifySerial(*shell, svc, sd);
     CheckCartridge(env, clock, svc, *shell);
-    VerifyLaunch(assembly, liveCtx, clock);
+    VerifyLaunch(assembly, liveCtx, clock, svc.ImageLoader());
     VerifyMedia(assembly, liveCtx, clock, *shell);
     VerifyMesh(assembly, liveCtx, svc, *shell);
     svc.Outbox().Clear();
@@ -429,9 +426,12 @@ void TestWave5RuntimeAssembly(SoakEnv& env) noexcept
     env.kernel.RunCore1Step(nextHeartbeat + 100U);
 }
 } // namespace
-int main()
+int RunWorld1Lifecycle(int argc, char** argv);
+int main(int argc, char** argv)
 {
     gbx::tests::SetupEntropy entropy;
+    if (argc > 1)
+        return RunWorld1Lifecycle(argc, argv);
     auto env = std::make_unique<SoakEnv>();
     TestBootSequencePsram(*env);
     if (!env->kernel.QueryStatus().booted)

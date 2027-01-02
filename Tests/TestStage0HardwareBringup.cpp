@@ -193,6 +193,8 @@ void TestDisplayDirtyRectFallbackYield() noexcept
     Expect(!yieldDisp.PendingResumeRect().valid, "Resume clears pending rect after completion");
 }
 
+#include "TDeckSensorChecks.hpp"
+
 void TestGt911TrackballI2cFallback() noexcept
 {
     const u8 validId[4] = {'9', '1', '1', '\0'};
@@ -358,6 +360,8 @@ int main()
 {
     TestSocClockExtMemDfs();
     TestDisplayDirtyRectFallbackYield();
+    TestSensorPolish();
+    TestTouchFrames();
     TestGt911TrackballI2cFallback();
     TestLightSleepWakeConfig();
     TestEfuseBatteryCutoff();

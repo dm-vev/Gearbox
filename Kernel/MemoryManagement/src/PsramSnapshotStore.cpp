@@ -106,30 +106,6 @@ foundation::Status PsramPoolManager::SuspendProcessToSd(GbxProcessId ownerId,
 namespace
 {
 
-[[nodiscard]] foundation::Status RestorePayloadIntoArena(AppPsramArena* arena, std::uint8_t* ptr,
-                                                         std::span<const std::uint8_t> savedImage,
-                                                         std::uint32_t usedBytes) noexcept
-{
-    if (usedBytes == 0U)
-    {
-        return foundation::Status::ok();
-    }
-    void* restoredBlk = arena->Allocate(usedBytes);
-    if (restoredBlk == nullptr)
-    {
-        return foundation::StatusCode::OutOfMemory;
-    }
-    const auto blkOffset =
-        static_cast<std::size_t>(reinterpret_cast<std::uint8_t*>(restoredBlk) - ptr);
-    if (blkOffset < savedImage.size())
-    {
-        const std::size_t copyLen =
-            std::min(static_cast<std::size_t>(usedBytes), savedImage.size() - blkOffset);
-        std::memcpy(restoredBlk, savedImage.data() + blkOffset, copyLen);
-    }
-    return foundation::Status::ok();
-}
-
 struct SnapshotHeader
 {
     std::uint32_t ownerId{0U};
@@ -181,6 +157,8 @@ PsramPoolManager::ResumeProcessFromSd(GbxProcessId ownerId, std::uint64_t nowTic
     {
         return foundation::unexpected(readLen.error());
     }
+    if (*readLen > scratch.size())
+        return foundation::Status{foundation::StatusCode::BufferTooSmall};
     const auto payload = foundation::CheckpointEnvelope::Verify(
         kSnapshotMagic, kSnapshotSchemaVersion, scratch.subspan(0U, *readLen));
     if (!payload.has_value())
@@ -193,37 +171,35 @@ PsramPoolManager::ResumeProcessFromSd(GbxProcessId ownerId, std::uint64_t nowTic
     {
         return foundation::unexpected(hdr.error());
     }
-    const std::size_t neededPages = PagesForBytes(hdr->backedLen);
-    const std::uint16_t startPage = FindContiguousRun(neededPages);
-    if (startPage >= m_totalPages)
-    {
-        return foundation::unexpected(foundation::Status{foundation::StatusCode::OutOfMemory});
-    }
-    const std::size_t backedBytes = neededPages * kPageSizeBytes;
-    if (hdr->backedLen > backedBytes || (payload->size() - reader.BytesRead()) != hdr->backedLen)
-    {
-        return foundation::unexpected(
-            foundation::Status{foundation::StatusCode::CheckpointCorrupt});
-    }
+    const auto& lease = m_leases[idx];
+    if (hdr->backedLen != lease.byteSize || hdr->quotaBytes != lease.hardQuotaBytes ||
+        hdr->pinned != static_cast<std::uint32_t>(lease.pinned) ||
+        hdr->usedBytes > hdr->quotaBytes || payload->size() - reader.BytesRead() != lease.byteSize)
+        return foundation::Status{foundation::StatusCode::CheckpointCorrupt};
+
+    // Payloads may themselves contain pointers. Never move a suspended pool.
+    const auto startPage = lease.firstPage;
+    for (std::size_t page = startPage; page < startPage + lease.pageCount; ++page)
+        if (m_pageUsed[page])
+            return foundation::Status{foundation::StatusCode::OutOfMemory};
     const auto savedImage = payload->subspan(reader.BytesRead(), hdr->backedLen);
     std::uint8_t* ptr = m_backingBase + (static_cast<std::size_t>(startPage) * kPageSizeBytes);
-    const auto arenaRes = m_arenaManager.CreateArena(ownerId, ptr, backedBytes, hdr->quotaBytes);
+    const auto arenaRes =
+        m_arenaManager.CreateArena(ownerId, ptr, lease.byteSize, lease.hardQuotaBytes);
     if (!arenaRes.has_value())
     {
         return foundation::unexpected(arenaRes.error());
     }
-    if (const auto rSt = RestorePayloadIntoArena(*arenaRes, ptr, savedImage, hdr->usedBytes);
-        !rSt.is_ok())
+    if (const auto rSt = (*arenaRes)->Restore(savedImage, hdr->usedBytes); !rSt.is_ok())
     {
         (void)m_arenaManager.DestroyArena(ownerId, true);
         return foundation::unexpected(rSt);
     }
-    SetPageRun(startPage, static_cast<std::uint16_t>(neededPages), true);
-    m_leases[idx] =
-        PsramAllocationLease{ownerId, startPage,         static_cast<std::uint16_t>(neededPages),
-                             ptr,     backedBytes,       hdr->quotaBytes,
-                             nowTick, hdr->pinned != 0U, false,
-                             true};
+    SetPageRun(startPage, lease.pageCount, true);
+    m_leases[idx].basePointer = ptr;
+    m_leases[idx].active = true;
+    m_leases[idx].suspended = false;
+    m_leases[idx].lastActiveTick = nowTick;
     ++m_resumeCount;
     return *arenaRes;
 }
@@ -233,6 +209,8 @@ PsramPoolManager::ReclaimLruForBytes(std::size_t requiredBytes, GbxProcessId pro
                                      const StateSnapshotCallbacks& callbacks,
                                      std::span<std::uint8_t> scratch) noexcept
 {
+    if (requiredBytes > m_totalPages * kPageSizeBytes)
+        return foundation::Status{foundation::StatusCode::OutOfMemory};
     const std::size_t neededPages = PagesForBytes(requiredBytes);
     std::size_t suspended = 0U;
     while (LargestFreeRunPages() < neededPages)

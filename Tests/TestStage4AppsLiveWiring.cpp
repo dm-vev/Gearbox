@@ -30,6 +30,7 @@ void Check(bool ok, const char* expr, int line) noexcept
 
 } // namespace
 #include "Stage4CommsChecks.hpp"
+#include "Stage4FileChecks.hpp"
 #include "Stage4ShellChecks.hpp"
 namespace
 {
@@ -433,6 +434,7 @@ int main() noexcept
     TestArticleRecovery();
     TestShellLive();
     TestFileManagerLive();
+    TestFileSelection();
     TestBooksLive();
     TestPimLive();
     TestMapsMediaLive();

@@ -21,14 +21,10 @@ namespace gbx::bootloader::esp32s3
 namespace
 {
 
-constexpr u32 kClickDebounceMs = 25;
 constexpr usize kI2cMaxFifoPayload = 16;
 
 constexpr std::array<u8, 4> kHallPins = {regs::kPinTrackballUp, regs::kPinTrackballDown,
                                          regs::kPinTrackballLeft, regs::kPinTrackballRight};
-constexpr std::array<BootInputKey, 4> kHallKeys = {BootInputKey::Up, BootInputKey::Down,
-                                                   BootInputKey::Left, BootInputKey::Right};
-
 struct RegWrite
 {
     u32 reg;
@@ -54,7 +50,7 @@ bool CheckBusReady(bool enabled, bool suspended, bool badArgs) noexcept
 
 } // namespace
 
-void InputTDeck::Init(bool enableI2cKeyboard) noexcept
+void InputTDeck::ResetTrackball() noexcept
 {
     HardwareBringup& hw = HardwareBringup::Instance();
     for (usize i = 0; i < kHallPins.size(); ++i)
@@ -65,15 +61,26 @@ void InputTDeck::Init(bool enableI2cKeyboard) noexcept
     hw.ConfigureGpioInputPullup(regs::kPinTrackballClick);
     ConfigureTrackballEdgeLatches();
     m_lastAxisPulseMs.fill(0);
-    m_lastVerticalPulseMs = 0;
+    m_seenAxes = 0;
+    m_clickCandidate = false;
+#if defined(__XTENSA__)
     m_clickPressed = !hw.ReadGpio(regs::kPinTrackballClick);
+#else
+    m_clickPressed = false;
+#endif
     m_lastClickChangeMs = 0;
     m_pendingReleaseKey = BootInputKey::None;
     m_tbHead = 0;
     m_tbTail = 0;
     m_tbCount = 0;
+}
+
+void InputTDeck::Init(bool enableI2cKeyboard) noexcept
+{
+    ResetTrackball();
+    m_retryBacklight = false;
     m_droppedPulses = 0;
-    m_lastI2cPollMs = hw.MonotonicMs();
+    m_lastI2cPollMs = HardwareBringup::Instance().MonotonicMs() - m_i2cPollIntervalMs;
     m_i2cSuspended = false;
     m_keyboardBacklightLevel = 0;
     m_i2cClockKhz = kDefaultI2cKhz;
@@ -187,6 +194,16 @@ bool InputTDeck::RunI2cTransaction(bool* outNack) noexcept
 
 bool InputTDeck::I2cWriteBytes(u8 addr7, const u8* data, usize len, bool* outNack) noexcept
 {
+#if !defined(__XTENSA__)
+    // Model the keyboard LED register only. Other host transfers have no peripheral.
+    if (m_i2cEnabled && !m_i2cSuspended && addr7 == regs::kKeyboardI2cAddr && data && len == 2U &&
+        data[0] == 0x01U)
+    {
+        if (outNack)
+            *outNack = !m_hostBacklightAck;
+        return m_hostBacklightAck;
+    }
+#endif
     if (!CheckBusReady(m_i2cEnabled, m_i2cSuspended,
                        data == nullptr || len == 0u || len > kI2cMaxFifoPayload) ||
         !PrepareI2cTransfer())
@@ -252,27 +269,6 @@ void InputTDeck::SetI2cSuspended(bool suspended) noexcept
               : InitI2c0();
 }
 
-bool InputTDeck::HasAnyTrackballActivity() const noexcept
-{
-    if (m_tbCount > 0u)
-    {
-        return true;
-    }
-    const HardwareBringup& hw = HardwareBringup::Instance();
-    if (!hw.ReadGpio(regs::kPinTrackballClick))
-    {
-        return true;
-    }
-    for (usize i = 0; i < kHallPins.size(); ++i)
-    {
-        if (hw.ReadGpio(kHallPins[i]) != m_prevHallLevels[i])
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
 BootInputKey InputTDeck::MapAsciiToKey(u8 ch) noexcept
 {
     const u8 lo = (ch >= 'A' && ch <= 'Z') ? static_cast<u8>(ch + ('a' - 'A')) : ch;
@@ -305,13 +301,13 @@ bool InputTDeck::PollRawAscii(u8& outChar) noexcept
 BootInputEvent InputTDeck::PollTrackball() noexcept
 {
     const u32 nowMs = HardwareBringup::Instance().MonotonicMs();
+    CaptureTrackballEdges(nowMs);
     if (m_pendingReleaseKey != BootInputKey::None)
     {
         const BootInputKey key = m_pendingReleaseKey;
         m_pendingReleaseKey = BootInputKey::None;
         return BootInputEvent{key, false, false, nowMs};
     }
-    CaptureTrackballEdges(nowMs);
     BootInputEvent ev{BootInputKey::None, false, false, nowMs};
     if (PopTrackballEvent(ev) && ev.pressed && ev.key != BootInputKey::Click)
     {

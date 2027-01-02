@@ -4,8 +4,6 @@
 #include <algorithm>
 #include <cstdlib>
 
-#include "UiTaskCarousel.hpp"
-
 namespace gbx::api::user_interface::tree
 {
 namespace
@@ -27,118 +25,6 @@ void UiGestureRouter::Reset() noexcept
     m_hasPrevTap = false;
 }
 
-bool UiGestureRouter::IsInteractiveKind(UiNodeKind kind) noexcept
-{
-    switch (kind)
-    {
-    case UiNodeKind::PopupMenu:
-    case UiNodeKind::TaskCarousel:
-    case UiNodeKind::SoftKeyBar:
-    case UiNodeKind::TabStrip:
-    case UiNodeKind::ActionStrip:
-    case UiNodeKind::StandbyShortcut:
-    case UiNodeKind::StandbyRow:
-    case UiNodeKind::MenuGridItem:
-    case UiNodeKind::ListRow:
-    case UiNodeKind::SettingRow:
-    case UiNodeKind::MailItemRow:
-    case UiNodeKind::MailFilterBar:
-    case UiNodeKind::MailGroupHeader:
-    case UiNodeKind::ChatHeader:
-    case UiNodeKind::CalendarGrid:
-    case UiNodeKind::ChatMessage:
-    case UiNodeKind::SearchBar:
-    case UiNodeKind::TextInput:
-    case UiNodeKind::InfoRow:
-    case UiNodeKind::KeypadGrid:
-    case UiNodeKind::MusicDeckCard:
-    case UiNodeKind::EqMeter:
-        return true;
-    default:
-        return false;
-    }
-}
-
-std::int8_t UiGestureRouter::ResolveSubIndex(const UiNode& node, std::int16_t localX,
-                                             std::int16_t localY) noexcept
-{
-    if (node.kind == UiNodeKind::SoftKeyBar && node.w > 0)
-    {
-        return (localX < node.w / 3) ? 0 : ((localX >= (node.w * 2) / 3) ? 2 : 1);
-    }
-    if (node.kind == UiNodeKind::TabStrip && node.userData != nullptr && node.w > 0)
-    {
-        const auto* data = static_cast<const TabStripData*>(node.userData);
-        if (data->count > 0U)
-        {
-            const std::int32_t tabW = std::max<std::int32_t>(node.w / data->count, 1);
-            return static_cast<std::int8_t>(
-                std::clamp<std::int32_t>(localX / tabW, 0, data->count - 1U));
-        }
-    }
-    if (node.kind == UiNodeKind::PopupMenu && node.i0 > 0)
-    {
-        const int pad = node.h == 155 ? 6 : 5;
-        const int pitch = pad == 6 || node.i0 <= 5 ? 23 : 21;
-        const int rows = std::clamp((node.h - 10) / pitch, 1, std::min<int>(node.i0, 6));
-        const int row = (localY - pad) / pitch;
-        const auto width = node.w - ((pad == 6 || rows < node.i0) ? 19 : 8);
-        return localX >= 4 && localX < width + 4 && localY >= pad && row < rows
-                   ? static_cast<std::int8_t>(std::max<int>(0, node.i1 - rows + 1) + row)
-                   : -1;
-    }
-    if (node.kind == UiNodeKind::TaskCarousel)
-    {
-        return detail::carousel::Hit(node, localX, localY);
-    }
-    if (node.kind == UiNodeKind::KeypadGrid && localY >= 74)
-    {
-        if (localX >= 256)
-        {
-            return (localY < 130) ? 16 : 17;
-        }
-        const std::int32_t col = (localX - 4) / 63;
-        const std::int32_t row = (localY - 74) / 29;
-        return (col >= 0 && col < 4 && row >= 0 && row < 4)
-                   ? static_cast<std::int8_t>(row * 4 + col)
-                   : -1;
-    }
-    return -1;
-}
-
-void UiGestureRouter::HitTestWalk(const UiTree& tree, NodeId id, std::int16_t x, std::int16_t y,
-                                  UiHitResult& best) noexcept
-{
-    if (id == kInvalidNode || id >= tree.NodeCount())
-    {
-        return;
-    }
-    const UiNode& node = tree.Node(id);
-    const bool inside =
-        (x >= node.x) && (y >= node.y) && (x < (node.x + node.w)) && (y < (node.y + node.h));
-    if (inside && IsInteractiveKind(node.kind))
-    {
-        const auto lx = static_cast<std::int16_t>(x - node.x);
-        const auto ly = static_cast<std::int16_t>(y - node.y);
-        best = UiHitResult{id, node.kind, lx, ly, ResolveSubIndex(node, lx, ly)};
-    }
-    for (NodeId c = node.firstChild; c != kInvalidNode; c = tree.Node(c).nextSibling)
-    {
-        HitTestWalk(tree, c, x, y, best);
-    }
-}
-
-UiHitResult UiGestureRouter::HitTestTree(const UiTree& tree, std::int16_t x,
-                                         std::int16_t y) noexcept
-{
-    UiHitResult best{};
-    if (tree.Root() != kInvalidNode)
-    {
-        HitTestWalk(tree, tree.Root(), x, y, best);
-    }
-    return best;
-}
-
 void UiGestureRouter::UpdateVelocity(std::int16_t dx, std::int16_t dy, std::uint64_t nowMs) noexcept
 {
     if (nowMs <= m_lastMoveMs)
@@ -148,8 +34,22 @@ void UiGestureRouter::UpdateVelocity(std::int16_t dx, std::int16_t dy, std::uint
     const std::int64_t dtMs = static_cast<std::int64_t>(nowMs - m_lastMoveMs);
     const auto ivx = static_cast<std::int32_t>((static_cast<std::int64_t>(dx) * 1000LL) / dtMs);
     const auto ivy = static_cast<std::int32_t>((static_cast<std::int64_t>(dy) * 1000LL) / dtMs);
+    if (dtMs > 100)
+        m_velX = m_velY = 0;
     m_velX = (m_velX + ivx * 3) / 4;
     m_velY = (m_velY + ivy * 3) / 4;
+}
+
+UiGestureKind UiGestureRouter::ClassifyTap(graphics::Point position, std::uint64_t nowMs) noexcept
+{
+    const bool isDouble = m_hasPrevTap && (nowMs >= m_prevTapMs) &&
+                          ((nowMs - m_prevTapMs) <= kDoubleTapWindowMs) &&
+                          (std::abs(position.x - m_prevTapPos.x) <= kDoubleTapRadiusPx) &&
+                          (std::abs(position.y - m_prevTapPos.y) <= kDoubleTapRadiusPx);
+    m_hasPrevTap = !isDouble;
+    m_prevTapPos = position;
+    m_prevTapMs = nowMs;
+    return isDouble ? UiGestureKind::DoubleTap : UiGestureKind::Tap;
 }
 
 UiGestureEvent UiGestureRouter::HandleRelease(const input::TouchContact& c, std::uint64_t nowMs,
@@ -165,22 +65,30 @@ UiGestureEvent UiGestureRouter::HandleRelease(const input::TouchContact& c, std:
     const std::int32_t adx = std::abs(dx);
     const std::int32_t ady = std::abs(dy);
 
-    if (m_state == TouchState::Pressed && adx <= kTapSlopPx && ady <= kTapSlopPx)
+    if (m_state == TouchState::Pressed && adx <= m_tapSlop && ady <= m_tapSlop)
     {
+        if (nowMs >= m_downMs && nowMs - m_downMs >= kLongPressMs)
+        {
+            m_state = TouchState::Idle;
+            m_hasPrevTap = false;
+            out.m_kind = UiGestureKind::LongPress;
+            return out;
+        }
         m_state = TouchState::Idle;
-        const bool isDouble = m_hasPrevTap && (nowMs >= m_prevTapMs) &&
-                              ((nowMs - m_prevTapMs) <= kDoubleTapWindowMs) &&
-                              (std::abs(c.position.x - m_prevTapPos.x) <= kDoubleTapRadiusPx) &&
-                              (std::abs(c.position.y - m_prevTapPos.y) <= kDoubleTapRadiusPx);
-        m_hasPrevTap = !isDouble;
-        m_prevTapPos = c.position;
-        m_prevTapMs = nowMs;
-        out.m_kind = isDouble ? UiGestureKind::DoubleTap : UiGestureKind::Tap;
+        out.m_kind = ClassifyTap(c.position, nowMs);
         return out;
     }
 
-    if (m_state == TouchState::Dragging)
+    if (m_state == TouchState::Dragging || m_state == TouchState::Pressed)
     {
+        // Sparse input may include the entire displacement in Ended.
+        const auto lastX = static_cast<std::int16_t>(c.position.x - m_lastPos.x);
+        const auto lastY = static_cast<std::int16_t>(c.position.y - m_lastPos.y);
+        if (nowMs < m_lastMoveMs || nowMs - m_lastMoveMs > 100ULL)
+            m_velX = m_velY = 0;
+        else if (lastX || lastY)
+            UpdateVelocity(lastX, lastY, nowMs);
+        m_lastPos = c.position;
         m_state = TouchState::Idle;
         m_hasPrevTap = false;
         out.m_deltaX = static_cast<std::int16_t>(dx);
@@ -193,8 +101,14 @@ UiGestureEvent UiGestureRouter::HandleRelease(const input::TouchContact& c, std:
             out.m_kind = UiGestureKind::EdgeSwipeBack;
             return out;
         }
-        if (std::abs(m_velX) >= kMinInertiaPxPerSec || std::abs(m_velY) >= kMinInertiaPxPerSec)
+        if (m_origin.y >= 210 && dy <= -32 && ady >= adx)
         {
+            out.m_kind = UiGestureKind::EdgeSwipeUp;
+            return out;
+        }
+        if (ady > adx && std::abs(m_velY) >= kMinInertiaPxPerSec)
+        {
+            m_residualX = m_residualY = 0;
             m_coasting = true;
             m_lastInertiaMs = nowMs;
         }
@@ -203,6 +117,12 @@ UiGestureEvent UiGestureRouter::HandleRelease(const input::TouchContact& c, std:
             out.m_kind = (adx >= ady)
                              ? ((dx > 0) ? UiGestureKind::SwipeRight : UiGestureKind::SwipeLeft)
                              : ((dy > 0) ? UiGestureKind::SwipeDown : UiGestureKind::SwipeUp);
+        }
+        else if (lastX || lastY)
+        {
+            out.m_kind = UiGestureKind::ScrollStep;
+            out.m_deltaX = lastX;
+            out.m_deltaY = lastY;
         }
         return out;
     }
@@ -215,12 +135,9 @@ UiGestureEvent UiGestureRouter::FeedTouch(const input::TouchEvent& touch,
                                           const UiTree& tree) noexcept
 {
     UiGestureEvent out{};
-    if (touch.woke_from_sleep || touch.contact_count == 0U)
+    if (touch.woke_from_sleep || touch.contact_count != 1U)
     {
-        if (touch.woke_from_sleep)
-        {
-            Reset();
-        }
+        Reset();
         return out;
     }
     const input::TouchContact& c = touch.contacts[0U];
@@ -238,12 +155,12 @@ UiGestureEvent UiGestureRouter::FeedTouch(const input::TouchEvent& touch,
         m_velY = 0;
         return out;
     }
-    if (c.phase == input::TouchPhase::Cancelled)
+    if (c.phase == input::TouchPhase::Cancelled || c.contact_id != m_contactId)
     {
         Reset();
         return out;
     }
-    if (m_state == TouchState::Idle || c.contact_id != m_contactId)
+    if (m_state == TouchState::Idle)
     {
         return out;
     }
@@ -254,7 +171,7 @@ UiGestureEvent UiGestureRouter::FeedTouch(const input::TouchEvent& touch,
 
     const std::int32_t totalDx = std::abs(static_cast<std::int32_t>(c.position.x) - m_origin.x);
     const std::int32_t totalDy = std::abs(static_cast<std::int32_t>(c.position.y) - m_origin.y);
-    if (m_state == TouchState::Pressed && (totalDx > kTapSlopPx || totalDy > kTapSlopPx))
+    if (m_state == TouchState::Pressed && (totalDx > m_tapSlop || totalDy > m_tapSlop))
     {
         m_state = TouchState::Dragging;
     }
@@ -270,8 +187,8 @@ UiGestureEvent UiGestureRouter::FeedTouch(const input::TouchEvent& touch,
             out.m_kind = UiGestureKind::ScrollStep;
             out.m_origin = m_origin;
             out.m_position = c.position;
-            out.m_deltaX = stepX;
-            out.m_deltaY = stepY;
+            out.m_deltaX = static_cast<std::int16_t>(stepX);
+            out.m_deltaY = static_cast<std::int16_t>(stepY);
             out.m_velocityX = m_velX;
             out.m_velocityY = m_velY;
             out.m_hit = HitTestTree(tree, m_origin.x, m_origin.y);
@@ -307,30 +224,39 @@ UiGestureEvent UiGestureRouter::Tick(std::uint64_t nowMs, const UiTree& tree) no
     {
         return out;
     }
-    const std::int64_t dtMs =
-        std::min<std::int64_t>(static_cast<std::int64_t>(nowMs - m_lastInertiaMs), 64LL);
-    m_lastInertiaMs = nowMs;
-
-    const auto stepX =
-        static_cast<std::int16_t>((static_cast<std::int64_t>(m_velX) * dtMs) / 1000LL);
-    const auto stepY =
-        static_cast<std::int16_t>((static_cast<std::int64_t>(m_velY) * dtMs) / 1000LL);
-    m_velX = (m_velX * 224) / 256;
-    m_velY = (m_velY * 224) / 256;
-
-    if (std::abs(m_velX) < kMinInertiaPxPerSec && std::abs(m_velY) < kMinInertiaPxPerSec)
+    // Fixed time quanta make friction independent of how often the UI polls.
+    constexpr std::uint64_t kStepMs = 16U;
+    if (nowMs - m_lastInertiaMs > 250U)
     {
-        m_coasting = false;
-        m_velX = 0;
-        m_velY = 0;
+        Reset();
+        return out;
+    }
+    std::int32_t stepX = 0, stepY = 0;
+    while (m_coasting && nowMs - m_lastInertiaMs >= kStepMs)
+    {
+        m_lastInertiaMs += kStepMs;
+        const auto advance = [](std::int32_t& speed, std::int16_t& remainder)
+        {
+            const auto milliPx = std::clamp<std::int32_t>(speed, -2400, 2400) * 16 + remainder;
+            remainder = static_cast<std::int16_t>(milliPx % 1000);
+            speed = std::clamp<std::int32_t>(speed, -2400, 2400) * 224 / 256;
+            return milliPx / 1000;
+        };
+        stepX += advance(m_velX, m_residualX);
+        stepY += advance(m_velY, m_residualY);
+        if (std::abs(m_velY) < kMinInertiaPxPerSec)
+        {
+            m_coasting = false;
+            m_velX = m_velY = 0;
+        }
     }
     if (stepX != 0 || stepY != 0)
     {
         out.m_kind = UiGestureKind::InertialScroll;
         out.m_origin = m_origin;
         out.m_position = m_lastPos;
-        out.m_deltaX = stepX;
-        out.m_deltaY = stepY;
+        out.m_deltaX = static_cast<std::int16_t>(stepX);
+        out.m_deltaY = static_cast<std::int16_t>(stepY);
         out.m_velocityX = m_velX;
         out.m_velocityY = m_velY;
         out.m_hit = HitTestTree(tree, m_origin.x, m_origin.y);

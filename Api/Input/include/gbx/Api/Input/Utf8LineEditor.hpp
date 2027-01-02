@@ -61,6 +61,7 @@ public:
     bool MoveRight(bool extendSelection = false) noexcept;
     bool MoveHome(bool extendSelection = false) noexcept;
     bool MoveEnd(bool extendSelection = false) noexcept;
+    bool SetSelection(std::size_t anchor, std::size_t caret) noexcept;
     void SelectAll() noexcept;
     bool DeleteSelection() noexcept;
 

@@ -135,6 +135,34 @@ void VerifyMeshCore(sys::TDeckRuntimeAssembly& a, ui_apps::DesktopShellLiveConte
     shell.ReturnHome();
 }
 
+void VerifyMeshDraft(sys::TDeckLiveServices& services, ui_apps::DesktopShell& shell) noexcept
+{
+    sys::detail::TDeckKeyboardState keyboard{};
+    std::uint64_t now = 9902U;
+    const auto roll = [&](bl::BootInputKey key)
+    { sys::detail::RouteTrackball({key, true, false, 0}, keyboard, services, shell, ++now); };
+    const auto type = [&](bl::u8 raw)
+    { sys::detail::RouteKeyboardByteThroughIme(raw, services, shell, ++now); };
+    shell.OpenApp(ui_apps::ActiveAppId::MeshCommunicator, now);
+    auto& mesh = shell.LiveContext()->mesh->Controller();
+    const auto layout = services.Ime().ActiveLayout();
+    services.Ime().SetLayout(gbx::api::input::KeyboardLayoutId::RussianJcuken);
+    type('q');
+    type('e');
+    roll(bl::BootInputKey::Left);
+    type('w');
+    const auto* thread = mesh.ActiveThread();
+    Check(shell.ActiveSubTab() == 0 && thread && thread->draftUtf8.view() == "йцу",
+          "Trackball edits a live UTF-8 mesh draft between codepoints");
+    type(0x01U);
+    type(0x08U);
+    roll(bl::BootInputKey::Right);
+    Check(thread && thread->draftUtf8.view().empty() && shell.ActiveSubTab() == 1,
+          "Clearing the draft restores trackball tab navigation");
+    services.Ime().SetLayout(layout);
+    shell.ReturnHome();
+}
+
 void VerifyMesh(sys::TDeckRuntimeAssembly& a, ui_apps::DesktopShellLiveContext& live,
                 sys::TDeckLiveServices& services, ui_apps::DesktopShell& shell) noexcept
 {
@@ -204,4 +232,5 @@ void VerifyMesh(sys::TDeckRuntimeAssembly& a, ui_apps::DesktopShellLiveContext& 
     pump.PumpRadio(9901);
     Check(pump.RadioReady() && pump.Radio().State() == hr::Sx1262RadioState::Sleep,
           "Recovery respects deferred sleep");
+    VerifyMeshDraft(services, shell);
 }
