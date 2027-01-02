@@ -2,13 +2,8 @@
  * Gearbox6 OS — Bare-Metal Hybrid Microkernel OS for Microcontrollers
  * Copyright (c) 2026 Gearbox6 Project
  *
- * Layer:  Layer 4 — World1 Applications
- * Module: GbxApplications (DesktopShell)
- * File:   DesktopShell.hpp
- *
- * Portable zero-heap 320x240 RGB565 desktop shell coordinating Home, Menu,
- * Universal Search, Task Switcher, 17 interactive apps, Lock Screen / Panic PIN,
- * Long-Press Power Menu, First-Boot OOBE Wizard, and UiTree touch gestures.
+ * Layer:  Layer 4 — World1 Applications | Module: GbxApplications (DesktopShell)
+ * File:   DesktopShell.hpp — Portable zero-heap 320x240 RGB565 desktop shell.
  */
 
 #pragma once

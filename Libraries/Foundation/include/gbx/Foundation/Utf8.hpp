@@ -146,7 +146,8 @@ struct DecodedCodepoint
         return text.size();
     }
     std::size_t len = max_bytes;
-    while (len > 0 && is_continuation_byte(static_cast<std::uint8_t>(text[len])))
+    while (len > 0 && len < text.size() &&
+           is_continuation_byte(static_cast<std::uint8_t>(text[len])))
     {
         --len;
     }
