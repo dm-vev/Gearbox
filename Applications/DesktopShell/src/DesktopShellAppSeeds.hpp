@@ -99,22 +99,10 @@ inline constexpr std::array<char, 16U> kCalcPadKeys{
 };
 
 inline constexpr std::array<SV, 5U> kPlayStates{"READY", "RUN", "PAUSED", "OVER", "WIN"};
-inline constexpr std::array<SV, 5U> kCardLabels{
-    "Telegram", "LoRa Mesh", "Email", "Mobile", "Group",
-};
-inline constexpr std::array<E72IconId, 5U> kCardIcons{
-    E72IconId::Telegram, E72IconId::Mesh, E72IconId::Email, E72IconId::Log, E72IconId::Contacts,
-};
-inline constexpr std::array<SV, 6U> kEditLabels{
-    "Name", "Telegram", "LoRa Mesh", "Email", "Mobile", "Group",
-};
-inline constexpr std::array<SV, 7U> kEventLabels{
-    "Subject", "Start", "End", "Location", "Alarm", "Repeat", "Notes",
-};
 inline constexpr std::array<SV, 4U> kMemButtons{"MC", "MR", "M+", "M-"};
 inline constexpr std::array<SV, 7U> kContactOpts{
-    "Send Telegram", "Send LoRa Mesh", "Send Email", "Call",
-    "Edit contact",  "Share vCard",    "Delete",
+    "Open Telegram", "Open LoRa Mesh", "Open Email", "New contact",
+    "Edit contact",  "Export vCard",   "Delete",
 };
 
 inline void

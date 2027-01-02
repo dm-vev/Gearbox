@@ -19,12 +19,17 @@ DesktopShell::DesktopShell() noexcept
 }
 void DesktopShell::BindLiveContext(DesktopShellLiveContext* ctx) noexcept
 {
+    const bool reload = m_activeApp == ActiveAppId::PocketPim && m_liveCtx != ctx;
     if (ctx != m_liveCtx &&
         (m_activeApp == ActiveAppId::Terminal || m_activeApp == ActiveAppId::Shell ||
          m_activeApp == ActiveAppId::Emulators || m_activeApp == ActiveAppId::NativeGames ||
          m_activeApp == ActiveAppId::Roguelike))
         ReturnHome();
     m_liveCtx = ctx;
+    if (reload)
+    {
+        views::InitPimView(*this, m_lastNowMs);
+    }
     m_agenda = {};
     m_indicators = {};
     indicators::ResetTasks(*this, m_recentApps);
